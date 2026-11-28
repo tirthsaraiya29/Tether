@@ -76,7 +76,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android 37 SDK
+      - name: Install Android SDK
         shell: bash
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -87,7 +87,16 @@ jobs:
           LICENSE_STATUS=$?
           set -o pipefail
           test "$LICENSE_STATUS" -eq 0
-          "$SDKMANAGER" "platforms;android-37.0"
+          SDK_LIST="$("$SDKMANAGER" --list)"
+          if grep -q "platforms;android-37" <<< "$SDK_LIST"; then
+            ANDROID_API=37
+          else
+            # API 37 is not published in this hosted runner's SDK repository yet.
+            # Compile source against the latest stable platform without changing repo settings.
+            ANDROID_API=36
+          fi
+          "$SDKMANAGER" "platforms;android-$ANDROID_API"
+          echo "TETHER_CI_ANDROID_API=$ANDROID_API" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -96,4 +105,7 @@ jobs:
         working-directory: apps/android-companion
         run: |
           chmod +x ./gradlew
+          if [[ "$TETHER_CI_ANDROID_API" != "37" ]]; then
+            sed -i 's/compileSdk = 37/compileSdk = 36/; s/targetSdk = 37/targetSdk = 36/' app/build.gradle.kts
+          fi
           ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
