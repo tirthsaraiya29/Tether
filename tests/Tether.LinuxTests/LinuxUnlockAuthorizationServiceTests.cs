@@ -2,6 +2,8 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 using Tether.LinuxDaemon.Security;
+using Tether.LinuxDaemon.Devices;
+using Tether.LinuxDaemon.Trust;
 using Xunit;
 
 namespace Tether.LinuxTests;
@@ -103,6 +105,29 @@ public sealed class LinuxUnlockAuthorizationServiceTests
         string identitySpki = Convert.ToBase64String(identity.ExportSubjectPublicKeyInfo());
 
         Assert.False(LinuxUnlockAuthorizationService.IsValidUnlockPublicKey(identitySpki, identitySpki));
+    }
+
+    [Fact]
+    public void LegacyLockCapability_DoesNotImplyElevatedPowerOrUnlock()
+    {
+        using var identity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string identitySpki = Convert.ToBase64String(identity.ExportSubjectPublicKeyInfo());
+        string fingerprint = LinuxTrustStore.ComputeFingerprintOrNull(identitySpki)!;
+        var record = new TrustedPhoneRecord
+        {
+            DeviceId = fingerprint,
+            DisplayName = "Legacy Phone",
+            PublicKeySpkiBase64 = identitySpki,
+            Fingerprint = fingerprint,
+            Capabilities = new System.Collections.Generic.List<string> { "LOCK" },
+            PairedAtUtc = DateTime.UtcNow,
+            LastSeenUtc = DateTime.UtcNow
+        };
+
+        LinuxDevice device = LinuxDevice.FromRecord(record);
+
+        Assert.Contains("LOCK", device.Capabilities);
+        Assert.DoesNotContain("POWER_ELEVATED", device.Capabilities);
     }
 
     [Fact]
