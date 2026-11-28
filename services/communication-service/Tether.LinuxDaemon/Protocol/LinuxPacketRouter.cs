@@ -394,6 +394,7 @@ public sealed class LinuxPacketRouter
                         long timestamp = doc.RootElement.TryGetProperty("timestamp", out var utsProp) &&
                                          utsProp.TryGetInt64(out long unlockTs) ? unlockTs : 0;
 
+                        string unlockReason = "Unlock request ID is missing";
                         bool authorized = !string.IsNullOrWhiteSpace(originalReqId) &&
                             _unlockAuthorization.TryAuthorize(
                                 session.SessionId,
@@ -404,7 +405,7 @@ public sealed class LinuxPacketRouter
                                 timestamp,
                                 session.Device.UnlockPublicKeySpkiBase64,
                                 session.Device.PublicKeySpkiBase64,
-                                out string unlockReason);
+                                out unlockReason);
 
                         if (!authorized)
                         {
