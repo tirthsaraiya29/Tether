@@ -16,6 +16,7 @@ public sealed record TrustedPhoneRecord
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("displayName")] public string DisplayName { get; init; } = "";
     [JsonPropertyName("publicKeySpki")] public string PublicKeySpkiBase64 { get; init; } = "";
+    [JsonPropertyName("unlockPublicKeySpki")] public string UnlockPublicKeySpkiBase64 { get; init; } = "";
     [JsonPropertyName("fingerprint")] public string Fingerprint { get; init; } = "";
     [JsonPropertyName("pairedAtUtc")] public DateTime PairedAtUtc { get; init; }
     [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
@@ -94,7 +95,11 @@ public sealed class LinuxTrustStore
         {
             if (_byFingerprint.TryGetValue(fingerprint, out var existing))
             {
-                entry = entry with { PairedAtUtc = existing.PairedAtUtc };
+                entry = entry with
+                {
+                    PairedAtUtc = existing.PairedAtUtc,
+                    UnlockPublicKeySpkiBase64 = existing.UnlockPublicKeySpkiBase64
+                };
             }
             _byFingerprint[fingerprint] = entry;
         }
@@ -102,6 +107,34 @@ public sealed class LinuxTrustStore
         Save();
         _logger.Info($"Linux trust store: pinned phone {fingerprint} ('{displayName}').");
         return entry;
+    }
+
+    /// <summary>Stores the separately biometric-gated unlock key for a paired phone.</summary>
+    public bool SetUnlockPublicKey(string fingerprint, string unlockPublicKeySpkiBase64)
+    {
+        if (string.IsNullOrWhiteSpace(fingerprint) || string.IsNullOrWhiteSpace(unlockPublicKeySpkiBase64) ||
+            unlockPublicKeySpkiBase64.Length > 4096) return false;
+
+        try
+        {
+            byte[] spki = Convert.FromBase64String(unlockPublicKeySpkiBase64);
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
+            if (ecdsa.KeySize != 256) return false;
+        }
+        catch { return false; }
+
+        lock (_gate)
+        {
+            if (!_byFingerprint.TryGetValue(fingerprint, out var existing) ||
+                string.Equals(existing.PublicKeySpkiBase64, unlockPublicKeySpkiBase64, StringComparison.Ordinal))
+                return false;
+
+            _byFingerprint[fingerprint] = existing with { UnlockPublicKeySpkiBase64 = unlockPublicKeySpkiBase64 };
+        }
+
+        Save();
+        return true;
     }
 
     public void Touch(string fingerprint)
