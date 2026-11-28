@@ -74,7 +74,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             _terminalManager,
             _adminManager,
             _pamServer,
-            _logger);
+            _logger,
+            _trustStore);
     }
 
     public void Dispose()
@@ -230,12 +231,13 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
     }
 
     [Fact]
-    public async Task CommandExecute_UnlockCommand_SucceedsWithExplicitPowerElevated()
+    public async Task CommandExecute_UnlockCommand_RequiresBiometricProofEvenWithPowerElevated()
     {
         using var pipe = new MemoryStream();
         var device = new LinuxDevice
         {
             DeviceId = "dev-power-cap",
+            Fingerprint = "FP_POWER_CAP",
             Capabilities = new List<string> { "POWER_ELEVATED" }
         };
         using var session = CreateTestSession(pipe, device);
@@ -247,7 +249,36 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("CONFIRM_COMMAND", doc.RootElement.GetProperty("type").GetString());
-        Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains("Unlock authorization failed", doc.RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task UnlockChallenge_IssuedOnlyForPowerElevatedDeviceWithEnrolledKey()
+    {
+        using var signingKey = System.Security.Cryptography.ECDsa.Create(
+            System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        string unlockSpki = Convert.ToBase64String(signingKey.ExportSubjectPublicKeyInfo());
+        using var pipe = new MemoryStream();
+        var device = new LinuxDevice
+        {
+            DeviceId = "dev-unlock-enrolled",
+            Fingerprint = "FP_UNLOCK_ENROLLED",
+            PublicKeySpkiBase64 = "identity-spki",
+            UnlockPublicKeySpkiBase64 = unlockSpki,
+            Capabilities = new List<string> { "POWER_ELEVATED" }
+        };
+        using var session = CreateTestSession(pipe, device);
+
+        byte[] request = Encoding.UTF8.GetBytes("{\"type\":\"UNLOCK_CHALLENGE_REQUEST\",\"requestId\":\"challenge-1\"}");
+        await _router.RouteFrameAsync(request, session, CancellationToken.None);
+
+        pipe.Position = 0;
+        using var response = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
+        Assert.NotNull(response);
+        Assert.Equal("UNLOCK_CHALLENGE_RESPONSE", response.RootElement.GetProperty("type").GetString());
+        Assert.True(response.RootElement.GetProperty("success").GetBoolean());
+        Assert.NotEmpty(response.RootElement.GetProperty("challenge").GetString());
     }
 
     [Fact]
@@ -277,7 +308,7 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
     [InlineData("lock")]
     [InlineData("lock_now")]
     [InlineData("lock_workstation")]
-    public async Task CommandExecute_LockCommands_RequirePowerElevated(string command)
+    public async Task CommandExecute_LockCommands_RequireLockCapability(string command)
     {
         using var pipe = new MemoryStream();
         var device = new LinuxDevice
@@ -406,33 +437,31 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
     }
 
     [Fact]
-    public async Task CommandExecute_DuplicateRequest_ReturnsCachedResult()
+    public async Task CommandExecute_DuplicateUnlockWithoutBiometricProof_IsRejectedOnEveryAttempt()
     {
         using var pipe = new MemoryStream();
         var device = new LinuxDevice
         {
             DeviceId = "dev-unlock",
+            Fingerprint = "FP_UNLOCK",
             Capabilities = new List<string> { "POWER_ELEVATED" }
         };
         using var session = CreateTestSession(pipe, device);
 
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"unlock\",\"requestId\":\"req_dedup_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc1 = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc1);
-        Assert.True(doc1.RootElement.GetProperty("success").GetBoolean());
+        Assert.False(doc1.RootElement.GetProperty("success").GetBoolean());
 
-        // Send same request ID again
         pipe.SetLength(0);
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc2 = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc2);
-        Assert.Equal("req_dedup_1", doc2.RootElement.GetProperty("requestId").GetString());
-        Assert.True(doc2.RootElement.GetProperty("success").GetBoolean());
+        Assert.False(doc2.RootElement.GetProperty("success").GetBoolean());
+        Assert.Contains("Unlock authorization failed", doc2.RootElement.GetProperty("reason").GetString());
     }
 
     [Fact]
@@ -460,7 +489,7 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         using (var docA = await FrameCodec.ReadJsonFrameAsync(pipeA, CancellationToken.None))
         {
             Assert.NotNull(docA);
-            Assert.True(docA.RootElement.GetProperty("success").GetBoolean());
+            Assert.False(docA.RootElement.GetProperty("success").GetBoolean());
         }
 
         using var pipeB = new MemoryStream();
