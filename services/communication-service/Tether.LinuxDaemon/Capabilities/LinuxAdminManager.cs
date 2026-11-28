@@ -323,18 +323,43 @@ public sealed class LinuxAdminManager
     public static List<LinuxDiskUsage> GetDiskUsage()
     {
         var list = new List<LinuxDiskUsage>();
+        // These are kernel pseudo-filesystems or memory-backed mounts, not persistent disks.
+        // Some report zero capacity and would otherwise appear as broken storage devices.
+        var nonDiskFormats = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "proc", "sysfs", "tmpfs", "devtmpfs", "devpts", "cgroup", "cgroup2",
+            "tracefs", "debugfs", "securityfs", "pstore", "efivarfs", "configfs",
+            "fusectl", "mqueue", "hugetlbfs", "rpc_pipefs", "autofs", "nsfs"
+        };
+
         try
         {
-            foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable))
+            foreach (var drive in DriveInfo.GetDrives())
             {
-                list.Add(new LinuxDiskUsage
+                try
                 {
-                    Name = drive.Name,
-                    VolumeLabel = drive.VolumeLabel ?? "",
-                    TotalGb = Math.Round(drive.TotalSize / (1024.0 * 1024.0 * 1024.0), 2),
-                    FreeGb = Math.Round(drive.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 2),
-                    Format = drive.DriveFormat
-                });
+                    if (!drive.IsReady || drive.DriveType is not (DriveType.Fixed or DriveType.Removable))
+                        continue;
+
+                    string format = drive.DriveFormat;
+                    if (nonDiskFormats.Contains(format)) continue;
+
+                    long totalBytes = drive.TotalSize;
+                    if (totalBytes <= 0) continue;
+
+                    list.Add(new LinuxDiskUsage
+                    {
+                        Name = drive.Name,
+                        VolumeLabel = drive.VolumeLabel ?? "",
+                        TotalGb = Math.Round(totalBytes / (1024.0 * 1024.0 * 1024.0), 2),
+                        FreeGb = Math.Round(drive.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 2),
+                        Format = format
+                    });
+                }
+                catch
+                {
+                    // A single stale/unreadable mount must not hide healthy disks.
+                }
             }
         }
         catch { }
