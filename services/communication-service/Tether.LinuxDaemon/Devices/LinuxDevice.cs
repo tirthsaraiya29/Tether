@@ -20,11 +20,9 @@ public sealed class LinuxDevice
     public static LinuxDevice FromRecord(TrustedPhoneRecord r)
     {
         var caps = new List<string>(r.Capabilities);
-        if (caps.Contains("LOCK", StringComparer.OrdinalIgnoreCase) && !caps.Contains("POWER_ELEVATED", StringComparer.OrdinalIgnoreCase))
-        {
-            caps.Add("POWER_ELEVATED");
-        }
-
+        // LOCK is a narrow capability. It must never imply POWER_ELEVATED (unlock,
+        // shutdown, reboot, and other privileged operations); older trust records that
+        // only granted LOCK retain exactly that permission.
         // Trust stores written before the admin capability existed still need admin parity with Windows.
         if (!caps.Contains("LINUX_ADMIN", StringComparer.OrdinalIgnoreCase) && !caps.Contains("ADMIN", StringComparer.OrdinalIgnoreCase))
         {
