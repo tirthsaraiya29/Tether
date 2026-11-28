@@ -926,42 +926,76 @@ public sealed class LinuxFileTransferServer : IHostedService
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
 
+        // Parent traversal is never needed for client paths. Reject it before normalization so
+        // symlink/.. ordering cannot be erased by Path.GetFullPath.
+        char[] separators = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+        if (path.Split(separators, StringSplitOptions.RemoveEmptyEntries).Any(part => part == ".."))
+            return null;
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(path); }
+        catch { return null; }
+
         if (OperatingSystem.IsLinux())
         {
-            try
+            // realpath(fullPath) fails for a not-yet-created upload target. Resolve the nearest
+            // existing ancestor instead, then append the missing suffix. This is essential for
+            // paths such as /allowed/link/new-file where link points outside /allowed.
+            var suffix = new Stack<string>();
+            string candidate = fullPath;
+            while (!string.IsNullOrEmpty(candidate))
             {
-                IntPtr resolved = realpath(path, IntPtr.Zero);
-                if (resolved != IntPtr.Zero)
+                try
                 {
-                    try
+                    IntPtr resolved = realpath(candidate, IntPtr.Zero);
+                    if (resolved != IntPtr.Zero)
                     {
-                        return Marshal.PtrToStringUTF8(resolved);
-                    }
-                    finally
-                    {
-                        libc_free(resolved);
+                        string? canonical;
+                        try { canonical = Marshal.PtrToStringUTF8(resolved); }
+                        finally { libc_free(resolved); }
+
+                        if (string.IsNullOrEmpty(canonical)) return null;
+                        while (suffix.Count > 0) canonical = Path.Combine(canonical, suffix.Pop());
+                        return Path.GetFullPath(canonical);
                     }
                 }
+                catch { }
+
+                string? parent = Path.GetDirectoryName(candidate);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, candidate, StringComparison.Ordinal))
+                    break;
+
+                string leaf = Path.GetFileName(candidate);
+                if (string.IsNullOrEmpty(leaf)) break;
+                suffix.Push(leaf);
+                candidate = parent;
             }
-            catch { }
+            return null;
         }
 
+        // Cross-platform fallback: resolve the deepest existing file-system ancestor and
+        // preserve the remaining suffix. This also handles a symlinked parent of a new file.
         try
         {
-            string full = Path.GetFullPath(path);
-            if (File.Exists(full))
+            var suffix = new Stack<string>();
+            string candidate = fullPath;
+            while (!File.Exists(candidate) && !Directory.Exists(candidate))
             {
-                var fi = new FileInfo(full);
-                var target = fi.ResolveLinkTarget(returnFinalTarget: true);
-                if (target != null) return Path.GetFullPath(target.FullName);
+                string? parent = Path.GetDirectoryName(candidate);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, candidate, StringComparison.Ordinal))
+                    return null;
+                string leaf = Path.GetFileName(candidate);
+                if (string.IsNullOrEmpty(leaf)) return null;
+                suffix.Push(leaf);
+                candidate = parent;
             }
-            else if (Directory.Exists(full))
-            {
-                var di = new DirectoryInfo(full);
-                var target = di.ResolveLinkTarget(returnFinalTarget: true);
-                if (target != null) return Path.GetFullPath(target.FullName);
-            }
-            return full;
+
+            FileSystemInfo existing = Directory.Exists(candidate)
+                ? new DirectoryInfo(candidate)
+                : new FileInfo(candidate);
+            string canonical = existing.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate;
+            while (suffix.Count > 0) canonical = Path.Combine(canonical, suffix.Pop());
+            return Path.GetFullPath(canonical);
         }
         catch
         {
