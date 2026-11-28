@@ -91,7 +91,15 @@ public sealed class TrustStore
         lock (_gate)
         {
             if (_byFingerprint.TryGetValue(fingerprint, out var existing))
-                entry = entry with { PairedAtUtc = existing.PairedAtUtc };
+            {
+                // Re-pairing the same identity key must not discard its separately enrolled
+                // biometric unlock key. A different fingerprint never inherits the old key.
+                entry = entry with
+                {
+                    PairedAtUtc = existing.PairedAtUtc,
+                    UnlockPublicKeySpkiBase64 = existing.UnlockPublicKeySpkiBase64
+                };
+            }
             _byFingerprint[fingerprint] = entry;
         }
 
