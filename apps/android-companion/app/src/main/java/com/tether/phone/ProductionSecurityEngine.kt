@@ -82,10 +82,24 @@ class ProductionSecurityEngine {
                 val privateKey = keyStore.getKey(EC_IDENTITY_ALIAS, null) as? PrivateKey
                 if (privateKey != null) {
                     try {
-                        val testSig = Signature.getInstance("SHA256withECDSA")
-                        testSig.initSign(privateKey)
-                        testSig.update(byteArrayOf(1, 2, 3))
-                        testSig.sign()
+                        // Conscrypt delegates TLS 1.3 ECDSA CertificateVerify signing to
+                        // NONEwithECDSA: the TLS stack hashes the transcript first and the
+                        // Keystore key must be authorized to sign the precomputed digest.
+                        // A SHA256withECDSA-only self-test misses this TLS-specific requirement.
+                        val certificate = keyStore.getCertificate(EC_IDENTITY_ALIAS) as? X509Certificate
+                            ?: throw IllegalStateException("Identity certificate is unavailable")
+                        val digest = ByteArray(32) { (it + 1).toByte() }
+                        val tlsSigner = Signature.getInstance("NONEwithECDSA")
+                        tlsSigner.initSign(privateKey)
+                        tlsSigner.update(digest)
+                        val tlsSignature = tlsSigner.sign()
+
+                        val tlsVerifier = Signature.getInstance("NONEwithECDSA")
+                        tlsVerifier.initVerify(certificate.publicKey)
+                        tlsVerifier.update(digest)
+                        if (!tlsVerifier.verify(tlsSignature)) {
+                            throw IllegalStateException("TLS-compatible identity-key self-test did not verify")
+                        }
                     } catch (_: UserNotAuthenticatedException) {
                         // Key is intact; only the auth gate blocked the self-test.
                     }
@@ -116,7 +130,7 @@ class ProductionSecurityEngine {
                     KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
                 )
                     .setCertificateSubject(X500Principal("CN=TetherAndroidDevice, O=Tether, OU=Mobile"))
-                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
                     .setKeySize(256)
 
                 // This is a device identity key used for transport and pairing proofs, not a
