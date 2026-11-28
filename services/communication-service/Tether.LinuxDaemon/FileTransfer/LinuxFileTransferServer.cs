@@ -77,7 +77,7 @@ public sealed class LinuxFileTransferServer : IHostedService
                 {
                     ServerCertificate = _identity.Certificate,
                     ClientCertificateMode = ClientCertificateMode.NoCertificate,
-                    SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+                    SslProtocols = SslProtocols.Tls13
                 });
             });
             options.Limits.MaxRequestBodySize = MaxUploadSizeBytes;
@@ -235,23 +235,21 @@ public sealed class LinuxFileTransferServer : IHostedService
             }
 
             string hostSpki = _identity.GetPublicKeySpkiBase64();
-            var proofCandidates = new List<string> { $"{token}:{tsStr}:{hostSpki}" };
-            if (!string.IsNullOrEmpty(clientWinSpki) && !string.Equals(clientWinSpki, hostSpki, StringComparison.Ordinal))
+            // The mobile client signs the exact pinned host identity. Require that identity
+            // binding and never accept the legacy empty-SPKI proof candidate.
+            if (string.IsNullOrEmpty(clientWinSpki) ||
+                !string.Equals(clientWinSpki, hostSpki, StringComparison.Ordinal))
             {
-                proofCandidates.Add($"{token}:{tsStr}:{clientWinSpki}");
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Missing or mismatched server identity binding" });
+                return;
             }
-            proofCandidates.Add($"{token}:{tsStr}:");
 
-            bool signatureVerified = false;
-            foreach (var candidate in proofCandidates)
-            {
-                byte[] candidateBytes = Encoding.UTF8.GetBytes(candidate);
-                if (VerifyClientProofSignature(pairedPhone.PublicKeySpkiBase64, candidateBytes, proofBase64))
-                {
-                    signatureVerified = true;
-                    break;
-                }
-            }
+            byte[] proofData = Encoding.UTF8.GetBytes($"{token}:{tsStr}:{hostSpki}");
+            bool signatureVerified = VerifyClientProofSignature(
+                pairedPhone.PublicKeySpkiBase64,
+                proofData,
+                proofBase64);
 
             if (!signatureVerified)
             {
