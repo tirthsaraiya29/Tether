@@ -221,39 +221,40 @@ public sealed class LinuxPacketRouter
                             foreach (var expired in _seenUnlockEnrollments.Where(kv => now - kv.Value > TimeSpan.FromMinutes(2)).ToArray())
                                 _seenUnlockEnrollments.TryRemove(expired.Key, out _);
 
-                            if (_seenUnlockEnrollments.Count >= 512 ||
-                                !_seenUnlockEnrollments.TryAdd(enrollmentKey, now))
+                            byte[] transcript = Encoding.UTF8.GetBytes(
+                                $"TETHER-UNLOCK-ENROLL-v1:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
+                            bool validSignature = false;
+                            try
                             {
-                                reason = "Unlock key enrollment request was replayed or the enrollment guard is full";
-                            }
-                            else
-                            {
-                                byte[] transcript = Encoding.UTF8.GetBytes(
-                                    $"{LinuxUnlockAuthorizationService.EnrollTranscriptDomain}:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
-                                bool validSignature = false;
-                                try
+                                if (signatureB64.Length <= 4096)
                                 {
                                     validSignature = LinuxUnlockAuthorizationService.VerifyEcdsaSignature(
                                         device.PublicKeySpkiBase64,
                                         transcript,
                                         Convert.FromBase64String(signatureB64));
                                 }
-                                catch { }
+                            }
+                            catch { }
 
-                                if (!validSignature)
-                                {
-                                    reason = "Unlock key enrollment identity signature verification failed";
-                                }
-                                else if (_trustStore.SetUnlockPublicKey(device.Fingerprint, unlockSpki))
-                                {
-                                    device.UnlockPublicKeySpkiBase64 = unlockSpki;
-                                    enrolled = true;
-                                    reason = "OK";
-                                }
-                                else
-                                {
-                                    reason = "Unlock key could not be persisted";
-                                }
+                            if (!validSignature)
+                            {
+                                reason = "Unlock key enrollment identity signature verification failed";
+                            }
+                            else if (_seenUnlockEnrollments.Count >= 512 ||
+                                     !_seenUnlockEnrollments.TryAdd(enrollmentKey, now))
+                            {
+                                reason = "Unlock key enrollment request was replayed or the enrollment guard is full";
+                            }
+                            else if (_trustStore.SetUnlockPublicKey(device.Fingerprint, unlockSpki))
+                            {
+                                device.UnlockPublicKeySpkiBase64 = unlockSpki;
+                                enrolled = true;
+                                reason = "OK";
+                            }
+                            else
+                            {
+                                _seenUnlockEnrollments.TryRemove(enrollmentKey, out _);
+                                reason = "Unlock key could not be persisted";
                             }
                         }
                     }
