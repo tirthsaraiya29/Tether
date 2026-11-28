@@ -922,8 +922,11 @@ public sealed class LinuxFileTransferServer : IHostedService
         }
     }
 
-    public static string? ResolveCanonicalPath(string path)
+    public static string? ResolveCanonicalPath(string path) => ResolveCanonicalPath(path, 0);
+
+    private static string? ResolveCanonicalPath(string path, int symlinkDepth)
     {
+        if (symlinkDepth > 40) return null;
         if (string.IsNullOrWhiteSpace(path)) return null;
 
         // Parent traversal is never needed for client paths. Reject it before normalization so
@@ -955,8 +958,7 @@ public sealed class LinuxFileTransferServer : IHostedService
                         finally { libc_free(resolved); }
 
                         if (string.IsNullOrEmpty(canonical)) return null;
-                        while (suffix.Count > 0) canonical = Path.Combine(canonical, suffix.Pop());
-                        return Path.GetFullPath(canonical);
+                        return AppendMissingSegmentsSafely(canonical, suffix, symlinkDepth);
                     }
                 }
                 catch { }
@@ -994,13 +996,54 @@ public sealed class LinuxFileTransferServer : IHostedService
                 ? new DirectoryInfo(candidate)
                 : new FileInfo(candidate);
             string canonical = existing.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate;
-            while (suffix.Count > 0) canonical = Path.Combine(canonical, suffix.Pop());
-            return Path.GetFullPath(canonical);
+            return AppendMissingSegmentsSafely(canonical, suffix, symlinkDepth);
         }
         catch
         {
             return null;
         }
+    }
+
+
+    private static string? AppendMissingSegmentsSafely(string canonicalBase, Stack<string> suffix, int symlinkDepth)
+    {
+        while (suffix.Count > 0)
+        {
+            string segment = suffix.Pop();
+            if (string.IsNullOrWhiteSpace(segment) || segment is "." or ".." ||
+                segment.Contains(Path.DirectorySeparatorChar) || segment.Contains(Path.AltDirectorySeparatorChar))
+                return null;
+
+            string next = Path.Combine(canonicalBase, segment);
+            string? linkTarget = null;
+            try { linkTarget = new DirectoryInfo(next).LinkTarget; }
+            catch { }
+
+            if (!string.IsNullOrEmpty(linkTarget))
+            {
+                // Resolve even dangling symlinks. realpath(link) fails when its target does not
+                // exist; blindly appending the suffix would incorrectly treat it as inside base.
+                // Reject parent traversal inside link targets rather than risk lexical resolution
+                // changing the kernel's symlink/.. traversal semantics.
+                char[] separators = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+                if (linkTarget.Split(separators, StringSplitOptions.RemoveEmptyEntries).Any(part => part == ".."))
+                    return null;
+
+                string targetPath = Path.IsPathRooted(linkTarget)
+                    ? linkTarget
+                    : Path.Combine(canonicalBase, linkTarget);
+                string? resolvedTarget = ResolveCanonicalPath(targetPath, symlinkDepth + 1);
+                if (string.IsNullOrEmpty(resolvedTarget)) return null;
+                canonicalBase = resolvedTarget;
+            }
+            else
+            {
+                canonicalBase = next;
+            }
+        }
+
+        try { return Path.GetFullPath(canonicalBase); }
+        catch { return null; }
     }
 
     public static bool IsPathSafe(string fullPath, string baseDir)
