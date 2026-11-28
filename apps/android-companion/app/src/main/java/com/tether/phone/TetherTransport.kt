@@ -291,25 +291,56 @@ class TetherTlsTransport(
         )
 
         val customKeyManager = object : X509ExtendedKeyManager() {
-            override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> = arrayOf("TetherIdentity")
-            override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: java.net.Socket?): String = "TetherIdentity"
-            override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, engine: SSLEngine?): String = "TetherIdentity"
+            private fun supportsIdentityKey(keyType: String?): Boolean =
+                keyType.equals("EC", ignoreCase = true) ||
+                    keyType.equals("EC_EC", ignoreCase = true)
+
+            private fun hasIdentityKeyType(keyTypes: Array<out String>?): Boolean =
+                keyTypes?.any(::supportsIdentityKey) == true
+
+            override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> =
+                if (supportsIdentityKey(keyType)) arrayOf("TetherIdentity") else emptyArray()
+
+            override fun chooseClientAlias(
+                keyType: Array<out String>?,
+                issuers: Array<out Principal>?,
+                socket: java.net.Socket?
+            ): String? = if (hasIdentityKeyType(keyType)) "TetherIdentity" else null
+
+            override fun chooseEngineClientAlias(
+                keyType: Array<out String>?,
+                issuers: Array<out Principal>?,
+                engine: SSLEngine?
+            ): String? = if (hasIdentityKeyType(keyType)) "TetherIdentity" else null
+
             override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> = emptyArray()
             override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: java.net.Socket?): String? = null
             override fun chooseEngineServerAlias(keyType: String?, issuers: Array<out Principal>?, engine: SSLEngine?): String? = null
+
             override fun getCertificateChain(alias: String?): Array<X509Certificate>? {
+                if (alias != "TetherIdentity") return null
                 return try {
-                    arrayOf(securityEngine.getIdentityCertificate())
+                    val certificate = securityEngine.getIdentityCertificate()
+                    if (!certificate.publicKey.algorithm.equals("EC", ignoreCase = true)) {
+                        throw IllegalStateException("TLS identity certificate is not an EC certificate")
+                    }
+                    arrayOf(certificate)
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed retrieving identity certificate for TLS client auth: ${e.message}")
+                    Log.e(TAG, "Failed retrieving EC identity certificate for TLS client auth", e)
                     null
                 }
             }
+
             override fun getPrivateKey(alias: String?): PrivateKey? {
+                if (alias != "TetherIdentity") return null
                 return try {
-                    securityEngine.getIdentityPrivateKey()
+                    val privateKey = securityEngine.getIdentityPrivateKey()
+                    if (!privateKey.algorithm.equals("EC", ignoreCase = true)) {
+                        throw IllegalStateException("TLS identity private key is not an EC key")
+                    }
+                    privateKey
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed retrieving identity private key for TLS client auth: ${e.message}")
+                    Log.e(TAG, "Failed retrieving EC identity private key for TLS client auth", e)
                     null
                 }
             }
