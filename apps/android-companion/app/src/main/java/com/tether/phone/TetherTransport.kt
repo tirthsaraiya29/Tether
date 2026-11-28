@@ -241,10 +241,16 @@ class TetherTlsTransport(
             sslSock.tcpNoDelay = true
             sslSock.useClientMode = true
 
+            // Tether authenticates the host by its pinned SPKI (or by the discovered
+            // fingerprint during first contact), then binds that same key to the
+            // application handshake. HTTPS hostname verification is inappropriate
+            // here: hosts are reached by changing LAN IP addresses, and persisted
+            // identity certificates may predate the current DHCP address/SAN list.
+            // Keep certificate validity and SPKI pin/fingerprint checks in
+            // TetherTransportTrustManager; do not replace them with hostname trust.
             val sslParams = sslSock.sslParameters
-            sslParams.setEndpointIdentificationAlgorithm("HTTPS")
+            sslParams.endpointIdentificationAlgorithm = null
             sslSock.sslParameters = sslParams
-            sslSock.setSSLParameters(sslParams)
 
             sslSock.enabledProtocols = arrayOf("TLSv1.3")
 
