@@ -1445,10 +1445,110 @@
       }
     }
   
-    .audience-switch { display:inline-flex; align-items:center; gap:8px; margin-left:4px; }
-    .audience-switch label { color:var(--text-subtle); font-size:.78rem; white-space:nowrap; }
-    .audience-switch select { min-height:36px; max-width:150px; padding:6px 28px 6px 10px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--surface-raised); color:var(--silver); font:inherit; font-size:.82rem; }
-    @media(max-width:768px) { .audience-switch { margin:8px 0; justify-content:space-between; } .audience-switch select { max-width:none; flex:1; } }
+    /* Audience switch: compact, high-contrast control that feels native to Tether. */
+    .audience-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      margin-left: 4px;
+      min-width: 0;
+    }
+    .audience-switch label {
+      color: var(--text-subtle);
+      font-size: .68rem;
+      font-weight: 650;
+      letter-spacing: .075em;
+      line-height: 1;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .audience-select-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      min-width: 142px;
+    }
+    .audience-select-wrap::after {
+      content: "";
+      position: absolute;
+      right: 13px;
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      border-right: 1.5px solid var(--green);
+      border-bottom: 1.5px solid var(--green);
+      transform: translateY(-68%) rotate(45deg);
+      pointer-events: none;
+      transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) ease-out;
+    }
+    .audience-switch select {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 100%;
+      min-height: 38px;
+      padding: 7px 36px 7px 12px;
+      border: 1px solid rgba(0, 255, 157, .24);
+      border-radius: 7px;
+      background: linear-gradient(135deg, rgba(0, 255, 157, .075), rgba(8, 17, 12, .96) 58%);
+      color: var(--silver);
+      font: inherit;
+      font-size: .82rem;
+      font-weight: 600;
+      letter-spacing: .005em;
+      cursor: pointer;
+      outline: none;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035), 0 2px 10px rgba(0, 0, 0, .16);
+      transition: border-color var(--dur-fast) ease-out, background var(--dur-fast) ease-out, box-shadow var(--dur-fast) ease-out, transform var(--dur-fast) var(--ease-spring);
+    }
+    .audience-switch select:hover {
+      border-color: var(--green-border);
+      background: linear-gradient(135deg, rgba(0, 255, 157, .12), rgba(8, 17, 12, .98) 62%);
+      box-shadow: 0 0 0 3px rgba(0, 255, 157, .045), 0 5px 18px rgba(0, 0, 0, .24);
+    }
+    .audience-switch select:focus-visible {
+      border-color: var(--green);
+      box-shadow: 0 0 0 3px rgba(0, 255, 157, .13), 0 0 18px rgba(0, 255, 157, .08);
+    }
+    .audience-switch select:active {
+      transform: translateY(1px);
+    }
+    .audience-switch select option {
+      background: #08110c;
+      color: #eef2f0;
+      padding: 10px;
+    }
+    .audience-switch select option:checked {
+      background: #103a29;
+      color: #00ff9d;
+    }
+    .audience-select-wrap:focus-within::after {
+      border-color: var(--silver);
+      transform: translateY(-28%) rotate(225deg);
+    }
+    @media (max-width: 768px) {
+      .audience-switch {
+        width: 100%;
+        margin: 8px 0;
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .audience-switch label {
+        font-size: .7rem;
+      }
+      .audience-select-wrap {
+        flex: 1;
+        max-width: 260px;
+      }
+      .audience-switch select {
+        min-height: 42px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .audience-switch select,
+      .audience-select-wrap::after {
+        transition: none;
+      }
+    }
 
   </style>
 </head>
@@ -1473,7 +1573,16 @@
         <a href="#how-it-works" class="nav-link" data-nav-link="how-it-works">Getting started</a>
         <a href="#faq" class="nav-link" data-nav-link="faq">FAQ</a>
         <a href="#ask" class="nav-link" data-nav-link="ask">Get in touch</a>
-        <div class="audience-switch"><label for="audience-page">Explore Tether</label><select id="audience-page" aria-label="Choose a Tether guide" onchange="if(this.value) window.location.href=this.value"><option value="/" selected>Normal</option><option value="/power">Power users</option><option value="/dev">Developers</option></select></div>
+        <div class="audience-switch">
+          <label for="audience-page">Explore Tether</label>
+          <span class="audience-select-wrap">
+            <select id="audience-page" aria-label="Choose a Tether guide" onchange="if (this.value) window.location.href = this.value">
+              <option value="/" selected>Overview</option>
+              <option value="/power">Power users</option>
+              <option value="/dev">Developers</option>
+            </select>
+          </span>
+        </div>
         <a href="https://github.com/tirthsaraiya29/Tether" class="btn btn-sm btn-green" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
