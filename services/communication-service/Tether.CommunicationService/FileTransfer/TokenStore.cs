@@ -92,17 +92,25 @@ public class TokenStore
 
             Directory.CreateDirectory(_dataDir);
 
-            // Restrict the destination before any secret material exists in it.
+            // Establish and read back the directory security descriptor before either loading
+            // or creating persisted secret material. If this fails, do not read an existing file
+            // from a directory whose ACL we could not prove safe.
+            bool directorySecured = false;
             try
             {
                 EnsureDirectoryAclOrThrow(_dataDir);
+                directorySecured = VerifyDirectoryAcl(_dataDir);
+                if (!directorySecured)
+                {
+                    throw new IOException("Token directory security descriptor failed read-back verification.");
+                }
             }
             catch (Exception ex)
             {
-                Warn($"TokenStore: Could not secure token directory '{_dataDir}'; the LOCAL_UI token will not be persisted. {ex.Message}");
+                Warn($"TokenStore: Could not secure and verify token directory '{_dataDir}'. Persisted LOCAL_UI token access is disabled for this process. {ex.Message}");
             }
 
-            if (TryLoadPersistedLocalToken(out var persisted))
+            if (directorySecured && TryLoadPersistedLocalToken(out var persisted))
             {
                 _localUiToken = persisted.Token;
                 _tokens[_localUiToken] = new TokenMetaData(
@@ -117,15 +125,24 @@ public class TokenStore
             _localUiToken = Convert.ToHexString(bytes).ToLowerInvariant();
             var expiry = DateTimeOffset.UtcNow.Add(LocalUiTokenLifetime);
 
-            try
+            if (directorySecured)
             {
-                PersistLocalToken(_localUiToken, expiry);
+                try
+                {
+                    PersistLocalToken(_localUiToken, expiry);
+                }
+                catch (Exception ex)
+                {
+                    // Fail closed: the token remains usable only for this process lifetime. It is
+                    // never written anywhere with weaker protections, and the failure is logged.
+                    Warn($"TokenStore: LOCAL_UI token was not persisted because secure storage could not be established. {ex.Message}");
+                }
             }
-            catch (Exception ex)
+            else
             {
-                // Fail closed: the token remains usable only for this process lifetime. It is not
-                // written anywhere with weaker protections, and the failure is never swallowed.
-                Warn($"TokenStore: LOCAL_UI token was not persisted because secure storage could not be established. {ex.Message}");
+                // Do not attempt a best-effort read or write after ACL verification failed.
+                // The in-memory token is process-local and will not survive a restart.
+                Warn("TokenStore: LOCAL_UI token is ephemeral because the token directory ACL could not be verified.");
             }
 
             _tokens[_localUiToken] = new TokenMetaData(
@@ -482,10 +499,12 @@ public class TokenStore
         return sec;
     }
 
-    private static void EnsureDirectoryAclOrThrow(string dir)
+    internal static void EnsureDirectoryAclOrThrow(string dir)
     {
         var di = new DirectoryInfo(dir);
         if (!di.Exists) throw new DirectoryNotFoundException(dir);
+        if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Token directory must not be a reparse point.");
 
         var sec = new DirectorySecurity();
         sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
@@ -516,6 +535,60 @@ public class TokenStore
         }
 
         di.SetAccessControl(sec);
+        if (!VerifyDirectoryAcl(dir))
+        {
+            throw new IOException("Token directory did not retain its restrictive security descriptor.");
+        }
+    }
+
+    /// <summary>
+    /// Verifies the directory that contains LOCAL_UI token material. Inheritance and broad
+    /// writable principals are forbidden; SYSTEM and Administrators must retain full control.
+    /// </summary>
+    internal static bool VerifyDirectoryAcl(string dir)
+    {
+        try
+        {
+            var di = new DirectoryInfo(dir);
+            if (!di.Exists || (di.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+
+            var sec = di.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
+            if (!sec.AreAccessRulesProtected) return false;
+
+            var owner = sec.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (owner == null ||
+                !(owner.IsWellKnown(WellKnownSidType.LocalSystemSid) ||
+                  owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
+                  IsCurrentProcessUser(owner)))
+            {
+                return false;
+            }
+
+            bool systemFullControl = false;
+            bool administratorsFullControl = false;
+            foreach (FileSystemAccessRule rule in sec.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+            {
+                if (rule.AccessControlType != AccessControlType.Allow || rule.FileSystemRights == 0) continue;
+
+                if (HasWriteRights(rule.FileSystemRights) && IsBroadPrincipal(rule.IdentityReference))
+                {
+                    return false;
+                }
+
+                if (rule.IdentityReference is not SecurityIdentifier sid) continue;
+                bool fullControl = (rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl;
+                if (!fullControl) continue;
+
+                if (sid.IsWellKnown(WellKnownSidType.LocalSystemSid)) systemFullControl = true;
+                if (sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)) administratorsFullControl = true;
+            }
+
+            return systemFullControl && administratorsFullControl;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     internal static bool VerifyFileAcl(string filePath)

@@ -85,6 +85,31 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
     }
 
     [Fact]
+    public void TokenDirectoryAcl_IsReadBackVerifiedAndRejectsBroadWrite()
+    {
+        string dir = NewDir();
+        try
+        {
+            // A newly-created directory inherits its parent ACL and must not pass until secured.
+            Assert.False(TokenStore.VerifyDirectoryAcl(dir));
+
+            TokenStore.EnsureDirectoryAclOrThrow(dir);
+            Assert.True(TokenStore.VerifyDirectoryAcl(dir));
+
+            var sec = new DirectoryInfo(dir).GetAccessControl();
+            sec.AddAccessRule(new FileSystemAccessRule(
+                new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+                FileSystemRights.Modify,
+                AccessControlType.Allow));
+            new DirectoryInfo(dir).SetAccessControl(sec);
+
+            Assert.False(TokenStore.VerifyDirectoryAcl(dir),
+                "broadly writable token directories must fail verification");
+        }
+        finally { Cleanup(dir); }
+    }
+
+    [Fact]
     public void TemporaryFileSecurity_DoesNotGrantBroadWriteAccess()
     {
         var sec = TokenStore.CreateLocalTokenFileSecurity();
