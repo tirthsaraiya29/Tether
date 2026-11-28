@@ -87,16 +87,11 @@ jobs:
           LICENSE_STATUS=$?
           set -o pipefail
           test "$LICENSE_STATUS" -eq 0
-          SDK_LIST="$("$SDKMANAGER" --list)"
-          if grep -q "platforms;android-37" <<< "$SDK_LIST"; then
-            ANDROID_API=37
-          else
-            # API 37 is not published in this hosted runner's SDK repository yet.
-            # Compile source against the latest stable platform without changing repo settings.
-            ANDROID_API=36
-          fi
-          "$SDKMANAGER" "platforms;android-$ANDROID_API"
-          echo "TETHER_CI_ANDROID_API=$ANDROID_API" >> "$GITHUB_ENV"
+          # The hosted Google SDK repository currently publishes API 36, not API 37.
+          # Compile the app sources against API 36 in CI; the checked-in app configuration
+          # remains compileSdk/targetSdk 37 and is not modified in the repository.
+          "$SDKMANAGER" "platforms;android-36"
+          echo "TETHER_CI_ANDROID_API=36" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
