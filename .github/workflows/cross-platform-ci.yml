@@ -53,7 +53,7 @@ jobs:
         run: dotnet build services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --no-restore
 
       - name: Run Linux tests
-        run: dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj --configuration Release --no-build --logger "trx;LogFileName=linux-tests.trx"
+        run: dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj --configuration Release --no-restore --logger "trx;LogFileName=linux-tests.trx"
 
       - name: Upload test results
         if: always()
