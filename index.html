@@ -1930,7 +1930,43 @@
     }
 
 
-  </style>
+  
+/* Global screenshot and image viewer */
+.image-viewer-trigger { cursor: zoom-in !important; }
+.image-viewer-trigger:focus-visible { outline: 3px solid var(--green, #9be15d); outline-offset: 4px; border-radius: 8px; }
+.image-viewer { position: fixed; inset: 0; z-index: 10000; display: grid; grid-template-rows: auto minmax(0,1fr) auto; padding: clamp(12px,2.5vw,28px); background: rgba(5,8,12,.94); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s ease; }
+.image-viewer.is-open { opacity: 1; visibility: visible; }
+.image-viewer-top, .image-viewer-bottom { width: min(100%, 1440px); margin-inline: auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.image-viewer-top { min-height: 48px; }
+.image-viewer-bottom { min-height: 42px; padding-top: 10px; }
+.image-viewer-title { min-width: 0; color: #f4f7f8; font-size: 14px; font-weight: 650; letter-spacing: .01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.image-viewer-count, .image-viewer-hint { color: #9aa6b2; font-size: 12px; white-space: nowrap; }
+.image-viewer-actions { display: flex; align-items: center; gap: 7px; }
+.image-viewer-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto; border: 1px solid rgba(255,255,255,.14); border-radius: 12px; color: #eef3f5; background: rgba(255,255,255,.07); cursor: pointer; transition: background .15s ease, border-color .15s ease, transform .15s ease; }
+.image-viewer-btn:hover { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.3); transform: translateY(-1px); }
+.image-viewer-btn:focus-visible { outline: 2px solid #a3e635; outline-offset: 3px; }
+.image-viewer-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.image-viewer-stage { position: relative; min-height: 0; width: min(100%, 1600px); margin: 8px auto; display: grid; place-items: center; overflow: hidden; touch-action: pan-y; }
+.image-viewer-image { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 5px; box-shadow: 0 24px 100px rgba(0,0,0,.45); transform: translate3d(0,0,0) scale(1); transform-origin: center center; transition: transform .16s ease; user-select: none; -webkit-user-drag: none; }
+.image-viewer-image.is-zoomed { cursor: grab; }
+.image-viewer-image.is-dragging { cursor: grabbing; transition: none; }
+.image-viewer-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 54px; border-radius: 14px; background: rgba(10,15,20,.72); }
+.image-viewer-prev { left: 10px; } .image-viewer-next { right: 10px; }
+.image-viewer[ data-single="true"] .image-viewer-nav { display: none; }
+.image-viewer-link { color: #b7e77a; font-size: 12px; text-decoration: none; }
+.image-viewer-link:hover { text-decoration: underline; }
+@media (max-width: 600px) {
+ .image-viewer { padding: 10px; }
+ .image-viewer-top { gap: 8px; }
+ .image-viewer-title { font-size: 12px; }
+ .image-viewer-btn { width: 36px; height: 36px; border-radius: 10px; }
+ .image-viewer-nav { width: 38px; height: 44px; }
+ .image-viewer-prev { left: 3px; } .image-viewer-next { right: 3px; }
+ .image-viewer-hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .image-viewer, .image-viewer-btn, .image-viewer-image { transition: none; } }
+
+</style>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
@@ -2894,5 +2930,159 @@
     })();
   </script>
 
+
+<script>
+(function () {
+  'use strict';
+  var doc = document;
+  var candidates = Array.prototype.slice.call(doc.querySelectorAll('img')).filter(function (img) {
+    var src = img.currentSrc || img.getAttribute('src') || '';
+    return src && !img.classList.contains('brand-logo') && !/\/branding\//i.test(src) && !img.closest('[data-no-image-viewer]');
+  });
+  if (!candidates.length) return;
+  candidates.forEach(function (img) {
+    img.classList.add('image-viewer-trigger');
+    img.setAttribute('tabindex', '0');
+    img.setAttribute('role', 'button');
+    img.setAttribute('aria-label', 'Open image: ' + (img.alt || 'Image'));
+  });
+  var viewer = doc.createElement('div');
+  viewer.className = 'image-viewer';
+  viewer.id = 'tether-image-viewer';
+  viewer.setAttribute('role', 'dialog');
+  viewer.setAttribute('aria-modal', 'true');
+  viewer.setAttribute('aria-label', 'Image viewer');
+  viewer.setAttribute('aria-hidden', 'true');
+  viewer.innerHTML =
+    '<div class="image-viewer-top"><div style="min-width:0"><div class="image-viewer-title"></div><div class="image-viewer-count"></div></div>' +
+    '<div class="image-viewer-actions">' +
+    '<button class="image-viewer-btn" type="button" data-action="zoom-out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5M7.5 10.8h6.6"/></svg></button>' +
+    '<button class="image-viewer-btn" type="button" data-action="reset" aria-label="Reset zoom" title="Reset zoom"><svg viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2.3 5.7M4 5v6h6"/></svg></button>' +
+    '<button class="image-viewer-btn" type="button" data-action="zoom-in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5M10.8 7.5v6.6M7.5 10.8h6.6"/></svg></button>' +
+    '<button class="image-viewer-btn" type="button" data-action="fullscreen" aria-label="Toggle fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M3 16v5h5"/></svg></button>' +
+    '<button class="image-viewer-btn" type="button" data-action="close" aria-label="Close image viewer" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></div>' +
+    '<div class="image-viewer-stage"><button class="image-viewer-btn image-viewer-nav image-viewer-prev" type="button" data-action="prev" aria-label="Previous image"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><img class="image-viewer-image" alt=""><button class="image-viewer-btn image-viewer-nav image-viewer-next" type="button" data-action="next" aria-label="Next image"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button></div>' +
+    '<div class="image-viewer-bottom"><span class="image-viewer-hint">← → navigate · + / − zoom · Esc close</span><a class="image-viewer-link" target="_blank" rel="noopener" download>Open original image ↗</a></div>';
+  doc.body.appendChild(viewer);
+  var image = viewer.querySelector('.image-viewer-image');
+  var title = viewer.querySelector('.image-viewer-title');
+  var count = viewer.querySelector('.image-viewer-count');
+  var stage = viewer.querySelector('.image-viewer-stage');
+  var originalLink = viewer.querySelector('.image-viewer-link');
+  var currentIndex = 0, zoom = 1, panX = 0, panY = 0, previousFocus = null, pointerStart = null;
+  var visibleImages = [];
+  function refreshImages() {
+    visibleImages = candidates.filter(function (img) { return img.isConnected && img.getClientRects().length > 0; });
+  }
+  function applyTransform() {
+    image.style.transform = 'translate3d(' + panX + 'px,' + panY + 'px,0) scale(' + zoom + ')';
+    image.classList.toggle('is-zoomed', zoom > 1);
+  }
+  function resetZoom() { zoom = 1; panX = 0; panY = 0; applyTransform(); }
+  function show(index) {
+    refreshImages();
+    if (!visibleImages.length) return;
+    currentIndex = (index + visibleImages.length) % visibleImages.length;
+    var source = visibleImages[currentIndex];
+    var src = source.currentSrc || source.src;
+    image.src = src;
+    image.alt = source.alt || 'Tether screenshot';
+    title.textContent = source.alt || 'Tether screenshot';
+    count.textContent = (currentIndex + 1) + ' / ' + visibleImages.length;
+    originalLink.href = src;
+    originalLink.setAttribute('download', (src.split('/').pop() || 'tether-image').split('?')[0]);
+    viewer.setAttribute('data-single', visibleImages.length === 1 ? 'true' : 'false');
+    resetZoom();
+  }
+  function open(source) {
+    refreshImages();
+    currentIndex = visibleImages.indexOf(source);
+    if (currentIndex < 0) return;
+    previousFocus = doc.activeElement;
+    show(currentIndex);
+    viewer.classList.add('is-open');
+    viewer.setAttribute('aria-hidden', 'false');
+    doc.body.style.overflow = 'hidden';
+    viewer.querySelector('[data-action="close"]').focus();
+  }
+  function close() {
+    if (!viewer.classList.contains('is-open')) return;
+    viewer.classList.remove('is-open');
+    viewer.setAttribute('aria-hidden', 'true');
+    doc.body.style.overflow = '';
+    image.removeAttribute('src');
+    if (previousFocus && previousFocus.focus) previousFocus.focus();
+  }
+  function changeZoom(delta) { zoom = Math.max(1, Math.min(5, zoom + delta)); if (zoom === 1) { panX = 0; panY = 0; } applyTransform(); }
+  doc.addEventListener('click', function (event) {
+    var img = event.target.closest && event.target.closest('img.image-viewer-trigger');
+    if (img) { event.preventDefault(); open(img); }
+  });
+  doc.addEventListener('keydown', function (event) {
+    var img = event.target.closest && event.target.closest('img.image-viewer-trigger');
+    if (img && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(img); return; }
+    if (!viewer.classList.contains('is-open')) return;
+    if (event.key === 'Escape') { event.preventDefault(); close(); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); show(currentIndex + 1); }
+    else if (event.key === 'ArrowLeft') { event.preventDefault(); show(currentIndex - 1); }
+    else if (event.key === '+' || event.key === '=') { event.preventDefault(); changeZoom(.25); }
+    else if (event.key === '-') { event.preventDefault(); changeZoom(-.25); }
+    else if (event.key === '0') { event.preventDefault(); resetZoom(); }
+    else if (event.key === 'Tab') {
+      var focusable = Array.prototype.slice.call(viewer.querySelectorAll('button,a[href]'));
+      var first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && doc.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+  });
+  viewer.addEventListener('click', function (event) {
+    var action = event.target.closest && event.target.closest('[data-action]');
+    if (action) {
+      var name = action.getAttribute('data-action');
+      if (name === 'close') close();
+      else if (name === 'next') show(currentIndex + 1);
+      else if (name === 'prev') show(currentIndex - 1);
+      else if (name === 'zoom-in') changeZoom(.25);
+      else if (name === 'zoom-out') changeZoom(-.25);
+      else if (name === 'reset') resetZoom();
+      else if (name === 'fullscreen') {
+        if (!doc.fullscreenElement && viewer.requestFullscreen) viewer.requestFullscreen();
+        else if (doc.exitFullscreen) doc.exitFullscreen();
+      }
+      return;
+    }
+    if (event.target === viewer || event.target === stage) close();
+  });
+  viewer.addEventListener('wheel', function (event) {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    changeZoom(event.deltaY < 0 ? .15 : -.15);
+  }, { passive: false });
+  image.addEventListener('dblclick', function () { if (zoom > 1) resetZoom(); else { zoom = 2; applyTransform(); } });
+  image.addEventListener('pointerdown', function (event) {
+    if (zoom <= 1) { pointerStart = {x:event.clientX,y:event.clientY,time:Date.now()}; return; }
+    pointerStart = {x:event.clientX,y:event.clientY,panX:panX,panY:panY};
+    image.classList.add('is-dragging');
+    image.setPointerCapture(event.pointerId);
+  });
+  image.addEventListener('pointermove', function (event) {
+    if (!pointerStart || zoom <= 1 || pointerStart.panX == null) return;
+    panX = pointerStart.panX + event.clientX - pointerStart.x;
+    panY = pointerStart.panY + event.clientY - pointerStart.y;
+    applyTransform();
+  });
+  function endPointer(event) {
+    if (!pointerStart) return;
+    if (zoom <= 1 && Math.abs(event.clientX-pointerStart.x) > 55 && Date.now()-pointerStart.time < 700) show(event.clientX < pointerStart.x ? currentIndex+1 : currentIndex-1);
+    pointerStart = null;
+    image.classList.remove('is-dragging');
+  }
+  image.addEventListener('pointerup', endPointer);
+  image.addEventListener('pointercancel', endPointer);
+  viewer.querySelectorAll('[data-action="next"],[data-action="prev"]').forEach(function (button) {
+    button.addEventListener('mouseenter', function () { button.style.opacity = '1'; });
+  });
+})();
+</script>
 </body>
 </html>
