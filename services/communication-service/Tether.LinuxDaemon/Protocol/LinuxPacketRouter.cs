@@ -16,6 +16,7 @@ using Tether.LinuxDaemon.Security;
 using Tether.LinuxDaemon.Sessions;
 using Tether.LinuxDaemon.Terminal;
 using Tether.LinuxDaemon.Transport;
+using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 
 namespace Tether.LinuxDaemon.Protocol;
@@ -29,6 +30,9 @@ public sealed class LinuxPacketRouter
     private readonly LinuxAdminManager _adminManager;
     private readonly LinuxPamAuthServer _pamServer;
     private readonly ITetherLogger _logger;
+    private readonly LinuxTrustStore? _trustStore;
+    private readonly LinuxUnlockAuthorizationService _unlockAuthorization = new();
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _seenUnlockEnrollments = new(StringComparer.Ordinal);
 
     private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _inputRateLimits = new();
     private readonly ConcurrentDictionary<string, (long TimestampMs, ConfirmCommand Result)> _recentCommandResults = new();
@@ -40,7 +44,8 @@ public sealed class LinuxPacketRouter
         LinuxTerminalManager terminalManager,
         LinuxAdminManager adminManager,
         LinuxPamAuthServer pamServer,
-        ITetherLogger logger)
+        ITetherLogger logger,
+        LinuxTrustStore? trustStore = null)
     {
         _sessionManager = sessionManager;
         _tokenStore = tokenStore;
@@ -49,6 +54,7 @@ public sealed class LinuxPacketRouter
         _adminManager = adminManager;
         _pamServer = pamServer;
         _logger = logger;
+        _trustStore = trustStore;
 
         // Wire terminal output streaming directly to the target device
         _terminalManager.OnOutputReceived = (sessionId, output, dir, ownerDeviceId) =>
@@ -170,6 +176,7 @@ public sealed class LinuxPacketRouter
 
             string type = typeProp.GetString() ?? "";
             string reqId = doc.RootElement.TryGetProperty("requestId", out var rProp) ? (rProp.GetString() ?? "") : "";
+            string originalReqId = reqId;
             if (string.IsNullOrEmpty(reqId) || reqId.Length > 64)
             {
                 reqId = Guid.NewGuid().ToString("N")[..8];
@@ -179,6 +186,121 @@ public sealed class LinuxPacketRouter
 
             switch (type)
             {
+                case "UNLOCK_KEY_ENROLL_REQUEST":
+                {
+                    bool enrolled = false;
+                    string reason = "Unlock key enrollment requires a paired device and a writable trust store.";
+                    var device = session.Device;
+                    if (device != null && _trustStore != null && !string.IsNullOrWhiteSpace(originalReqId) &&
+                        LinuxUnlockAuthorizationService.IsValidUnlockPublicKey(
+                            doc.RootElement.TryGetProperty("unlockPublicKey", out var keyProp) ? keyProp.GetString() ?? "" : "",
+                            device.PublicKeySpkiBase64))
+                    {
+                        string unlockSpki = doc.RootElement.GetProperty("unlockPublicKey").GetString() ?? "";
+                        string signatureB64 = doc.RootElement.TryGetProperty("signature", out var sigProp) ? sigProp.GetString() ?? "" : "";
+                        long timestampMs = doc.RootElement.TryGetProperty("timestamp", out var tsProp) &&
+                                           tsProp.TryGetInt64(out long parsedTs) ? parsedTs : 0;
+                        DateTimeOffset timestamp;
+                        bool fresh = false;
+                        try
+                        {
+                            timestamp = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+                            fresh = timestampMs > 0 &&
+                                Math.Abs((DateTimeOffset.UtcNow - timestamp).TotalSeconds) <= LinuxUnlockAuthorizationService.ProofMaxAge.TotalSeconds;
+                        }
+                        catch { }
+
+                        if (!fresh)
+                        {
+                            reason = "Unlock key enrollment timestamp outside freshness window";
+                        }
+                        else
+                        {
+                            string enrollmentKey = device.Fingerprint + "\n" + originalReqId;
+                            DateTimeOffset now = DateTimeOffset.UtcNow;
+                            foreach (var expired in _seenUnlockEnrollments.Where(kv => now - kv.Value > TimeSpan.FromMinutes(2)).ToArray())
+                                _seenUnlockEnrollments.TryRemove(expired.Key, out _);
+
+                            if (_seenUnlockEnrollments.Count >= 512 ||
+                                !_seenUnlockEnrollments.TryAdd(enrollmentKey, now))
+                            {
+                                reason = "Unlock key enrollment request was replayed or the enrollment guard is full";
+                            }
+                            else
+                            {
+                                byte[] transcript = Encoding.UTF8.GetBytes(
+                                    $"{LinuxUnlockAuthorizationService.EnrollTranscriptDomain}:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
+                                bool validSignature = false;
+                                try
+                                {
+                                    validSignature = LinuxUnlockAuthorizationService.VerifyEcdsaSignature(
+                                        device.PublicKeySpkiBase64,
+                                        transcript,
+                                        Convert.FromBase64String(signatureB64));
+                                }
+                                catch { }
+
+                                if (!validSignature)
+                                {
+                                    reason = "Unlock key enrollment identity signature verification failed";
+                                }
+                                else if (_trustStore.SetUnlockPublicKey(device.Fingerprint, unlockSpki))
+                                {
+                                    device.UnlockPublicKeySpkiBase64 = unlockSpki;
+                                    enrolled = true;
+                                    reason = "OK";
+                                }
+                                else
+                                {
+                                    reason = "Unlock key could not be persisted";
+                                }
+                            }
+                        }
+                    }
+                    else if (device == null || _trustStore == null)
+                    {
+                        reason = "Unlock key enrollment requires an authenticated device and available trust store";
+                    }
+                    else if (string.IsNullOrWhiteSpace(originalReqId))
+                    {
+                        reason = "Unlock key enrollment request ID is missing";
+                    }
+                    else
+                    {
+                        reason = "Unlock key must be a distinct, well-formed P-256 public key";
+                    }
+
+                    await session.WriteJsonFrameSafeAsync(new
+                    {
+                        type = "UNLOCK_KEY_ENROLL_RESPONSE",
+                        requestId = reqId,
+                        success = enrolled,
+                        reason
+                    }, ct);
+                    break;
+                }
+
+                case "UNLOCK_CHALLENGE_REQUEST":
+                {
+                    var device = session.Device;
+                    bool allowed = device != null &&
+                        HasCapability(device, "POWER_ELEVATED") &&
+                        !string.IsNullOrWhiteSpace(device.UnlockPublicKeySpkiBase64) &&
+                        !string.IsNullOrWhiteSpace(originalReqId);
+                    string? challenge = allowed
+                        ? _unlockAuthorization.IssueChallenge(session.SessionId, device!.Fingerprint, originalReqId)
+                        : null;
+                    await session.WriteJsonFrameSafeAsync(new
+                    {
+                        type = "UNLOCK_CHALLENGE_RESPONSE",
+                        requestId = reqId,
+                        success = challenge != null,
+                        challenge = challenge ?? "",
+                        reason = challenge == null ? "A paired device with POWER_ELEVATED and an enrolled biometric unlock key is required" : "OK"
+                    }, ct);
+                    break;
+                }
+
                 case "PING":
                     await session.WriteJsonFrameSafeAsync(new { type = "PONG", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, ct);
                     break;
@@ -263,6 +385,44 @@ public sealed class LinuxPacketRouter
                         };
                         await session.WriteJsonFrameSafeAsync(unsuppConfirm, ct);
                         break;
+                    }
+
+                    if (string.Equals(command.Trim(), "unlock", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string challenge = doc.RootElement.TryGetProperty("unlockChallenge", out var ucProp) ? ucProp.GetString() ?? "" : "";
+                        string proof = doc.RootElement.TryGetProperty("unlockProof", out var upProp) ? upProp.GetString() ?? "" : "";
+                        long timestamp = doc.RootElement.TryGetProperty("timestamp", out var utsProp) &&
+                                         utsProp.TryGetInt64(out long unlockTs) ? unlockTs : 0;
+
+                        bool authorized = !string.IsNullOrWhiteSpace(originalReqId) &&
+                            _unlockAuthorization.TryAuthorize(
+                                session.SessionId,
+                                session.Device.Fingerprint,
+                                originalReqId,
+                                challenge,
+                                proof,
+                                timestamp,
+                                session.Device.UnlockPublicKeySpkiBase64,
+                                session.Device.PublicKeySpkiBase64,
+                                out string unlockReason);
+
+                        if (!authorized)
+                        {
+                            await session.WriteJsonFrameSafeAsync(new ConfirmCommand
+                            {
+                                Type = "CONFIRM_COMMAND",
+                                RequestId = reqId,
+                                ConfirmedCommand = command,
+                                Success = false,
+                                Reason = $"Unlock authorization failed: {unlockReason}",
+                                ErrorCode = "ERR_UNAUTHORIZED",
+                                State = "REJECTED",
+                                VolumeLevel = -1,
+                                IsMuted = false,
+                                BrightnessLevel = -1
+                            }, ct);
+                            break;
+                        }
                     }
 
                     string? targetUser = doc.RootElement.TryGetProperty("targetUser", out var tuProp) ? tuProp.GetString()
@@ -891,7 +1051,8 @@ public sealed class LinuxPacketRouter
     private static string MapCommandToCapability(string command)
     {
         string cmd = command.Trim().ToLowerInvariant();
-        if (cmd is "unlock" or "lock" or "lock_now" or "lock_workstation") return "POWER_ELEVATED";
+        if (cmd is "lock" or "lock_now" or "lock_workstation") return "LOCK";
+        if (cmd == "unlock") return "POWER_ELEVATED";
         if (cmd is "shutdown" or "poweroff" or "halt" or "reboot" or "restart" or "sleep" or "suspend" or "hibernate" or "panic" or "panic_lock")
             return "POWER_ELEVATED";
         if (cmd.StartsWith("admin_") || cmd.StartsWith("service_") || cmd.StartsWith("power_plan"))
