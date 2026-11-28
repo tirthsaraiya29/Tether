@@ -1041,7 +1041,7 @@ public class FileTransferServer : IHostedService
                 using var hDir = CreateFile(
                     fullPath,
                     FILE_LIST_DIRECTORY | GENERIC_READ,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
                     IntPtr.Zero,
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS,
@@ -2032,7 +2032,7 @@ public class FileTransferServer : IHostedService
                 using var hDir = CreateFile(
                     fullPath,
                     FILE_LIST_DIRECTORY | GENERIC_READ,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
                     IntPtr.Zero,
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS,
@@ -2054,15 +2054,32 @@ public class FileTransferServer : IHostedService
                 while (dirStack.Count > 0 && results.Count < limit)
                 {
                     string currentDirPath = dirStack.Pop();
-                    DirectoryInfo currentDirInfo;
-                    try
-                    {
-                        currentDirInfo = new DirectoryInfo(currentDirPath);
-                    }
-                    catch
+
+                    // Keep the directory identity stable while enumerating it. Without
+                    // FILE_SHARE_DELETE an attacker cannot rename/replace this path between
+                    // the physical-path check and pathname-based enumeration below.
+                    using var hCurrentDir = CreateFile(
+                        currentDirPath,
+                        FILE_LIST_DIRECTORY | GENERIC_READ,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        IntPtr.Zero,
+                        OPEN_EXISTING,
+                        FILE_FLAG_BACKUP_SEMANTICS,
+                        IntPtr.Zero);
+
+                    if (hCurrentDir.IsInvalid ||
+                        !ValidateHandleSecurity(
+                            hCurrentDir,
+                            resolvedDirPath,
+                            null,
+                            out string validatedCurrentDirPath,
+                            out _,
+                            allowReparsePoint: false))
                     {
                         continue;
                     }
+
+                    DirectoryInfo currentDirInfo = new(validatedCurrentDirPath);
 
                     try
                     {
