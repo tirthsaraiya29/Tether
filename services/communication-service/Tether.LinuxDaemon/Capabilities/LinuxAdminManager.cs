@@ -411,7 +411,7 @@ public sealed class LinuxAdminManager
         var (_, totalRam) = GetRamUsage();
         string distro = PlatformDetection.GetDistributionName();
         string kernel = ReadTrimmedFile("/proc/sys/kernel/osrelease") ?? Environment.OSVersion.VersionString;
-        string osDescription = $"{distro}, kernel {kernel} ({System.Runtime.InteropServices.RuntimeInformation.OSArchitecture})";
+        string osDescription = $"Linux ({distro}), kernel {kernel} ({System.Runtime.InteropServices.RuntimeInformation.OSArchitecture})";
 
         var (gpuName, gpuVram) = GetGpuInfo();
         // DMI fields are optional and may be hidden by firmware or host permissions.
