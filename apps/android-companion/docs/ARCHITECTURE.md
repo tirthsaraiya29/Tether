@@ -1,6 +1,6 @@
 # Tether Local Network Connection & Security Architecture
 
-This document describes the peer-to-peer local network architecture for Tether across Windows and Android, hardened with TLS 1.3, hardware-backed AndroidKeyStore / Windows Certificate Store identity, Out-of-Band Short Authentication String (SAS) 6-digit PIN commitment pairing, persistent logical device management, capability-based authorization, and strict protocol framing.
+This document describes the peer-to-peer local network architecture for Tether across Windows and Android, hardened with TLS 1.3, hardware-backed AndroidKeyStore / Windows Certificate Store identity, Out-of-Band 6-digit PIN J-PAKE (RFC 8236) pairing, persistent logical device management, capability-based authorization, and strict protocol framing.
 
 ---
 
@@ -64,50 +64,50 @@ Tether cleanly separates persistent device identity from ephemeral network socke
 
 ---
 
-## 6. Out-of-Band 6-Digit PIN SAS Pairing Protocol
+## 6. Out-of-Band 6-Digit PIN PAKE Pairing Protocol
 
-To prevent Man-In-The-Middle (MITM) attacks during initial connection without sending plaintext secrets over the network, Tether utilizes a **SHA-512 Out-of-Band SAS Commitment Scheme**:
+Pairing uses **J-PAKE** (Password-Authenticated Key Exchange by Juggling, RFC 8236) with the
+human-entered 6-digit PIN, implemented by the maintained BouncyCastle J-PAKE code on both
+Windows (.NET) and Android. A passive attacker who captures the full transcript cannot test PIN
+guesses offline: the PIN is only a PAKE password and never appears in the transcript or in an
+offline-verifiable proof. The PAKE keying material is bound to the pairing transcript, request
+id, and both identity public keys, and is confirmed by round-3 MACs. The phone additionally
+signs the derived authentication key with its pinned identity key, and Windows returns an HMAC
+server proof.
 
 ```
 Phone (Android)                                          Windows Service (CommunicationService)
+      │──────────────── 1. HANDSHAKE_INIT (pake="JPAKE-v1") ──────────►│
+      │                                                                │  [ PairingManager ]
+      │                                                                │  - Generates 6-digit PIN
+      │                                                                │  - Creates J-PAKE participant,
+      │                                                                │    server round 1
+      │◄──────────── 2. HANDSHAKE_RESPONSE (PAIRING_PENDING) ──────────│  (requestId, PK_Win,
+      │                 pairingProtocol="JPAKE-v1", pakeRound1)         │   pakeRound1)
+[ User enters PIN displayed on PC ]                                    │
+      │──────────────── 3. PAIRING_PAKE_ROUND1 (client round 1) ──────►│
+      │                                                                │  - Validates client round 1
+      │                                                                │  - Creates server round 2
+      │◄──────────── 4. PAIRING_PAKE_ROUND2 (server round 2) ──────────│
       │                                                                │
-      │──────────────────── 1. HANDSHAKE_INIT ────────────────────────►│  (isPairingRequested = true,
-      │                                                                │   contains PK_Phone)
-      │                                                                │
-      │                                                   [ PairingManager ]
-      │                                                   - Generates random 6-Digit PIN (e.g. "482910")
-      │                                                   - Calculates Commitment_Win = SHA-512(PIN || PK_Win || PK_Phone || ReqId)
-      │                                                   - Publishes PAIRING_REQUESTED via IPC
-      │                                                                │
-      │                                                                ├─── IPC: PAIRING_REQUESTED ──► [ Desktop UI ]
-      │                                                                │                                Displays PIN: "482910"
-      │                                                                │
-      │◄─────────────────── 2. HANDSHAKE_RESPONSE ─────────────────────│  (status = "PAIRING_PENDING",
-      │                                                                │   requestId, commitment, PK_Win)
-      │                                                                │   *NOTE: Raw PIN is NOT sent!*
-[ User Prompts PIN ]                                                   │
-  "Enter PIN on PC"                                                    │
-  (User types: "482910")                                              │
-      │                                                                │
-  [ Proof Calculation ]                                                │
-  Proof_Phone = SHA-512("482910" || PK_Phone || PK_Win || ReqId)        │
-      │                                                                │
-      │──────────────────── 3. PAIRING_CONFIRMED ─────────────────────►│
-      │                      (requestId, proof = Proof_Phone)          │
-      │                                                                │
-      │                                                   [ PairingManager Verification ]
-      │                                                   - FixedTimeEquals(Expected, Proof_Phone)
-      │                                                   - Max 3 failed attempts before request invalidation
-      │                                                   - On success: Promotes device to PAIRED in TrustStore
-      │                                                                │
-      │◄─────────────────── 4. PAIRING_COMPLETE ───────────────────────│
-      │                      (status = "OK", proof = Proof_Win)        │
-      │                                                                │
-[ Verify Proof_Win ]                                                   │
+      │  [ Validate server round 2, derive keying material ]           │
+      │──────────────── 5. PAIRING_PAKE_FINAL (round2, round3, sig) ──►│
+      │                                                                │  - Validates round 3 MAC
+      │                                                                │    (wrong PIN fails here, online)
+      │                                                                │  - Verifies identity signature
+      │                                                                │  - Promotes device to PAIRED
+      │◄──────────── 6. PAIRING_COMPLETE (round3, server proof) ───────│
+[ Verify server round 3 MAC and server proof ]                         │
 [ Store PK_Win in AndroidKeyStore ]                                    │
-      │                                                                │
-      │◄─────────────────── Authenticated Session Active ─────────────►│ (Commands, Keepalives)
+      │◄──────────────── Authenticated Session Active ────────────────►│ (Commands, Keepalives)
 ```
+
+- A wrong PIN fails the round-3 key-confirmation MAC, so guessing is only possible online and is
+  bounded by the per-request attempt limit, per-source throttling, and pending-request caps.
+- Pairing responses that do not advertise `JPAKE-v1` are rejected (no downgrade to the legacy
+  PBKDF2 PIN proof).
+- Already-paired devices continue to reconnect with the identity-key `HANDSHAKE_PROOF`; only new
+  pairing exchanges use J-PAKE.
 
 ---
 
@@ -148,6 +148,6 @@ Commands are authorized against granted capabilities prior to execution:
 | :--- | :--- |
 | **Passive Wi-Fi Eavesdropping** | Encrypted over TLS 1.3. Eavesdroppers see zero plaintext data or secrets. |
 | **Active MITM Proxy Attack** | Proofs incorporate public keys ($PK_{Phone}$ / $PK_{Win}$). Verification fails if MITM proxies TLS. |
-| **Offline PIN Brute-Force** | Raw PIN is never sent. Commitment and proof hashes cannot be reversed without pre-image SHA-512 attack. |
-| **Online PIN Guessing** | Windows limits failed attempts to 3 per request ID. Exceeding 3 invalidates pairing request and closes socket. |
+| **Offline PIN Brute-Force** | J-PAKE (RFC 8236): the transcript contains no offline-verifiable PIN proof, so a captured exchange cannot be checked against PIN guesses. |
+| **Online PIN Guessing** | Wrong PIN fails the PAKE key-confirmation MAC. Windows limits failed attempts to 3 per request ID, throttles sources, and caps pending requests. |
 | **Key Swap / Impersonation** | Post-pairing key changes trigger `KEY_MISMATCH` alert and immediate fail-closed connection termination. |

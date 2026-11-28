@@ -39,7 +39,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
     private static string Sign(ECDsa key, string deviceFp, string requestId, string challenge, long timestampMs)
     {
         byte[] transcript = Encoding.UTF8.GetBytes(
-            $"TETHER-UNLOCK-v1:{deviceFp}:{requestId}:{challenge}:{timestampMs}");
+            $"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{timestampMs}");
         return Convert.ToBase64String(
             key.SignData(transcript, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
     }
@@ -224,12 +224,14 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         session.SetStreamForTesting(responseStream);
 
         var (phoneKey, phoneSpki) = CreatePhoneKey();
+        var (unlockKey, unlockSpki) = CreatePhoneKey();
         var device = new TetherDevice
         {
             DeviceId = "unlock-device",
             DisplayName = "TestPhone",
             Fingerprint = TrustStore.ComputeFingerprintOrNull(phoneSpki)!,
             PublicKeySpkiBase64 = phoneSpki,
+            UnlockPublicKeySpkiBase64 = unlockSpki,
             Capabilities = new List<string> { "POWER_ELEVATED" },
             TrustState = DeviceTrustState.Paired
         };
@@ -261,6 +263,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         Assert.Equal(0, unlockEvents);
 
         phoneKey.Dispose();
+        unlockKey.Dispose();
         identity.Dispose();
         try { Directory.Delete(tempDir, true); } catch { }
     }

@@ -13,6 +13,7 @@ using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.IPC;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService;
 
@@ -94,6 +95,7 @@ public class PipeServer : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
     private bool _disposed = false;
+    private bool _firstInstanceCreated = false;
 
     public PipeServer(IEventBus eventBus, ITetherLogger logger)
     {
@@ -152,9 +154,12 @@ public class PipeServer : IDisposable
         var consoleUserSid = FileTransfer.TokenStore.GetActiveConsoleUserSid();
         if (consoleUserSid != null)
         {
+            // Clients may only connect and exchange messages. Pipe instance creation stays with
+            // the service (SYSTEM/Administrators), so a client cannot impersonate the server side
+            // of the bus by creating a competing instance of the same name.
             pipeSecurity.AddAccessRule(new PipeAccessRule(
                 consoleUserSid,
-                PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
+                PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize,
                 AccessControlType.Allow));
         }
 
@@ -170,15 +175,21 @@ public class PipeServer : IDisposable
             {
                 var pipeSecurity = CreatePipeSecurity();
 
+                // FAIL_IF_EXISTS on the very first instance prevents a squatter from owning the
+                // pipe name before the service does. Later instances deliberately reuse the name.
+                var options = PipeOptions.Asynchronous |
+                              (_firstInstanceCreated ? PipeOptions.None : PipeOptions.FirstPipeInstance);
+
                 pipeServer = NamedPipeServerStreamAcl.Create(
                     IpcConstants.PipeName,
                     PipeDirection.InOut,
                     MaxServerInstances,
                     PipeTransmissionMode.Message,
-                    PipeOptions.Asynchronous,
+                    options,
                     0,
                     0,
                     pipeSecurity);
+                _firstInstanceCreated = true;
 
                 await pipeServer.WaitForConnectionAsync(_cts.Token);
 
@@ -229,9 +240,12 @@ public class PipeServer : IDisposable
 
     /// <summary>
     /// Restricts the service bus to the two first-party executables shipped beside the service.
-    /// The token/session checks establish who the client is; this establishes which binary it is.
+    /// The token/session checks establish who the client is; the PID is read from the connected
+    /// pipe handle, the image path is read from that exact process handle, and the image must be
+    /// a direct child of the service installation with a trusted Authenticode publisher (or an
+    /// unsigned portable build in a directory the client cannot modify).
     /// </summary>
-    private bool IsAuthorizedClientExecutable(NamedPipeServerStream pipeStream)
+    private bool IsAuthorizedClientExecutable(NamedPipeServerStream pipeStream, string clientSid)
     {
         try
         {
@@ -250,17 +264,29 @@ public class PipeServer : IDisposable
                 if (!QueryFullProcessImageName(hProc, 0, sb, ref size)) return false;
 
                 string imagePath = Path.GetFullPath(sb.ToString());
-                string installDir = Path.GetFullPath(AppContext.BaseDirectory)
-                    .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
-                if (!imagePath.StartsWith(installDir, StringComparison.OrdinalIgnoreCase))
+                // Re-read the owning PID after opening the handle. If the process exited and the
+                // PID was reused in between, these will differ and verification fails.
+                if (!GetNamedPipeClientProcessId(pipeStream.SafePipeHandle.DangerousGetHandle(), out uint currentPid) ||
+                    currentPid != clientPid)
+                {
+                    return false;
+                }
+
+                string installDir = AppContext.BaseDirectory;
+                if (!IsDirectChildOfDirectory(imagePath, installDir))
                 {
                     return false;
                 }
 
                 string exeName = Path.GetFileName(imagePath);
-                return string.Equals(exeName, "Tether.DesktopUI.exe", StringComparison.OrdinalIgnoreCase) ||
-                       string.Equals(exeName, "Tether.SessionHelper.exe", StringComparison.OrdinalIgnoreCase);
+                if (!string.Equals(exeName, "Tether.DesktopUI.exe", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(exeName, "Tether.SessionHelper.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                return IsTrustedImageFile(imagePath, clientSid);
             }
             finally
             {
@@ -273,6 +299,12 @@ public class PipeServer : IDisposable
             return false;
         }
     }
+
+    internal static bool IsDirectChildOfDirectory(string filePath, string directory)
+        => ProcessImageTrust.IsDirectChildOfDirectory(filePath, directory);
+
+    internal static bool IsTrustedImageFile(string imagePath, string? clientSid)
+        => ProcessImageTrust.IsTrustedImage(imagePath, clientSid);
 
     private bool AuthenticateClient(NamedPipeServerStream pipeStream, out string clientSid, out uint clientSessionId) =>
         AuthenticateClient(pipeStream, out clientSid, out clientSessionId, out _);
@@ -362,7 +394,7 @@ public class PipeServer : IDisposable
             }
         }
 
-        if (clientAuthorized && !IsAuthorizedClientExecutable(pipeStream))
+        if (clientAuthorized && !IsAuthorizedClientExecutable(pipeStream, clientSid))
         {
             _logger.Warning("PipeServer: Rejected connection from an executable outside the Tether installation.");
             return false;

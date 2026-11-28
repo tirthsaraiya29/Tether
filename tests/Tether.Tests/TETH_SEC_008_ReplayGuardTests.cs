@@ -77,7 +77,9 @@ public class TETH_SEC_008_ReplayGuardTests
         long ts = now.ToUnixTimeMilliseconds();
         Assert.True(guard.TryAccept("req-1", ts, requireTimestamp: false, out _, now));
         Assert.False(guard.TryAccept("req-1", ts, requireTimestamp: false, out _, now.AddSeconds(10)));
-        Assert.True(guard.TryAccept("req-1", ts, requireTimestamp: false, out _, now.AddSeconds(31)));
+        // Retention deliberately outlives the freshness window to close the boundary replay gap.
+        Assert.False(guard.TryAccept("req-1", ts, requireTimestamp: false, out _, now.AddSeconds(31)));
+        Assert.True(guard.TryAccept("req-1", ts, requireTimestamp: false, out _, now.AddSeconds(61)));
     }
 
     [Fact]

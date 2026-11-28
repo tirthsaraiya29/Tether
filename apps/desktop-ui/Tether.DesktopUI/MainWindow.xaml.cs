@@ -1398,36 +1398,46 @@ namespace Tether.DesktopUI
             ShowNotification("Success", "Activity log copied to clipboard.", NotificationType.Success);
         }
 
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);
-
+        /// <summary>
+        /// Verifies the process that owns the connected pipe, not merely a process with a matching
+        /// name. The PID comes from the pipe handle, the image path comes from that PID's process
+        /// handle (so PID reuse is detected), the session must be the service session, the image
+        /// must be the registered service ImagePath, and its publisher must be trusted.
+        /// </summary>
         private static bool IsTrustedServicePipe(NamedPipeClientStream client)
         {
             try
             {
-                if (!GetNamedPipeServerProcessId(client.SafePipeHandle.DangerousGetHandle(), out uint serverPid))
-                {
-                    return false;
-                }
+                if (client == null || !client.IsConnected) return false;
 
-                foreach (var process in System.Diagnostics.Process.GetProcessesByName("Tether.CommunicationService"))
-                {
-                    try
-                    {
-                        if (process.Id == (int)serverPid && process.SessionId == 0)
-                        {
-                            return true;
-                        }
-                    }
-                    catch { }
-                    finally
-                    {
-                        process.Dispose();
-                    }
-                }
+                string? expectedPath = GetExpectedServiceImagePath();
+                if (expectedPath == null) return false;
+
+                string? currentSid = WindowsIdentity.GetCurrent().User?.Value;
+                return ProcessImageTrust.IsConnectedPipeServerTrusted(
+                           client.SafePipeHandle.DangerousGetHandle(),
+                           expectedPath,
+                           currentSid) &&
+                       client.IsConnected;
             }
-            catch { }
-            return false;
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static string? GetExpectedServiceImagePath()
+        {
+            string? registered = ProcessImageTrust.GetRegisteredServiceImagePath("TetherCommService");
+            if (registered != null) return registered;
+
+            // Portable/development runs may point the UI at the service binary explicitly.
+            string? overridePath = ProcessImageTrust.ResolveExecutablePath(
+                Environment.GetEnvironmentVariable("TETHER_SERVICE_IMAGE_PATH"));
+            if (overridePath != null) return overridePath;
+
+            string local = Path.Combine(AppContext.BaseDirectory, "Tether.CommunicationService.exe");
+            return File.Exists(local) ? Path.GetFullPath(local) : null;
         }
 
         private async Task<bool> DispatchServiceBusPipeAsync(TetherEvent evt)

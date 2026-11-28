@@ -14,6 +14,7 @@ import java.security.PrivateKey
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.cert.X509Certificate
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -40,6 +41,7 @@ class ProductionSecurityEngine {
         private const val TAG = "ProductionSecurityEngine"
         private const val EC_IDENTITY_ALIAS = "TetherIdentityKey_v2"
         private const val LEGACY_EC_IDENTITY_ALIAS = "TetherIdentityKey_v1"
+        private const val UNLOCK_KEY_ALIAS = "TetherUnlockKey_v1"
         private const val STORAGE_KEY_ALIAS = "TetherStorageKey_v2"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val PREFS_NAME = "tether_secure_prefs"
@@ -189,6 +191,128 @@ class ProductionSecurityEngine {
     fun getIdentityPrivateKey(): PrivateKey {
         ensureIdentityKeyPairExists()
         return keyStore.getKey(EC_IDENTITY_ALIAS, null) as PrivateKey
+    }
+
+    /**
+     * Dedicated unlock key: every private-key operation requires a fresh strong-biometric
+     * authentication and the key is destroyed when biometric enrollment changes. It is never
+     * returned to callers as a PrivateKey and cannot be reached through the identity-key path.
+     */
+    @Synchronized
+    private fun ensureUnlockKeyPairExists() {
+        if (keyStore.containsAlias(UNLOCK_KEY_ALIAS)) {
+            // If the key was invalidated (biometric enrollment changed), remove it so the next
+            // enrollment is explicit rather than silently using an unusable key.
+            try {
+                keyStore.getKey(UNLOCK_KEY_ALIAS, null)
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                deleteUnlockKey()
+            } catch (_: Exception) {
+                // Keep the key; signing will surface a concrete error and delete it then.
+            }
+        }
+
+        if (keyStore.containsAlias(UNLOCK_KEY_ALIAS)) return
+
+        Log.i(TAG, "Generating biometric-gated unlock key pair in AndroidKeyStore...")
+        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
+
+        fun createSpec(useStrongBox: Boolean): KeyGenParameterSpec {
+            val builder = KeyGenParameterSpec.Builder(
+                UNLOCK_KEY_ALIAS,
+                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+            )
+                .setCertificateSubject(X500Principal("CN=TetherAndroidUnlock, O=Tether, OU=Mobile"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setKeySize(256)
+                .setUserAuthenticationRequired(true)
+                .setInvalidatedByBiometricEnrollment(true)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // timeout == 0 and BIOMETRIC_STRONG means per-operation authentication.
+                builder.setUserAuthenticationParameters(
+                    0,
+                    KeyProperties.AUTH_BIOMETRIC_STRONG,
+                )
+            }
+
+            if (useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                builder.setIsStrongBoxBacked(true)
+            }
+            return builder.build()
+        }
+
+        try {
+            kpg.initialize(createSpec(useStrongBox = true))
+            kpg.generateKeyPair()
+        } catch (e: Exception) {
+            Log.w(TAG, "StrongBox unavailable for unlock key (${e.message}); using standard AndroidKeyStore TEE...")
+            kpg.initialize(createSpec(useStrongBox = false))
+            kpg.generateKeyPair()
+        }
+    }
+
+    fun getUnlockPublicKeyBytes(): ByteArray {
+        ensureUnlockKeyPairExists()
+        val cert = keyStore.getCertificate(UNLOCK_KEY_ALIAS) as? X509Certificate
+            ?: throw IllegalStateException("Unlock key certificate is unavailable")
+        return cert.publicKey.encoded
+    }
+
+    fun hasUnlockKey(): Boolean = try {
+        keyStore.containsAlias(UNLOCK_KEY_ALIAS)
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Builds the actual signing operation that will be authorized by BiometricPrompt. The
+     * transcript is bound before the prompt; the only signature ever sent to the server is the
+     * one produced by the authenticated CryptoObject.
+     */
+    fun createUnlockSignatureCryptoObject(transcript: ByteArray): BiometricPrompt.CryptoObject? {
+        return try {
+            ensureUnlockKeyPairExists()
+            val privateKey = keyStore.getKey(UNLOCK_KEY_ALIAS, null) as? PrivateKey
+                ?: return null
+
+            val signature = Signature.getInstance("SHA256withECDSA")
+            signature.initSign(privateKey)
+            signature.update(transcript)
+            BiometricPrompt.CryptoObject(signature)
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            Log.e(TAG, "Unlock key was invalidated by a biometric enrollment change: ${e.message}")
+            deleteUnlockKey()
+            null
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to prepare biometric unlock signature: ${e.message}")
+            null
+        }
+    }
+
+    /** Completes the biometric-authorized operation. No other code path signs with this key. */
+    fun completeUnlockSignature(signature: Signature): ByteArray? {
+        return try {
+            signature.sign()
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            Log.e(TAG, "Unlock key invalidated while signing: ${e.message}")
+            deleteUnlockKey()
+            null
+        } catch (e: Exception) {
+            Log.e(TAG, "Biometric unlock signing failed: ${e.message}")
+            null
+        }
+    }
+
+    fun deleteUnlockKey() {
+        try {
+            if (keyStore.containsAlias(UNLOCK_KEY_ALIAS)) {
+                keyStore.deleteEntry(UNLOCK_KEY_ALIAS)
+                Log.i(TAG, "Deleted unlock key alias.")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete unlock key: ${e.message}")
+        }
     }
 
     fun createCryptoObjectForAuthentication(): BiometricPrompt.CryptoObject? {

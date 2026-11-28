@@ -82,9 +82,11 @@ public class TETH_SEC_009_HardeningTests
     }
 
     [Fact]
-    public void PairingManager_PinProofUsesExpensiveKdf()
+    public void PairingManager_UsesStandardPakeProtocol()
     {
-        Assert.True(PairingManager.Pbkdf2Iterations >= 100_000);
+        // The PIN must be a PAKE password, not the input to an offline-verifiable KDF proof.
+        Assert.Equal("JPAKE-v1", PakeProtocol.Version);
+        Assert.Equal("TETHER-PAIRING-JPAKE-v4", PakeProtocol.AuthKeyDomain);
     }
 
     // ---- F03: local UI token storage ----

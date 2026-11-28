@@ -46,6 +46,7 @@
     <string name="auth_title">BIOMETRIC AUTHENTICATION</string>
     <string name="auth_subtitle">Verify biological identity to decrypt vault</string>
     <string name="toast_unauthorized">UNAUTHORIZED ACCESS ATTEMPT</string>
+    <string name="toast_biometric_unavailable">Strong biometric authentication is unavailable. Unlock requires a fresh biometric.</string>
     <string name="status_lockdown_active">LOCKDOWN ACTIVE</string>
     <string name="status_trust_revoked">TRUST REVOKED - HARDWARE ISOLATED</string>
     <string name="dialog_pairing_title">🔐 PAIRING QR CODE</string>

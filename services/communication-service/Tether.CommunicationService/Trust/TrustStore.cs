@@ -17,6 +17,11 @@ public sealed record TrustedPhone
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("displayName")] public string DisplayName { get; init; } = "";
     [JsonPropertyName("publicKeySpki")] public string PublicKeySpkiBase64 { get; init; } = "";
+    /// <summary>
+    /// Public half of the phone's biometric-gated unlock key. Empty for paired devices that
+    /// predate unlock-key enrollment; those devices cannot authorize unlock until re-enrolled.
+    /// </summary>
+    [JsonPropertyName("unlockPublicKeySpki")] public string UnlockPublicKeySpkiBase64 { get; init; } = "";
     [JsonPropertyName("fingerprint")] public string Fingerprint { get; init; } = "";
     [JsonPropertyName("pairedAtUtc")] public DateTime PairedAtUtc { get; init; }
     [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
@@ -93,6 +98,26 @@ public sealed class TrustStore
         Save();
         _logger.Info($"Trust store: pinned phone {fingerprint} ({displayName}).");
         return entry;
+    }
+
+    /// <summary>
+    /// Binds (or rotates) the biometric-gated unlock public key for an already paired device.
+    /// The caller must have verified an identity-key signature over the enrollment transcript.
+    /// </summary>
+    public bool SetUnlockPublicKey(string fingerprint, string unlockPublicKeySpkiBase64)
+    {
+        if (string.IsNullOrWhiteSpace(fingerprint) || string.IsNullOrWhiteSpace(unlockPublicKeySpkiBase64))
+            return false;
+
+        lock (_gate)
+        {
+            if (!_byFingerprint.TryGetValue(fingerprint, out var existing)) return false;
+            _byFingerprint[fingerprint] = existing with { UnlockPublicKeySpkiBase64 = unlockPublicKeySpkiBase64 };
+        }
+
+        Save();
+        _logger.Info($"Trust store: enrolled unlock key for {fingerprint}.");
+        return true;
     }
 
     public void Touch(string fingerprint)

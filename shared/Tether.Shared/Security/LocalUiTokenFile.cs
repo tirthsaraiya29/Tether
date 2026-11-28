@@ -8,9 +8,11 @@ namespace Tether.Shared.Security;
 public sealed record LocalUiTokenRecord(string Token, DateTimeOffset ExpiresUtc);
 
 /// <summary>
-/// Shared DPAPI (machine scope) storage for the local desktop UI bearer token. The file is
-/// additionally ACL-restricted by the service so only SYSTEM/Administrators can write and the
-/// active console user can read.
+/// Shared DPAPI (machine scope) storage for the local desktop UI bearer token. Machine scope is
+/// deliberate: the service runs as SYSTEM and the desktop UI runs as the console user, and both
+/// must be able to read the same token. DPAPI alone therefore provides no user isolation here;
+/// the file ACL applied at creation (SYSTEM/Administrators write, active console user read) is
+/// the actual access boundary. The service never creates the file with a weaker descriptor.
 /// </summary>
 public static class LocalUiTokenFile
 {

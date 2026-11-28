@@ -424,11 +424,12 @@ public sealed class TetherSession : IDisposable
                 init.DeviceName,
                 initFrameBytes,
                 init.Capabilities,
-                IpAddress);
+                IpAddress,
+                init.Pake);
 
             if (respPayload.Status == HandshakeStatus.PairingDenied)
             {
-                _logger.Warning($"TetherSession [{SessionId}]: Pairing denied for {phoneFingerprint} (throttled or capacity reached).");
+                _logger.Warning($"TetherSession [{SessionId}]: Pairing denied for {phoneFingerprint} (PAKE, throttled, or capacity).");
                 await WriteRawFrameSafeAsync(respBytes, serviceCt);
                 return false;
             }
@@ -437,76 +438,173 @@ public sealed class TetherSession : IDisposable
             pairingCts.CancelAfter(TimeSpan.FromSeconds(PairingManager.ExpirationSeconds));
 
             await WriteRawFrameSafeAsync(respBytes, pairingCts.Token);
-            _logger.Info($"TetherSession [{SessionId}]: Sent HANDSHAKE_RESPONSE (PAIRING_PENDING) with requestId '{pending.RequestId}'. Waiting for PAIRING_CONFIRMED...");
+            _logger.Info($"TetherSession [{SessionId}]: Sent HANDSHAKE_RESPONSE (PAIRING_PENDING/{PakeProtocol.Version}) with requestId '{pending.RequestId}'.");
 
             string currentRequestId = pending.RequestId;
             try
             {
                 while (!pairingCts.Token.IsCancellationRequested)
                 {
-                    using var confirmedDoc = await FrameCodec.ReadJsonFrameAsync(stream, pairingCts.Token);
-                    if (confirmedDoc == null)
+                    using var frameDoc = await FrameCodec.ReadJsonFrameAsync(stream, pairingCts.Token);
+                    if (frameDoc == null)
                     {
-                        _logger.Warning($"TetherSession [{SessionId}]: No PAIRING_CONFIRMED frame received.");
+                        _logger.Warning($"TetherSession [{SessionId}]: No pairing frame received.");
                         return false;
                     }
 
-                    string confirmedType = confirmedDoc.RootElement.TryGetProperty("type", out var typeProp) ? typeProp.GetString() ?? "" : "";
-                    if (string.Equals(confirmedType, "PAIRING_REJECTED", StringComparison.Ordinal))
+                    var root = frameDoc.RootElement;
+                    string frameType = root.TryGetProperty("type", out var typeProp) ? typeProp.GetString() ?? "" : "";
+                    string reqId = root.TryGetProperty("requestId", out var reqProp) ? reqProp.GetString() ?? "" : "";
+
+                    if (string.Equals(frameType, "PAIRING_REJECTED", StringComparison.Ordinal))
                     {
-                        string reqIdToCancel = confirmedDoc.RootElement.TryGetProperty("requestId", out var rProp) ? rProp.GetString() ?? "" : pending.RequestId;
-                        _pairingManager.CancelRequest(reqIdToCancel);
-                        _logger.Info($"TetherSession [{SessionId}]: Pairing rejected by phone for requestId '{reqIdToCancel}'.");
+                        _pairingManager.CancelRequest(string.IsNullOrEmpty(reqId) ? currentRequestId : reqId);
+                        _logger.Info($"TetherSession [{SessionId}]: Pairing rejected by phone for requestId '{reqId}'.");
                         return false;
                     }
 
-                    if (!string.Equals(confirmedType, "PAIRING_CONFIRMED", StringComparison.Ordinal))
+                    if (!string.Equals(reqId, currentRequestId, StringComparison.Ordinal))
                     {
-                        _logger.Warning($"TetherSession [{SessionId}]: Expected PAIRING_CONFIRMED but got '{confirmedType}'.");
+                        _logger.Warning($"TetherSession [{SessionId}]: Rejected pairing frame for unexpected requestId '{reqId}'.");
                         return false;
                     }
 
-                    string reqId = confirmedDoc.RootElement.TryGetProperty("requestId", out var reqProp) ? reqProp.GetString() ?? "" : "";
-                    string proofBase64 = confirmedDoc.RootElement.TryGetProperty("proof", out var proofProp) ? proofProp.GetString() ?? "" : "";
-
-                    bool verified = _pairingManager.TryVerifyPhoneProof(reqId, proofBase64, out string winProofBase64, out var pendingPairing);
-
-                    if (!verified)
+                    if (string.Equals(frameType, "PAIRING_PAKE_ROUND1", StringComparison.Ordinal))
                     {
-                        int failedAttempts = pendingPairing?.FailedAttempts ?? PairingManager.MaxFailedAttempts;
-                        int remainingAttempts = Math.Max(0, PairingManager.MaxFailedAttempts - failedAttempts);
-
-                        if (remainingAttempts > 0)
+                        if (!root.TryGetProperty("payload", out var r1Element) ||
+                            r1Element.ValueKind != JsonValueKind.Object)
                         {
-                            _logger.Warning($"TetherSession [{SessionId}]: Proof verification failed for requestId '{reqId}'. {remainingAttempts} attempts remaining.");
-                            await WriteJsonFrameSafeAsync(new
-                            {
-                                type = "PAIRING_INVALID_PIN",
-                                requestId = reqId,
-                                remainingAttempts = remainingAttempts,
-                                message = $"Incorrect PIN. {remainingAttempts} attempt(s) remaining."
-                            }, pairingCts.Token);
-                            continue;
+                            _logger.Warning($"TetherSession [{SessionId}]: Malformed PAKE round 1 frame.");
+                            return false;
                         }
 
-                        _logger.Warning($"TetherSession [{SessionId}]: Proof verification failed for requestId '{reqId}'. Max attempts exhausted. Tearing down session.");
-                        _pairingManager.CancelRequest(reqId);
-                        try { await WriteJsonFrameSafeAsync(new { type = "PAIRING_COMPLETE", status = "DENIED", reason = "Max attempts exhausted" }, pairingCts.Token); } catch { }
-                        Close("Pairing proof verification failed");
-                        return false;
+                        PakeRound1Wire? clientRound1;
+                        try
+                        {
+                            clientRound1 = JsonSerializer.Deserialize<PakeRound1Wire>(r1Element.GetRawText());
+                        }
+                        catch (JsonException)
+                        {
+                            clientRound1 = null;
+                        }
+
+                        string round1Reason = "";
+                        PakeRound2Wire? serverRound2 = null;
+                        PakeRound1Wire? retryRound1 = null;
+                        int remainingAttempts = 0;
+                        if (clientRound1 == null ||
+                            !_pairingManager.TryProcessPakeRound1(
+                                reqId, clientRound1, out serverRound2, out retryRound1,
+                                out remainingAttempts, out round1Reason))
+                        {
+                            _logger.Warning($"TetherSession [{SessionId}]: PAKE round 1 rejected: {round1Reason}.");
+
+                            if (retryRound1 != null)
+                            {
+                                await WriteJsonFrameSafeAsync(new
+                                {
+                                    type = "PAIRING_INVALID_PIN",
+                                    requestId = reqId,
+                                    remainingAttempts,
+                                    message = round1Reason,
+                                    pakeRound1 = retryRound1
+                                }, pairingCts.Token);
+                                continue;
+                            }
+
+                            await WriteJsonFrameSafeAsync(new
+                            {
+                                type = "PAIRING_PAKE_ERROR",
+                                requestId = reqId,
+                                reason = "Invalid PAKE round 1"
+                            }, pairingCts.Token);
+                            return false;
+                        }
+
+                        await WriteJsonFrameSafeAsync(new
+                        {
+                            type = "PAIRING_PAKE_ROUND2",
+                            requestId = reqId,
+                            payload = serverRound2
+                        }, pairingCts.Token);
+                        continue;
                     }
 
-                    await WriteJsonFrameSafeAsync(new
+                    if (string.Equals(frameType, "PAIRING_PAKE_FINAL", StringComparison.Ordinal))
                     {
-                        type = "PAIRING_COMPLETE",
-                        status = "OK",
-                        proof = winProofBase64,
-                        capabilities = ServerCaps
-                    }, pairingCts.Token);
+                        PakeRound2Wire? clientRound2 = null;
+                        PakeRound3Wire? clientRound3 = null;
+                        try
+                        {
+                            if (root.TryGetProperty("round2", out var r2Element) && r2Element.ValueKind == JsonValueKind.Object)
+                                clientRound2 = JsonSerializer.Deserialize<PakeRound2Wire>(r2Element.GetRawText());
+                            if (root.TryGetProperty("round3", out var r3Element) && r3Element.ValueKind == JsonValueKind.Object)
+                                clientRound3 = JsonSerializer.Deserialize<PakeRound3Wire>(r3Element.GetRawText());
+                        }
+                        catch (JsonException)
+                        {
+                            clientRound2 = null;
+                            clientRound3 = null;
+                        }
 
-                    Device = _deviceManager.GetByFingerprint(phoneFingerprint);
-                    _logger.Info($"TetherSession [{SessionId}]: Pairing successfully finalized for '{phoneFingerprint}'.");
-                    return true;
+                        string signature = root.TryGetProperty("signature", out var sigProp) ? sigProp.GetString() ?? "" : "";
+
+                        if (clientRound2 == null)
+                        {
+                            _logger.Warning($"TetherSession [{SessionId}]: Malformed PAKE final frame.");
+                            return false;
+                        }
+
+                        PairingCompletion completion = _pairingManager.CompletePake(reqId, clientRound2, clientRound3, signature);
+
+                        if (!completion.Success)
+                        {
+                            if (completion.RetryRound1 != null)
+                            {
+                                _logger.Warning($"TetherSession [{SessionId}]: {completion.Reason}");
+                                await WriteJsonFrameSafeAsync(new
+                                {
+                                    type = "PAIRING_INVALID_PIN",
+                                    requestId = reqId,
+                                    remainingAttempts = completion.RemainingAttempts,
+                                    message = completion.Reason,
+                                    pakeRound1 = completion.RetryRound1
+                                }, pairingCts.Token);
+                                continue;
+                            }
+
+                            _logger.Warning($"TetherSession [{SessionId}]: Pairing failed: {completion.Reason}");
+                            _pairingManager.CancelRequest(reqId);
+                            try
+                            {
+                                await WriteJsonFrameSafeAsync(new
+                                {
+                                    type = "PAIRING_COMPLETE",
+                                    status = "DENIED",
+                                    reason = completion.Reason
+                                }, pairingCts.Token);
+                            }
+                            catch { }
+                            Close("Pairing proof verification failed");
+                            return false;
+                        }
+
+                        await WriteJsonFrameSafeAsync(new
+                        {
+                            type = "PAIRING_COMPLETE",
+                            status = "OK",
+                            proof = completion.WinProofBase64,
+                            round3 = completion.ServerRound3,
+                            capabilities = ServerCaps
+                        }, pairingCts.Token);
+
+                        Device = _deviceManager.GetByFingerprint(phoneFingerprint);
+                        _logger.Info($"TetherSession [{SessionId}]: Pairing successfully finalized for '{phoneFingerprint}'.");
+                        return true;
+                    }
+
+                    _logger.Warning($"TetherSession [{SessionId}]: Unexpected pairing frame type '{frameType}'.");
+                    return false;
                 }
             }
             finally

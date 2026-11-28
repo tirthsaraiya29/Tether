@@ -43,6 +43,7 @@ public sealed class DeviceManager
                 DeviceId = trusted.DeviceId,
                 DisplayName = trusted.DisplayName,
                 PublicKeySpkiBase64 = trusted.PublicKeySpkiBase64,
+                UnlockPublicKeySpkiBase64 = trusted.UnlockPublicKeySpkiBase64,
                 Fingerprint = trusted.Fingerprint,
                 TrustState = DeviceTrustState.Paired,
                 OnlineState = DeviceOnlineState.Disconnected,
@@ -125,6 +126,20 @@ public sealed class DeviceManager
 
         _logger.Info($"DeviceManager: Device {fingerprint} ({displayName}) promoted to PAIRED.");
         return device;
+    }
+
+    /// <summary>Persists the phone's biometric-gated unlock key after identity-signed enrollment.</summary>
+    public bool SetUnlockPublicKey(string fingerprint, string unlockPublicKeySpkiBase64)
+    {
+        if (!_trustStore.SetUnlockPublicKey(fingerprint, unlockPublicKeySpkiBase64)) return false;
+
+        if (_devicesByFingerprint.TryGetValue(fingerprint, out var device))
+        {
+            device.UnlockPublicKeySpkiBase64 = unlockPublicKeySpkiBase64;
+        }
+
+        _logger.Info($"DeviceManager: unlock key enrolled for {fingerprint}.");
+        return true;
     }
 
     public void MarkConnected(string fingerprint, TetherSession session)

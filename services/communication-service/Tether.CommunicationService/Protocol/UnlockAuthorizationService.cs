@@ -18,6 +18,10 @@ public sealed class UnlockAuthorizationService
     public static readonly TimeSpan ProofMaxAge = TimeSpan.FromSeconds(60);
     public const int MaxPendingChallenges = 256;
 
+    // Bumped when unlock moved from the device identity key to a dedicated biometric-gated key.
+    internal const string UnlockTranscriptDomain = "TETHER-UNLOCK-v2";
+    internal const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v1";
+
     private sealed record PendingChallenge(
         string SessionId,
         string DeviceFingerprint,
@@ -81,7 +85,8 @@ public sealed class UnlockAuthorizationService
         long timestampMs,
         string phonePublicKeySpkiBase64,
         out string reason,
-        DateTimeOffset? nowUtc = null)
+        DateTimeOffset? nowUtc = null,
+        string? identityPublicKeySpkiBase64 = null)
     {
         reason = "";
         var now = nowUtc ?? DateTimeOffset.UtcNow;
@@ -91,6 +96,12 @@ public sealed class UnlockAuthorizationService
             string.IsNullOrWhiteSpace(proofBase64) || string.IsNullOrWhiteSpace(phonePublicKeySpkiBase64))
         {
             reason = "Missing unlock authorization material";
+            return false;
+        }
+
+        if (!IsValidUnlockPublicKey(phonePublicKeySpkiBase64, identityPublicKeySpkiBase64))
+        {
+            reason = "No enrolled biometric unlock key, or the unlock key is not distinct from the identity key";
             return false;
         }
 
@@ -145,7 +156,7 @@ public sealed class UnlockAuthorizationService
         }
 
         byte[] transcript = Encoding.UTF8.GetBytes(
-            $"TETHER-UNLOCK-v1:{deviceFingerprint}:{requestId}:{challengeBase64}:{timestampMs}");
+            $"{UnlockTranscriptDomain}:{deviceFingerprint}:{requestId}:{challengeBase64}:{timestampMs}");
 
         if (!VerifyEcdsaSignature(phonePublicKeySpkiBase64, transcript, signature))
         {
@@ -154,6 +165,33 @@ public sealed class UnlockAuthorizationService
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// A usable unlock key is a well-formed P-256 SPKI that is not the device identity key.
+    /// Enrolling the identity key as the unlock key would silently remove biometric binding.
+    /// </summary>
+    internal static bool IsValidUnlockPublicKey(string spkiBase64, string? identitySpkiBase64)
+    {
+        if (string.IsNullOrWhiteSpace(spkiBase64) || spkiBase64.Length > 4096) return false;
+
+        if (!string.IsNullOrWhiteSpace(identitySpkiBase64) &&
+            string.Equals(spkiBase64, identitySpkiBase64, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        try
+        {
+            byte[] spki = Convert.FromBase64String(spkiBase64);
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
+            return ecdsa.KeySize == 256;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     internal static bool VerifyEcdsaSignature(string spkiBase64, byte[] data, byte[] signature)

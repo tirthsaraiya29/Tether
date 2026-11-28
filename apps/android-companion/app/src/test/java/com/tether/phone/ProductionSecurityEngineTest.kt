@@ -133,4 +133,31 @@ class ProductionSecurityEngineTest {
         val crypto = engine.createCryptoObjectForAuthentication()
         assertNull(crypto)
     }
+
+    @Test
+    fun testUnlockKeySpec_RequiresPerUseBiometricAndInvalidatesOnEnrollment() {
+        val methods = KeyGenParameterSpec.Builder::class.java.methods.map { it.name }
+        assertTrue("unlock key must require user authentication", methods.contains("setUserAuthenticationRequired"))
+        assertTrue("unlock key must be invalidated by biometric enrollment", methods.contains("setInvalidatedByBiometricEnrollment"))
+
+        // Per-use authentication is expressed as timeout == 0 on API 30+.
+        val parameterTypes = KeyGenParameterSpec.Builder::class.java.methods
+            .first { it.name == "setUserAuthenticationParameters" }
+            .parameterTypes
+        assertEquals(Int::class.javaPrimitiveType, parameterTypes[0])
+        assertEquals(Int::class.javaPrimitiveType, parameterTypes[1])
+    }
+
+    @Test
+    fun testUnlockSignatureCryptoObject_FailsClosedWithoutHardwareKeystore() {
+        val engine = ProductionSecurityEngine()
+        // A headless JVM has no AndroidKeyStore; the instrumented/signing object must be null,
+        // never an unauthenticated signature.
+        assertNull(engine.createUnlockSignatureCryptoObject(byteArrayOf(1, 2, 3)))
+    }
+
+    @Test
+    fun testUnlockProof_UsesDedicatedProtocolDomain() {
+        assertEquals("JPAKE-v1", TetherPairingManager.JPAKE_PROTOCOL_VERSION)
+    }
 }

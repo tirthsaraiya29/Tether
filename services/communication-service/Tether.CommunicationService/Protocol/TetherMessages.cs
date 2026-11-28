@@ -20,6 +20,8 @@ public sealed record HandshakeInit
     [JsonPropertyName("publicKey")] public string PublicKey { get; init; } = "";
     [JsonPropertyName("isPairingRequested")] public bool IsPairingRequested { get; init; }
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
+    /// <summary>PAKE version supported by the phone; empty means a legacy client.</summary>
+    [JsonPropertyName("pake")] public string Pake { get; init; } = "";
 }
 
 public sealed record HandshakeResponse
@@ -35,6 +37,9 @@ public sealed record HandshakeResponse
     [JsonPropertyName("requestId")] public string? RequestId { get; init; }
     [JsonPropertyName("commitment")] public string? Commitment { get; init; }
     [JsonPropertyName("serverNonce")] public string? ServerNonce { get; init; }
+    [JsonPropertyName("pairingProtocol")] public string PairingProtocol { get; init; } = "";
+    [JsonPropertyName("reason")] public string Reason { get; init; } = "";
+    [JsonPropertyName("pakeRound1")] public Pairing.PakeRound1Wire? PakeRound1 { get; init; }
 }
 
 public sealed record CommandExecute

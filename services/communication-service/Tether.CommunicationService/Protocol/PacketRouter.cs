@@ -27,7 +27,9 @@ public sealed class PacketRouter
     private readonly SessionManager _sessionManager;
     private readonly PanicManager _panicManager;
     private readonly UnlockAuthorizationService _unlockAuthorization;
+    private readonly DeviceManager? _deviceManager;
     private readonly ConcurrentDictionary<string, ReplayGuard> _deviceReplayGuards = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxDeviceReplayGuards = 512;
 
     public PacketRouter(
         ITetherLogger logger,
@@ -38,8 +40,10 @@ public sealed class PacketRouter
         WindowsAdminManager adminManager,
         SessionManager sessionManager,
         PanicManager? panicManager = null,
-        UnlockAuthorizationService? unlockAuthorization = null)
+        UnlockAuthorizationService? unlockAuthorization = null,
+        DeviceManager? deviceManager = null)
     {
+        _deviceManager = deviceManager;
         _logger = logger;
         _capabilityManager = capabilityManager;
         _eventBus = eventBus;
@@ -126,6 +130,82 @@ public sealed class PacketRouter
 
         switch (type)
         {
+            case "UNLOCK_KEY_ENROLL_REQUEST":
+            {
+                // The phone's biometric-gated unlock key is enrolled only over an authenticated
+                // paired session and only with a fresh identity-key signature binding the exact
+                // key to this device and request.
+                string enrollReason = "Unlock key enrollment requires a paired device";
+                bool enrolled = false;
+
+                if (device.TrustState == DeviceTrustState.Paired && _deviceManager != null)
+                {
+                    string unlockSpki = doc.RootElement.TryGetProperty("unlockPublicKey", out var upProp)
+                        ? (upProp.GetString() ?? "")
+                        : "";
+                    string signatureB64 = doc.RootElement.TryGetProperty("signature", out var sigProp)
+                        ? (sigProp.GetString() ?? "")
+                        : "";
+                    long enrollTs = doc.RootElement.TryGetProperty("timestamp", out var etProp) &&
+                                    etProp.ValueKind == JsonValueKind.Number &&
+                                    etProp.TryGetInt64(out long parsedEnrollTs)
+                        ? parsedEnrollTs
+                        : 0;
+
+                    if (!UnlockAuthorizationService.IsValidUnlockPublicKey(unlockSpki, device.PublicKeySpkiBase64))
+                    {
+                        enrollReason = "Unlock key must be a distinct, well-formed P-256 public key";
+                    }
+                    else if (enrollTs <= 0 ||
+                             Math.Abs((DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(enrollTs)).TotalSeconds)
+                                 > UnlockAuthorizationService.ProofMaxAge.TotalSeconds)
+                    {
+                        enrollReason = "Unlock key enrollment timestamp outside freshness window";
+                    }
+                    else
+                    {
+                        byte[] transcript = System.Text.Encoding.UTF8.GetBytes(
+                            $"{UnlockAuthorizationService.EnrollTranscriptDomain}:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{enrollTs}");
+
+                        bool signatureValid = false;
+                        try
+                        {
+                            signatureValid = UnlockAuthorizationService.VerifyEcdsaSignature(
+                                device.PublicKeySpkiBase64, transcript, Convert.FromBase64String(signatureB64));
+                        }
+                        catch (FormatException) { }
+
+                        if (!signatureValid)
+                        {
+                            enrollReason = "Unlock key enrollment signature verification failed";
+                        }
+                        else if (_deviceManager.SetUnlockPublicKey(device.Fingerprint, unlockSpki))
+                        {
+                            enrolled = true;
+                            enrollReason = "OK";
+                        }
+                        else
+                        {
+                            enrollReason = "Unlock key could not be persisted";
+                        }
+                    }
+                }
+
+                if (!enrolled)
+                {
+                    _logger.Warning($"PacketRouter: Unlock key enrollment denied for '{device.DisplayName}': {enrollReason}.");
+                }
+
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "UNLOCK_KEY_ENROLL_RESPONSE",
+                    requestId = reqId,
+                    success = enrolled,
+                    reason = enrollReason
+                }, ct);
+                break;
+            }
+
             case "UNLOCK_CHALLENGE_REQUEST":
             {
                 if (device.TrustState != DeviceTrustState.Paired ||
@@ -531,8 +611,26 @@ public sealed class PacketRouter
         if (cmd == null || string.IsNullOrEmpty(cmd.Command)) return;
 
         // Device-scoped replay protection survives reconnects, so a captured command cannot be
-        // replayed from a fresh session within the freshness window.
-        var deviceReplayGuard = _deviceReplayGuards.GetOrAdd(device.Fingerprint, _ => new ReplayGuard());
+        // replayed from a fresh session within the freshness window. The number of device guards
+        // is itself bounded so an authenticated device flood cannot grow state without limit.
+        if (!_deviceReplayGuards.TryGetValue(device.Fingerprint, out var deviceReplayGuard))
+        {
+            if (_deviceReplayGuards.Count >= MaxDeviceReplayGuards)
+            {
+                _logger.Warning($"PacketRouter: Replay guard capacity exhausted; rejecting command from '{device.DisplayName}'.");
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "CONFIRM_COMMAND",
+                    requestId = cmd.RequestId,
+                    confirmedCommand = cmd.Command,
+                    success = false,
+                    reason = "Replay protection capacity exhausted"
+                }, ct);
+                return;
+            }
+            deviceReplayGuard = _deviceReplayGuards.GetOrAdd(device.Fingerprint, _ => new ReplayGuard());
+        }
+
         if (!deviceReplayGuard.TryAccept(cmd.RequestId, cmd.Timestamp, requireTimestamp: true, out string replayReason))
         {
             _logger.Warning($"PacketRouter: Command replay protection rejected '{cmd.Command}' from '{device.DisplayName}': {replayReason}.");
@@ -622,17 +720,34 @@ public sealed class PacketRouter
 
         if (cmdLower == "unlock")
         {
-            string unlockReason = "Device is not paired";
-            if (device.TrustState != DeviceTrustState.Paired ||
-                !_unlockAuthorization.TryAuthorize(
+            string unlockReason;
+            bool unlockAuthorized;
+
+            if (device.TrustState != DeviceTrustState.Paired)
+            {
+                unlockReason = "Device is not paired";
+                unlockAuthorized = false;
+            }
+            else if (string.IsNullOrWhiteSpace(device.UnlockPublicKeySpkiBase64))
+            {
+                unlockReason = "No biometric unlock key is enrolled for this device";
+                unlockAuthorized = false;
+            }
+            else
+            {
+                unlockAuthorized = _unlockAuthorization.TryAuthorize(
                     session.SessionId,
                     device.Fingerprint,
                     cmd.RequestId,
                     cmd.UnlockChallenge,
                     cmd.UnlockProof,
                     cmd.Timestamp,
-                    device.PublicKeySpkiBase64,
-                    out unlockReason))
+                    device.UnlockPublicKeySpkiBase64,
+                    out unlockReason,
+                    identityPublicKeySpkiBase64: device.PublicKeySpkiBase64);
+            }
+
+            if (!unlockAuthorized)
             {
                 _logger.Warning($"PacketRouter: Unlock denied for '{device.DisplayName}': {unlockReason}.");
                 await session.WriteJsonFrameSafeAsync(new

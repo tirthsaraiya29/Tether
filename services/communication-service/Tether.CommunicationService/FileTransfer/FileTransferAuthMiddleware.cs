@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Http;
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -17,7 +16,9 @@ namespace Tether.CommunicationService.FileTransfer;
 
 public class FileTransferAuthMiddleware
 {
-    private const int MaxProofReplayEntries = 4096;
+    private const int MaxProofLength = 2048;
+    private const int MaxSpkiHeaderLength = 4096;
+    private const int MaxTimestampLength = 32;
     private static readonly TimeSpan ProofFreshness = TimeSpan.FromMinutes(5);
 
     private readonly RequestDelegate _next;
@@ -26,7 +27,9 @@ public class FileTransferAuthMiddleware
     private readonly WindowsIdentity? _identity;
     private readonly string? _serverSpkiOverride;
     private readonly ITetherLogger? _logger;
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _seenProofs = new(StringComparer.Ordinal);
+    // Retain consumed proofs longer than the timestamp freshness window so a proof can never age
+    // out of the replay cache while its timestamp is still acceptable.
+    private readonly ProofReplayCache _proofCache = new(ProofReplayCache.MaxEntries, ProofFreshness + ProofFreshness);
 
     public FileTransferAuthMiddleware(
         RequestDelegate next,
@@ -124,89 +127,116 @@ public class FileTransferAuthMiddleware
                 ? spkiH.ToString().Trim()
                 : "";
 
-            if (long.TryParse(tsStr, out long tsMs))
+            // Bound all attacker-controlled authorization material before touching the token store
+            // or the replay cache.
+            if (proofBase64.Length == 0 || proofBase64.Length > MaxProofLength ||
+                tsStr.Length == 0 || tsStr.Length > MaxTimestampLength ||
+                clientWinSpki.Length > MaxSpkiHeaderLength)
             {
-                var clientTime = DateTimeOffset.FromUnixTimeMilliseconds(tsMs);
-                var timeDelta = Math.Abs((DateTimeOffset.UtcNow - clientTime).TotalMinutes);
-
-                if (timeDelta <= ProofFreshness.TotalMinutes)
-                {
-                    string winSpki = _serverSpkiOverride ?? _identity?.GetPublicKeySpkiBase64() ?? "";
-                    if (string.IsNullOrEmpty(winSpki) || string.IsNullOrEmpty(proofBase64))
-                    {
-                        _logger?.Warning("FileTransferAuthMiddleware: Server SPKI or client proof is unavailable. Failing closed.");
-                        await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Server identity unavailable");
-                        return;
-                    }
-
-                    if (!string.IsNullOrEmpty(clientWinSpki) &&
-                        !string.Equals(clientWinSpki, winSpki, StringComparison.Ordinal))
-                    {
-                        _logger?.Warning($"FileTransferAuthMiddleware: Client asserted server SPKI does not match this service from {remoteIp}");
-                        await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Server identity mismatch");
-                        return;
-                    }
-
-                    string proofKey = $"{token}\n{tsStr}\n{proofBase64}";
-                    if (!TryAcceptProofOnce(proofKey))
-                    {
-                        _logger?.Warning($"FileTransferAuthMiddleware: Replayed client proof rejected from {remoteIp}");
-                        await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Replayed request proof");
-                        return;
-                    }
-
-                    if (_tokenStore.TryGetTokenMetadata(token, out var meta))
-                    {
-                        string? targetFingerprint = meta.DeviceFingerprint;
-                        var allPaired = _trustStore?.All() ?? Array.Empty<TrustedPhone>();
-                        var candidatePhones = !string.IsNullOrEmpty(targetFingerprint)
-                            ? allPaired.Where(p => string.Equals(p.Fingerprint, targetFingerprint, StringComparison.OrdinalIgnoreCase) ||
-                                                   string.Equals(p.DeviceId, targetFingerprint, StringComparison.OrdinalIgnoreCase)).ToList()
-                            : allPaired.ToList();
-
-                        foreach (var pairedPhone in candidatePhones)
-                        {
-                            byte[] proofData = Encoding.UTF8.GetBytes($"{token}:{tsStr}:{winSpki}");
-                            if (!VerifyEcdsaSignature(pairedPhone.PublicKeySpkiBase64, proofData, proofBase64))
-                            {
-                                continue;
-                            }
-
-                            if (!_tokenStore.ValidateToken(token, pairedPhone.Fingerprint))
-                            {
-                                continue;
-                            }
-
-                            string? remoteDenial = AuthorizeEndpointForRemoteDevice(normalizedPath, meta.Capabilities, pairedPhone.Capabilities);
-                            if (remoteDenial != null)
-                            {
-                                await DenyAsync(context, StatusCodes.Status403Forbidden, remoteDenial);
-                                return;
-                            }
-
-                            _logger?.Info($"FileTransferAuthMiddleware: Authorized client '{pairedPhone.DisplayName}' ({pairedPhone.Fingerprint}) for {context.Request.Path}");
-                            var identity = new ClaimsIdentity(new[] {
-                                new Claim(ClaimTypes.Name, "TetherRemoteClient"),
-                                new Claim("DeviceFingerprint", pairedPhone.Fingerprint)
-                            }, "Bearer");
-                            context.User = new ClaimsPrincipal(identity);
-                            await _next(context);
-                            return;
-                        }
-                    }
-                    else
-                    {
-                        _logger?.Warning($"FileTransferAuthMiddleware: Token not found in TokenStore");
-                    }
-                }
-                else
-                {
-                    _logger?.Warning($"FileTransferAuthMiddleware: Client timestamp delta ({timeDelta:F1}m) exceeds {ProofFreshness.TotalMinutes} min limit from {remoteIp}");
-                }
+                _logger?.Warning($"FileTransferAuthMiddleware: Oversized or empty proof material from {remoteIp}");
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Malformed proof material");
+                return;
             }
-            else
+
+            DateTimeOffset clientTime;
+            try
             {
-                _logger?.Warning($"FileTransferAuthMiddleware: Malformed timestamp header '{tsStr}' from {remoteIp}");
+                if (!long.TryParse(tsStr, out long tsMs) || tsMs <= 0)
+                {
+                    _logger?.Warning($"FileTransferAuthMiddleware: Malformed timestamp header '{tsStr}' from {remoteIp}");
+                    await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Malformed request timestamp");
+                    return;
+                }
+                clientTime = DateTimeOffset.FromUnixTimeMilliseconds(tsMs);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Malformed request timestamp");
+                return;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var timeDelta = Math.Abs((now - clientTime).TotalMinutes);
+            if (timeDelta > ProofFreshness.TotalMinutes)
+            {
+                _logger?.Warning($"FileTransferAuthMiddleware: Client timestamp delta ({timeDelta:F1}m) exceeds {ProofFreshness.TotalMinutes} min limit from {remoteIp}");
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Stale request timestamp");
+                return;
+            }
+
+            string winSpki = _serverSpkiOverride ?? _identity?.GetPublicKeySpkiBase64() ?? "";
+            if (string.IsNullOrEmpty(winSpki))
+            {
+                _logger?.Warning("FileTransferAuthMiddleware: Server SPKI is unavailable. Failing closed.");
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Server identity unavailable");
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(clientWinSpki) &&
+                !string.Equals(clientWinSpki, winSpki, StringComparison.Ordinal))
+            {
+                _logger?.Warning($"FileTransferAuthMiddleware: Client asserted server SPKI does not match this service from {remoteIp}");
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Server identity mismatch");
+                return;
+            }
+
+            if (!_tokenStore.TryGetTokenMetadata(token, out var meta))
+            {
+                _logger?.Warning("FileTransferAuthMiddleware: Token not found in TokenStore");
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Token validation failed or invalid device binding");
+                return;
+            }
+
+            string? targetFingerprint = meta.DeviceFingerprint;
+            var allPaired = _trustStore?.All() ?? Array.Empty<TrustedPhone>();
+            var candidatePhones = !string.IsNullOrEmpty(targetFingerprint)
+                ? allPaired.Where(p => string.Equals(p.Fingerprint, targetFingerprint, StringComparison.OrdinalIgnoreCase) ||
+                                       string.Equals(p.DeviceId, targetFingerprint, StringComparison.OrdinalIgnoreCase)).ToList()
+                : allPaired.ToList();
+
+            byte[] proofData = Encoding.UTF8.GetBytes($"{token}:{tsStr}:{winSpki}");
+
+            foreach (var pairedPhone in candidatePhones)
+            {
+                // Token validity, device binding and endpoint capability are cheap checks; do them
+                // before the (more expensive) signature verification. None of them allocates
+                // persistent replay state.
+                if (!_tokenStore.ValidateToken(token, pairedPhone.Fingerprint))
+                {
+                    continue;
+                }
+
+                string? remoteDenial = AuthorizeEndpointForRemoteDevice(normalizedPath, meta.Capabilities, pairedPhone.Capabilities);
+                if (remoteDenial != null)
+                {
+                    await DenyAsync(context, StatusCodes.Status403Forbidden, remoteDenial);
+                    return;
+                }
+
+                if (!VerifyEcdsaSignature(pairedPhone.PublicKeySpkiBase64, proofData, proofBase64))
+                {
+                    continue;
+                }
+
+                // Registration happens only after cryptographic verification succeeds. The cache
+                // performs the duplicate check and insertion atomically, so concurrent identical
+                // proofs cannot both proceed, and invalid signatures never consume capacity.
+                string proofKey = $"{token}\n{tsStr}\n{proofBase64}";
+                if (!_proofCache.TryRegister(proofKey, now, out string replayReason, quotaKey: token))
+                {
+                    _logger?.Warning($"FileTransferAuthMiddleware: {replayReason} from {remoteIp}");
+                    await DenyAsync(context, StatusCodes.Status401Unauthorized, $"Unauthorized: {replayReason}");
+                    return;
+                }
+
+                _logger?.Info($"FileTransferAuthMiddleware: Authorized client '{pairedPhone.DisplayName}' ({pairedPhone.Fingerprint}) for {context.Request.Path}");
+                var identity = new ClaimsIdentity(new[] {
+                    new Claim(ClaimTypes.Name, "TetherRemoteClient"),
+                    new Claim("DeviceFingerprint", pairedPhone.Fingerprint)
+                }, "Bearer");
+                context.User = new ClaimsPrincipal(identity);
+                await _next(context);
+                return;
             }
         }
         else
@@ -281,20 +311,6 @@ public class FileTransferAuthMiddleware
     {
         context.Response.StatusCode = status;
         return context.Response.WriteAsync(message);
-    }
-
-    private bool TryAcceptProofOnce(string proofKey)
-    {
-        var now = DateTimeOffset.UtcNow;
-        if (_seenProofs.Count >= MaxProofReplayEntries)
-        {
-            foreach (var kvp in _seenProofs)
-            {
-                if (kvp.Value <= now) _seenProofs.TryRemove(kvp.Key, out _);
-            }
-        }
-
-        return _seenProofs.TryAdd(proofKey, now.Add(ProofFreshness));
     }
 
     internal static string? NormalizeRequestPath(string? rawPath)

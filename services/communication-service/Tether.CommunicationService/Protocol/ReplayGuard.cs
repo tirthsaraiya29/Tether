@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Tether.CommunicationService.Protocol;
 
@@ -8,10 +7,17 @@ namespace Tether.CommunicationService.Protocol;
 /// Per-session request replay protection. Every accepted request id is remembered for the
 /// freshness window; a duplicate id (including a concurrent duplicate) is rejected. Strict
 /// mode additionally requires a request id and a fresh client timestamp.
+/// Capacity is a hard admission bound: expired records are purged, but an unexpired record is
+/// never evicted to make room. When the cache is full of unexpired entries, new requests are
+/// rejected (fail closed) so a flood can never re-enable a previously consumed identifier.
 /// </summary>
 public sealed class ReplayGuard
 {
     public const int MaxTrackedRequests = 2048;
+
+    // Retain accepted ids longer than the timestamp freshness window so an id can never age out
+    // of the cache while a request carrying it is still considered fresh.
+    private static readonly TimeSpan RetentionPadding = TimeSpan.FromSeconds(30);
 
     private readonly TimeSpan _window;
     private readonly Dictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
@@ -23,6 +29,11 @@ public sealed class ReplayGuard
     }
 
     public TimeSpan Window => _window;
+
+    public int TrackedCount
+    {
+        get { lock (_lock) return _seen.Count; }
+    }
 
     public bool TryAccept(string? requestId, long timestampMs, bool requireTimestamp, out string reason, DateTimeOffset? nowUtc = null)
     {
@@ -66,6 +77,8 @@ public sealed class ReplayGuard
 
         lock (_lock)
         {
+            PurgeExpiredLocked(now);
+
             if (_seen.TryGetValue(requestId, out var expiry) && expiry > now)
             {
                 reason = "Duplicate requestId";
@@ -74,20 +87,11 @@ public sealed class ReplayGuard
 
             if (_seen.Count >= MaxTrackedRequests)
             {
-                var stale = _seen.Where(kvp => kvp.Value <= now).Select(kvp => kvp.Key).ToList();
-                foreach (var key in stale) _seen.Remove(key);
-
-                if (_seen.Count >= MaxTrackedRequests)
-                {
-                    // Bound memory under flooding: drop the entries closest to expiry.
-                    foreach (var key in _seen.OrderBy(kvp => kvp.Value).Take(_seen.Count / 2).Select(kvp => kvp.Key).ToList())
-                    {
-                        _seen.Remove(key);
-                    }
-                }
+                reason = "Replay cache capacity exhausted";
+                return false;
             }
 
-            _seen[requestId] = now.Add(_window);
+            _seen[requestId] = now.Add(_window).Add(RetentionPadding);
             return true;
         }
     }
@@ -95,5 +99,24 @@ public sealed class ReplayGuard
     public void Clear()
     {
         lock (_lock) _seen.Clear();
+    }
+
+    private void PurgeExpiredLocked(DateTimeOffset now)
+    {
+        // Replay records are only removable once their freshness window has elapsed; removing a
+        // live record would make a previously accepted request id valid again.
+        if (_seen.Count == 0) return;
+
+        List<string>? expired = null;
+        foreach (var kvp in _seen)
+        {
+            if (kvp.Value <= now)
+            {
+                (expired ??= new List<string>()).Add(kvp.Key);
+            }
+        }
+
+        if (expired == null) return;
+        foreach (var key in expired) _seen.Remove(key);
     }
 }

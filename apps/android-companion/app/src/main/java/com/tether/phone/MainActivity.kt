@@ -50,6 +50,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.Signature
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.time.Duration.Companion.seconds
@@ -472,35 +473,7 @@ class MainActivity : FragmentActivity() {
                                 onOpenAppSettings = ::openAppSettings,
                                 onGrantAllMissingPermissions = ::grantAllCriticalPermissions,
                                 onDismissPermissionsBanner = { isPermissionsBannerDismissed.value = true },
-                                onUnlockClick = {
-                                    val securityEngine = ProductionSecurityEngine()
-                                    val cryptoObject = securityEngine.createSignatureCryptoObject()
-                                        ?: securityEngine.createCryptoObjectForAuthentication()
-                                    if (cryptoObject == null) {
-                                        Log.e("TetherActivity", "Unlock aborted: CryptoObject could not be initialized (fail-closed)")
-                                        Toast.makeText(this@MainActivity, getString(R.string.toast_unauthorized), Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        authenticateViaSystem(
-                                            title = getString(R.string.auth_unlock_title),
-                                            subtitle = getString(R.string.auth_unlock_subtitle),
-                                            allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
-                                            cryptoObject = cryptoObject,
-                                            requireCryptoObject = true,
-                                        ) { success ->
-                                            if (success) {
-                                                runOnUiThread {
-                                                    lastBiometricAuthTime = System.currentTimeMillis()
-                                                    // Trigger remote unlock; app unlock is finalized upon verified CONFIRM_COMMAND response
-                                                    triggerLanAction("unlock", isAuthorizedBiometric = true)
-                                                }
-                                            } else {
-                                                runOnUiThread {
-                                                    Toast.makeText(this@MainActivity, getString(R.string.toast_unauthorized), Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
+                                onUnlockClick = ::beginBiometricUnlock,
                                 onLockClick = { triggerLanAction("lock_now") },
                                 onPanicClick = {
                                     persistPanicState(active = true)
@@ -1069,6 +1042,115 @@ class MainActivity : FragmentActivity() {
             } catch (e: Exception) {
                 Log.e("TetherActivity", "Failed launching BiometricPrompt: ${e.message}")
                 callback(false)
+            }
+        }
+    }
+
+    /**
+     * Biometric-bound remote unlock. The server challenge transcript is signed by a dedicated
+     * per-use biometric key through BiometricPrompt.CryptoObject; the signature returned by that
+     * authorized operation is the only proof sent to Windows.
+     */
+    private fun beginBiometricUnlock() {
+        if (isEnvironmentRestricted.value || !checkPermissions()) return
+
+        if (BiometricManager.from(this)
+                .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
+            BiometricManager.BIOMETRIC_SUCCESS
+        ) {
+            Log.w("TetherActivity", "Unlock refused: strong biometric authentication is unavailable.")
+            Toast.makeText(this, R.string.toast_biometric_unavailable, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val service = TetherLanService.instance
+        if (service == null) {
+            Toast.makeText(this, R.string.toast_unauthorized, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        lifecycleScope.launch {
+            val preparedResult = withContext(Dispatchers.IO) { service.prepareUnlockChallenge() }
+            val prepared = preparedResult.getOrNull()
+            if (prepared == null) {
+                Log.w("TetherActivity", "Unlock aborted: server challenge could not be obtained.")
+                Toast.makeText(this@MainActivity, R.string.toast_unauthorized, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            val cryptoObject = withContext(Dispatchers.IO) {
+                securityEngine.createUnlockSignatureCryptoObject(prepared.transcript)
+            }
+            if (cryptoObject == null) {
+                Log.e("TetherActivity", "Unlock aborted: biometric unlock key is unavailable or invalidated (fail-closed).")
+                withContext(Dispatchers.IO) { service.enrollUnlockKey() }
+                Toast.makeText(this@MainActivity, R.string.toast_biometric_unavailable, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+
+            authenticateForUnlock(cryptoObject) { signature ->
+                if (signature == null) {
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, getString(R.string.toast_unauthorized), Toast.LENGTH_SHORT).show()
+                    }
+                    return@authenticateForUnlock
+                }
+
+                runOnUiThread { lastBiometricAuthTime = System.currentTimeMillis() }
+                lifecycleScope.launch(Dispatchers.IO) {
+                    service.sendUnlockCommand(prepared, signature)
+                }
+            }
+        }
+    }
+
+    private fun authenticateForUnlock(
+        cryptoObject: BiometricPrompt.CryptoObject,
+        callback: (ByteArray?) -> Unit,
+    ) {
+        runOnUiThread {
+            val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                .setTitle(getString(R.string.auth_unlock_title))
+                .setSubtitle(getString(R.string.auth_unlock_subtitle))
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButtonText(getString(R.string.btn_abort))
+                .setConfirmationRequired(false)
+                .build()
+
+            val biometricPrompt = BiometricPrompt(
+                this,
+                ContextCompat.getMainExecutor(this),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        val signature: Signature? = result.cryptoObject?.signature
+                        if (signature == null) {
+                            Log.w("TetherActivity", "Unlock authentication returned no CryptoObject signature (fail-closed).")
+                            callback(null)
+                            return
+                        }
+
+                        executor.execute {
+                            val proof = securityEngine.completeUnlockSignature(signature)
+                            runOnUiThread { callback(proof) }
+                        }
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        Log.w("TetherActivity", "Unlock biometric error $errorCode: $errString")
+                        callback(null)
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        // The prompt remains open for another attempt.
+                    }
+                },
+            )
+
+            try {
+                biometricPrompt.authenticate(promptInfo, cryptoObject)
+            } catch (e: Exception) {
+                Log.e("TetherActivity", "Failed launching unlock biometric prompt: ${e.message}")
+                callback(null)
             }
         }
     }

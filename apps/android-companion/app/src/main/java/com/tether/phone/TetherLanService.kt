@@ -384,14 +384,24 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     @Volatile
     private var pendingTranscriptHash: ByteArray? = null
 
-    private fun savePendingPairingState(requestId: String, winPubKey: ByteArray?, transcriptHash: ByteArray?) {
+    @Volatile
+    private var pendingPakeRound1Json: String? = null
+
+    private fun savePendingPairingState(
+        requestId: String,
+        winPubKey: ByteArray?,
+        transcriptHash: ByteArray?,
+        pakeRound1Json: String,
+    ) {
         pendingRequestId = requestId
         pendingWinEcPubKey = winPubKey
         pendingTranscriptHash = transcriptHash
+        pendingPakeRound1Json = pakeRound1Json
         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
             putString("pending_pairing_req_id", requestId)
             if (winPubKey != null) putString("pending_win_ec_pub_key", Base64.encodeToString(winPubKey, Base64.NO_WRAP))
             if (transcriptHash != null) putString("pending_transcript_hash", Base64.encodeToString(transcriptHash, Base64.NO_WRAP))
+            putString("pending_pake_round1", pakeRound1Json)
         }
     }
 
@@ -567,22 +577,41 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             val hashB64 = prefs.getString("pending_transcript_hash", null)
             if (!hashB64.isNullOrBlank()) try { pendingTranscriptHash = Base64.decode(hashB64, Base64.NO_WRAP) } catch (_: Exception) {}
         }
+        if (pendingPakeRound1Json.isNullOrBlank()) {
+            pendingPakeRound1Json = prefs.getString("pending_pake_round1", null)
+        }
     }
 
     private fun clearPendingPairingState() {
         pendingRequestId = null
         pendingWinEcPubKey = null
         pendingTranscriptHash = null
+        pendingPakeRound1Json = null
         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
             remove("pending_pairing_req_id")
             remove("pending_win_ec_pub_key")
             remove("pending_transcript_hash")
+            remove("pending_pake_round1")
         }
     }
 
     private val processedRequestIds = ConcurrentHashMap<String, Long>()
     private val pendingTokenRequests = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String>>()
     private val pendingUnlockChallenges = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String>>()
+    private val pendingEnrollRequests = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Boolean>>()
+
+    /**
+     * A server-issued unlock challenge bound to one request/session. The transcript must be
+     * signed by the biometric unlock key, and only on the original transport generation.
+     */
+    data class PreparedUnlock(
+        val requestId: String,
+        val challenge: String,
+        val timestampMs: Long,
+        val transcript: ByteArray,
+        val transport: TetherTransport,
+        val peerAddress: String?,
+    )
 
     data class PendingUnlockRequest(
         val requestId: String,
@@ -1289,10 +1318,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                 currentState = TransportState.READY
                                 dispatchCommand("volume_get")
                                 dispatchCommand("brightness_get")
-                                if (pendingUnlockUntilMs > System.currentTimeMillis()) {
-                                    pendingUnlockUntilMs = 0L
-                                    dispatchCommand("unlock")
-                                }
+                                // Ensure the Windows host has our biometric unlock public key.
+                                enrollUnlockKey()
                                 triggerFullSyncIfNeeded()
                             }
                         }
@@ -1306,7 +1333,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
 
                         val isNewPairingRequest = (pendingRequestId != result.requestId) || (trustState != TrustState.PAIRING_REQUESTED)
 
-                        savePendingPairingState(result.requestId, result.winEcPubKeyBytes, result.transcriptHash)
+                        savePendingPairingState(
+                            result.requestId,
+                            result.winEcPubKeyBytes,
+                            result.transcriptHash,
+                            result.pakeRound1Json,
+                        )
 
                         trustState = TrustState.PAIRING_REQUESTED
                         currentState = TransportState.PAIRING_REQUIRED
@@ -1407,6 +1439,13 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 return@launch
             }
 
+            val pakeRound1Json = pendingPakeRound1Json
+            if (pakeRound1Json.isNullOrBlank()) {
+                Log.e(TAG, "Cannot confirm pairing: PAKE round 1 state is missing.")
+                disconnectActiveSession("PAKE state lost")
+                return@launch
+            }
+
             val effectiveReqId = requestId.ifBlank { pendingRequestId ?: "" }
             val safeReqId = sanitizeLog(effectiveReqId)
             Log.i(TAG, "Finalizing pairing with Windows host for requestId=$safeReqId...")
@@ -1416,6 +1455,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 userEnteredPin = userPin,
                 winEcPubKeyBytes = pendingWinEcPubKey,
                 transcriptHash = transcriptHash,
+                pakeRound1Json = pakeRound1Json,
             )
 
             when (result) {
@@ -1443,6 +1483,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         if (isActive && activeTransport?.generationId == transport.generationId && transport.isConnected()) {
                             currentState = TransportState.READY
                             dispatchCommand("volume_get")
+                            enrollUnlockKey()
                         }
                     }
 
@@ -1593,6 +1634,20 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                             pending.completeExceptionally(
                                 IllegalStateException(json.optString("reason", "Unlock challenge denied"))
                             )
+                        }
+                    }
+                }
+            }
+            "UNLOCK_KEY_ENROLL_RESPONSE" -> {
+                if (requestId.isNotEmpty()) {
+                    val pending = pendingEnrollRequests.remove(requestId)
+                    if (pending != null) {
+                        val success = json.optBoolean("success", false)
+                        if (success) {
+                            pending.complete(true)
+                        } else {
+                            Log.w(TAG, "Unlock key enrollment rejected: ${json.optString("reason", "")}")
+                            pending.complete(false)
                         }
                     }
                 }
@@ -2433,34 +2488,19 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             if (!transport.isConnected()) {
                 return@withContext Result.failure(IllegalStateException("Transport socket is disconnected"))
             }
+            // Unlock must never be signed by the ordinary identity key. It has its own
+            // challenge/prepare/complete flow below, gated by BiometricPrompt.CryptoObject.
             if (normCmd.equals("unlock", ignoreCase = true)) {
-                cleanExpiredUnlockRequests()
-                pendingUnlockRequests[reqId] = PendingUnlockRequest(
-                    requestId = reqId,
-                    createdAtMs = System.currentTimeMillis(),
-                    peerAddress = connectedHostAddress,
-                    transport = transport
+                return@withContext Result.failure(
+                    IllegalStateException("Unlock requires biometric authorization in the app")
                 )
             }
+
             val cmdJson = JSONObject().apply {
                 put("type", "COMMAND_EXECUTE")
                 put("requestId", reqId)
                 put("command", normCmd)
-            }
-
-            if (normCmd.equals("unlock", ignoreCase = true)) {
-                val challenge = requestUnlockChallenge(transport, reqId)
-                val timestampMs = System.currentTimeMillis()
-                val engine = ProductionSecurityEngine()
-                val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
-                val transcript = "TETHER-UNLOCK-v1:$fingerprint:$reqId:$challenge:$timestampMs"
-                    .toByteArray(StandardCharsets.UTF_8)
-                val signature = engine.signWithIdentityKey(transcript)
-                cmdJson.put("timestamp", timestampMs)
-                cmdJson.put("unlockChallenge", challenge)
-                cmdJson.put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
-            } else {
-                cmdJson.put("timestamp", System.currentTimeMillis())
+                put("timestamp", System.currentTimeMillis())
             }
 
             transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
@@ -2485,6 +2525,150 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             return kotlinx.coroutines.withTimeout(8000L) { deferred.await() }
         } finally {
             pendingUnlockChallenges.remove(requestId)
+        }
+    }
+
+    /**
+     * Requests a server challenge and builds the exact transcript that the biometric key must
+     * sign. The challenge remains bound to this request id, device and session.
+     */
+    suspend fun prepareUnlockChallenge(): Result<PreparedUnlock> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        try {
+            if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
+                return@withContext Result.failure(IllegalStateException("TLS session not connected (state=$currentState)"))
+            }
+            val transport = activeTransport
+                ?: return@withContext Result.failure(IllegalStateException("Active transport is null"))
+            if (!transport.isConnected()) {
+                return@withContext Result.failure(IllegalStateException("Transport socket is disconnected"))
+            }
+
+            val reqId = UUID.randomUUID().toString()
+            cleanExpiredUnlockRequests()
+            pendingUnlockRequests[reqId] = PendingUnlockRequest(
+                requestId = reqId,
+                createdAtMs = System.currentTimeMillis(),
+                peerAddress = connectedHostAddress,
+                transport = transport
+            )
+
+            val challenge = try {
+                requestUnlockChallenge(transport, reqId)
+            } catch (e: Exception) {
+                pendingUnlockRequests.remove(reqId)
+                throw e
+            }
+
+            val timestampMs = System.currentTimeMillis()
+            val engine = ProductionSecurityEngine()
+            val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
+            val transcript = "TETHER-UNLOCK-v2:$fingerprint:$reqId:$challenge:$timestampMs"
+                .toByteArray(StandardCharsets.UTF_8)
+
+            Result.success(
+                PreparedUnlock(
+                    requestId = reqId,
+                    challenge = challenge,
+                    timestampMs = timestampMs,
+                    transcript = transcript,
+                    transport = transport,
+                    peerAddress = connectedHostAddress,
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed preparing biometric unlock: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Sends the unlock command carrying the signature produced by the biometric-authorized
+     * CryptoObject. Nothing here signs with the identity or unlock private key.
+     */
+    suspend fun sendUnlockCommand(prepared: PreparedUnlock, signature: ByteArray): Result<Unit> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            try {
+                if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
+                    return@withContext Result.failure(IllegalStateException("TLS session not connected (state=$currentState)"))
+                }
+                if (signature.isEmpty()) {
+                    return@withContext Result.failure(IllegalStateException("Biometric unlock signature is empty"))
+                }
+
+                val transport = activeTransport
+                if (transport == null || transport !== prepared.transport || !transport.isConnected()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Session changed before the biometric proof was completed")
+                    )
+                }
+
+                val cmdJson = JSONObject().apply {
+                    put("type", "COMMAND_EXECUTE")
+                    put("requestId", prepared.requestId)
+                    put("command", "unlock")
+                    put("timestamp", prepared.timestampMs)
+                    put("unlockChallenge", prepared.challenge)
+                    put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
+                }
+
+                transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
+                Log.i(TAG, "Dispatched biometric-authorized unlock (reqId=${sanitizeLog(prepared.requestId)})")
+                Result.success(Unit)
+            } catch (e: Exception) {
+                pendingUnlockRequests.remove(prepared.requestId)
+                Log.e(TAG, "Failed sending biometric unlock: ${e.message}")
+                Result.failure(e)
+            }
+        }
+
+    /**
+     * Enrolls (or rotates) the biometric-gated unlock public key with Windows, authenticated by
+     * the already-paired device identity key over a fresh, session-bound request.
+     */
+    suspend fun enrollUnlockKey(): Result<Boolean> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        try {
+            if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
+                return@withContext Result.failure(IllegalStateException("TLS session not connected"))
+            }
+            if (connectedPeerOs.equals("linux", ignoreCase = true)) {
+                return@withContext Result.success(false)
+            }
+            val transport = activeTransport
+                ?: return@withContext Result.failure(IllegalStateException("Active transport is null"))
+            if (!transport.isConnected()) {
+                return@withContext Result.failure(IllegalStateException("Transport socket is disconnected"))
+            }
+
+            val engine = ProductionSecurityEngine()
+            val unlockSpki = android.util.Base64.encodeToString(
+                engine.getUnlockPublicKeyBytes(),
+                android.util.Base64.NO_WRAP
+            )
+            val reqId = UUID.randomUUID().toString()
+            val timestampMs = System.currentTimeMillis()
+            val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
+            val transcript = "TETHER-UNLOCK-ENROLL-v1:$fingerprint:$reqId:$unlockSpki:$timestampMs"
+                .toByteArray(StandardCharsets.UTF_8)
+            val signature = engine.signWithIdentityKey(transcript)
+
+            val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            pendingEnrollRequests[reqId] = deferred
+            try {
+                val requestJson = JSONObject().apply {
+                    put("type", "UNLOCK_KEY_ENROLL_REQUEST")
+                    put("requestId", reqId)
+                    put("unlockPublicKey", unlockSpki)
+                    put("timestamp", timestampMs)
+                    put("signature", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
+                }
+                transport.sendFrame(requestJson.toString().toByteArray(StandardCharsets.UTF_8))
+                Result.success(kotlinx.coroutines.withTimeout(8000L) { deferred.await() })
+            } finally {
+                pendingEnrollRequests.remove(reqId)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Unlock key enrollment failed: ${e.message}")
+            Result.failure(e)
         }
     }
 
@@ -2528,26 +2712,20 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             try {
                 val normCmd = normalizeCommand(actionCommand)
 
+                if (normCmd.equals("unlock", ignoreCase = true)) {
+                    // Unlock is only available through the app's biometric CryptoObject flow.
+                    // Notifications and queued power-event prompts must not bypass fresh user presence.
+                    Log.w(TAG, "Unlock request ignored: biometric authorization in the app is required.")
+                    return@launch
+                }
+
                 if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
-                    if (normCmd.equals("unlock", ignoreCase = true) &&
-                        (currentState == TransportState.CONNECTING || currentState == TransportState.TLS_HANDSHAKE || currentState == TransportState.AUTHENTICATING || currentState == TransportState.DISCOVERING || currentState == TransportState.HOST_FOUND)) {
-                        pendingUnlockUntilMs = System.currentTimeMillis() + 8000L
-                        Log.i(TAG, "Transport connecting ($currentState); queued pending unlock for up to 8s.")
-                        return@launch
-                    }
                     Log.w(TAG, "Transport not ready ($currentState). Command '$normCmd' discarded.")
                     return@launch
                 }
 
                 if (!capabilityManager.canExecuteCommand(normCmd)) {
                     Log.w(TAG, "Capability check failed for command: ${sanitizeLog(normCmd)}")
-                    return@launch
-                }
-
-                if (normCmd.equals("unlock", ignoreCase = true)) {
-                    // Unlock requires a server challenge + signed proof even for the
-                    // fire-and-forget dispatch path used by power-event prompts.
-                    sendCommand(normCmd)
                     return@launch
                 }
 
@@ -2561,17 +2739,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
 
                 val transport = activeTransport
                 if ((transport != null) && transport.isConnected()) {
-                    if (normCmd.equals("unlock", ignoreCase = true)) {
-                        cleanExpiredUnlockRequests()
-                        pendingUnlockRequests[reqId] = PendingUnlockRequest(
-                            requestId = reqId,
-                            createdAtMs = System.currentTimeMillis(),
-                            peerAddress = connectedHostAddress,
-                            transport = transport
-                        )
-                    }
                     transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
-                    Log.i(TAG, "Dispatched command frame over TLS 1.3: ${sanitizeLog(normCmd)} (reqId=$reqId)")
+                    Log.i(TAG, "Dispatched command frame over TLS 1.3: ${sanitizeLog(normCmd)} (reqId=${sanitizeLog(reqId)})")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to dispatch command (${sanitizeLog(actionCommand)}): ${e.message}")
