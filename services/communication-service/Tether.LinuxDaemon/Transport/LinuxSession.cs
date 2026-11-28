@@ -327,8 +327,11 @@ public sealed class LinuxSession : IDisposable
             return true;
         }
 
-        // New pairing flow (unpaired device or explicit pairing request)
-        _logger.Info($"LinuxSession [{SessionId}]: Initial pairing required for {phoneFp} ('{init.DeviceName}'). Invoking PairingManager.");
+        // New pairing flow (unpaired device or explicit pairing request).
+        // Require the same J-PAKE version as the Android client; never fall back to a
+        // transcript that permits offline PIN guessing. Existing paired-device reconnect
+        // above remains unchanged.
+        _logger.Info($"LinuxSession [{SessionId}]: Starting {PakeProtocol.Version} pairing for {phoneFp} ('{init.DeviceName}').");
         var (pending, pairResp, respBytes) = _pairingManager.CreatePairingResponse(
             _identity.DeviceId,
             _identity.DeviceName,
@@ -336,7 +339,8 @@ public sealed class LinuxSession : IDisposable
             ServerCapabilities,
             init.PublicKey,
             init.DeviceName,
-            initFrameBytes);
+            initFrameBytes,
+            init.Pake);
 
         if (pairResp.Status == HandshakeStatus.PairingDenied)
         {
@@ -348,85 +352,185 @@ public sealed class LinuxSession : IDisposable
         pairingCts.CancelAfter(TimeSpan.FromSeconds(LinuxPairingManager.ExpirationSeconds));
 
         await WriteRawFrameSafeAsync(respBytes, pairingCts.Token);
-        _logger.Info($"LinuxSession [{SessionId}]: Sent HANDSHAKE_RESPONSE (PAIRING_PENDING) for reqId '{pending.RequestId}'. Waiting for PAIRING_CONFIRMED...");
+        _logger.Info($"LinuxSession [{SessionId}]: Sent {PakeProtocol.Version} PAIRING_PENDING for requestId '{pending.RequestId}'.");
 
         string currentRequestId = pending.RequestId;
         try
         {
             while (!pairingCts.Token.IsCancellationRequested)
             {
-                using var confirmedDoc = await FrameCodec.ReadJsonFrameAsync(stream, pairingCts.Token);
-                if (confirmedDoc == null)
+                using var frameDoc = await FrameCodec.ReadJsonFrameAsync(stream, pairingCts.Token);
+                if (frameDoc == null)
                 {
-                    _logger.Warning($"LinuxSession [{SessionId}]: No PAIRING_CONFIRMED frame received.");
+                    _logger.Warning($"LinuxSession [{SessionId}]: No PAKE pairing frame received.");
                     return false;
                 }
 
-                string confirmedType = confirmedDoc.RootElement.TryGetProperty("type", out var typeProp) ? (typeProp.GetString() ?? "") : "";
-                if (string.Equals(confirmedType, "PAIRING_REJECTED", StringComparison.Ordinal))
+                var root = frameDoc.RootElement;
+                string frameType = root.TryGetProperty("type", out var typeProp) ? typeProp.GetString() ?? "" : "";
+                string requestId = root.TryGetProperty("requestId", out var reqProp) ? reqProp.GetString() ?? "" : "";
+
+                if (string.Equals(frameType, "PAIRING_REJECTED", StringComparison.Ordinal))
                 {
-                    string reqIdToCancel = confirmedDoc.RootElement.TryGetProperty("requestId", out var rProp) ? (rProp.GetString() ?? "") : pending.RequestId;
-                    _pairingManager.CancelRequest(reqIdToCancel);
-                    _logger.Info($"LinuxSession [{SessionId}]: Pairing rejected by phone for requestId '{reqIdToCancel}'.");
+                    _pairingManager.CancelRequest(
+                        string.Equals(requestId, currentRequestId, StringComparison.Ordinal) ? requestId : currentRequestId);
+                    _logger.Info($"LinuxSession [{SessionId}]: Pairing rejected by phone.");
                     return false;
                 }
 
-                if (!string.Equals(confirmedType, "PAIRING_CONFIRMED", StringComparison.Ordinal) &&
-                    !string.Equals(confirmedType, "HANDSHAKE_PROOF", StringComparison.Ordinal))
+                if (!string.Equals(requestId, currentRequestId, StringComparison.Ordinal))
                 {
-                    _logger.Warning($"LinuxSession [{SessionId}]: Expected PAIRING_CONFIRMED but got '{confirmedType}'.");
+                    _logger.Warning($"LinuxSession [{SessionId}]: Rejected PAKE frame for unexpected request ID '{requestId}'.");
                     return false;
                 }
 
-                string reqId = confirmedDoc.RootElement.TryGetProperty("requestId", out var reqProp) ? (reqProp.GetString() ?? "") : "";
-                string proofBase64 = confirmedDoc.RootElement.TryGetProperty("proof", out var proofProp) ? (proofProp.GetString() ?? "") : "";
-
-                bool verified = _pairingManager.TryVerifyPhoneProof(reqId, proofBase64, out string hostProofBase64, out var pendingPairing);
-
-                if (!verified)
+                if (string.Equals(frameType, "PAIRING_PAKE_ROUND1", StringComparison.Ordinal))
                 {
-                    int failedAttempts = pendingPairing?.FailedAttempts ?? LinuxPairingManager.MaxFailedAttempts;
-                    int remainingAttempts = Math.Max(0, LinuxPairingManager.MaxFailedAttempts - failedAttempts);
-
-                    if (remainingAttempts > 0)
+                    if (!root.TryGetProperty("payload", out var round1Element) ||
+                        round1Element.ValueKind != JsonValueKind.Object)
                     {
-                        _logger.Warning($"LinuxSession [{SessionId}]: Proof verification failed for requestId '{reqId}'. {remainingAttempts} attempt(s) remaining.");
-                        await WriteJsonFrameSafeAsync(new
-                        {
-                            type = "PAIRING_INVALID_PIN",
-                            requestId = reqId,
-                            remainingAttempts = remainingAttempts,
-                            message = $"Incorrect PIN. {remainingAttempts} attempt(s) remaining."
-                        }, pairingCts.Token);
-                        continue;
+                        _logger.Warning($"LinuxSession [{SessionId}]: Malformed PAKE round 1.");
+                        return false;
                     }
 
-                    _logger.Warning($"LinuxSession [{SessionId}]: Proof verification failed for requestId '{reqId}'. Max attempts exhausted.");
-                    _pairingManager.CancelRequest(reqId);
-                    try { await WriteJsonFrameSafeAsync(new { type = "PAIRING_COMPLETE", status = "DENIED", reason = "Max attempts exhausted" }, pairingCts.Token); } catch { }
-                    return false;
+                    PakeRound1Wire? clientRound1;
+                    try
+                    {
+                        clientRound1 = JsonSerializer.Deserialize<PakeRound1Wire>(round1Element.GetRawText());
+                    }
+                    catch (JsonException)
+                    {
+                        clientRound1 = null;
+                    }
+
+                    PakeRound2Wire? serverRound2 = null;
+                    PakeRound1Wire? retryRound1 = null;
+                    int remainingAttempts = 0;
+                    string reason = "";
+                    if (clientRound1 == null ||
+                        !_pairingManager.TryProcessPakeRound1(
+                            requestId, clientRound1, out serverRound2, out retryRound1,
+                            out remainingAttempts, out reason))
+                    {
+                        if (retryRound1 != null)
+                        {
+                            await WriteJsonFrameSafeAsync(new
+                            {
+                                type = "PAIRING_INVALID_PIN",
+                                requestId,
+                                remainingAttempts,
+                                message = reason,
+                                pakeRound1 = retryRound1
+                            }, pairingCts.Token);
+                            continue;
+                        }
+
+                        _logger.Warning($"LinuxSession [{SessionId}]: PAKE round 1 rejected: {reason}");
+                        await WriteJsonFrameSafeAsync(new
+                        {
+                            type = "PAIRING_PAKE_ERROR",
+                            requestId,
+                            reason = string.IsNullOrEmpty(reason) ? "Invalid PAKE round 1" : reason
+                        }, pairingCts.Token);
+                        return false;
+                    }
+
+                    await WriteJsonFrameSafeAsync(new
+                    {
+                        type = "PAIRING_PAKE_ROUND2",
+                        requestId,
+                        payload = serverRound2
+                    }, pairingCts.Token);
+                    continue;
                 }
 
-                await WriteJsonFrameSafeAsync(new
+                if (string.Equals(frameType, "PAIRING_PAKE_FINAL", StringComparison.Ordinal))
                 {
-                    type = "PAIRING_COMPLETE",
-                    status = "OK",
-                    proof = hostProofBase64,
-                    capabilities = ServerCapabilities,
-                    os = "linux"
-                }, pairingCts.Token);
+                    PakeRound2Wire? clientRound2 = null;
+                    PakeRound3Wire? clientRound3 = null;
+                    try
+                    {
+                        if (root.TryGetProperty("round2", out var round2Element) &&
+                            round2Element.ValueKind == JsonValueKind.Object)
+                            clientRound2 = JsonSerializer.Deserialize<PakeRound2Wire>(round2Element.GetRawText());
 
-                Device = _deviceManager.GetDevice(phoneFp) ?? LinuxDevice.FromRecord(_trustStore.FindByFingerprint(phoneFp)!);
-                _logger.Info($"LinuxSession [{SessionId}]: Pairing successfully finalized for '{phoneFp}'.");
-                return true;
+                        if (root.TryGetProperty("round3", out var round3Element) &&
+                            round3Element.ValueKind == JsonValueKind.Object)
+                            clientRound3 = JsonSerializer.Deserialize<PakeRound3Wire>(round3Element.GetRawText());
+                    }
+                    catch (JsonException)
+                    {
+                        clientRound2 = null;
+                        clientRound3 = null;
+                    }
+
+                    string phoneSignature = root.TryGetProperty("signature", out var sigProp)
+                        ? sigProp.GetString() ?? ""
+                        : "";
+
+                    if (clientRound2 == null)
+                    {
+                        _logger.Warning($"LinuxSession [{SessionId}]: Malformed PAKE final frame.");
+                        return false;
+                    }
+
+                    LinuxPairingCompletion completion = _pairingManager.CompletePake(
+                        requestId, clientRound2, clientRound3, phoneSignature);
+
+                    if (!completion.Success)
+                    {
+                        if (completion.RetryRound1 != null)
+                        {
+                            await WriteJsonFrameSafeAsync(new
+                            {
+                                type = "PAIRING_INVALID_PIN",
+                                requestId,
+                                remainingAttempts = completion.RemainingAttempts,
+                                message = completion.Reason,
+                                pakeRound1 = completion.RetryRound1
+                            }, pairingCts.Token);
+                            continue;
+                        }
+
+                        _logger.Warning($"LinuxSession [{SessionId}]: PAKE pairing failed: {completion.Reason}");
+                        _pairingManager.CancelRequest(requestId);
+                        try
+                        {
+                            await WriteJsonFrameSafeAsync(new
+                            {
+                                type = "PAIRING_COMPLETE",
+                                status = "DENIED",
+                                reason = completion.Reason
+                            }, pairingCts.Token);
+                        }
+                        catch { }
+                        return false;
+                    }
+
+                    await WriteJsonFrameSafeAsync(new
+                    {
+                        type = "PAIRING_COMPLETE",
+                        status = "OK",
+                        proof = completion.HostProofBase64,
+                        round3 = completion.ServerRound3,
+                        capabilities = ServerCapabilities,
+                        os = "linux"
+                    }, pairingCts.Token);
+
+                    Device = _deviceManager.GetDevice(phoneFp) ??
+                             LinuxDevice.FromRecord(_trustStore.FindByFingerprint(phoneFp)!);
+                    _logger.Info($"LinuxSession [{SessionId}]: PAKE pairing successfully finalized for '{phoneFp}'.");
+                    return true;
+                }
+
+                _logger.Warning($"LinuxSession [{SessionId}]: Unexpected pairing frame type '{frameType}'.");
+                return false;
             }
         }
         finally
         {
             if (Device == null)
-            {
                 _pairingManager.CancelRequest(currentRequestId);
-            }
         }
 
         return false;
