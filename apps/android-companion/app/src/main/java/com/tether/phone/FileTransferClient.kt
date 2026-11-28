@@ -142,7 +142,7 @@ class TetherPinnedTrustManager(
 
 object FileTransferClient {
 
-    private val clientCache = ConcurrentHashMap<Int, OkHttpClient>()
+    private val clientCache = ConcurrentHashMap<String, OkHttpClient>()
 
     fun clearCache() {
         clientCache.clear()
@@ -219,7 +219,15 @@ object FileTransferClient {
     fun getPinnedClient(context: Context?, customPinnedKey: ByteArray? = null, host: String? = null): OkHttpClient {
         val pinnedKey = resolvePinnedKey(context, customPinnedKey)
         val hostPart = host?.trim() ?: ""
-        val cacheKey = (pinnedKey?.contentHashCode() ?: 0) * 31 + hostPart.hashCode()
+        // A 32-bit hash is not an identity: distinct host pins can collide and reuse a
+        // client configured with another host's trust manager. Use the complete pin encoding.
+        val pinCacheKey = pinnedKey?.let {
+            android.util.Base64.encodeToString(
+                it,
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
+            )
+        } ?: "UNPINNED"
+        val cacheKey = "$pinCacheKey@$hostPart"
 
         return clientCache.getOrPut(cacheKey) {
             val trustManager = TetherPinnedTrustManager(context, customPinnedKey)
