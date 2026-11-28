@@ -77,7 +77,7 @@ public sealed class LinuxFileTransferServer : IHostedService
                 {
                     ServerCertificate = _identity.Certificate,
                     ClientCertificateMode = ClientCertificateMode.NoCertificate,
-                    SslProtocols = SslProtocols.Tls13
+                    SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
                 });
             });
             options.Limits.MaxRequestBodySize = MaxUploadSizeBytes;
