@@ -131,8 +131,14 @@ public class FileTransferTests
             string link = Path.Combine(tempBase, "link");
             Directory.CreateSymbolicLink(link, outside);
 
-            // A path through the symlinked directory resolves outside the allowed root.
+            // Existing symlink target outside the allowed root.
             Assert.False(LinuxFileTransferServer.IsPathSafe(Path.Combine(link, "planted.txt"), tempBase));
+
+            // Dangling symlinks must also be resolved: creating a child below one must not
+            // turn a not-yet-existing outside target into an apparently safe lexical path.
+            string dangling = Path.Combine(tempBase, "dangling");
+            Directory.CreateSymbolicLink(dangling, Path.Combine(outside, "not-created"));
+            Assert.False(LinuxFileTransferServer.IsPathSafe(Path.Combine(dangling, "nested", "planted.txt"), tempBase));
         }
         finally
         {
