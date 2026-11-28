@@ -1,3 +1,4 @@
+using Tether.LinuxDaemon.Pairing;
 using System.Text.Json.Serialization;
 
 namespace Tether.LinuxDaemon.Protocol;
