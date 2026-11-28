@@ -85,7 +85,8 @@ public sealed class DaemonWorker : BackgroundService
             terminalManager,
             adminManager,
             pamServer,
-            _logger);
+            _logger,
+            trustStore);
 
         using var tcpServer = new LinuxTcpServer(
             _eventBus,
