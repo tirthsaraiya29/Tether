@@ -126,9 +126,11 @@ public sealed class LinuxTrustStore
 
         lock (_gate)
         {
-            if (!_byFingerprint.TryGetValue(fingerprint, out var existing) ||
-                string.Equals(existing.PublicKeySpkiBase64, unlockPublicKeySpkiBase64, StringComparison.Ordinal))
+            if (!_byFingerprint.TryGetValue(fingerprint, out var existing))
                 return false;
+
+            if (string.Equals(existing.UnlockPublicKeySpkiBase64, unlockPublicKeySpkiBase64, StringComparison.Ordinal))
+                return true; // Idempotent reconnect enrollment.
 
             _byFingerprint[fingerprint] = existing with { UnlockPublicKeySpkiBase64 = unlockPublicKeySpkiBase64 };
         }
