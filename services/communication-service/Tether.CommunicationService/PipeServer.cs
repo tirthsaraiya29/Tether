@@ -36,6 +36,14 @@ public class PipeServer : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(
         IntPtr TokenHandle,
@@ -138,11 +146,17 @@ public class PipeServer : IDisposable
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
 
-        // 5. Allow Authenticated Users ReadWrite to connect from the local interactive session
-        pipeSecurity.AddAccessRule(new PipeAccessRule(
-            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
-            PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
-            AccessControlType.Allow));
+        // 5. Allow only the active console user (the legitimate DesktopUI/SessionHelper owner).
+        // Authenticated Users is intentionally not granted: it would expose the service bus to
+        // every local account and to processes outside the interactive session.
+        var consoleUserSid = FileTransfer.TokenStore.GetActiveConsoleUserSid();
+        if (consoleUserSid != null)
+        {
+            pipeSecurity.AddAccessRule(new PipeAccessRule(
+                consoleUserSid,
+                PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
+                AccessControlType.Allow));
+        }
 
         return pipeSecurity;
     }
@@ -211,6 +225,53 @@ public class PipeServer : IDisposable
         {
         }
         return 0xFFFFFFFF;
+    }
+
+    /// <summary>
+    /// Restricts the service bus to the two first-party executables shipped beside the service.
+    /// The token/session checks establish who the client is; this establishes which binary it is.
+    /// </summary>
+    private bool IsAuthorizedClientExecutable(NamedPipeServerStream pipeStream)
+    {
+        try
+        {
+            if (!GetNamedPipeClientProcessId(pipeStream.SafePipeHandle.DangerousGetHandle(), out uint clientPid))
+            {
+                return false;
+            }
+
+            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, clientPid);
+            if (hProc == IntPtr.Zero) return false;
+
+            try
+            {
+                var sb = new StringBuilder(1024);
+                uint size = (uint)sb.Capacity;
+                if (!QueryFullProcessImageName(hProc, 0, sb, ref size)) return false;
+
+                string imagePath = Path.GetFullPath(sb.ToString());
+                string installDir = Path.GetFullPath(AppContext.BaseDirectory)
+                    .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+                if (!imagePath.StartsWith(installDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                string exeName = Path.GetFileName(imagePath);
+                return string.Equals(exeName, "Tether.DesktopUI.exe", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(exeName, "Tether.SessionHelper.exe", StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                CloseHandle(hProc);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"PipeServer: Client executable validation failed: {ex.Message}");
+            return false;
+        }
     }
 
     private bool AuthenticateClient(NamedPipeServerStream pipeStream, out string clientSid, out uint clientSessionId) =>
@@ -299,6 +360,12 @@ public class PipeServer : IDisposable
                     CloseHandle(userToken);
                 }
             }
+        }
+
+        if (clientAuthorized && !IsAuthorizedClientExecutable(pipeStream))
+        {
+            _logger.Warning("PipeServer: Rejected connection from an executable outside the Tether installation.");
+            return false;
         }
 
         return clientAuthorized;

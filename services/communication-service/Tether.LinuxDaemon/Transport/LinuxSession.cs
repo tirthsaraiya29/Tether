@@ -38,6 +38,7 @@ public sealed class LinuxSession : IDisposable
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private SslStream? _tls;
     private Stream? _testStream;
+    private X509Certificate2? _clientCertificate;
     private long _lastFrameReceivedTicks;
 
     public string SessionId { get; } = Guid.NewGuid().ToString("N")[..8];
@@ -140,10 +141,27 @@ public sealed class LinuxSession : IDisposable
             var sslOptions = new SslServerAuthenticationOptions
             {
                 ServerCertificate = _identity.Certificate,
-                ClientCertificateRequired = false,
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                ClientCertificateRequired = true,
+                EnabledSslProtocols = SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-                RemoteCertificateValidationCallback = (_, _, _, _) => true,
+                // Self-signed device certificates are expected; the application handshake binds
+                // the certificate's SPKI to the pinned identity.
+                RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                {
+                    if (certificate is not X509Certificate2 clientCert)
+                    {
+                        return false;
+                    }
+
+                    var now = DateTime.Now;
+                    if (now < clientCert.NotBefore.ToLocalTime() || now > clientCert.NotAfter.ToLocalTime())
+                    {
+                        return false;
+                    }
+
+                    _clientCertificate = clientCert;
+                    return true;
+                },
             };
 
             if (_identity.Certificate.HasPrivateKey)
@@ -230,6 +248,12 @@ public sealed class LinuxSession : IDisposable
 
         string? phoneFp = LinuxTrustStore.ComputeFingerprintOrNull(init.PublicKey);
         if (phoneFp == null) return false;
+
+        if (!Tether.Shared.Security.TlsClientCertificateBinding.IsValid(_clientCertificate, init.PublicKey))
+        {
+            _logger.Warning($"LinuxSession [{SessionId}]: Rejected TLS client certificate not bound to the advertised device identity.");
+            return false;
+        }
 
         var trusted = _trustStore.FindByFingerprint(phoneFp);
         bool isAlreadyPaired = trusted != null;

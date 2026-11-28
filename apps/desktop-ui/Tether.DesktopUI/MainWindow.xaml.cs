@@ -1398,6 +1398,38 @@ namespace Tether.DesktopUI
             ShowNotification("Success", "Activity log copied to clipboard.", NotificationType.Success);
         }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);
+
+        private static bool IsTrustedServicePipe(NamedPipeClientStream client)
+        {
+            try
+            {
+                if (!GetNamedPipeServerProcessId(client.SafePipeHandle.DangerousGetHandle(), out uint serverPid))
+                {
+                    return false;
+                }
+
+                foreach (var process in System.Diagnostics.Process.GetProcessesByName("Tether.CommunicationService"))
+                {
+                    try
+                    {
+                        if (process.Id == (int)serverPid && process.SessionId == 0)
+                        {
+                            return true;
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        process.Dispose();
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
         private async Task<bool> DispatchServiceBusPipeAsync(TetherEvent evt)
         {
             const int maxAttempts = 3;
@@ -1416,6 +1448,10 @@ namespace Tether.DesktopUI
                         options: PipeOptions.Asynchronous,
                         impersonationLevel: TokenImpersonationLevel.Impersonation);
                     await client.ConnectAsync(800);
+                    if (!IsTrustedServicePipe(client))
+                    {
+                        throw new InvalidOperationException("Connected pipe is not owned by the Tether service.");
+                    }
                     await client.WriteAsync(bytes, 0, bytes.Length);
                     await client.FlushAsync();
                     return true;
@@ -2257,15 +2293,11 @@ namespace Tether.DesktopUI
         {
             try
             {
-                string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
-                string localTokenFile = Path.Combine(dataDir, "local_ui_token.txt");
-                if (File.Exists(localTokenFile))
+                if (Tether.Shared.Security.LocalUiTokenFile.TryReadToken(null, out var record) &&
+                    record != null)
                 {
-                    string token = File.ReadAllText(localTokenFile).Trim();
-                    if (!string.IsNullOrEmpty(token))
-                    {
-                        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-                    }
+                    client.DefaultRequestHeaders.Authorization =
+                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", record.Token);
                 }
             }
             catch { }

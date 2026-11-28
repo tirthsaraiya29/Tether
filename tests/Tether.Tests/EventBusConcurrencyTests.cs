@@ -22,7 +22,14 @@ public class EventBusConcurrencyTests
 
         for (int i = 0; i < 50; i++)
         {
-            Action<TetherEvent> handler = e => Interlocked.Increment(ref eventsReceived);
+            // Capture a per-handler value so each delegate has a distinct closure target;
+            // otherwise delegate equality makes Unsubscribe remove every handler at once.
+            int instance = i;
+            Action<TetherEvent> handler = e =>
+            {
+                _ = instance;
+                Interlocked.Increment(ref eventsReceived);
+            };
             handlers.Add(handler);
             bus.Subscribe(handler);
         }

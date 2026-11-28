@@ -209,7 +209,7 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
     }
 
     [Fact]
-    public async Task CommandExecute_UnlockCommand_SucceedsWithLockCapability()
+    public async Task CommandExecute_UnlockCommand_RequiresExplicitPowerElevated()
     {
         using var pipe = new MemoryStream();
         var device = new LinuxDevice
@@ -220,6 +220,27 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         using var session = CreateTestSession(pipe, device);
 
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"unlock\",\"requestId\":\"req_unlock_lock\"}");
+        await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
+
+        pipe.Position = 0;
+        using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
+        Assert.NotNull(doc);
+        Assert.Equal("CONFIRM_COMMAND", doc.RootElement.GetProperty("type").GetString());
+        Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
+    }
+
+    [Fact]
+    public async Task CommandExecute_UnlockCommand_SucceedsWithExplicitPowerElevated()
+    {
+        using var pipe = new MemoryStream();
+        var device = new LinuxDevice
+        {
+            DeviceId = "dev-power-cap",
+            Capabilities = new List<string> { "POWER_ELEVATED" }
+        };
+        using var session = CreateTestSession(pipe, device);
+
+        byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"unlock\",\"requestId\":\"req_unlock_power\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
 
         pipe.Position = 0;

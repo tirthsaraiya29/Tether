@@ -48,10 +48,6 @@ class ProductionSecurityEngine {
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
 
-        // Time-boxed auth window so one device unlock/biometric authorizes all
-        // background signing (pairing, reconnect, transfer proofs) within it.
-        private const val AUTH_VALIDITY_SECONDS = 300
-
         private val keyCacheLock = Any()
 
         @Volatile
@@ -120,17 +116,12 @@ class ProductionSecurityEngine {
                     .setCertificateSubject(X500Principal("CN=TetherAndroidDevice, O=Tether, OU=Mobile"))
                     .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
                     .setKeySize(256)
-                    .setUserAuthenticationRequired(true)
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    builder.setUserAuthenticationParameters(
-                        AUTH_VALIDITY_SECONDS,
-                        KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
-                    )
-                } else {
-                    builder.setUserAuthenticationValidityDurationSeconds(AUTH_VALIDITY_SECONDS)
-                }
-
+                // This is a device identity key used for transport and pairing proofs, not a
+                // local-auth gate. Time-boxed biometric validity is insecure (the key remains
+                // usable after the window) and per-use auth would break background reconnect.
+                // The key is hardware-bound in AndroidKeyStore; biometric authorization for
+                // sensitive actions (such as unlock) remains enforced in-app.
                 if (useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     builder.setIsStrongBoxBacked(true)
                 }

@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -13,6 +15,56 @@ namespace Tether.CommunicationService.Ipc;
 
 public sealed class IpcEventRelay
 {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint serverProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    private static bool IsTrustedUiServer(NamedPipeClientStream pipe)
+    {
+        try
+        {
+            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out uint pid))
+            {
+                return false;
+            }
+
+            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (hProc == IntPtr.Zero) return false;
+
+            try
+            {
+                var sb = new StringBuilder(1024);
+                uint size = (uint)sb.Capacity;
+                if (!QueryFullProcessImageName(hProc, 0, sb, ref size)) return false;
+
+                string imagePath = Path.GetFullPath(sb.ToString());
+                string installDir = Path.GetFullPath(AppContext.BaseDirectory)
+                    .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+                return imagePath.StartsWith(installDir, StringComparison.OrdinalIgnoreCase) &&
+                       string.Equals(Path.GetFileName(imagePath), "Tether.DesktopUI.exe", StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                CloseHandle(hProc);
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private readonly Channel<(string json, string eventType, int retriesLeft)> _outbox =
@@ -38,6 +90,13 @@ public sealed class IpcEventRelay
             {
                 using var client = new NamedPipeClientStream(".", IpcConstants.UiPipeName, PipeDirection.Out, PipeOptions.Asynchronous);
                 await client.ConnectAsync(1000);
+
+                if (!IsTrustedUiServer(client))
+                {
+                    _logger.Warning($"IpcEventRelay: Refused to deliver {eventType} to an unverified UI pipe server.");
+                    continue;
+                }
+
                 var bytes = Encoding.UTF8.GetBytes(json);
                 await client.WriteAsync(bytes, 0, bytes.Length);
                 await client.FlushAsync();

@@ -308,18 +308,28 @@ class TetherPairingManager(
 
             val phonePubKeyBytes = securityEngine.getPublicKeyBytes()
             val reqIdBytes = requestId.toByteArray(StandardCharsets.UTF_8)
-            val pinBytes = userEnteredPin.trim().toByteArray(StandardCharsets.UTF_8)
 
-            // 1. Compute PIN-bound authentication token
-            val mac = Mac.getInstance("HmacSHA256").apply {
-                init(SecretKeySpec(pinBytes, "HmacSHA256"))
+            // 1. Derive the PIN-bound authentication key with PBKDF2 so an offline
+            // 6-digit PIN guess is expensive even if the pairing transcript leaks.
+            val saltStream = java.io.ByteArrayOutputStream()
+            saltStream.write("TETHER-PAIRING-v3".toByteArray(StandardCharsets.UTF_8))
+            saltStream.write(transcriptHash)
+            saltStream.write(reqIdBytes)
+            saltStream.write(winEcPubKeyBytes)
+            saltStream.write(phonePubKeyBytes)
+            val pbkdfSpec = javax.crypto.spec.PBEKeySpec(
+                userEnteredPin.trim().toCharArray(),
+                saltStream.toByteArray(),
+                200_000,
+                256,
+            )
+            val authKey = try {
+                javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                    .generateSecret(pbkdfSpec)
+                    .encoded
+            } finally {
+                pbkdfSpec.clearPassword()
             }
-            mac.update("TETHER-PAIRING-v2".toByteArray(StandardCharsets.UTF_8))
-            mac.update(transcriptHash)
-            mac.update(reqIdBytes)
-            mac.update(winEcPubKeyBytes)
-            mac.update(phonePubKeyBytes)
-            val authKey = mac.doFinal()
 
             // 2. Sign authentication token using Android Keystore private key
             val signature = securityEngine.signWithIdentityKey(authKey)
@@ -365,7 +375,7 @@ class TetherPairingManager(
             }
 
             val serverMac = Mac.getInstance("HmacSHA256").apply {
-                init(SecretKeySpec(pinBytes, "HmacSHA256"))
+                init(SecretKeySpec(authKey, "HmacSHA256"))
             }
             serverMac.update("SERVER-OK".toByteArray(StandardCharsets.UTF_8))
             serverMac.update(authKey)

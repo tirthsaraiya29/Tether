@@ -91,6 +91,23 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         return (Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()), ecdsa);
     }
 
+    private static X509Certificate2 CreateClientCertificate(ECDsa key)
+    {
+        var request = new CertificateRequest("CN=TetherInProcessPhone", key, HashAlgorithmName.SHA256);
+        using var temp = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        // SChannel requires a persisted key container for client authentication.
+        byte[] pfx = temp.Export(X509ContentType.Pfx);
+        return new X509Certificate2(pfx, (string?)null,
+            X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
+    }
+
+    private static SslClientAuthenticationOptions ClientOptions(ECDsa key) => new()
+    {
+        TargetHost = "localhost",
+        EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls13,
+        ClientCertificates = new X509CertificateCollection { CreateClientCertificate(key) }
+    };
+
     [Fact]
     public async Task InProcess_TlsHandshake_EstablishesTls13WithValidSpkiCertificate()
     {
@@ -104,11 +121,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             return true;
         });
 
-        await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-        {
-            TargetHost = "localhost",
-            EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls13
-        });
+        using var clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await ssl.AuthenticateAsClientAsync(ClientOptions(clientKey));
 
         Assert.NotNull(serverCert);
         byte[] spki = serverCert.GetPublicKey();
@@ -118,13 +132,13 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task InProcess_HandshakeInit_ReturnsValidPendingPairing()
     {
-        var (phoneSpki, _) = GenerateClientKey();
+        var (phoneSpki, phoneKey) = GenerateClientKey();
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
 
         using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-        await ssl.AuthenticateAsClientAsync("localhost");
+        await ssl.AuthenticateAsClientAsync(ClientOptions(phoneKey));
 
         var init = new HandshakeInit
         {
@@ -159,7 +173,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
 
         using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-        await ssl.AuthenticateAsClientAsync("localhost");
+        await ssl.AuthenticateAsClientAsync(ClientOptions(phoneKey));
 
         var init = new HandshakeInit
         {
@@ -286,7 +300,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
 
         using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-        await ssl.AuthenticateAsClientAsync("localhost");
+        await ssl.AuthenticateAsClientAsync(ClientOptions(phoneKey));
 
         var init = new HandshakeInit
         {
@@ -376,7 +390,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
 
         using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-        await ssl.AuthenticateAsClientAsync("localhost");
+        using var clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await ssl.AuthenticateAsClientAsync(ClientOptions(clientKey));
 
         byte[] garbage = "{ this is not valid json !@#$%^&* }"u8.ToArray();
         await FrameCodec.WriteFrameAsync(ssl, garbage, CancellationToken.None);
@@ -393,7 +408,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
 
         using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-        await ssl.AuthenticateAsClientAsync("localhost");
+        using var clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        await ssl.AuthenticateAsClientAsync(ClientOptions(clientKey));
 
         byte[] fakeHeader = new byte[4];
         BinaryPrimitives.WriteInt32BigEndian(fakeHeader, 50 * 1024 * 1024);
@@ -415,7 +431,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
 
             using var ssl = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);
-            await ssl.AuthenticateAsClientAsync("localhost");
+            using var clientKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            await ssl.AuthenticateAsClientAsync(ClientOptions(clientKey));
 
             ssl.Close();
         }

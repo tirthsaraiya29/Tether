@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.RegularExpressions;
 using Serilog;
 
 namespace Tether.Shared.Logging
@@ -25,10 +26,27 @@ namespace Tether.Shared.Logging
                 .CreateLogger();
         }
 
-        private static string SanitizeLogInput(string? message)
+        private static readonly Regex[] SensitivePatterns =
+        {
+            new(@"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}", RegexOptions.Compiled),
+            new(@"(?i)\b(password|passwd|pwd|pin|secret|token|proof|signature|authorization|privatekey|private_key|spki|challenge|hexpayload|encryptedpassword)\b\s*[:=]\s*[""']?[^""'\s,;}\]]{4,}", RegexOptions.Compiled),
+            new(@"(?i)\b[0-9a-f]{64,}\b", RegexOptions.Compiled),
+            new(@"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/])", RegexOptions.Compiled),
+        };
+
+        public static string SanitizeLogInput(string? message)
         {
             if (string.IsNullOrEmpty(message)) return string.Empty;
-            return message.Replace("\r", "").Replace("\n", " ");
+
+            string sanitized = message.Replace('\r', ' ').Replace('\n', ' ');
+
+            sanitized = SensitivePatterns[0].Replace(sanitized, "$1<redacted>");
+            sanitized = SensitivePatterns[1].Replace(sanitized, "$1=<redacted>");
+            sanitized = SensitivePatterns[2].Replace(sanitized, "<redacted-hex>");
+            sanitized = SensitivePatterns[3].Replace(sanitized, "<redacted-b64>");
+
+            // Bound stored log line length so attacker-controlled payloads cannot bloat disk.
+            return sanitized.Length <= 4096 ? sanitized : sanitized[..4096] + "…";
         }
 
         public void Info(string message) => _logger.Information("{Message}", SanitizeLogInput(message));
@@ -36,7 +54,7 @@ namespace Tether.Shared.Logging
         public void Error(string message, Exception? ex = null)
         {
             var sanitized = SanitizeLogInput(message);
-            if (ex != null) _logger.Error(ex, "{Message}", sanitized);
+            if (ex != null) _logger.Error("{Message} {Exception}", sanitized, SanitizeLogInput(ex.ToString()));
             else _logger.Error("{Message}", sanitized);
         }
         public void Debug(string message) => _logger.Debug("{Message}", SanitizeLogInput(message));

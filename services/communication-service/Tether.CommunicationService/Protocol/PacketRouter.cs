@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Text.Json;
 using System.Threading;
@@ -25,6 +26,8 @@ public sealed class PacketRouter
     private readonly WindowsAdminManager _adminManager;
     private readonly SessionManager _sessionManager;
     private readonly PanicManager _panicManager;
+    private readonly UnlockAuthorizationService _unlockAuthorization;
+    private readonly ConcurrentDictionary<string, ReplayGuard> _deviceReplayGuards = new(StringComparer.OrdinalIgnoreCase);
 
     public PacketRouter(
         ITetherLogger logger,
@@ -34,7 +37,8 @@ public sealed class PacketRouter
         InputForwarder inputForwarder,
         WindowsAdminManager adminManager,
         SessionManager sessionManager,
-        PanicManager? panicManager = null)
+        PanicManager? panicManager = null,
+        UnlockAuthorizationService? unlockAuthorization = null)
     {
         _logger = logger;
         _capabilityManager = capabilityManager;
@@ -44,6 +48,7 @@ public sealed class PacketRouter
         _adminManager = adminManager;
         _sessionManager = sessionManager;
         _panicManager = panicManager ?? new PanicManager(eventBus, logger);
+        _unlockAuthorization = unlockAuthorization ?? new UnlockAuthorizationService();
 
         // Relay events from SessionHelper (Windows desktop) to connected phone sessions
         _inputForwarder.OnHelperEventReceived += rawJson =>
@@ -89,13 +94,66 @@ public sealed class PacketRouter
         catch { return; }
 
         string reqId = doc.RootElement.TryGetProperty("requestId", out var rProp) ? (rProp.GetString() ?? "") : "";
+        string originalReqId = reqId;
+        long frameTimestamp = doc.RootElement.TryGetProperty("timestamp", out var tsProp) &&
+                              tsProp.ValueKind == JsonValueKind.Number &&
+                              tsProp.TryGetInt64(out long parsedTs)
+            ? parsedTs
+            : 0;
         if (string.IsNullOrEmpty(reqId) || reqId.Length > 64)
         {
             reqId = Guid.NewGuid().ToString("N")[..8];
         }
 
+        // COMMAND_EXECUTE is validated inside HandleCommandAsync where its timestamp is available.
+        // Every other state-changing frame must carry a unique, non-replayed requestId.
+        if (type != "COMMAND_EXECUTE" && IsProtectedFrame(type))
+        {
+            bool requireTimestamp = type == "FILE_TRANSFER_TOKEN_REQUEST";
+            if (!session.TryAcceptRequest(originalReqId, frameTimestamp, requireTimestamp, out string replayReason))
+            {
+                _logger.Warning($"PacketRouter: Rejected '{type}' from '{device.DisplayName}': {replayReason}.");
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "CONFIRM_ACTION",
+                    requestId = reqId,
+                    success = false,
+                    reason = replayReason
+                }, ct);
+                return;
+            }
+        }
+
         switch (type)
         {
+            case "UNLOCK_CHALLENGE_REQUEST":
+            {
+                if (device.TrustState != DeviceTrustState.Paired ||
+                    !_capabilityManager.HasCapability(device, "POWER_ELEVATED"))
+                {
+                    await session.WriteJsonFrameSafeAsync(new
+                    {
+                        type = "UNLOCK_CHALLENGE_RESPONSE",
+                        requestId = reqId,
+                        success = false,
+                        reason = "Unlock authorization requires a paired device with POWER_ELEVATED"
+                    }, ct);
+                    break;
+                }
+
+                string? challenge = _unlockAuthorization.IssueChallenge(session.SessionId, device.Fingerprint, originalReqId);
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "UNLOCK_CHALLENGE_RESPONSE",
+                    requestId = reqId,
+                    success = challenge != null,
+                    challenge = challenge ?? "",
+                    expiresAt = DateTimeOffset.UtcNow.Add(UnlockAuthorizationService.ChallengeLifetime).ToUnixTimeMilliseconds(),
+                    reason = challenge == null ? "Unable to issue unlock challenge" : "OK"
+                }, ct);
+                break;
+            }
+
             case "PING":
                 _logger.Debug($"PacketRouter: Received PING from '{device.DisplayName}'. Responding with PONG.");
                 await session.WriteJsonFrameSafeAsync(new { type = "PONG", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, ct);
@@ -459,6 +517,11 @@ public sealed class PacketRouter
         }
     }
 
+    private static bool IsProtectedFrame(string type) =>
+        // The challenge request shares its requestId with the subsequent command; recording it
+        // here would make the legitimate command look like a replay. It has no side effects.
+        type is not ("PING" or "PONG" or "HANDSHAKE_PROOF" or "HANDSHAKE_VERIFIED" or "UNLOCK_CHALLENGE_REQUEST");
+
     private async Task HandleCommandAsync(JsonDocument doc, TetherSession session, TetherDevice device, Stream stream, CancellationToken ct)
     {
         CommandExecute? cmd;
@@ -466,6 +529,23 @@ public sealed class PacketRouter
         catch { return; }
 
         if (cmd == null || string.IsNullOrEmpty(cmd.Command)) return;
+
+        // Device-scoped replay protection survives reconnects, so a captured command cannot be
+        // replayed from a fresh session within the freshness window.
+        var deviceReplayGuard = _deviceReplayGuards.GetOrAdd(device.Fingerprint, _ => new ReplayGuard());
+        if (!deviceReplayGuard.TryAccept(cmd.RequestId, cmd.Timestamp, requireTimestamp: true, out string replayReason))
+        {
+            _logger.Warning($"PacketRouter: Command replay protection rejected '{cmd.Command}' from '{device.DisplayName}': {replayReason}.");
+            await session.WriteJsonFrameSafeAsync(new
+            {
+                type = "CONFIRM_COMMAND",
+                requestId = cmd.RequestId,
+                confirmedCommand = cmd.Command,
+                success = false,
+                reason = $"Replay protection: {replayReason}"
+            }, ct);
+            return;
+        }
 
         if (!_capabilityManager.CanDeviceExecuteCommand(device, cmd.Command))
         {
@@ -538,6 +618,33 @@ public sealed class PacketRouter
             }, ct);
 
             return;
+        }
+
+        if (cmdLower == "unlock")
+        {
+            string unlockReason = "Device is not paired";
+            if (device.TrustState != DeviceTrustState.Paired ||
+                !_unlockAuthorization.TryAuthorize(
+                    session.SessionId,
+                    device.Fingerprint,
+                    cmd.RequestId,
+                    cmd.UnlockChallenge,
+                    cmd.UnlockProof,
+                    cmd.Timestamp,
+                    device.PublicKeySpkiBase64,
+                    out unlockReason))
+            {
+                _logger.Warning($"PacketRouter: Unlock denied for '{device.DisplayName}': {unlockReason}.");
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "CONFIRM_COMMAND",
+                    requestId = cmd.RequestId,
+                    confirmedCommand = cmd.Command,
+                    success = false,
+                    reason = $"Unlock authorization failed: {unlockReason}"
+                }, ct);
+                return;
+            }
         }
 
         bool executed = HardwareExecutor.ExecuteCommand(cmd.Command, _logger, out int currentVol);

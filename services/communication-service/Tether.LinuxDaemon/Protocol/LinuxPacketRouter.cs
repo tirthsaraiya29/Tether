@@ -875,18 +875,10 @@ public sealed class LinuxPacketRouter
     private static bool HasCapability(LinuxDevice? device, string requiredCap)
     {
         if (device == null || string.IsNullOrEmpty(requiredCap)) return false;
-        if (device.Capabilities.Contains("*")) return true;
+        if (requiredCap == "*") return false;
+
+        // Explicit-only grants: wildcards and container scopes never imply another capability.
         if (device.Capabilities.Contains(requiredCap, StringComparer.OrdinalIgnoreCase)) return true;
-
-        if (requiredCap.Equals("APP_LAUNCH", StringComparison.OrdinalIgnoreCase) &&
-            device.Capabilities.Contains("APP_MANAGEMENT", StringComparer.OrdinalIgnoreCase))
-            return true;
-
-        if (requiredCap.Equals("POWER_ELEVATED", StringComparison.OrdinalIgnoreCase) &&
-            (device.Capabilities.Contains("SYSTEM_UNLOCK", StringComparer.OrdinalIgnoreCase) ||
-             device.Capabilities.Contains("SYSTEM_CONTROL", StringComparer.OrdinalIgnoreCase) ||
-             device.Capabilities.Contains("LOCK", StringComparer.OrdinalIgnoreCase)))
-            return true;
 
         if (requiredCap.Equals("ADMIN", StringComparison.OrdinalIgnoreCase) &&
             (device.Capabilities.Contains("LINUX_ADMIN", StringComparer.OrdinalIgnoreCase) ||

@@ -118,10 +118,9 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            // Capability check: FILES or DESKTOP or wildcard
+            // Capability check: explicit FILES or DESKTOP grant (no wildcard).
             bool isDesktopPath = context.Request.Path.StartsWithSegments("/api/desktop");
-            bool hasCap = tokenInfo.Capabilities.Contains("*") ||
-                          tokenInfo.Capabilities.Contains("FILES") ||
+            bool hasCap = tokenInfo.Capabilities.Contains("FILES") ||
                           (isDesktopPath && tokenInfo.Capabilities.Contains("DESKTOP"));
             if (!hasCap)
             {

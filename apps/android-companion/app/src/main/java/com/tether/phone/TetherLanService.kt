@@ -582,6 +582,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
 
     private val processedRequestIds = ConcurrentHashMap<String, Long>()
     private val pendingTokenRequests = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String>>()
+    private val pendingUnlockChallenges = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String>>()
 
     data class PendingUnlockRequest(
         val requestId: String,
@@ -1577,6 +1578,25 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     }
                 }
             }
+            "UNLOCK_CHALLENGE_RESPONSE" -> {
+                // The response reuses the command's requestId; it must not poison the
+                // duplicate-response cache for the subsequent CONFIRM_COMMAND.
+                if (requestId.isNotEmpty()) {
+                    processedRequestIds.remove(requestId)
+                    val pending = pendingUnlockChallenges.remove(requestId)
+                    if (pending != null) {
+                        val success = json.optBoolean("success", false)
+                        val challenge = json.optString("challenge", "")
+                        if (success && challenge.isNotEmpty()) {
+                            pending.complete(challenge)
+                        } else {
+                            pending.completeExceptionally(
+                                IllegalStateException(json.optString("reason", "Unlock challenge denied"))
+                            )
+                        }
+                    }
+                }
+            }
             "FILE_TRANSFER_TOKEN_RESPONSE" -> {
                 val token = json.optString("token", "")
                 val success = json.optBoolean("success", token.isNotEmpty())
@@ -2426,14 +2446,45 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 put("type", "COMMAND_EXECUTE")
                 put("requestId", reqId)
                 put("command", normCmd)
-                put("timestamp", System.currentTimeMillis())
             }
+
+            if (normCmd.equals("unlock", ignoreCase = true)) {
+                val challenge = requestUnlockChallenge(transport, reqId)
+                val timestampMs = System.currentTimeMillis()
+                val engine = ProductionSecurityEngine()
+                val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
+                val transcript = "TETHER-UNLOCK-v1:$fingerprint:$reqId:$challenge:$timestampMs"
+                    .toByteArray(StandardCharsets.UTF_8)
+                val signature = engine.signWithIdentityKey(transcript)
+                cmdJson.put("timestamp", timestampMs)
+                cmdJson.put("unlockChallenge", challenge)
+                cmdJson.put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
+            } else {
+                cmdJson.put("timestamp", System.currentTimeMillis())
+            }
+
             transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
             Log.i(TAG, "Dispatched command frame over TLS 1.3: $normCmd (reqId=$reqId)")
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Failed sending command $command: ${e.message}", e)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun requestUnlockChallenge(transport: TetherTransport, requestId: String): String {
+        val deferred = kotlinx.coroutines.CompletableDeferred<String>()
+        pendingUnlockChallenges[requestId] = deferred
+        try {
+            val requestJson = JSONObject().apply {
+                put("type", "UNLOCK_CHALLENGE_REQUEST")
+                put("requestId", requestId)
+                put("timestamp", System.currentTimeMillis())
+            }
+            transport.sendFrame(requestJson.toString().toByteArray(StandardCharsets.UTF_8))
+            return kotlinx.coroutines.withTimeout(8000L) { deferred.await() }
+        } finally {
+            pendingUnlockChallenges.remove(requestId)
         }
     }
 
@@ -2490,6 +2541,13 @@ class TetherLanService : Service(), TetherDiscoveryListener {
 
                 if (!capabilityManager.canExecuteCommand(normCmd)) {
                     Log.w(TAG, "Capability check failed for command: ${sanitizeLog(normCmd)}")
+                    return@launch
+                }
+
+                if (normCmd.equals("unlock", ignoreCase = true)) {
+                    // Unlock requires a server challenge + signed proof even for the
+                    // fire-and-forget dispatch path used by power-event prompts.
+                    sendCommand(normCmd)
                     return@launch
                 }
 
@@ -2816,6 +2874,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         if (!prefs.getBoolean("mirror_phone_to_pc", true)) return
         val json = JSONObject().apply {
             put("type", "NOTIFICATION_EVENT")
+            put("requestId", UUID.randomUUID().toString())
             put("action", "POSTED")
             put("id", id)
             put("app", app)
@@ -2880,6 +2939,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     fun sendTerminalInput(sessionId: String, data: String) {
         val json = JSONObject().apply {
             put("type", "TERMINAL_INPUT")
+            put("requestId", UUID.randomUUID().toString())
             put("sessionId", sessionId)
             put("data", data)
         }
@@ -2889,6 +2949,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     fun sendTerminalClose(sessionId: String) {
         val json = JSONObject().apply {
             put("type", "TERMINAL_CLOSE")
+            put("requestId", UUID.randomUUID().toString())
             put("sessionId", sessionId)
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))

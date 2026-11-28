@@ -77,6 +77,6 @@ public class GlobalNamedEventTests
         Assert.True(anonymousDenied, "AnonymousSid must be explicitly denied.");
         Assert.True(systemAllowed, "LocalSystemSid must be allowed.");
         Assert.True(adminsAllowed, "BuiltinAdministratorsSid must be allowed.");
-        Assert.True(authenticatedAllowed, "AuthenticatedUserSid must be allowed.");
+        Assert.False(authenticatedAllowed, "AuthenticatedUserSid must not be granted; only the active console user is allowed.");
     }
 }

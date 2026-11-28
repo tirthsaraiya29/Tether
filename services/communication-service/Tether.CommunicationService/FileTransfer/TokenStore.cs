@@ -2,11 +2,13 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using Tether.CommunicationService.Security;
+using System.Text.Json;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.FileTransfer;
 
@@ -14,13 +16,17 @@ public class TokenStore
 {
     private sealed record TokenMetaData(DateTimeOffset Expiry, string? DeviceFingerprint, IReadOnlySet<string> Capabilities);
 
+    private static readonly TimeSpan LocalUiTokenLifetime = TimeSpan.FromDays(7);
+
+    // LOCAL_UI is a first-party local identity. It gets explicit grants only; no wildcard.
+    private static readonly string[] LocalUiCapabilities =
+        { "FILES", "INPUT", "APP_MANAGEMENT", "NOTIFICATIONS", "MEDIA" };
+
     private readonly ConcurrentDictionary<string, TokenMetaData> _tokens = new(StringComparer.Ordinal);
     private string? _localUiToken;
     private readonly object _lock = new();
-
-    private static readonly string DataDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
-    private static readonly string LocalTokenFile = Path.Combine(DataDir, "local_ui_token.txt");
+    private readonly string _dataDir;
+    private readonly string _localTokenFile;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WTSGetActiveConsoleSessionId();
@@ -33,6 +39,19 @@ public class TokenStore
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
 
+    public TokenStore() : this(null)
+    {
+    }
+
+    public TokenStore(string? customDataDir)
+    {
+        _dataDir = customDataDir ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
+        _localTokenFile = customDataDir == null
+            ? LocalUiTokenFile.DefaultPath
+            : Path.Combine(_dataDir, "local_ui_token.dat");
+    }
+
     public string GenerateToken(TimeSpan validFor, string? deviceFingerprint = null, IEnumerable<string>? capabilities = null)
     {
         byte[] bytes = new byte[32];
@@ -40,8 +59,11 @@ public class TokenStore
         var token = Convert.ToHexString(bytes).ToLowerInvariant();
 
         var capSet = capabilities != null
-            ? new HashSet<string>(capabilities, StringComparer.OrdinalIgnoreCase)
+            ? new HashSet<string>(capabilities.Where(c => !string.IsNullOrWhiteSpace(c)), StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Never issue a wildcard grant, even if a caller passes one.
+        capSet.Remove("*");
 
         _tokens[token] = new TokenMetaData(DateTimeOffset.UtcNow.Add(validFor), deviceFingerprint, capSet);
         Cleanup();
@@ -57,45 +79,86 @@ public class TokenStore
                 return _localUiToken;
             }
 
-            Directory.CreateDirectory(DataDir);
+            Directory.CreateDirectory(_dataDir);
 
-            if (File.Exists(LocalTokenFile))
+            if (TryLoadPersistedLocalToken(out var persisted))
             {
-                try
-                {
-                    EnsureFileAcl(LocalTokenFile);
-                    var existing = File.ReadAllText(LocalTokenFile).Trim();
-                    if (!string.IsNullOrEmpty(existing) && existing.Length >= 32)
-                    {
-                        _localUiToken = existing;
-                        _tokens[_localUiToken] = new TokenMetaData(DateTimeOffset.UtcNow.AddDays(7), "LOCAL_UI", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "*", "FILES" });
-                        return _localUiToken;
-                    }
-                }
-                catch { }
+                _localUiToken = persisted.Token;
+                _tokens[_localUiToken] = new TokenMetaData(
+                    persisted.ExpiresUtc,
+                    "LOCAL_UI",
+                    new HashSet<string>(LocalUiCapabilities, StringComparer.OrdinalIgnoreCase));
+                return _localUiToken;
             }
 
             byte[] bytes = new byte[32];
             RandomNumberGenerator.Fill(bytes);
             _localUiToken = Convert.ToHexString(bytes).ToLowerInvariant();
+            var expiry = DateTimeOffset.UtcNow.Add(LocalUiTokenLifetime);
 
+            PersistLocalToken(_localUiToken, expiry);
+
+            _tokens[_localUiToken] = new TokenMetaData(
+                expiry,
+                "LOCAL_UI",
+                new HashSet<string>(LocalUiCapabilities, StringComparer.OrdinalIgnoreCase));
+            return _localUiToken;
+        }
+    }
+
+    private bool TryLoadPersistedLocalToken(out LocalUiTokenRecord persisted)
+    {
+        persisted = null!;
+        if (!File.Exists(_localTokenFile)) return false;
+
+        try
+        {
+            EnsureFileAcl(_localTokenFile);
+            if (!LocalUiTokenFile.TryReadToken(_localTokenFile, out var record) || record == null)
+            {
+                return false;
+            }
+
+            persisted = record;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void PersistLocalToken(string token, DateTimeOffset expiry)
+    {
+        try
+        {
+            byte[] plain = JsonSerializer.SerializeToUtf8Bytes(new LocalUiTokenRecord(token, expiry));
             try
             {
-                File.WriteAllText(LocalTokenFile, _localUiToken);
-                EnsureFileAcl(LocalTokenFile);
+                byte[] protectedBytes = LocalUiTokenFile.Protect(plain);
+                string tempFile = _localTokenFile + ".tmp";
+                File.WriteAllBytes(tempFile, protectedBytes);
+                File.Move(tempFile, _localTokenFile, overwrite: true);
             }
-            catch { }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
 
-            _tokens[_localUiToken] = new TokenMetaData(DateTimeOffset.UtcNow.AddDays(7), "LOCAL_UI", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "*", "FILES" });
-            return _localUiToken;
+            EnsureFileAcl(_localTokenFile);
+        }
+        catch
+        {
+            // The in-memory token still works for this process lifetime; persistence is best-effort.
         }
     }
 
     public static void RefreshLocalUiTokenAcl()
     {
-        if (File.Exists(LocalTokenFile))
+        string file = LocalUiTokenFile.DefaultPath;
+        if (File.Exists(file))
         {
-            EnsureFileAcl(LocalTokenFile);
+            EnsureFileAcl(file);
         }
     }
 
@@ -111,20 +174,15 @@ public class TokenStore
                 {
                     if (string.Equals(expectedDeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
                     {
-                        if (metadata.DeviceFingerprint != null &&
-                            !string.Equals(metadata.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
+                        if (!string.Equals(metadata.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
                         {
                             return false;
                         }
                     }
                     else
                     {
-                        if (metadata.DeviceFingerprint != null &&
-                            string.Equals(metadata.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
-                        {
-                            return false;
-                        }
-                        if (metadata.DeviceFingerprint != null &&
+                        if (string.IsNullOrEmpty(metadata.DeviceFingerprint) ||
+                            string.Equals(metadata.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal) ||
                             !string.Equals(metadata.DeviceFingerprint, expectedDeviceFingerprint, StringComparison.OrdinalIgnoreCase))
                         {
                             return false;
@@ -145,7 +203,7 @@ public class TokenStore
         {
             if (_tokens.TryGetValue(token, out var meta))
             {
-                return meta.Capabilities.Contains("*") || meta.Capabilities.Contains(requiredCapability);
+                return meta.Capabilities.Contains(requiredCapability);
             }
             return false;
         }

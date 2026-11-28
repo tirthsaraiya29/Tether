@@ -53,19 +53,21 @@ public class TETH_SEC_001_FilesCapabilityTests
     }
 
     [Fact]
-    public void TokenStore_TokenWithWildcardCapability_AcceptedByValidateToken()
+    public void TokenStore_WildcardCapability_IsNotAPrivilegeGrant()
     {
         var tokenStore = new TokenStore();
         string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), "test-fp-3", new[] { "*" });
 
         bool hasFiles = tokenStore.ValidateToken(token, "test-fp-3", "FILES");
-        Assert.True(hasFiles, "Token with wildcard '*' capability must satisfy FILES requirement.");
+        Assert.False(hasFiles, "A wildcard capability must not satisfy an explicit capability requirement.");
     }
+
+    private const string TestServerSpki = "SERVER_SPKI_TEST_VALUE";
 
     private static void AddClientProofHeaders(HttpContext context, string token, ECDsa clientKey)
     {
         string tsStr = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
-        string pData = $"{token}:{tsStr}:";
+        string pData = $"{token}:{tsStr}:{TestServerSpki}";
         byte[] sig = clientKey.SignData(Encoding.UTF8.GetBytes(pData), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
         context.Request.Headers["X-Tether-Client-Proof"] = Convert.ToBase64String(sig);
         context.Request.Headers["X-Tether-Client-Timestamp"] = tsStr;
@@ -95,7 +97,7 @@ public class TETH_SEC_001_FilesCapabilityTests
                 return Task.CompletedTask;
             };
 
-            var middleware = new FileTransferAuthMiddleware(next, tokenStore, trustStore: trustStore, identity: null, logger: logger);
+            var middleware = new FileTransferAuthMiddleware(next, tokenStore, trustStore: trustStore, identity: null, logger: logger, serverSpkiBase64: TestServerSpki);
 
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.100");
@@ -144,7 +146,7 @@ public class TETH_SEC_001_FilesCapabilityTests
                 return Task.CompletedTask;
             };
 
-            var middleware = new FileTransferAuthMiddleware(next, tokenStore, trustStore: trustStore, identity: null, logger: logger);
+            var middleware = new FileTransferAuthMiddleware(next, tokenStore, trustStore: trustStore, identity: null, logger: logger, serverSpkiBase64: TestServerSpki);
 
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.100");
@@ -188,7 +190,7 @@ public class TETH_SEC_001_FilesCapabilityTests
                 return Task.CompletedTask;
             };
 
-            var middleware = new FileTransferAuthMiddleware(next, tokenStore, trustStore: trustStore, identity: null, logger: logger);
+            var middleware = new FileTransferAuthMiddleware(next, tokenStore, trustStore: trustStore, identity: null, logger: logger, serverSpkiBase64: TestServerSpki);
 
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.100");
@@ -198,8 +200,8 @@ public class TETH_SEC_001_FilesCapabilityTests
 
             await middleware.InvokeAsync(context);
 
-            Assert.True(nextCalled, "Pipeline must call next when token has wildcard capability.");
-            Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+            Assert.False(nextCalled, "A wildcard token must not satisfy endpoint capabilities.");
+            Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
         }
         finally
         {
@@ -240,6 +242,6 @@ public class TETH_SEC_001_FilesCapabilityTests
 
         Assert.False(capManager.HasCapability(deviceWithoutFiles, "FILES"), "Device without FILES must be rejected.");
         Assert.True(capManager.HasCapability(deviceWithFiles, "FILES"), "Device with FILES must be approved.");
-        Assert.True(capManager.HasCapability(deviceWithWildcard, "FILES"), "Device with '*' must be approved.");
+        Assert.False(capManager.HasCapability(deviceWithWildcard, "FILES"), "A wildcard capability must not grant FILES.");
     }
 }

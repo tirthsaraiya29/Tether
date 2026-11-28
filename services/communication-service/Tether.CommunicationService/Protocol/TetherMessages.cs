@@ -43,6 +43,8 @@ public sealed record CommandExecute
     [JsonPropertyName("requestId")] public string RequestId { get; init; } = "";
     [JsonPropertyName("command")] public string Command { get; init; } = "";
     [JsonPropertyName("timestamp")] public long Timestamp { get; init; }
+    [JsonPropertyName("unlockChallenge")] public string UnlockChallenge { get; init; } = "";
+    [JsonPropertyName("unlockProof")] public string UnlockProof { get; init; } = "";
 }
 
 public sealed record ConfirmCommand

@@ -44,8 +44,10 @@ public sealed class TetherSession : IDisposable
     private readonly InputForwarder _inputForwarder;
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly ReplayGuard _replayGuard = new();
     private SslStream? _tls;
     private Stream? _testStream;
+    private X509Certificate2? _clientCertificate;
     private long _lastFrameReceivedTicks;
 
     internal void SetStreamForTesting(Stream stream) => _testStream = stream;
@@ -77,6 +79,9 @@ public sealed class TetherSession : IDisposable
 
     public void RecordPongReceived()
         => Interlocked.Exchange(ref _lastFrameReceivedTicks, DateTime.UtcNow.Ticks);
+
+    public bool TryAcceptRequest(string? requestId, long timestampMs, bool requireTimestamp, out string reason)
+        => _replayGuard.TryAccept(requestId, timestampMs, requireTimestamp, out reason);
 
     public async Task WriteJsonFrameSafeAsync<T>(T payload, CancellationToken ct)
     {
@@ -158,10 +163,28 @@ public sealed class TetherSession : IDisposable
             var sslOptions = new SslServerAuthenticationOptions
             {
                 ServerCertificate = _identity.Certificate,
-                ClientCertificateRequired = false,
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                ClientCertificateRequired = true,
+                EnabledSslProtocols = SslProtocols.Tls13,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-                RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) => true,
+                // Self-signed client certificates are expected (device identity is pinned), but the
+                // certificate must be well-formed and currently valid. Proof of possession and pin
+                // binding are enforced against HANDSHAKE_INIT after the application handshake.
+                RemoteCertificateValidationCallback = (sender, certificate, chain, sslPolicyErrors) =>
+                {
+                    if (certificate is not X509Certificate2 clientCert)
+                    {
+                        return false;
+                    }
+
+                    var now = DateTime.Now;
+                    if (now < clientCert.NotBefore.ToLocalTime() || now > clientCert.NotAfter.ToLocalTime())
+                    {
+                        return false;
+                    }
+
+                    _clientCertificate = clientCert;
+                    return true;
+                },
             };
 
             if (_identity.Certificate.HasPrivateKey)
@@ -304,6 +327,12 @@ public sealed class TetherSession : IDisposable
             return false;
         }
 
+        if (!ValidateClientCertificateBinding(_clientCertificate, init.PublicKey))
+        {
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected TLS client certificate: missing, expired, or not bound to the advertised device identity.");
+            return false;
+        }
+
         var knownDevice = _deviceManager.GetByFingerprint(phoneFingerprint);
         bool isAlreadyPaired = knownDevice != null && knownDevice.TrustState == DeviceTrustState.Paired;
 
@@ -393,7 +422,16 @@ public sealed class TetherSession : IDisposable
                 ServerCaps,
                 init.PublicKey,
                 init.DeviceName,
-                initFrameBytes);
+                initFrameBytes,
+                init.Capabilities,
+                IpAddress);
+
+            if (respPayload.Status == HandshakeStatus.PairingDenied)
+            {
+                _logger.Warning($"TetherSession [{SessionId}]: Pairing denied for {phoneFingerprint} (throttled or capacity reached).");
+                await WriteRawFrameSafeAsync(respBytes, serviceCt);
+                return false;
+            }
 
             using var pairingCts = CancellationTokenSource.CreateLinkedTokenSource(serviceCt);
             pairingCts.CancelAfter(TimeSpan.FromSeconds(PairingManager.ExpirationSeconds));
@@ -495,6 +533,13 @@ public sealed class TetherSession : IDisposable
 
         return false;
     }
+
+    /// <summary>
+    /// Binds the TLS client certificate to the pinned device identity advertised in HANDSHAKE_INIT.
+    /// Pinning trusts the key, not a CA chain, so the binding check is what authenticates the peer.
+    /// </summary>
+    internal static bool ValidateClientCertificateBinding(X509Certificate2? certificate, string expectedSpkiBase64)
+        => Tether.Shared.Security.TlsClientCertificateBinding.IsValid(certificate, expectedSpkiBase64);
 
     private bool TryVerifyHandshakeProof(
         byte[] proofBytes,

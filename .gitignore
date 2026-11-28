@@ -108,9 +108,6 @@ keystore.properties
 *.secret
 .aider*
 
-# Security audit and remediation notes
-AUDIT_FIXES.md
-SECURITY_FIXES.md
 CHANGELOG.md
 
 # Teamwork subagent workspace state

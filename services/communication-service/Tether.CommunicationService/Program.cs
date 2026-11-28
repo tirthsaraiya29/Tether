@@ -52,6 +52,7 @@ var host = builder
         services.AddSingleton<SessionManager>();
         services.AddSingleton<PairingManager>();
         services.AddSingleton<CapabilityManager>();
+        services.AddSingleton<UnlockAuthorizationService>();
         services.AddSingleton<PacketRouter>();
         services.AddSingleton<MdnsAdvertiser>();
         services.AddSingleton<UdpDiscovery>();

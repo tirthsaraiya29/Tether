@@ -84,7 +84,7 @@ public sealed class LinuxTokenStore
             return false;
         }
 
-        if (requiredCapability != null && !meta.Capabilities.Contains("*") && !meta.Capabilities.Contains(requiredCapability))
+        if (requiredCapability != null && !meta.Capabilities.Contains(requiredCapability))
         {
             return false;
         }

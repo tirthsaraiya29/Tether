@@ -463,30 +463,11 @@ public static class HardwareExecutor
         return exitCode == 0;
     }
 
-    private static IntPtr GetBestSessionToken(IntPtr userToken, out IntPtr linkedTokenToClose, ITetherLogger? logger = null)
-    {
-        linkedTokenToClose = IntPtr.Zero;
-        IntPtr pLinked = Marshal.AllocHGlobal(IntPtr.Size);
-        try
-        {
-            if (GetTokenInformation(userToken, TokenLinkedToken, pLinked, (uint)IntPtr.Size, out _))
-            {
-                IntPtr linked = Marshal.ReadIntPtr(pLinked);
-                if (linked != IntPtr.Zero)
-                {
-                    linkedTokenToClose = linked;
-                    logger?.Info("HardwareExecutor: using elevated linked token for user session execution.");
-                    return linked;
-                }
-            }
-        }
-        catch { }
-        finally
-        {
-            Marshal.FreeHGlobal(pLinked);
-        }
-        return userToken;
-    }
+    /// <summary>
+    /// Elevation policy for one-shot desktop helpers. Even when an elevated linked token exists,
+    /// it is not used unless the caller is an explicitly authorized privileged operation.
+    /// </summary>
+    internal static bool ShouldUseElevatedToken(bool callerExplicitlyAuthorized) => callerExplicitlyAuthorized;
 
     private static bool SpawnHelperDaemonInUserSession(uint activeSession, ITetherLogger logger)
     {
@@ -583,8 +564,10 @@ public static class HardwareExecutor
 
         try
         {
-            IntPtr tokenToDuplicate = GetBestSessionToken(userToken, out IntPtr linkedTokenToClose, logger);
-            try
+            // Least privilege: one-shot desktop helpers (media, brightness, telemetry) run with the
+            // interactive user's standard token. The elevated linked token is never preferred;
+            // genuinely privileged work must go through an explicitly authorized path.
+            IntPtr tokenToDuplicate = userToken;
             {
                 if (!DuplicateTokenEx(tokenToDuplicate, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
             {
@@ -653,10 +636,6 @@ public static class HardwareExecutor
                 }
             }
                 finally { CloseHandle(primaryToken); }
-            }
-            finally
-            {
-                if (linkedTokenToClose != IntPtr.Zero) CloseHandle(linkedTokenToClose);
             }
         }
         finally { CloseHandle(userToken); }

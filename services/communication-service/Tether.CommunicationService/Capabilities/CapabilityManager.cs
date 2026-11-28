@@ -119,7 +119,7 @@ public sealed class CapabilityManager
 
                 or "pwr_shutdown" or "pwr_reboot" or "pwr_sleep"
 
-                or "unlock" or "auth_ok" => "POWER_ELEVATED",
+                or "unlock" => "POWER_ELEVATED",
 
 
 
@@ -166,19 +166,22 @@ public sealed class CapabilityManager
 
         var caps = capabilities as IList<string> ?? capabilities.ToList();
 
-        if (caps.Contains("*"))
-            return true;
+        if (requiredCap == "*")
+            return false;
 
         if (caps.Contains(requiredCap, StringComparer.OrdinalIgnoreCase))
             return true;
 
+        // Explicit-only grants: container scopes never imply another capability.
+        // APP_MANAGEMENT does not grant APP_LAUNCH; SYSTEM_UNLOCK/SYSTEM_CONTROL do not
+        // grant POWER_ELEVATED. Each operation requires its exact grant.
+
         if (requiredCap.Equals("APP_LAUNCH", StringComparison.OrdinalIgnoreCase) &&
-            caps.Contains("APP_MANAGEMENT", StringComparer.OrdinalIgnoreCase))
+            caps.Contains("APP_LAUNCH", StringComparer.OrdinalIgnoreCase))
             return true;
 
         if (requiredCap.Equals("POWER_ELEVATED", StringComparison.OrdinalIgnoreCase) &&
-            (caps.Contains("SYSTEM_UNLOCK", StringComparer.OrdinalIgnoreCase) ||
-             caps.Contains("SYSTEM_CONTROL", StringComparer.OrdinalIgnoreCase)))
+            caps.Contains("POWER_ELEVATED", StringComparer.OrdinalIgnoreCase))
             return true;
 
         return false;
@@ -247,7 +250,7 @@ public sealed class CapabilityManager
 
     public static IEnumerable<string> ElevatedCapabilities =>
 
-        new[] { "MEDIA", "APP_LAUNCH", "FILES", "POWER_ELEVATED", "WINDOWS_ADMIN", "APP_MANAGEMENT", "TERMINAL", "NOTIFICATIONS" };
+        new[] { "MEDIA", "APP_LAUNCH", "FILES", "POWER_ELEVATED", "WINDOWS_ADMIN", "APP_MANAGEMENT", "TERMINAL", "NOTIFICATIONS", "INPUT" };
 
 }
 
