@@ -109,11 +109,18 @@ class ProductionSecurityEngine {
                 }
             } catch (e: UserNotAuthenticatedException) {
                 // Same as above — do not destroy the key over an auth gate.
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                // Android Keystore authorizations are immutable. If an older identity key
+                // cannot perform raw ECDSA digest signing, it cannot authenticate TLS 1.3.
+                // Rotate only this unusable identity key; do not weaken TLS or export key
+                // material. The resulting identity fingerprint changes and peers must re-pair.
+                Log.w(TAG, "Existing identity key is not compatible with TLS 1.3 raw ECDSA signing; rotating the unusable key. Existing paired peers will need to re-pair.", e)
                 try {
                     keyStore.deleteEntry(EC_IDENTITY_ALIAS)
                     cachedPublicKeyBytes = null
-                } catch (_: Exception) {}
+                } catch (deleteError: Exception) {
+                    throw IllegalStateException("Unable to replace TLS-incompatible Android identity key", deleteError)
+                }
             }
         }
 
