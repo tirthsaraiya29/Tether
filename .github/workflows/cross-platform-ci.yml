@@ -1,0 +1,92 @@
+name: Cross-platform build and tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/communication-service/Tether.LinuxDaemon/**"
+      - "apps/android-companion/**"
+      - "shared/**"
+      - "services/event-bus/**"
+      - "services/trust-engine/**"
+      - "services/recovery-engine/**"
+      - "services/enforcement-engine/**"
+      - "tests/Tether.LinuxTests/**"
+      - ".github/workflows/cross-platform-ci.yml"
+  pull_request:
+    paths:
+      - "services/communication-service/Tether.LinuxDaemon/**"
+      - "apps/android-companion/**"
+      - "shared/**"
+      - "services/event-bus/**"
+      - "services/trust-engine/**"
+      - "services/recovery-engine/**"
+      - "services/enforcement-engine/**"
+      - "tests/Tether.LinuxTests/**"
+      - ".github/workflows/cross-platform-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-platform-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-daemon:
+    name: Linux daemon build and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore Linux test project
+        run: dotnet restore tests/Tether.LinuxTests/Tether.LinuxTests.csproj
+
+      - name: Build Linux daemon
+        run: dotnet build services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --no-restore
+
+      - name: Run Linux tests
+        run: dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj --configuration Release --no-build --logger "trx;LogFileName=linux-tests.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-test-results
+          path: "**/linux-tests.trx"
+          if-no-files-found: ignore
+
+  android:
+    name: Android companion build and unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 37 SDK
+        run: sdkmanager "platforms;android-37" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and test Android companion
+        working-directory: apps/android-companion
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
