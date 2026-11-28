@@ -1780,8 +1780,8 @@
 .image-viewer-btn:hover { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.3); transform: translateY(-1px); }
 .image-viewer-btn:focus-visible { outline: 2px solid #a3e635; outline-offset: 3px; }
 .image-viewer-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.image-viewer-stage { position: relative; min-height: 0; width: min(100%, 1600px); margin: 8px auto; display: grid; place-items: center; overflow: hidden; touch-action: pan-y; }
-.image-viewer-image { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 5px; box-shadow: 0 24px 100px rgba(0,0,0,.45); transform: translate3d(0,0,0) scale(1); transform-origin: center center; transition: transform .16s ease; user-select: none; -webkit-user-drag: none; }
+.image-viewer-stage { position: relative; min-width: 0; min-height: 0; width: min(100%, 1600px); height: 100%; margin: 8px auto; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: pan-y; }
+.image-viewer-image { display: block; flex: 0 0 auto; width: auto; height: auto; max-width: none; max-height: none; object-fit: contain; border-radius: 5px; box-shadow: 0 24px 100px rgba(0,0,0,.45); transform: translate3d(0,0,0) scale(1); transform-origin: center center; transition: transform .16s ease; user-select: none; -webkit-user-drag: none; }
 .image-viewer-image.is-zoomed { cursor: grab; }
 .image-viewer-image.is-dragging { cursor: grabbing; transition: none; }
 .image-viewer-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 54px; border-radius: 14px; background: rgba(10,15,20,.72); }
@@ -2021,12 +2021,24 @@
   var originalLink = viewer.querySelector('.image-viewer-link');
   var currentIndex = 0, zoom = 1, panX = 0, panY = 0, previousFocus = null, pointerStart = null;
   var visibleImages = [];
+  var zoomOutButton = viewer.querySelector('[data-action="zoom-out"]');
+  function fitImage() {
+    if (!image.naturalWidth || !image.naturalHeight || !stage.clientWidth || !stage.clientHeight) return;
+    var availableWidth = Math.max(1, stage.clientWidth - 104);
+    var availableHeight = Math.max(1, stage.clientHeight - 20);
+    var fit = Math.min(1, availableWidth / image.naturalWidth, availableHeight / image.naturalHeight);
+    image.style.width = Math.round(image.naturalWidth * fit) + "px";
+    image.style.height = Math.round(image.naturalHeight * fit) + "px";
+    applyTransform();
+  }
   function refreshImages() {
     visibleImages = candidates.filter(function (img) { return img.isConnected && img.getClientRects().length > 0; });
   }
   function applyTransform() {
     image.style.transform = 'translate3d(' + panX + 'px,' + panY + 'px,0) scale(' + zoom + ')';
     image.classList.toggle('is-zoomed', zoom > 1);
+    zoomOutButton.disabled = zoom <= 1;
+    zoomOutButton.setAttribute('aria-disabled', zoom <= 1 ? 'true' : 'false');
   }
   function resetZoom() { zoom = 1; panX = 0; panY = 0; applyTransform(); }
   function show(index) {
@@ -2035,7 +2047,11 @@
     currentIndex = (index + visibleImages.length) % visibleImages.length;
     var source = visibleImages[currentIndex];
     var src = source.currentSrc || source.src;
+    image.onload = fitImage;
+    image.style.width = 'auto';
+    image.style.height = 'auto';
     image.src = src;
+    if (image.complete && image.naturalWidth) fitImage();
     image.alt = source.alt || 'Tether screenshot';
     title.textContent = source.alt || 'Tether screenshot';
     count.textContent = (currentIndex + 1) + ' / ' + visibleImages.length;
@@ -2064,6 +2080,8 @@
     if (previousFocus && previousFocus.focus) previousFocus.focus();
   }
   function changeZoom(delta) { zoom = Math.max(1, Math.min(5, zoom + delta)); if (zoom === 1) { panX = 0; panY = 0; } applyTransform(); }
+  window.addEventListener('resize', function () { if (viewer.classList.contains('is-open')) { if (zoom === 1) fitImage(); else applyTransform(); } });
+  if (window.ResizeObserver) new ResizeObserver(function () { if (viewer.classList.contains('is-open') && zoom === 1) fitImage(); }).observe(stage);
   doc.addEventListener('click', function (event) {
     var img = event.target.closest && event.target.closest('img.image-viewer-trigger');
     if (img) { event.preventDefault(); open(img); }
