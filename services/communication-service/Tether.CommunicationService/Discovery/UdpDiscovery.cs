@@ -304,9 +304,10 @@ public sealed class UdpDiscovery : IDisposable
         // Retry without broadening the bind address or weakening packet validation.
         while (!ct.IsCancellationRequested)
         {
-            var client = new UdpClient();
+            UdpClient? client = null;
             try
             {
+                client = new UdpClient();
                 client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 client.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
                 client.EnableBroadcast = true;
@@ -316,7 +317,7 @@ public sealed class UdpDiscovery : IDisposable
             }
             catch (Exception ex)
             {
-                client.Dispose();
+                client?.Dispose();
                 _udpClient = null;
                 _logger.Warning($"Could not bind UDP discovery socket on port {UdpPort}: {ex.Message}. Retrying in 5 seconds.");
                 try
@@ -332,6 +333,8 @@ public sealed class UdpDiscovery : IDisposable
 
         if (ct.IsCancellationRequested || _udpClient == null)
         {
+            _udpClient?.Dispose();
+            _udpClient = null;
             return;
         }
 
