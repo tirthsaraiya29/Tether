@@ -253,7 +253,9 @@ public sealed class LinuxPairingManager
             try
             {
                 pending.Pake.ValidateRound1PayloadReceived(PakeProtocol.FromWire(clientRound1));
-                serverRound2 = PakeProtocol.ToWire(pending.Pake.CreateRound2PayloadToSend());
+                JPakeRound2Payload round2 = pending.Pake.CreateRound2PayloadToSend();
+                pending.ServerRound2 = round2;
+                serverRound2 = PakeProtocol.ToWire(round2);
                 return true;
             }
             catch (Exception ex)
