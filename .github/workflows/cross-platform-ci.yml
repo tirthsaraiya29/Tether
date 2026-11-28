@@ -87,7 +87,7 @@ jobs:
           LICENSE_STATUS=$?
           set -o pipefail
           test "$LICENSE_STATUS" -eq 0
-          "$SDKMANAGER" "platforms;android-37"
+          "$SDKMANAGER" "platforms;android-37.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
