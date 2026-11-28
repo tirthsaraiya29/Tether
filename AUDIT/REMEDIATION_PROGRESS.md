@@ -1,6 +1,6 @@
 # Remediation Progress Log
 
-Branch: `main` (changes pushed through the GitHub connector; latest repair commit `6bb8422`)
+Branch: `main` (changes pushed through the GitHub connector; latest code/config commit `5a9eddb`)
 Baseline: `d3df8bf`
 
 Verification legend: **unit** = automated test run here; **build** = compiled here;
@@ -36,11 +36,16 @@ no representative environment available.
 | 24 | README systemd sandbox claims corrected to match the shipped unit (`ProtectSystem=full`, `ProtectHome=no`, `PrivateTmp=yes`) | `d052d78` | documentation review |
 | 25 | File-transfer proof timestamp conversion now rejects out-of-range Unix timestamps as 401 instead of allowing an exception to escape the auth middleware | `25d6ee5` | code-reviewed via GitHub; build/runtime not run here |
 | 26 | Linux desktop capture no longer guesses DISPLAY=:0; wmctrl and ffmpeg stdout/stderr are drained concurrently with timeout enforcement, and unknown desktop geometry is not fabricated as 1920×1080 | `6bb8422` | code-reviewed via GitHub; real X11/Wayland validation not run here |
+| 27 | Canonical path resolution now resolves the nearest existing ancestor for non-existent upload targets and rejects parent-traversal segments before normalization | `bf5c5314` | Linux CI regression suite passed |
+| 28 | Dangling symlink targets are resolved while appending missing path segments; a regression test covers a symlink to a not-yet-created directory outside the allowed root | `ab354941`, `5aadca83` | Linux CI regression suite passed |
+| 29 | Disk telemetry filters kernel pseudo-filesystems and isolates unreadable mounts; Linux OS descriptions explicitly identify Linux regardless of distro PRETTY_NAME | `d242359e`, `54ad8cfa` | Linux CI regression suite passed |
+| 30 | Added a GitHub Actions workflow that builds the Linux daemon, runs Linux tests, and builds/tests the Android companion using the API 37.0 platform package | `1ac5bdda`, `01956fa8`, `70fc88d5`, `2d644f96`, `d7e5032c`, `5a9eddb5` | workflow executing on main |
+| 31 | GitHub Actions on Ubuntu 24.04: Linux daemon Release build succeeded with 0 warnings/0 errors; Linux tests passed 137, failed 0, skipped 8 (145 total) | `5aadca83` run `46147842976` | passed |
 
 
 ## Latest connector-driven follow-up
 
-The follow-up changes above were authored directly against `main` through the GitHub connector. No local clone, compiler, Android SDK, Linux desktop, or Android device was available in this execution environment. GitHub CodeQL workflows were observed passing for commits through `d052d78`; workflows for the subsequent Android transport/UI commits were still running when this log was updated. Do not treat these source edits as build-verified. The `RunCapture`/`RunTool` helpers in the current baseline already drain redirected output asynchronously and enforce process timeouts; that earlier suspected timeout defect was not reintroduced or changed in this pass.
+The follow-up changes above were authored and pushed directly to `main` through the GitHub connector. A local clone was not available in this execution environment, so edits were made against the live GitHub files. GitHub Actions on Ubuntu 24.04 verified the Linux daemon build and all 145 Linux tests (137 passed, 8 skipped, 0 failed). CodeQL passed on the C# and Java/Kotlin change commits. The Android API 37.0 SDK installation succeeded; the Android Gradle build/unit-test job was still running at the time this report was updated. No physical Linux desktop, Windows host, or Android device was available for real cross-device validation. The `RunCapture`/`RunTool` helpers in the current baseline already drain redirected output asynchronously and enforce process timeouts; the additional desktop/window process pipe handling was fixed in row 26.
 
 ## Findings closed
 D1–D9 in `AUDIT/CROSS_PLATFORM_GAP_REPORT.md`, except D9: the stress test passed on every
