@@ -1350,11 +1350,386 @@
   
 
     
-    .audience-switch { display:inline-flex; align-items:center; gap:8px; margin-left:4px; }
-    .audience-switch label { color:var(--text-subtle); font-size:.78rem; white-space:nowrap; }
-    .audience-switch select { min-height:36px; max-width:150px; padding:6px 28px 6px 10px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--surface-raised); color:var(--silver); font:inherit; font-size:.82rem; }
-    @media(max-width:768px) { .audience-switch { margin:8px 0; justify-content:space-between; } .audience-switch select { max-width:none; flex:1; } }
+    /* Header layout hardening: let navigation wrap instead of colliding with GitHub. */
+    .header-inner {
+      flex-wrap: wrap;
+      row-gap: 8px;
+      padding-block: 8px;
+    }
+    .brand {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+    .primary-nav {
+      flex: 1 1 0;
+      min-width: 0;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      column-gap: 4px;
+      row-gap: 4px;
+    }
+    .nav-link {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      padding-inline: 9px;
+      font-size: .84rem;
+    }
+    .audience-switch {
+      flex: 0 1 224px;
+      max-width: 224px;
+      min-width: 0;
+      margin-left: 2px;
+    }
+    .audience-switch label {
+      flex: 0 0 auto;
+    }
+    .audience-select-wrap {
+      flex: 1 1 0;
+      min-width: 0;
+      width: 100%;
+    }
+    .audience-switch select {
+      display: block;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .primary-nav > .btn {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      margin-left: 2px;
+    }
+    .nav-toggle {
+      align-items: center;
+      justify-content: center;
+      min-height: 40px;
+      padding: 8px 13px;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      background: var(--green-wash);
+      color: var(--green);
+      font-size: .84rem;
+      font-weight: 650;
+      line-height: 1;
+      transition: background var(--dur-fast) ease-out, border-color var(--dur-fast) ease-out;
+    }
+    .nav-toggle:hover {
+      border-color: var(--green);
+      background: var(--green-mid);
+    }
 
+    /* Switch to a contained, full-width menu before the desktop row gets crowded. */
+    @media (max-width: 1024px) {
+      .header-inner {
+        min-height: var(--header-h);
+        flex-wrap: nowrap;
+        padding-block: 0;
+      }
+      .primary-nav {
+        display: none;
+      }
+      .nav-toggle {
+        display: inline-flex;
+        margin-left: auto;
+        flex: 0 0 auto;
+      }
+      .primary-nav.nav-open {
+        display: flex;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        width: 100%;
+        box-sizing: border-box;
+        flex-direction: column;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 5px;
+        padding: 14px var(--gutter) 18px;
+        margin: 0;
+        background: rgba(2, 4, 3, .98);
+        border-bottom: 1px solid var(--border-strong);
+        box-shadow: 0 18px 42px rgba(0, 0, 0, .58);
+        opacity: 0;
+        transform: translateY(-8px);
+        transition: opacity .2s var(--ease-out), transform .2s var(--ease-out);
+      }
+      .primary-nav.nav-open.is-visible {
+        opacity: 1;
+        transform: none;
+      }
+      .primary-nav .nav-link {
+        width: 100%;
+        min-height: 42px;
+        padding-inline: 12px;
+      }
+      .primary-nav .audience-switch {
+        display: flex;
+        width: 100%;
+        max-width: none;
+        margin: 8px 0;
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .primary-nav .audience-select-wrap {
+        flex: 1 1 auto;
+        max-width: none;
+      }
+      .primary-nav .audience-switch select {
+        min-height: 44px;
+      }
+      .primary-nav > .btn {
+        align-self: flex-start;
+        margin: 2px 0 0;
+      }
+    }
+
+    @media (min-width: 1025px) {
+      .nav-toggle {
+        display: none;
+      }
+    }
+
+
+    /* Custom audience picker — fully themed popup, independent of native OS menus. */
+    .audience-switch {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex: 0 1 226px;
+      max-width: 226px;
+      min-width: 0;
+      margin-left: 2px;
+    }
+    .audience-label {
+      color: var(--text-subtle);
+      font-size: .66rem;
+      font-weight: 700;
+      letter-spacing: .09em;
+      line-height: 1;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .audience-picker {
+      position: relative;
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    .audience-trigger {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      width: 100%;
+      min-width: 0;
+      min-height: 42px;
+      padding: 6px 11px 6px 12px;
+      border: 1px solid rgba(0, 255, 157, .23);
+      border-radius: 9px;
+      background: linear-gradient(145deg, rgba(0, 255, 157, .09), rgba(8, 17, 12, .96) 72%);
+      color: var(--silver);
+      text-align: left;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 3px 12px rgba(0,0,0,.18);
+      transition: border-color .18s ease, background .18s ease, box-shadow .18s ease;
+    }
+    .audience-trigger:hover,
+    .audience-picker.is-open .audience-trigger {
+      border-color: rgba(0,255,157,.58);
+      background: linear-gradient(145deg, rgba(0,255,157,.14), rgba(8,17,12,.98) 72%);
+      box-shadow: 0 0 0 3px rgba(0,255,157,.055), 0 8px 22px rgba(0,0,0,.25);
+    }
+    .audience-trigger:focus-visible,
+    .audience-option:focus-visible {
+      outline: 2px solid var(--green);
+      outline-offset: 3px;
+    }
+    .audience-trigger-copy,
+    .audience-option-copy {
+      display: grid;
+      min-width: 0;
+      gap: 3px;
+    }
+    .audience-trigger-eyebrow {
+      color: var(--text-subtle);
+      font-size: .54rem;
+      font-weight: 750;
+      letter-spacing: .12em;
+      line-height: 1;
+    }
+    .audience-trigger-value {
+      overflow: hidden;
+      color: var(--silver);
+      font-size: .8rem;
+      font-weight: 650;
+      line-height: 1.2;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .audience-trigger-chevron {
+      width: 15px;
+      height: 15px;
+      flex: 0 0 auto;
+      fill: none;
+      stroke: var(--green);
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transition: transform .2s ease;
+    }
+    .audience-picker.is-open .audience-trigger-chevron { transform: rotate(180deg); }
+    .audience-menu {
+      position: absolute;
+      z-index: 1200;
+      top: calc(100% + 11px);
+      right: 0;
+      width: min(316px, calc(100vw - 32px));
+      padding: 9px;
+      overflow: hidden;
+      border: 1px solid rgba(0,255,157,.22);
+      border-radius: 15px;
+      background:
+        radial-gradient(ellipse at 100% 0%, rgba(0,255,157,.105), transparent 48%),
+        linear-gradient(155deg, #101a15 0%, #080e0b 62%, #060a08 100%);
+      box-shadow: 0 22px 65px rgba(0,0,0,.72), 0 0 0 1px rgba(255,255,255,.025) inset, 0 0 28px rgba(0,255,157,.055);
+      transform-origin: top right;
+      animation: audience-menu-in .16s ease-out both;
+    }
+    .audience-menu[hidden] { display: none; }
+    @keyframes audience-menu-in {
+      from { opacity: 0; transform: translateY(-6px) scale(.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .audience-menu-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 10px 11px;
+      color: #81948a;
+      font-size: .59rem;
+      font-weight: 750;
+      letter-spacing: .13em;
+    }
+    .audience-menu-indicator {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px rgba(0,255,157,.75);
+    }
+    .audience-option {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      width: 100%;
+      min-height: 61px;
+      padding: 9px 10px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--silver);
+      text-align: left;
+      cursor: pointer;
+      transition: background .16s ease, border-color .16s ease, transform .16s ease;
+    }
+    .audience-option + .audience-option { margin-top: 3px; }
+    .audience-option:hover {
+      border-color: rgba(0,255,157,.13);
+      background: rgba(0,255,157,.065);
+      transform: translateX(2px);
+    }
+    .audience-option.is-current {
+      border-color: rgba(0,255,157,.2);
+      background: linear-gradient(100deg, rgba(0,255,157,.105), rgba(0,255,157,.025));
+    }
+    .audience-option-icon {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      flex: 0 0 34px;
+      place-items: center;
+      border: 1px solid rgba(0,255,157,.18);
+      border-radius: 9px;
+      background: rgba(0,255,157,.055);
+      color: #7de9b9;
+      font-size: .65rem;
+      font-weight: 750;
+      letter-spacing: .04em;
+    }
+    .audience-option.is-current .audience-option-icon {
+      border-color: rgba(0,255,157,.4);
+      background: rgba(0,255,157,.12);
+      color: var(--green);
+    }
+    .audience-option-copy { flex: 1 1 auto; }
+    .audience-option-title {
+      color: #edf5f0;
+      font-size: .82rem;
+      font-weight: 680;
+      line-height: 1.2;
+    }
+    .audience-option-description {
+      color: #87968e;
+      font-size: .68rem;
+      line-height: 1.35;
+    }
+    .audience-option-check {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      fill: none;
+      stroke: var(--green);
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      opacity: 0;
+      transform: scale(.75);
+      transition: opacity .16s ease, transform .16s ease;
+    }
+    .audience-option.is-current .audience-option-check {
+      opacity: 1;
+      transform: scale(1);
+    }
+    .audience-menu-footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 8px 3px 0;
+      padding: 11px 8px 4px;
+      border-top: 1px solid rgba(255,255,255,.07);
+      color: #718078;
+      font-size: .65rem;
+    }
+    .audience-menu-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--green);
+      opacity: .8;
+    }
+    @media (max-width: 1024px) {
+      .primary-nav .audience-switch {
+        display: flex;
+        width: 100%;
+        max-width: none;
+        margin: 8px 0;
+        justify-content: space-between;
+      }
+      .primary-nav .audience-picker { flex: 1 1 auto; }
+      .primary-nav .audience-menu {
+        right: 0;
+        left: 0;
+        width: 100%;
+        box-sizing: border-box;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .audience-trigger, .audience-trigger-chevron, .audience-option,
+      .audience-option-check { transition: none; }
+      .audience-menu { animation: none; }
+    }
+
+
+  
     .doc-hero { padding:clamp(64px,9vw,112px) 0 52px; background:radial-gradient(ellipse at 50% 0%,rgba(0,255,157,.12),transparent 62%); }
     .doc-hero .lede { max-width:70ch; font-size:1.12rem; margin-top:20px; line-height:1.8; }
     .doc-meta { display:flex; flex-wrap:wrap; gap:10px; margin-top:24px; }
@@ -1390,12 +1765,35 @@
     .doc-footer p { font-size:.85rem; }
     @media(max-width:600px) { .doc-table th,.doc-table td { padding:10px; } .doc-hero { padding-top:52px; } }
 </style></head><body>
-<a class="skip-link" href="#main">Skip to content"> </a><header class="site-header" id="site-header"><div class="container header-inner">
-<a href="/" class="brand"><span class="brand-mark" aria-hidden="true"><img src="docs/assets/branding/tether-logo-64.png" alt="Tether" width="26" height="26" class="brand-logo"></span>Tether</a>
-<nav class="primary-nav" id="primary-nav" aria-label="Main">
-<a href="/" class="nav-link">Home</a><a href="/power" class="nav-link">Power users</a><a href="/dev" class="nav-link">Developers</a>
-<div class="audience-switch"><label for="audience-page">View</label><select id="audience-page" aria-label="Choose a Tether guide" onchange="if(this.value) window.location.href=this.value"><option value="/">Normal</option><option value="/power">Power users</option><option value="/dev" selected>Developers</option></select></div>
-<a href="https://github.com/tirthsaraiya29/Tether" class="btn btn-sm btn-green" target="_blank" rel="noopener">GitHub</a></nav></div></header>
+<a class="skip-link" href="#main">Skip to content"> </a><header class="site-header" id="site-header">
+  <div class="container header-inner">
+    <a href="/" class="brand">
+      <span class="brand-mark" aria-hidden="true"><img src="docs/assets/branding/tether-logo-64.png" alt="Tether" width="26" height="26" class="brand-logo"></span>
+      Tether
+    </a>
+    <button class="nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="primary-nav"><span data-nav-toggle-label>Menu</span></button>
+    <nav class="primary-nav" id="primary-nav" aria-label="Main">
+      <a href="/" class="nav-link">Home</a>
+      <a href="/power" class="nav-link">Power users</a>
+      <a href="/dev" class="nav-link is-active" aria-current="page">Developers</a>
+      <div class="audience-switch" id="audience-switch">
+        <span class="audience-label">Explore Tether</span>
+        <div class="audience-picker">
+          <button class="audience-trigger" id="audience-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="audience-menu">
+            <span class="audience-trigger-copy"><span class="audience-trigger-eyebrow">CURRENT VIEW</span><span class="audience-trigger-value" id="audience-current">Developers</span></span>
+            <svg class="audience-trigger-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+          </button>
+          <div class="audience-menu" id="audience-menu" role="listbox" aria-label="Choose a Tether guide" tabindex="-1" hidden>
+            <div class="audience-menu-heading"><span>CHOOSE YOUR EXPERIENCE</span><span class="audience-menu-indicator" aria-hidden="true"></span></div>
+            <button class="audience-option" type="button" role="option" aria-selected="false" data-value="/" data-title="Overview"><span class="audience-option-icon" aria-hidden="true">01</span><span class="audience-option-copy"><span class="audience-option-title">Overview</span><span class="audience-option-description">The essentials and core features</span></span><svg class="audience-option-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.2 3.2L13 4.5"/></svg></button><button class="audience-option" type="button" role="option" aria-selected="false" data-value="/power" data-title="Power users"><span class="audience-option-icon" aria-hidden="true">02</span><span class="audience-option-copy"><span class="audience-option-title">Power users</span><span class="audience-option-description">Advanced workflows and controls</span></span><svg class="audience-option-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.2 3.2L13 4.5"/></svg></button><button class="audience-option is-current" type="button" role="option" aria-selected="true" data-value="/dev" data-title="Developers"><span class="audience-option-icon" aria-hidden="true">03</span><span class="audience-option-copy"><span class="audience-option-title">Developers</span><span class="audience-option-description">Architecture, APIs and internals</span></span><svg class="audience-option-check" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.2 3.2L13 4.5"/></svg></button>
+            <div class="audience-menu-footer"><span class="audience-menu-dot"></span> One project. Three ways to explore.</div>
+          </div>
+        </div>
+      </div>
+      <a href="https://github.com/tirthsaraiya29/Tether" class="btn btn-sm btn-green" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </div>
+</header>
 <main id="main">
 <section class="doc-hero"><div class="container"><p class="eyebrow">ENGINEERING NOTES · FOR DEVELOPERS</p><h1>Tether, under the hood.</h1><p class="lede">An implementation-oriented guide to the current repository: process boundaries, network discovery, TLS transport, pairing and trust, Windows sign-in integration, desktop-session IPC, file transfer, Linux components, and the places contributors should start reading.</p><div class="doc-meta"><span class="chip">Kotlin · C# · C/C++</span><span class="chip">TLS 1.3 · TCP</span><span class="chip">Protocol v2.0</span><span class="chip">Active development</span></div><nav class="doc-toc" aria-label="On this page"><a href="#architecture">Architecture</a><a href="#network">Network & transport</a><a href="#pairing">Pairing protocol</a><a href="#trust">Trust storage</a><a href="#windows">Windows integration</a><a href="#android">Android</a><a href="#files">File transfer</a><a href="#linux">Linux</a><a href="#security">Security model</a><a href="#repo">Repository map</a><a href="#contributing">Build & contribute</a></nav></div></section>
 <section class="doc-section" id="architecture"><div class="container"><p class="eyebrow">01 · SYSTEM ARCHITECTURE</p><h2>Process boundaries are a core design decision</h2><p>Tether is a multi-process, multi-platform system. On Windows, the network-facing service runs independently of the interactive desktop. A session helper runs where desktop input and user-session APIs are available. The native Credential Provider participates in Windows sign-in. Android is the companion and trust-bearing endpoint.</p>
@@ -1466,4 +1864,111 @@ Windows LogonUI
 </div></section>
 <section class="doc-section" id="contributing"><div class="container"><p class="eyebrow">11 · BUILDING & CONTRIBUTING</p><h2>Make changes with the boundary in mind</h2><p>Use the repository README as the authoritative source for current SDK versions, prerequisites, build commands and installer instructions. This page is an architecture map, not a substitute for the build scripts or CI configuration.</p><h3>Before changing a subsystem</h3><ul><li>Trace the complete request path from Android UI/service through transport, routing, service/helper IPC and back.</li><li>Identify the trust state required for the operation. “Connected” and “trusted” must remain separate states.</li><li>Check both sides of every wire-format change. Shared DTOs and Kotlin/C# protocol definitions must stay compatible.</li><li>Add tests for malformed frames, oversized payloads, disconnects, retries, duplicate requests, cancellation and restart behavior.</li><li>For Windows sign-in or installer work, preserve recovery paths and test on a disposable VM or machine snapshot.</li><li>For file transfer, test traversal, reparse points, reserved names, disk exhaustion, cancellation and partial-file cleanup.</li><li>Never log private keys, PINs, bearer tokens, sensitive file paths or full authentication payloads.</li></ul>
 <p>Repository: <a href="https://github.com/tirthsaraiya29/Tether">github.com/tirthsaraiya29/Tether</a> · <a href="https://github.com/tirthsaraiya29/Tether/blob/main/README.md">README and build instructions</a> · <a href="https://github.com/tirthsaraiya29/Tether/issues">Issues</a></p><p>For the non-developer explanation, <a href="/power">read the power user guide</a>. For the short version, <a href="/">return to the homepage</a>.</p></div></section></main><footer class="doc-footer"><div class="container"><p><strong style="color:var(--silver)">Tether</strong> · Open-source, local-first device companion software.</p><p>Still in active development. These pages describe the current implementation as understood from the source; features and platform support may change. Tether has not had an independent security audit.</p><p style="margin-top:12px"><a href="/">Home</a> · <a href="/power">Power user guide</a> · <a href="/dev">Developer documentation</a> · <a href="https://github.com/tirthsaraiya29/Tether">Source code</a></p></div></footer>
-<script>document.addEventListener('scroll',function(){var h=document.getElementById('site-header');if(h)h.classList.toggle('is-scrolled',window.scrollY>8)},{passive:true});</script></body></html>
+<script>document.addEventListener('scroll',function(){var h=document.getElementById('site-header');if(h)h.classList.toggle('is-scrolled',window.scrollY>8)},{passive:true});</script>
+<script>
+(function () {
+  'use strict';
+  var doc = document;
+  var header = doc.getElementById('site-header');
+  var navToggle = doc.getElementById('nav-toggle');
+  var navPanel = doc.getElementById('primary-nav');
+  function setNavOpen(open) {
+    if (!header || !navToggle || !navPanel) return;
+    navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var label = navToggle.querySelector('[data-nav-toggle-label]');
+    if (label) label.textContent = open ? 'Close' : 'Menu';
+    if (open) {
+      navPanel.classList.add('nav-open');
+      requestAnimationFrame(function () { navPanel.classList.add('is-visible'); });
+    } else {
+      navPanel.classList.remove('is-visible');
+      navPanel.classList.remove('nav-open');
+    }
+  }
+  if (navToggle && navPanel) {
+    navToggle.addEventListener('click', function () {
+      setNavOpen(navToggle.getAttribute('aria-expanded') !== 'true');
+    });
+    navPanel.addEventListener('click', function (event) {
+      if (event.target.closest('a')) setNavOpen(false);
+    });
+    doc.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') setNavOpen(false);
+    });
+  }
+  var root = doc.getElementById('audience-switch');
+  if (root) {
+    var picker = root.querySelector('.audience-picker');
+    var trigger = doc.getElementById('audience-trigger');
+    var menu = doc.getElementById('audience-menu');
+    var current = doc.getElementById('audience-current');
+    var options = Array.prototype.slice.call(menu.querySelectorAll('[role="option"]'));
+    var activeIndex = Math.max(0, options.findIndex(function (option) {
+      return option.getAttribute('aria-selected') === 'true';
+    }));
+    function setActive(index, focusOption) {
+      activeIndex = (index + options.length) % options.length;
+      options.forEach(function (option, i) {
+        option.classList.toggle('is-current', i === activeIndex);
+        option.setAttribute('aria-selected', i === activeIndex ? 'true' : 'false');
+      });
+      if (focusOption) options[activeIndex].focus();
+    }
+    function close(restoreFocus) {
+      picker.classList.remove('is-open');
+      menu.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) trigger.focus();
+    }
+    function open(index) {
+      menu.hidden = false;
+      picker.classList.add('is-open');
+      trigger.setAttribute('aria-expanded', 'true');
+      setActive(index == null ? activeIndex : index, true);
+    }
+    trigger.addEventListener('click', function () {
+      if (menu.hidden) open(activeIndex);
+      else close(false);
+    });
+    options.forEach(function (option, index) {
+      option.addEventListener('click', function () {
+        var destination = option.getAttribute('data-value');
+        if (!destination) return;
+        current.textContent = option.getAttribute('data-title') || option.textContent.trim();
+        setActive(index, false);
+        close(false);
+        if (window.location.pathname !== destination) window.location.href = destination;
+        else trigger.focus();
+      });
+      option.addEventListener('mouseenter', function () { setActive(index, false); });
+    });
+    trigger.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault(); open(activeIndex);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault(); open(activeIndex - 1);
+      }
+    });
+    menu.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); setActive(activeIndex + 1, true); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(activeIndex - 1, true); }
+      else if (event.key === 'Home') { event.preventDefault(); setActive(0, true); }
+      else if (event.key === 'End') { event.preventDefault(); setActive(options.length - 1, true); }
+      else if (event.key === 'Escape') { event.preventDefault(); close(true); }
+      else if (event.key === 'Tab') close(false);
+    });
+    doc.addEventListener('pointerdown', function (event) {
+      if (!root.contains(event.target) && !menu.hidden) close(false);
+    });
+    doc.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && !menu.hidden) close(true);
+    });
+  }
+  if (header) {
+    var onScroll = function () { header.classList.toggle('is-scrolled', window.scrollY > 8); };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  }
+})();
+</script>
+</body></html>
