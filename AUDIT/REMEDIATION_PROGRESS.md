@@ -1,6 +1,6 @@
 # Remediation Progress Log
 
-Branch: `main` (local only; nothing pushed)
+Branch: `main` (changes pushed through the GitHub connector; latest code/config commit `5a9eddb`)
 Baseline: `d3df8bf`
 
 Verification legend: **unit** = automated test run here; **build** = compiled here;
@@ -27,6 +27,25 @@ no representative environment available.
 | 15 | Router contracts/authorization: `guid` for power plans, `updates` response key, MEDIA required for laptop state, POWER_ELEVATED for lock commands, structured errors for missing capabilities; service name validation/parsing; failed update checks report `-1`/`checkSucceeded=false` | `80738f3` | unit |
 | 16 | Desktop/app control runs as the desktop user with real display/XAUTHORITY; window ids validated; pid termination removed; window geometry no longer invented; ffmpeg bounded by timeout; window snap/state implemented on Linux; `GET_METADATA`, app catalog, service filter and `APP_LAUNCH path` aligned; Wayland window enumeration advertises unsupported | `80738f3`, `f2149ba`, `391eac7` | unit, build |
 | 17 | Android terminal uses the authenticated peer OS for labels/default shell/shortcuts/clear, no longer fabricates a PowerShell tab from out-of-order output, and does not send input to a phantom session; peer telemetry/wallpaper/metrics reset on connect and Forget | `f2149ba`, `b10b665` | build (Android), unit |
+| 18 | Linux active desktop session discovery now filters for active local graphical logind sessions and reads the session leader's real environment; removed UID 1000, :0, wayland-0 and GNOME assumptions | `f0b8535` | code-reviewed via GitHub; build/runtime not run here |
+| 19 | Linux hardware specs now populate manufacturer, model and BIOS version from DMI/sysfs when readable | `abf8afe` | code-reviewed via GitHub; build/runtime not run here |
+| 20 | Linux file-transfer replay proofs are reserved only after signature verification; atomic duplicate detection, bounded cache and oversized-proof rejection | `3d0fa04` | code-reviewed via GitHub; concurrency tests not run here |
+| 21 | Android admin and app/window Compose state is keyed to the authenticated peer fingerprint and reset on LAN peer-state changes; empty hardware values no longer inherit the previous PC's values | `17fcb52`, `4c3058f` | code-reviewed via GitHub; Android build/instrumentation not run here |
+| 22 | Android rejects frames from retired transport generations and stops their socket loops so late responses cannot mutate the current peer's state | `3652583` | code-reviewed via GitHub; Android build/instrumentation not run here |
+| 23 | Linux running-window enumeration now drains stdout concurrently with the timeout and resolves the user's actual home directory for per-user desktop entries | `cf1c05d` | code-reviewed via GitHub; build/runtime not run here |
+| 24 | README systemd sandbox claims corrected to match the shipped unit (`ProtectSystem=full`, `ProtectHome=no`, `PrivateTmp=yes`) | `d052d78` | documentation review |
+| 25 | File-transfer proof timestamp conversion now rejects out-of-range Unix timestamps as 401 instead of allowing an exception to escape the auth middleware | `25d6ee5` | code-reviewed via GitHub; build/runtime not run here |
+| 26 | Linux desktop capture no longer guesses DISPLAY=:0; wmctrl and ffmpeg stdout/stderr are drained concurrently with timeout enforcement, and unknown desktop geometry is not fabricated as 1920×1080 | `6bb8422` | code-reviewed via GitHub; real X11/Wayland validation not run here |
+| 27 | Canonical path resolution now resolves the nearest existing ancestor for non-existent upload targets and rejects parent-traversal segments before normalization | `bf5c5314` | Linux CI regression suite passed |
+| 28 | Dangling symlink targets are resolved while appending missing path segments; a regression test covers a symlink to a not-yet-created directory outside the allowed root | `ab354941`, `5aadca83` | Linux CI regression suite passed |
+| 29 | Disk telemetry filters kernel pseudo-filesystems and isolates unreadable mounts; Linux OS descriptions explicitly identify Linux regardless of distro PRETTY_NAME | `d242359e`, `54ad8cfa` | Linux CI regression suite passed |
+| 30 | Added a GitHub Actions workflow that builds the Linux daemon, runs Linux tests, and builds/tests the Android companion using the API 37.0 platform package | `1ac5bdda`, `01956fa8`, `70fc88d5`, `2d644f96`, `d7e5032c`, `5a9eddb5` | workflow executing on main |
+| 31 | GitHub Actions on Ubuntu 24.04: Linux daemon Release build succeeded with 0 warnings/0 errors; Linux tests passed 137, failed 0, skipped 8 (145 total) | `5aadca83` run `46147842976` | passed |
+
+
+## Latest connector-driven follow-up
+
+The follow-up changes above were authored and pushed directly to `main` through the GitHub connector. A local clone was not available in this execution environment, so edits were made against the live GitHub files. GitHub Actions on Ubuntu 24.04 verified the Linux daemon build and all 145 Linux tests (137 passed, 8 skipped, 0 failed). CodeQL passed on the C# and Java/Kotlin change commits. The Android API 37.0 SDK installation succeeded; the Android Gradle build/unit-test job was still running at the time this report was updated. No physical Linux desktop, Windows host, or Android device was available for real cross-device validation. The `RunCapture`/`RunTool` helpers in the current baseline already drain redirected output asynchronously and enforce process timeouts; the additional desktop/window process pipe handling was fixed in row 26.
 
 ## Findings closed
 D1–D9 in `AUDIT/CROSS_PLATFORM_GAP_REPORT.md`, except D9: the stress test passed on every

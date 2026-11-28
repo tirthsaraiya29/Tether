@@ -323,18 +323,43 @@ public sealed class LinuxAdminManager
     public static List<LinuxDiskUsage> GetDiskUsage()
     {
         var list = new List<LinuxDiskUsage>();
+        // These are kernel pseudo-filesystems or memory-backed mounts, not persistent disks.
+        // Some report zero capacity and would otherwise appear as broken storage devices.
+        var nonDiskFormats = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "proc", "sysfs", "tmpfs", "devtmpfs", "devpts", "cgroup", "cgroup2",
+            "tracefs", "debugfs", "securityfs", "pstore", "efivarfs", "configfs",
+            "fusectl", "mqueue", "hugetlbfs", "rpc_pipefs", "autofs", "nsfs"
+        };
+
         try
         {
-            foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable))
+            foreach (var drive in DriveInfo.GetDrives())
             {
-                list.Add(new LinuxDiskUsage
+                try
                 {
-                    Name = drive.Name,
-                    VolumeLabel = drive.VolumeLabel ?? "",
-                    TotalGb = Math.Round(drive.TotalSize / (1024.0 * 1024.0 * 1024.0), 2),
-                    FreeGb = Math.Round(drive.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 2),
-                    Format = drive.DriveFormat
-                });
+                    if (!drive.IsReady || drive.DriveType is not (DriveType.Fixed or DriveType.Removable))
+                        continue;
+
+                    string format = drive.DriveFormat;
+                    if (nonDiskFormats.Contains(format)) continue;
+
+                    long totalBytes = drive.TotalSize;
+                    if (totalBytes <= 0) continue;
+
+                    list.Add(new LinuxDiskUsage
+                    {
+                        Name = drive.Name,
+                        VolumeLabel = drive.VolumeLabel ?? "",
+                        TotalGb = Math.Round(totalBytes / (1024.0 * 1024.0 * 1024.0), 2),
+                        FreeGb = Math.Round(drive.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 2),
+                        Format = format
+                    });
+                }
+                catch
+                {
+                    // A single stale/unreadable mount must not hide healthy disks.
+                }
             }
         }
         catch { }
@@ -386,9 +411,17 @@ public sealed class LinuxAdminManager
         var (_, totalRam) = GetRamUsage();
         string distro = PlatformDetection.GetDistributionName();
         string kernel = ReadTrimmedFile("/proc/sys/kernel/osrelease") ?? Environment.OSVersion.VersionString;
-        string osDescription = $"{distro}, kernel {kernel} ({System.Runtime.InteropServices.RuntimeInformation.OSArchitecture})";
+        string osDescription = $"Linux ({distro}), kernel {kernel} ({System.Runtime.InteropServices.RuntimeInformation.OSArchitecture})";
 
         var (gpuName, gpuVram) = GetGpuInfo();
+        // DMI fields are optional and may be hidden by firmware or host permissions.
+        // Leave unavailable values empty instead of displaying guessed hardware metadata.
+        string manufacturer = ReadTrimmedFile("/sys/class/dmi/id/sys_vendor")
+            ?? ReadTrimmedFile("/sys/devices/virtual/dmi/id/sys_vendor") ?? "";
+        string model = ReadTrimmedFile("/sys/class/dmi/id/product_name")
+            ?? ReadTrimmedFile("/sys/devices/virtual/dmi/id/product_name") ?? "";
+        string biosVersion = ReadTrimmedFile("/sys/class/dmi/id/bios_version")
+            ?? ReadTrimmedFile("/sys/devices/virtual/dmi/id/bios_version") ?? "";
 
         return new LinuxHardwareSpecs
         {
@@ -397,6 +430,9 @@ public sealed class LinuxAdminManager
             TotalMemoryMb = totalRam,
             GpuName = gpuName,
             GpuVramMb = gpuVram,
+            SystemManufacturer = manufacturer,
+            SystemModel = model,
+            BiosVersion = biosVersion,
             OsDescription = osDescription,
             UptimeSeconds = GetUptimeSeconds()
         };

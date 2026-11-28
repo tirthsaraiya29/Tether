@@ -38,7 +38,9 @@ public sealed class LinuxFileTransferServer : IHostedService
     private readonly LinuxTokenStore _tokenStore;
     private readonly LinuxTrustStore? _trustStore;
     private readonly LinuxDesktopManager _desktopManager;
+    private const int MaxSeenProofs = 4096;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenProofs = new();
+    private readonly object _proofCacheLock = new();
     private WebApplication? _app;
 
     [DllImport("libc", SetLastError = true, EntryPoint = "realpath")]
@@ -179,7 +181,18 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            var clientTime = DateTimeOffset.FromUnixTimeMilliseconds(tsMs);
+            DateTimeOffset clientTime;
+            try
+            {
+                clientTime = DateTimeOffset.FromUnixTimeMilliseconds(tsMs);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Timestamp is outside the supported range" });
+                return;
+            }
+
             var timeDelta = Math.Abs((DateTimeOffset.UtcNow - clientTime).TotalMinutes);
             if (timeDelta > 5)
             {
@@ -189,22 +202,12 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            // Replay detection (5-minute sliding window)
-            if (_seenProofs.ContainsKey(proofBase64))
+            if (proofBase64.Length > 4096)
             {
-                _logger.Warning($"LinuxFileTransferServer: Replayed client proof detected from {context.Connection.RemoteIpAddress}");
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Replayed client proof" });
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Client proof is too large" });
                 return;
             }
-
-            if (_seenProofs.Count > 1000)
-            {
-                var cutoff = DateTimeOffset.UtcNow.AddMinutes(-6);
-                var stale = _seenProofs.Where(kv => kv.Value < cutoff).Select(kv => kv.Key).ToList();
-                foreach (var k in stale) _seenProofs.TryRemove(k, out _);
-            }
-            _seenProofs[proofBase64] = DateTimeOffset.UtcNow;
 
             // Trust store & device binding verification
             if (_trustStore == null)
@@ -256,6 +259,36 @@ public sealed class LinuxFileTransferServer : IHostedService
                 _logger.Warning($"LinuxFileTransferServer: Client cryptographic proof verification failed for {tokenInfo.DeviceFingerprint}");
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Invalid client proof signature" });
+                return;
+            }
+
+            // Only authenticated proofs enter the replay cache. Reserve atomically and bound
+            // memory use so concurrent requests cannot reuse one proof or grow the cache forever.
+            bool replayed;
+            bool cacheFull;
+            lock (_proofCacheLock)
+            {
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                DateTimeOffset cutoff = now.AddMinutes(-6);
+                foreach (string stale in _seenProofs.Where(kv => kv.Value < cutoff).Select(kv => kv.Key).ToArray())
+                    _seenProofs.TryRemove(stale, out _);
+
+                cacheFull = _seenProofs.Count >= MaxSeenProofs;
+                replayed = !cacheFull && !_seenProofs.TryAdd(proofBase64, now);
+            }
+
+            if (cacheFull)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                await context.Response.WriteAsJsonAsync(new { error = "Authentication replay cache is temporarily full; retry shortly." });
+                return;
+            }
+
+            if (replayed)
+            {
+                _logger.Warning($"LinuxFileTransferServer: Replayed client proof detected from {context.Connection.RemoteIpAddress}");
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Replayed client proof" });
                 return;
             }
 
@@ -889,51 +922,128 @@ public sealed class LinuxFileTransferServer : IHostedService
         }
     }
 
-    public static string? ResolveCanonicalPath(string path)
+    public static string? ResolveCanonicalPath(string path) => ResolveCanonicalPath(path, 0);
+
+    private static string? ResolveCanonicalPath(string path, int symlinkDepth)
     {
+        if (symlinkDepth > 40) return null;
         if (string.IsNullOrWhiteSpace(path)) return null;
+
+        // Parent traversal is never needed for client paths. Reject it before normalization so
+        // symlink/.. ordering cannot be erased by Path.GetFullPath.
+        char[] separators = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+        if (path.Split(separators, StringSplitOptions.RemoveEmptyEntries).Any(part => part == ".."))
+            return null;
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(path); }
+        catch { return null; }
 
         if (OperatingSystem.IsLinux())
         {
-            try
+            // realpath(fullPath) fails for a not-yet-created upload target. Resolve the nearest
+            // existing ancestor instead, then append the missing suffix. This is essential for
+            // paths such as /allowed/link/new-file where link points outside /allowed.
+            var suffix = new Stack<string>();
+            string candidate = fullPath;
+            while (!string.IsNullOrEmpty(candidate))
             {
-                IntPtr resolved = realpath(path, IntPtr.Zero);
-                if (resolved != IntPtr.Zero)
+                try
                 {
-                    try
+                    IntPtr resolved = realpath(candidate, IntPtr.Zero);
+                    if (resolved != IntPtr.Zero)
                     {
-                        return Marshal.PtrToStringUTF8(resolved);
-                    }
-                    finally
-                    {
-                        libc_free(resolved);
+                        string? canonical;
+                        try { canonical = Marshal.PtrToStringUTF8(resolved); }
+                        finally { libc_free(resolved); }
+
+                        if (string.IsNullOrEmpty(canonical)) return null;
+                        return AppendMissingSegmentsSafely(canonical, suffix, symlinkDepth);
                     }
                 }
+                catch { }
+
+                string? parent = Path.GetDirectoryName(candidate);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, candidate, StringComparison.Ordinal))
+                    break;
+
+                string leaf = Path.GetFileName(candidate);
+                if (string.IsNullOrEmpty(leaf)) break;
+                suffix.Push(leaf);
+                candidate = parent;
             }
-            catch { }
+            return null;
         }
 
+        // Cross-platform fallback: resolve the deepest existing file-system ancestor and
+        // preserve the remaining suffix. This also handles a symlinked parent of a new file.
         try
         {
-            string full = Path.GetFullPath(path);
-            if (File.Exists(full))
+            var suffix = new Stack<string>();
+            string candidate = fullPath;
+            while (!File.Exists(candidate) && !Directory.Exists(candidate))
             {
-                var fi = new FileInfo(full);
-                var target = fi.ResolveLinkTarget(returnFinalTarget: true);
-                if (target != null) return Path.GetFullPath(target.FullName);
+                string? parent = Path.GetDirectoryName(candidate);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, candidate, StringComparison.Ordinal))
+                    return null;
+                string leaf = Path.GetFileName(candidate);
+                if (string.IsNullOrEmpty(leaf)) return null;
+                suffix.Push(leaf);
+                candidate = parent;
             }
-            else if (Directory.Exists(full))
-            {
-                var di = new DirectoryInfo(full);
-                var target = di.ResolveLinkTarget(returnFinalTarget: true);
-                if (target != null) return Path.GetFullPath(target.FullName);
-            }
-            return full;
+
+            FileSystemInfo existing = Directory.Exists(candidate)
+                ? new DirectoryInfo(candidate)
+                : new FileInfo(candidate);
+            string canonical = existing.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate;
+            return AppendMissingSegmentsSafely(canonical, suffix, symlinkDepth);
         }
         catch
         {
             return null;
         }
+    }
+
+
+    private static string? AppendMissingSegmentsSafely(string canonicalBase, Stack<string> suffix, int symlinkDepth)
+    {
+        while (suffix.Count > 0)
+        {
+            string segment = suffix.Pop();
+            if (string.IsNullOrWhiteSpace(segment) || segment is "." or ".." ||
+                segment.Contains(Path.DirectorySeparatorChar) || segment.Contains(Path.AltDirectorySeparatorChar))
+                return null;
+
+            string next = Path.Combine(canonicalBase, segment);
+            string? linkTarget = null;
+            try { linkTarget = new DirectoryInfo(next).LinkTarget; }
+            catch { }
+
+            if (!string.IsNullOrEmpty(linkTarget))
+            {
+                // Resolve even dangling symlinks. realpath(link) fails when its target does not
+                // exist; blindly appending the suffix would incorrectly treat it as inside base.
+                // Reject parent traversal inside link targets rather than risk lexical resolution
+                // changing the kernel's symlink/.. traversal semantics.
+                char[] separators = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+                if (linkTarget.Split(separators, StringSplitOptions.RemoveEmptyEntries).Any(part => part == ".."))
+                    return null;
+
+                string targetPath = Path.IsPathRooted(linkTarget)
+                    ? linkTarget
+                    : Path.Combine(canonicalBase, linkTarget);
+                string? resolvedTarget = ResolveCanonicalPath(targetPath, symlinkDepth + 1);
+                if (string.IsNullOrEmpty(resolvedTarget)) return null;
+                canonicalBase = resolvedTarget;
+            }
+            else
+            {
+                canonicalBase = next;
+            }
+        }
+
+        try { return Path.GetFullPath(canonicalBase); }
+        catch { return null; }
     }
 
     public static bool IsPathSafe(string fullPath, string baseDir)
