@@ -194,17 +194,18 @@ public class LinuxPairingAndSessionTests : IDisposable
             Assert.NotNull(serverRound2);
 
             var clientRound2 = participant.CreateRound2PayloadToSend();
+            bool wrongPinAccepted = true;
             try
             {
                 participant.ValidateRound2PayloadReceived(PakeProtocol.FromWire(serverRound2!));
-                // A wrong PIN must not yield key material or an authenticated completion.
-                Assert.Fail("The wrong PIN unexpectedly validated the server PAKE round 2.");
             }
             catch
             {
-                // Continue with the round-2 message but omit the key confirmation, matching the
-                // Android client's fail-closed wrong-PIN handling.
+                wrongPinAccepted = false;
             }
+            Assert.False(wrongPinAccepted, "The wrong PIN unexpectedly validated the server PAKE round 2.");
+            // Continue with the round-2 message but omit the key confirmation, matching the
+            // Android client's fail-closed wrong-PIN handling.
 
             LinuxPairingCompletion completion = _pairingManager.CompletePake(
                 response.RequestId!,
