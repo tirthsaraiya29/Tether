@@ -194,7 +194,9 @@ public sealed class TetherSession : IDisposable
             }
 
             using var tlsCts = CancellationTokenSource.CreateLinkedTokenSource(serviceCt);
-            tlsCts.CancelAfter(TimeSpan.FromSeconds(5));
+            // Hardware-backed Android Keystore signing can take longer than a software-key handshake.
+            // Keep a bounded timeout while allowing StrongBox/TEE client CertificateVerify to finish.
+            tlsCts.CancelAfter(TimeSpan.FromSeconds(15));
 
             await _tls.AuthenticateAsServerAsync(sslOptions, tlsCts.Token);
             _logger.Info($"TetherSession [{SessionId}]: TLS established with {remote} ({_tls.NegotiatedCipherSuite}).");
