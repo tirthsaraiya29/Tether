@@ -298,16 +298,40 @@ public sealed class UdpDiscovery : IDisposable
 
     private async Task RunDiscoveryLoopAsync(CancellationToken ct)
     {
-        try
+        // A transient bind failure must not permanently disable discovery while the
+        // Windows service remains healthy. This can happen during service restarts,
+        // installer upgrades, or while another process is releasing the discovery port.
+        // Retry without broadening the bind address or weakening packet validation.
+        while (!ct.IsCancellationRequested)
         {
-            _udpClient = new UdpClient();
-            _udpClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            _udpClient.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
-            _udpClient.EnableBroadcast = true;
+            var client = new UdpClient();
+            try
+            {
+                client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                client.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
+                client.EnableBroadcast = true;
+                _udpClient = client;
+                _logger.Info($"UDP discovery socket successfully bound to 0.0.0.0:{UdpPort}.");
+                break;
+            }
+            catch (Exception ex)
+            {
+                client.Dispose();
+                _udpClient = null;
+                _logger.Warning($"Could not bind UDP discovery socket on port {UdpPort}: {ex.Message}. Retrying in 5 seconds.");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
         }
-        catch (Exception ex)
+
+        if (ct.IsCancellationRequested || _udpClient == null)
         {
-            _logger.Warning($"Could not bind UDP discovery socket on port {UdpPort}: {ex.Message}");
             return;
         }
 
