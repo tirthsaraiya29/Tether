@@ -113,6 +113,11 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             Assert.True(trust.SetUnlockPublicKey(fp, unlockSpki));
             Assert.Equal(unlockSpki, trust.All().Single().UnlockPublicKeySpkiBase64);
 
+            // A same-identity re-pair/update must not silently discard the independent
+            // biometric key or force a second enrollment on the next unlock.
+            trust.AddOrUpdate(fp, "Phone renamed", identitySpki, new[] { "MEDIA" }, "2.0");
+            Assert.Equal(unlockSpki, trust.All().Single().UnlockPublicKeySpkiBase64);
+
             var reloaded = new TrustStore(logger, dir);
             Assert.Equal(unlockSpki, reloaded.All().Single().UnlockPublicKeySpkiBase64);
 
