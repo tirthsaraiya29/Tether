@@ -152,7 +152,7 @@ class TetherPairingManager(
                 put("publicKey", phonePubKeyBase64)
                 put("nonce", Base64.encodeToString(clientNonce, Base64.NO_WRAP))
                 put("isPairingRequested", isUserInitiatedPairing || !isAlreadyPinned)
-                put("capabilities", "FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,APP_MANAGEMENT")
+                put("capabilities", "FILES,NOTIFICATIONS,MEDIA,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
                 put("pake", JPAKE_PROTOCOL_VERSION)
             }
 
