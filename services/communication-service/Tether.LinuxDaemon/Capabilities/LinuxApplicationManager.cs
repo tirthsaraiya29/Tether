@@ -261,6 +261,60 @@ public static class LinuxApplicationManager
             Regex.IsMatch(id, @"^[A-Za-z0-9][A-Za-z0-9_.-]*$", RegexOptions.CultureInvariant);
     }
 
+    private static string? ResolveDesktopEntryFile(string desktopId)
+    {
+        var searchDirs = new List<string>
+        {
+            "/usr/share/applications",
+            "/usr/local/share/applications"
+        };
+
+        var session = PlatformDetection.GetActiveSessionInfo();
+        if (!string.IsNullOrWhiteSpace(session.UserName))
+        {
+            string? home = PlatformDetection.GetUserHomeDirectory(session.UserName);
+            if (!string.IsNullOrWhiteSpace(home))
+                searchDirs.Add(Path.Combine(home, ".local", "share", "applications"));
+        }
+
+        foreach (string directory in searchDirs)
+        {
+            string candidate = Path.Combine(directory, desktopId + ".desktop");
+            try
+            {
+                if (File.Exists(candidate) && !Directory.Exists(candidate))
+                    return candidate;
+            }
+            catch { }
+        }
+
+        return null;
+    }
+
+    private static async Task<bool> TryLaunchDesktopToolAsync(
+        string tool,
+        IReadOnlyList<string> args,
+        ITetherLogger logger)
+    {
+        using var process = Process.Start(PlatformDetection.CreateSessionProcessInfo(tool, args));
+        if (process == null) return false;
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+            logger.Warning($"LinuxApplicationManager: '{tool}' timed out while launching a desktop entry.");
+            return false;
+        }
+
+        return process.ExitCode == 0;
+    }
+
     public static async Task<bool> LaunchAppAsync(string appNameOrExec, ITetherLogger logger)
     {
         if (!IsValidDesktopEntryId(appNameOrExec))
@@ -275,23 +329,21 @@ public static class LinuxApplicationManager
 
         try
         {
-            var psi = PlatformDetection.CreateSessionProcessInfo(
-                "gtk-launch", new[] { desktopId });
-            using var process = Process.Start(psi);
-            if (process == null) return false;
-
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            // gtk-launch resolves the desktop-entry ID without interpreting client-provided
+            // executable paths or arguments.
             try
             {
-                await process.WaitForExitAsync(timeout.Token);
+                if (await TryLaunchDesktopToolAsync("gtk-launch", new[] { desktopId }, logger))
+                    return true;
             }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                return false;
-            }
+            catch (FileNotFoundException) { }
+            catch (System.ComponentModel.Win32Exception) { }
 
-            return process.ExitCode == 0;
+            // KDE/minimal desktops may not ship gtk-launch. Fall back to gio launch, but only
+            // with an exact desktop file found in trusted system or active-user application dirs.
+            string? desktopFile = ResolveDesktopEntryFile(desktopId);
+            if (desktopFile == null) return false;
+            return await TryLaunchDesktopToolAsync("gio", new[] { "launch", desktopFile }, logger);
         }
         catch (Exception ex)
         {
