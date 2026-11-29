@@ -12,6 +12,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.UUID
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.Principal
@@ -457,7 +460,8 @@ object FileTransferClient {
     ) = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val resolvedFileName = path.substringAfterLast('\\').substringAfterLast('/').ifBlank { "downloaded_file" }
-        val transferId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        val transferId = UUID.randomUUID().hashCode() and Int.MAX_VALUE
+        var stagingFile: java.io.File? = null
 
         val url = HttpUrl.Builder()
             .scheme("https")
@@ -475,33 +479,48 @@ object FileTransferClient {
         try {
             client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
                 if (!response.isSuccessful) {
-                    throw Exception("Failed to download file: ${response.code} ${response.message}")
+                    throw IOException("Failed to download file: ${response.code} ${response.message}")
                 }
-                val body = response.body ?: throw Exception("Empty response body")
+                val body = response.body ?: throw IOException("Empty response body")
                 val totalBytes = body.contentLength()
-                val expectedHashHex = response.header("X-Tether-File-SHA512")?.trim()?.lowercase(Locale.US)
+                if (totalBytes < 0L) {
+                    throw IOException("Host did not provide a valid file length; refusing an unverifiable download")
+                }
+
+                val expectedHashHex = response.header("X-Tether-File-SHA512")
+                    ?.trim()
+                    ?.lowercase(Locale.US)
+                    ?: throw IOException("Host omitted the required SHA-512 integrity header")
+                if (expectedHashHex.length != 128 || expectedHashHex.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+                    throw IOException("Host supplied a malformed SHA-512 integrity header")
+                }
 
                 val digest = MessageDigest.getInstance("SHA-512")
                 val startTime = System.currentTimeMillis()
                 var lastProgressTime = 0L
                 var totalBytesRead = 0L
+                stagingFile = java.io.File.createTempFile("tether-download-", ".part", context.cacheDir)
 
-                context.contentResolver.openOutputStream(destUri)?.use { outputStream ->
+                // Never expose unverified network bytes at the user-selected destination.
+                // Stage privately, validate the exact length and digest, then commit.
+                FileOutputStream(stagingFile!!).use { outputStream ->
                     body.byteStream().use { inputStream ->
-                        val buffer = ByteArray(81920)
+                        val buffer = ByteArray(128 * 1024)
                         var bytesRead: Int
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                            totalBytesRead += bytesRead
+                            if (totalBytesRead > totalBytes) {
+                                throw IOException("Downloaded content exceeded the advertised file length")
+                            }
                             outputStream.write(buffer, 0, bytesRead)
                             digest.update(buffer, 0, bytesRead)
-                            totalBytesRead += bytesRead
 
                             val now = System.currentTimeMillis()
-                            if (now - lastProgressTime >= 250 || (totalBytes > 0 && totalBytesRead >= totalBytes)) {
+                            if (now - lastProgressTime >= 250 || totalBytesRead >= totalBytes) {
                                 lastProgressTime = now
                                 val elapsedSec = (now - startTime).coerceAtLeast(1) / 1000.0
                                 val speedBps = (totalBytesRead / elapsedSec).toLong()
                                 val etaSec = if (speedBps > 0 && totalBytes > totalBytesRead) (totalBytes - totalBytesRead) / speedBps else 0L
-
                                 onProgress?.invoke(totalBytesRead, totalBytes, speedBps, etaSec)
                                 FileTransferNotificationManager.showProgress(
                                     context, transferId, resolvedFileName, false, totalBytesRead, totalBytes, speedBps, etaSec
@@ -509,15 +528,32 @@ object FileTransferClient {
                             }
                         }
                     }
-                } ?: throw Exception("Could not open destination URI for writing")
-
-                if (!expectedHashHex.isNullOrBlank()) {
-                    val actualHashHex = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (!expectedHashHex.equals(actualHashHex, ignoreCase = true)) {
-                        try { context.contentResolver.delete(destUri, null, null) } catch (_: Exception) {}
-                        throw Exception("SHA-512 integrity check failed for downloaded file: expected $expectedHashHex, got $actualHashHex")
-                    }
+                    outputStream.fd.sync()
                 }
+
+                if (totalBytesRead != totalBytes) {
+                    throw IOException("Downloaded file length mismatch: expected $totalBytes bytes, received $totalBytesRead")
+                }
+
+                val actualHashHex = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!MessageDigest.isEqual(
+                        expectedHashHex.toByteArray(Charsets.US_ASCII),
+                        actualHashHex.toByteArray(Charsets.US_ASCII)
+                    )) {
+                    throw IOException("SHA-512 integrity verification failed; destination was not modified")
+                }
+
+                // Only touch the selected destination after the staged file passes all checks.
+                context.contentResolver.openOutputStream(destUri, "wt")?.use { outputStream ->
+                    FileInputStream(stagingFile!!).use { inputStream ->
+                        val buffer = ByteArray(128 * 1024)
+                        var bytesRead: Int
+                        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                            outputStream.write(buffer, 0, bytesRead)
+                        }
+                    }
+                    outputStream.flush()
+                } ?: throw IOException("Could not open destination URI for writing")
 
                 val savedDisplayPath = destUri.path?.substringAfterLast(':') ?: destUri.lastPathSegment ?: resolvedFileName
                 FileTransferNotificationManager.showComplete(
@@ -529,6 +565,8 @@ object FileTransferClient {
                 context, transferId, resolvedFileName, false, e.message ?: "Download failed"
             )
             throw e
+        } finally {
+            try { stagingFile?.delete() } catch (_: Exception) { }
         }
     }
 
@@ -543,7 +581,7 @@ object FileTransferClient {
     ) = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val resolvedFileName = queryDisplayName(context, sourceUri)
-        val transferId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        val transferId = UUID.randomUUID().hashCode() and Int.MAX_VALUE
 
         val effectiveDestPath = if (destPath.isBlank() || destPath.endsWith("\\") || destPath.endsWith("/")) {
             (destPath.trimEnd('\\', '/') + "\\" + resolvedFileName).trimStart('\\')
