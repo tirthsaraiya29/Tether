@@ -47,7 +47,8 @@ permissions:
 
 concurrency:
   group: cross-platform-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve queued verification runs while milestone commits are being pushed.
+  cancel-in-progress: false
 
 jobs:
   linux-daemon:
