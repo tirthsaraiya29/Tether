@@ -219,7 +219,8 @@ public sealed class LinuxTcpServer : IDisposable
                 _sessionManager,
                 _pairingManager,
                 _trustStore,
-                _rawFrameRouter);
+                _rawFrameRouter,
+                remoteAddress: remoteIp?.ToString());
 
             await session.RunAsync(client, ct);
         }
