@@ -120,7 +120,10 @@ public sealed class LinuxTrustStore
             byte[] spki = Convert.FromBase64String(unlockPublicKeySpkiBase64);
             using var ecdsa = ECDsa.Create();
             ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
-            if (ecdsa.KeySize != 256) return false;
+            var parameters = ecdsa.ExportParameters(includePrivateParameters: false);
+            if (ecdsa.KeySize != 256 ||
+                !string.Equals(parameters.Curve.Oid.Value, "1.2.840.10045.3.1.7", StringComparison.Ordinal))
+                return false;
         }
         catch { return false; }
 
