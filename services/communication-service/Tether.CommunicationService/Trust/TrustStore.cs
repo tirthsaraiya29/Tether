@@ -31,6 +31,12 @@ public sealed record TrustedPhone
 
 public sealed class TrustStore
 {
+    public const int CurrentCapabilityConsentVersion = 1;
+    private static readonly HashSet<string> LegacySensitiveCapabilities = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "FILES", "APP_LAUNCH", "INPUT", "TERMINAL", "POWER_ELEVATED",
+        "WINDOWS_ADMIN", "APP_MANAGEMENT", "SYSTEM_UNLOCK", "SYSTEM_CONTROL"
+    };
     private static readonly string DefaultDataDir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
     private readonly string _dataDir;
@@ -85,7 +91,8 @@ public sealed class TrustStore
             PairedAtUtc = DateTime.UtcNow,
             LastSeenUtc = DateTime.UtcNow,
             Capabilities = capabilities.ToList(),
-            ProtocolVersion = protocolVersion
+            ProtocolVersion = protocolVersion,
+            CapabilityConsentVersion = CurrentCapabilityConsentVersion
         };
 
         lock (_gate)
@@ -253,11 +260,27 @@ public sealed class TrustStore
             }
 
             var list = JsonSerializer.Deserialize<List<TrustedPhone>>(json) ?? new();
+            bool needsCapabilityMigration = false;
             lock (_gate)
             {
                 _byFingerprint.Clear();
-                foreach (var entry in list)
+                foreach (var loadedEntry in list)
                 {
+                    var entry = loadedEntry;
+                    if (entry.CapabilityConsentVersion < CurrentCapabilityConsentVersion)
+                    {
+                        // Earlier releases silently granted high-impact capabilities at pairing.
+                        // They were not user-approved, so revoke them once and persist the schema version.
+                        entry = entry with
+                        {
+                            Capabilities = entry.Capabilities
+                                .Where(capability => !LegacySensitiveCapabilities.Contains(capability))
+                                .Distinct(StringComparer.OrdinalIgnoreCase)
+                                .ToList(),
+                            CapabilityConsentVersion = CurrentCapabilityConsentVersion
+                        };
+                        needsCapabilityMigration = true;
+                    }
                     if (string.IsNullOrWhiteSpace(entry.PublicKeySpkiBase64))
                     {
                         _logger.Warning($"TrustStore: Entry '{entry.DisplayName}' has empty SPKI key. Discarding.");
@@ -276,9 +299,12 @@ public sealed class TrustStore
             }
             _logger.Info($"Trust store loaded: {_byFingerprint.Count} paired phone(s).");
 
-            if (wasPlaintext)
+            if (wasPlaintext || needsCapabilityMigration)
             {
-                _logger.Info("Trust store: migrating legacy plaintext storage to DPAPI LocalMachine encryption.");
+                if (wasPlaintext)
+                    _logger.Info("Trust store: migrating legacy plaintext storage to DPAPI LocalMachine encryption.");
+                if (needsCapabilityMigration)
+                    _logger.Warning("Trust store: revoked legacy pairing capabilities that lacked explicit user consent.");
                 Save();
             }
         }
