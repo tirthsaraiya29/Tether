@@ -125,6 +125,9 @@ public static class HardwareExecutor
     private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
 
     [DllImport("powrprof.dll", SetLastError = true)]
@@ -587,173 +590,211 @@ public static class HardwareExecutor
     private static bool SpawnHelperDaemonInUserSession(uint activeSession, ITetherLogger logger)
     {
         if (!WTSQueryUserToken(activeSession, out IntPtr userToken))
-        {
             return false;
-        }
 
         try
         {
-            // SessionHelper is the desktop user session daemon (handling user UI, notifications,
-            // audio endpoints, and non-admin terminal sessions). It must run directly under the
-            // interactive user's standard (non-elevated) desktop token, preserving user isolation
-            // and allowing non-admin safe shell spawning.
-            if (!DuplicateTokenEx(userToken, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
+            if (!TryGetStandardUserToken(userToken, out IntPtr standardToken, out bool ownsStandardToken))
             {
+                logger.Warning("HardwareExecutor: refusing to launch SessionHelper without a verified medium-integrity user token.");
                 return false;
             }
 
             try
             {
-                uint sid = activeSession;
-                SetTokenInformation(primaryToken, TokenSessionId, ref sid, sizeof(uint));
-
-                IntPtr envBlock = IntPtr.Zero;
-                bool envCreated = CreateEnvironmentBlock(out envBlock, primaryToken, false);
+                if (!DuplicateTokenEx(standardToken, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
+                {
+                    logger.Warning($"HardwareExecutor: DuplicateTokenEx failed err={Marshal.GetLastWin32Error()}.");
+                    return false;
+                }
 
                 try
                 {
-                    var si = new STARTUPINFO
+                    uint sessionId = activeSession;
+                    if (!SetTokenInformation(primaryToken, TokenSessionId, ref sessionId, sizeof(uint)))
                     {
-                        cb = Marshal.SizeOf<STARTUPINFO>(),
-                        lpDesktop = @"WinSta0\Default"
-                    };
-                    var pi = new PROCESS_INFORMATION();
-
-                    uint flags = CREATE_NO_WINDOW;
-                    if (envCreated) flags |= CREATE_UNICODE_ENVIRONMENT;
-
-                    string workingDir = Path.GetDirectoryName(SessionHelperPath) ?? AppContext.BaseDirectory;
-                    string cmdLine = "\"" + SessionHelperPath + "\"";
-
-                    bool ok = CreateProcessAsUser(
-                        primaryToken,
-                        SessionHelperPath,
-                        cmdLine,
-                        IntPtr.Zero,
-                        IntPtr.Zero,
-                        false,
-                        flags,
-                        envCreated ? envBlock : IntPtr.Zero,
-                        workingDir,
-                        ref si,
-                        out pi);
-
-                    if (ok)
-                    {
-                        logger.Info($"HardwareExecutor: launched helper daemon in session {activeSession} (PID {pi.dwProcessId}).");
-                        CloseHandle(pi.hProcess);
-                        CloseHandle(pi.hThread);
-                    }
-                    else
-                    {
-                        logger.Warning($"HardwareExecutor: daemon CreateProcessAsUser failed err={Marshal.GetLastWin32Error()}.");
+                        logger.Warning($"HardwareExecutor: SetTokenInformation(TokenSessionId) failed err={Marshal.GetLastWin32Error()}.");
+                        return false;
                     }
 
-                    return ok;
+                    if (!CreateEnvironmentBlock(out IntPtr envBlock, primaryToken, false))
+                    {
+                        logger.Warning($"HardwareExecutor: CreateEnvironmentBlock failed err={Marshal.GetLastWin32Error()}.");
+                        return false;
+                    }
+
+                    try
+                    {
+                        var startupInfo = new STARTUPINFO
+                        {
+                            cb = Marshal.SizeOf<STARTUPINFO>(),
+                            lpDesktop = @"WinSta0\Default"
+                        };
+                        string workingDir = Path.GetDirectoryName(SessionHelperPath) ?? AppContext.BaseDirectory;
+                        string commandLine = "\"" + SessionHelperPath + "\"";
+
+                        bool started = CreateProcessAsUser(
+                            primaryToken,
+                            SessionHelperPath,
+                            commandLine,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            false,
+                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                            envBlock,
+                            workingDir,
+                            ref startupInfo,
+                            out PROCESS_INFORMATION processInfo);
+
+                        if (!started)
+                        {
+                            logger.Warning($"HardwareExecutor: SessionHelper CreateProcessAsUser failed err={Marshal.GetLastWin32Error()}.");
+                            return false;
+                        }
+
+                        logger.Info($"HardwareExecutor: launched standard-token SessionHelper in session {activeSession} (PID {processInfo.dwProcessId}).");
+                        CloseHandle(processInfo.hProcess);
+                        CloseHandle(processInfo.hThread);
+                        return true;
+                    }
+                    finally
+                    {
+                        DestroyEnvironmentBlock(envBlock);
+                    }
                 }
                 finally
                 {
-                    if (envCreated && envBlock != IntPtr.Zero) DestroyEnvironmentBlock(envBlock);
+                    CloseHandle(primaryToken);
                 }
             }
-            finally { CloseHandle(primaryToken); }
+            finally
+            {
+                if (ownsStandardToken) CloseHandle(standardToken);
+            }
         }
-        finally { CloseHandle(userToken); }
+        finally
+        {
+            CloseHandle(userToken);
+        }
     }
 
     private static long SpawnHelperDirectInUserSession(string cmdLine, uint activeSession, ITetherLogger logger)
     {
         if (!WTSQueryUserToken(activeSession, out IntPtr userToken))
         {
-            int err = Marshal.GetLastWin32Error();
-            if (err == 1008)
-            {
+            int error = Marshal.GetLastWin32Error();
+            if (error == 1008)
                 logger.Debug($"HardwareExecutor: WTSQueryUserToken session {activeSession} has no token (workstation locked/logon screen).");
-            }
             else
-            {
-                logger.Warning($"HardwareExecutor: WTSQueryUserToken failed err={err}.");
-            }
+                logger.Warning($"HardwareExecutor: WTSQueryUserToken failed err={error}.");
             return -1;
         }
 
         try
         {
-            // Least privilege: one-shot desktop helpers (media, brightness, telemetry) run with the
-            // interactive user's standard token. The elevated linked token is never preferred;
-            // genuinely privileged work must go through an explicitly authorized path.
-            IntPtr tokenToDuplicate = userToken;
+            if (!TryGetStandardUserToken(userToken, out IntPtr standardToken, out bool ownsStandardToken))
             {
-                if (!DuplicateTokenEx(tokenToDuplicate, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
-            {
-                logger.Warning($"HardwareExecutor: DuplicateTokenEx failed err={Marshal.GetLastWin32Error()}.");
+                logger.Warning("HardwareExecutor: refusing one-shot helper without a verified medium-integrity user token.");
                 return -1;
             }
 
             try
             {
-                uint sid = activeSession;
-                SetTokenInformation(primaryToken, TokenSessionId, ref sid, sizeof(uint));
-
-                IntPtr envBlock = IntPtr.Zero;
-                bool envCreated = CreateEnvironmentBlock(out envBlock, primaryToken, false);
+                if (!DuplicateTokenEx(standardToken, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
+                {
+                    logger.Warning($"HardwareExecutor: DuplicateTokenEx failed err={Marshal.GetLastWin32Error()}.");
+                    return -1;
+                }
 
                 try
                 {
-                    var si = new STARTUPINFO
+                    uint sessionId = activeSession;
+                    if (!SetTokenInformation(primaryToken, TokenSessionId, ref sessionId, sizeof(uint)))
                     {
-                        cb = Marshal.SizeOf<STARTUPINFO>(),
-                        lpDesktop = @"WinSta0\Default"
-                    };
-                    var pi = new PROCESS_INFORMATION();
-
-                    uint flags = CREATE_NO_WINDOW;
-                    if (envCreated) flags |= CREATE_UNICODE_ENVIRONMENT;
-
-                    string workingDir = Path.GetDirectoryName(SessionHelperPath) ?? AppContext.BaseDirectory;
-
-                    bool ok = CreateProcessAsUser(
-                        primaryToken,
-                        SessionHelperPath,
-                        cmdLine,
-                        IntPtr.Zero,
-                        IntPtr.Zero,
-                        false,
-                        flags,
-                        envCreated ? envBlock : IntPtr.Zero,
-                        workingDir,
-                        ref si,
-                        out pi);
-
-                    if (!ok)
-                    {
-                        logger.Warning($"HardwareExecutor: CreateProcessAsUser failed err={Marshal.GetLastWin32Error()} cmdLine={cmdLine}");
+                        logger.Warning($"HardwareExecutor: SetTokenInformation(TokenSessionId) failed err={Marshal.GetLastWin32Error()}.");
                         return -1;
                     }
 
-                    uint waitResult = WaitForSingleObject(pi.hProcess, 5000);
-                    uint exitCode = 0xFFFFFFFF;
-                    bool haveExit = GetExitCodeProcess(pi.hProcess, out exitCode);
-                    CloseHandle(pi.hProcess);
-                    CloseHandle(pi.hThread);
-
-                    if (waitResult != 0 || !haveExit)
+                    if (!CreateEnvironmentBlock(out IntPtr envBlock, primaryToken, false))
                     {
-                        logger.Warning("HardwareExecutor: Helper process timed out or failed to return exit code.");
+                        logger.Warning($"HardwareExecutor: CreateEnvironmentBlock failed err={Marshal.GetLastWin32Error()}.");
                         return -1;
                     }
 
-                    return exitCode;
+                    try
+                    {
+                        var startupInfo = new STARTUPINFO
+                        {
+                            cb = Marshal.SizeOf<STARTUPINFO>(),
+                            lpDesktop = @"WinSta0\Default"
+                        };
+                        string workingDir = Path.GetDirectoryName(SessionHelperPath) ?? AppContext.BaseDirectory;
+                        var processInfo = new PROCESS_INFORMATION();
+
+                        bool started = CreateProcessAsUser(
+                            primaryToken,
+                            SessionHelperPath,
+                            cmdLine,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            false,
+                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                            envBlock,
+                            workingDir,
+                            ref startupInfo,
+                            out processInfo);
+
+                        if (!started)
+                        {
+                            logger.Warning($"HardwareExecutor: CreateProcessAsUser failed err={Marshal.GetLastWin32Error()} cmdLine={cmdLine}");
+                            return -1;
+                        }
+
+                        try
+                        {
+                            uint waitResult = WaitForSingleObject(processInfo.hProcess, 5000);
+                            if (waitResult != 0)
+                            {
+                                // Do not leave a timed-out helper running after its caller has failed.
+                                TerminateProcess(processInfo.hProcess, 1);
+                                WaitForSingleObject(processInfo.hProcess, 1000);
+                                logger.Warning("HardwareExecutor: helper process timed out and was terminated.");
+                                return -1;
+                            }
+
+                            if (!GetExitCodeProcess(processInfo.hProcess, out uint exitCode))
+                            {
+                                logger.Warning($"HardwareExecutor: GetExitCodeProcess failed err={Marshal.GetLastWin32Error()}.");
+                                return -1;
+                            }
+
+                            return exitCode;
+                        }
+                        finally
+                        {
+                            CloseHandle(processInfo.hProcess);
+                            CloseHandle(processInfo.hThread);
+                        }
+                    }
+                    finally
+                    {
+                        DestroyEnvironmentBlock(envBlock);
+                    }
                 }
                 finally
                 {
-                    if (envCreated && envBlock != IntPtr.Zero) DestroyEnvironmentBlock(envBlock);
+                    CloseHandle(primaryToken);
                 }
             }
-                finally { CloseHandle(primaryToken); }
+            finally
+            {
+                if (ownsStandardToken) CloseHandle(standardToken);
             }
         }
-        finally { CloseHandle(userToken); }
+        finally
+        {
+            CloseHandle(userToken);
+        }
     }
 
     private static bool IsWorkstationLockedInActiveSession()
