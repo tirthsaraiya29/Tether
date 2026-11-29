@@ -125,9 +125,6 @@ public static class LinuxApplicationManager
             return null;
         }
 
-        // Clean exec flags (%u, %f, %U, %F, etc.)
-        string cleanExec = exec != null ? Regex.Replace(exec, @"%[a-zA-Z]", "").Trim() : Path.GetFileNameWithoutExtension(path);
-
         string? iconB64 = ResolveIconBase64(icon);
 
         return new LinuxInstalledApp
