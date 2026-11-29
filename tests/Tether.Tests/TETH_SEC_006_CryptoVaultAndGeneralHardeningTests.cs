@@ -156,13 +156,13 @@ public class TETH_SEC_006_CryptoVaultAndGeneralHardeningTests
         Assert.False(resultNull, "Null protected payload must return false.");
 
         // Empty payload
-        var resultEmpty = (bool)method.Invoke(null, new object[] { Array.Empty<byte>(), clientSid, null })!;
+        var resultEmpty = (bool)method.Invoke(null, new object?[] { Array.Empty<byte>(), clientSid, null })!;
         Assert.False(resultEmpty, "Empty protected payload must return false.");
 
         // Random garbage bytes that fail DPAPI CryptUnprotectData
         byte[] garbage = new byte[32];
         RandomNumberGenerator.Fill(garbage);
-        var resultGarbage = (bool)method.Invoke(null, new object[] { garbage, clientSid, null })!;
+        var resultGarbage = (bool)method.Invoke(null, new object?[] { garbage, clientSid, null })!;
         Assert.False(resultGarbage, "Corrupt DPAPI payload must return false without unhandled exceptions.");
     }
 

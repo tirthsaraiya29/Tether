@@ -125,22 +125,36 @@ public static class PlatformDetection
     }
 
     /// <summary>
+    /// Returns true only for an identified, active, non-root graphical login session.
+    /// This predicate is shared by privileged desktop and audio operations.
+    /// </summary>
+    public static bool IsSafeNonRootDesktopSession(LinuxSessionInfo? session)
+    {
+        return session != null &&
+            session.Uid != 0 &&
+            !string.IsNullOrWhiteSpace(session.UserName) &&
+            !string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase) &&
+            session.IsActive &&
+            !session.IsRemote &&
+            session.DisplayServer is DisplayServer.X11 or DisplayServer.Wayland;
+    }
+
+    /// <summary>
     /// Builds a ProcessStartInfo that runs a tool as the active desktop user. The daemon is
     /// root, so running display/audio clients directly would target root's empty session.
     /// </summary>
     public static ProcessStartInfo CreateSessionProcessInfo(string tool, IReadOnlyList<string> args, bool redirectOutput = false)
     {
-        var session = GetActiveSessionInfo();
-        // This helper is exclusively for desktop-session clients (wmctrl, gtk-launch,
-        // etc.). A root daemon must never execute those clients as root when logind
-        // cannot identify a non-root graphical user.
-        if (IsRoot && (string.IsNullOrWhiteSpace(session.UserName) ||
-                       string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase)))
-        {
-            throw new InvalidOperationException(
-                "Refusing to launch a desktop-session process without an active non-root user.");
-        }
+        return CreateSessionProcessInfo(tool, args, GetActiveSessionInfo(), redirectOutput);
+    }
 
+    public static ProcessStartInfo CreateSessionProcessInfo(
+        string tool,
+        IReadOnlyList<string> args,
+        LinuxSessionInfo session,
+        bool redirectOutput = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
         var psi = new ProcessStartInfo
         {
             UseShellExecute = false,
@@ -149,10 +163,22 @@ public static class PlatformDetection
             RedirectStandardError = redirectOutput
         };
 
-        bool dropPrivileges = IsRoot && !string.IsNullOrEmpty(session.UserName) && session.UserName != "root";
-        if (dropPrivileges)
+        if (IsRoot)
         {
+            // This helper is exclusively for desktop-session operations. A privileged daemon
+            // must never fall back to launching a desktop-facing process as root when logind
+            // cannot identify a non-root graphical session.
+            if (!IsSafeNonRootDesktopSession(session))
+            {
+                throw new InvalidOperationException(
+                    "Refusing desktop process launch: no active non-root graphical session was identified.");
+            }
+
             psi.FileName = File.Exists("/usr/sbin/runuser") ? "/usr/sbin/runuser" : "/sbin/runuser";
+            if (!File.Exists(psi.FileName))
+            {
+                throw new FileNotFoundException("runuser is required to safely enter the desktop user's session.");
+            }
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(session.UserName);
             psi.ArgumentList.Add("--");
@@ -162,12 +188,7 @@ public static class PlatformDetection
             psi.FileName = tool;
         }
 
-        // The executable is already selected as FileName for direct invocation.
-        // Prepend it to argv only when runuser is the actual executable.
-        if (dropPrivileges)
-        {
-            psi.ArgumentList.Add(tool);
-        }
+        psi.ArgumentList.Add(tool);
         foreach (var a in args) psi.ArgumentList.Add(a);
         ApplySessionEnvironment(psi, session);
         return psi;

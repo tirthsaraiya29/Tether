@@ -231,11 +231,21 @@ public static class LinuxHardwareExecutor
             RedirectStandardError = true
         };
 
-        bool dropPrivileges = PlatformDetection.IsRoot &&
-            !string.IsNullOrEmpty(session.UserName) && session.UserName != "root";
-        if (dropPrivileges)
+        if (PlatformDetection.IsRoot)
         {
+            // PipeWire/PulseAudio belong to the logged-in user. A root daemon must not
+            // accidentally query or mutate root's unrelated audio session when logind has
+            // no verified non-root desktop session.
+            if (!PlatformDetection.IsSafeNonRootDesktopSession(session))
+            {
+                throw new InvalidOperationException(
+                    "No active non-root desktop session is available for audio control.");
+            }
+
             psi.FileName = File.Exists("/usr/sbin/runuser") ? "/usr/sbin/runuser" : "/sbin/runuser";
+            if (!File.Exists(psi.FileName))
+                throw new FileNotFoundException("runuser is required for safe desktop audio access.");
+
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(session.UserName);
             psi.ArgumentList.Add("--");
@@ -245,12 +255,7 @@ public static class LinuxHardwareExecutor
             psi.FileName = tool;
         }
 
-        // The tool name is argv[0] only when runuser is the executable.
-        // Direct execution must receive only the requested subcommand arguments.
-        if (dropPrivileges)
-        {
-            psi.ArgumentList.Add(tool);
-        }
+        psi.ArgumentList.Add(tool);
         foreach (var a in args) psi.ArgumentList.Add(a);
 
         string runtimeDir = !string.IsNullOrEmpty(session.XdgRuntimeDir)
@@ -276,9 +281,16 @@ public static class LinuxHardwareExecutor
             var stderrTask = p.StandardError.ReadToEndAsync();
             if (!p.WaitForExit(timeoutMs))
             {
-                try { p.Kill(true); } catch { }
+                // Kill the complete process tree and wait for termination before trying a
+                // fallback backend. Otherwise a timed-out wpctl/pactl process can overlap
+                // the next mutation and leave the user with a stale or inverted volume state.
+                try { p.Kill(entireProcessTree: true); } catch { }
+                try { p.WaitForExit(); } catch { }
+                try { Task.WhenAll(stdoutTask, stderrTask).GetAwaiter().GetResult(); } catch { }
                 return null;
             }
+
+            Task.WhenAll(stdoutTask, stderrTask).GetAwaiter().GetResult();
             exitCode = p.ExitCode;
             return stdoutTask.GetAwaiter().GetResult();
         }

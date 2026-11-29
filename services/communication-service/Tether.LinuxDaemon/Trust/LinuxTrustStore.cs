@@ -356,13 +356,8 @@ public sealed class LinuxTrustStore
                                 continue;
                             }
 
-                            if (record.Capabilities.Contains("LOCK", StringComparer.OrdinalIgnoreCase) &&
-                                !record.Capabilities.Contains("POWER_ELEVATED", StringComparer.OrdinalIgnoreCase))
-                            {
-                                record.Capabilities.Add("POWER_ELEVATED");
-                                needsMigration = true;
-                            }
-
+                            // Never expand a persisted trust grant during migration. Legacy
+                            // LOCK permission must not imply POWER_ELEVATED.
                             _byFingerprint[record.Fingerprint] = record;
                         }
                     }

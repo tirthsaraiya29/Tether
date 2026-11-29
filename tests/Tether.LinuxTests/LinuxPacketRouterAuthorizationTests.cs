@@ -351,6 +351,34 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
     }
 
     [Fact]
+    public async Task AdminTelemetryGet_AllowsLinuxAdminGrant_AndReturnsResourceMetrics()
+    {
+        using var pipe = new MemoryStream();
+        var device = new LinuxDevice
+        {
+            DeviceId = "dev-linux-admin-telemetry",
+            Capabilities = new List<string> { "LINUX_ADMIN" }
+        };
+        using var session = CreateTestSession(pipe, device);
+
+        byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"GET_ADMIN_TELEMETRY\",\"requestId\":\"req_linux_telemetry\"}");
+        await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
+
+        pipe.Position = 0;
+        using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
+        Assert.NotNull(doc);
+        Assert.Equal("ADMIN_TELEMETRY_RESPONSE", doc.RootElement.GetProperty("type").GetString());
+
+        JsonElement telemetry = doc.RootElement.GetProperty("telemetry");
+        Assert.InRange(telemetry.GetProperty("cpuUsage").GetInt32(), 0, 100);
+        ulong totalRamMb = telemetry.GetProperty("totalRamMb").GetUInt64();
+        ulong availableRamMb = telemetry.GetProperty("availRamMb").GetUInt64();
+        Assert.True(totalRamMb > 0, "Linux RAM total must be populated for the Android resource view.");
+        Assert.True(availableRamMb <= totalRamMb);
+        Assert.InRange(telemetry.GetProperty("ramUsagePct").GetInt32(), 0, 100);
+    }
+
+    [Fact]
     public async Task PrintersGet_ReturnsResponse_WhenAuthorized()
     {
         using var pipe = new MemoryStream();

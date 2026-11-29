@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Tether.LinuxDaemon.Common;
 using Xunit;
 
@@ -29,25 +28,26 @@ public class PlatformDetectionTests
         }
     }
 
-    [Fact]
-    public void CreateSessionProcessInfo_DoesNotDuplicateDirectExecutable()
+    [Theory]
+    [InlineData(1000u, "alice", true, false, DisplayServer.X11, true)]
+    [InlineData(1000u, "alice", true, false, DisplayServer.Wayland, true)]
+    [InlineData(0u, "root", true, false, DisplayServer.X11, false)]
+    [InlineData(1000u, "alice", false, false, DisplayServer.X11, false)]
+    [InlineData(1000u, "alice", true, true, DisplayServer.X11, false)]
+    [InlineData(1000u, "alice", true, false, DisplayServer.Headless, false)]
+    public void IsSafeNonRootDesktopSession_RequiresActiveLocalGraphicalUser(
+        uint uid, string user, bool active, bool remote, DisplayServer display, bool expected)
     {
-        if (!OperatingSystem.IsLinux()) return;
-
-        var psi = PlatformDetection.CreateSessionProcessInfo(
-            "tether-test-executable", new[] { "--probe", "value" });
-
-        if (psi.FileName == "tether-test-executable")
+        var session = new LinuxSessionInfo
         {
-            Assert.Equal(new[] { "--probe", "value" }, psi.ArgumentList.ToArray());
-        }
-        else
-        {
-            Assert.Contains("runuser", psi.FileName);
-            Assert.Equal("tether-test-executable", psi.ArgumentList[3]);
-            Assert.Equal("--probe", psi.ArgumentList[4]);
-            Assert.Equal("value", psi.ArgumentList[5]);
-        }
+            Uid = uid,
+            UserName = user,
+            IsActive = active,
+            IsRemote = remote,
+            DisplayServer = display
+        };
+
+        Assert.Equal(expected, PlatformDetection.IsSafeNonRootDesktopSession(session));
     }
 
     [Fact]

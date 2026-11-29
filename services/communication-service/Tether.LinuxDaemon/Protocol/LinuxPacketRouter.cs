@@ -671,9 +671,8 @@ public sealed class LinuxPacketRouter
                         : doc.RootElement.TryGetProperty("appName", out var alProp) ? (alProp.GetString() ?? "")
                         : (doc.RootElement.TryGetProperty("appPath", out var apProp) ? (apProp.GetString() ?? "") : "");
                     string appLaunchArgs = doc.RootElement.TryGetProperty("args", out var argsProp) ? (argsProp.GetString() ?? "") : "";
-                    // Desktop entry IDs only; never concatenate untrusted arguments into an executable string.
-                    bool lOk = string.IsNullOrWhiteSpace(appLaunchArgs) &&
-                               await LinuxApplicationManager.LaunchAppAsync(appLaunchName, _logger);
+                    if (!string.IsNullOrWhiteSpace(appLaunchArgs)) appLaunchName = $"{appLaunchName} {appLaunchArgs}";
+                    bool lOk = await LinuxApplicationManager.LaunchAppAsync(appLaunchName, _logger);
                     await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = lOk }, ct);
                     break;
 

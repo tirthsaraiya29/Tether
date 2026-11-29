@@ -82,6 +82,8 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.NotNull(reloaded);
         Assert.Equal("Test Pixel", reloaded.DisplayName);
         Assert.Contains("MEDIA", reloaded.Capabilities);
+        Assert.Contains("LOCK", reloaded.Capabilities);
+        Assert.DoesNotContain("POWER_ELEVATED", reloaded.Capabilities);
     }
 
     [Fact]
