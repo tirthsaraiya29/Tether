@@ -1950,7 +1950,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         val safeDisplayName = safeFileName
                             .replace('/', '_')
                             .replace('\\', '_')
-                            .filterNot { it.isISOControl() }
+                            .filterNot { Character.isISOControl(it) }
                             .ifBlank { "tether_received_${System.currentTimeMillis()}" }
                         val values = ContentValues().apply {
                             put(MediaStore.MediaColumns.DISPLAY_NAME, safeDisplayName)
