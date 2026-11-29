@@ -26,6 +26,7 @@ public sealed class PendingLinuxPairing
     public string RequestId { get; init; } = "";
     public string PhoneFingerprint { get; init; } = "";
     public string PhoneSpkiBase64 { get; init; } = "";
+    public string[] RequestedCapabilities { get; init; } = Array.Empty<string>();
     public byte[] PhoneSpkiDer { get; init; } = Array.Empty<byte>();
     public string DisplayName { get; init; } = "";
     public string Pin { get; init; } = "";
@@ -57,6 +58,13 @@ public sealed class LinuxPairingManager
     public const int MaxPendingPerPhone = 2;
     public const int MaxPendingGlobal = 32;
 
+    private static readonly string[] SafeCapabilities = { "MEDIA", "NOTIFICATIONS", "LOCK" };
+    private static readonly string[] SensitiveCapabilities =
+    {
+        "FILES", "APP_LAUNCH", "INPUT", "TERMINAL", "APP_MANAGEMENT",
+        "POWER_ELEVATED", "LINUX_ADMIN"
+    };
+
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private readonly IHostIdentity _identity;
@@ -87,7 +95,8 @@ public sealed class LinuxPairingManager
         string phoneSpkiBase64,
         string phoneDisplayName,
         byte[] initBytes,
-        string pakeVersion)
+        string pakeVersion,
+        string phoneCapabilities = "")
     {
         // Capacity checks and insertion must be atomic across concurrent handshake requests.
         lock (_pendingCreationGate)
@@ -173,6 +182,7 @@ public sealed class LinuxPairingManager
             RequestId = requestId,
             PhoneFingerprint = phoneFingerprint,
             PhoneSpkiBase64 = phoneSpkiBase64,
+            RequestedCapabilities = ParseRequestedSensitiveCapabilities(phoneCapabilities).ToArray(),
             PhoneSpkiDer = phoneSpkiDer,
             DisplayName = phoneDisplayName,
             Pin = pin,
@@ -358,11 +368,11 @@ public sealed class LinuxPairingManager
                 return Failure("Phone identity signature verification failed", 0);
             }
 
-            string[] capabilities =
-            {
-                "MEDIA", "LOCK", "INPUT", "NOTIFICATIONS", "TERMINAL",
-                "FILES", "APP_LAUNCH", "APP_MANAGEMENT", "POWER_ELEVATED", "LINUX_ADMIN"
-            };
+            // The phone must first complete PAKE and prove possession of its pinned key.
+            // Only then is the interactive desktop user asked to approve requested sensitive grants.
+            IReadOnlyList<string> approvedSensitive =
+                PromptForSensitiveCapabilities(pending.DisplayName, pending.RequestedCapabilities);
+            string[] capabilities = ResolveGrantedCapabilities(pending.RequestedCapabilities, approvedSensitive);
 
             _trustStore.AddOrUpdate(
                 deviceId: pending.PhoneFingerprint,
@@ -453,6 +463,138 @@ public sealed class LinuxPairingManager
             _logger.Info($"LinuxPairingManager: Cancelled pairing request '{requestId}' for '{pending.DisplayName}'.");
     }
 
+    internal static IReadOnlyList<string> ParseRequestedSensitiveCapabilities(string? advertisedCapabilities)
+    {
+        if (string.IsNullOrWhiteSpace(advertisedCapabilities)) return Array.Empty<string>();
+        return advertisedCapabilities
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(value => SensitiveCapabilities.Contains(value, StringComparer.OrdinalIgnoreCase))
+            .Select(value => value.ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    internal static IReadOnlyList<string> ResolveGrantedCapabilities(
+        IEnumerable<string> requestedCapabilities,
+        IEnumerable<string> approvedSensitive)
+    {
+        var requested = new HashSet<string>(requestedCapabilities, StringComparer.OrdinalIgnoreCase);
+        var approved = approvedSensitive
+            .Where(capability => requested.Contains(capability) &&
+                                 SensitiveCapabilities.Contains(capability, StringComparer.OrdinalIgnoreCase))
+            .Select(capability => capability.ToUpperInvariant());
+
+        return SafeCapabilities
+            .Concat(approved)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private IReadOnlyList<string> PromptForSensitiveCapabilities(
+        string phoneName,
+        IReadOnlyList<string> requestedCapabilities)
+    {
+        if (requestedCapabilities.Count == 0) return Array.Empty<string>();
+
+        try
+        {
+            var session = PlatformDetection.GetActiveSessionInfo();
+            if (!PlatformDetection.IsSafeNonRootDesktopSession(session) ||
+                (!PlatformDetection.IsRoot &&
+                 !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal)))
+            {
+                _logger.Warning("LinuxPairingManager: No verified interactive desktop session; all sensitive pairing grants are denied.");
+                return Array.Empty<string>();
+            }
+
+            string? zenity = new[] { "/usr/bin/zenity", "/bin/zenity" }.FirstOrDefault(File.Exists);
+            string? kdialog = new[] { "/usr/bin/kdialog", "/bin/kdialog" }.FirstOrDefault(File.Exists);
+            if (zenity == null && kdialog == null)
+            {
+                _logger.Warning("LinuxPairingManager: No supported consent dialog is installed; all sensitive pairing grants are denied.");
+                return Array.Empty<string>();
+            }
+
+            string safePhoneName = new string((phoneName ?? "Unknown device")
+                .Where(c => !char.IsControl(c)).Take(80).ToArray());
+            string requestedText = string.Join("\n", requestedCapabilities.Select(capability =>
+                $"• {capability}: {DescribeCapability(capability)}"));
+            string title = "Tether — Permission Approval";
+            string message =
+                $"Device: {safePhoneName}\n\nThe phone has completed secure pairing and requests these permissions:\n\n" +
+                $"{requestedText}\n\nGrant only the permissions you understand. Selecting No denies all of them.";
+
+            if (!RunConsentDialog(session, zenity, kdialog, title, message))
+            {
+                _logger.Info($"LinuxPairingManager: User denied sensitive permissions requested by '{safePhoneName}'.");
+                return Array.Empty<string>();
+            }
+
+            var approved = requestedCapabilities
+                .Where(capability => !capability.Equals("LINUX_ADMIN", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (requestedCapabilities.Contains("LINUX_ADMIN", StringComparer.OrdinalIgnoreCase))
+            {
+                const string adminWarning =
+                    "This grants the paired phone access to privileged Linux administration operations. " +
+                    "It can change system settings, manage services, and perform elevated actions.\n\n" +
+                    "Approve Linux administrator access?";
+                if (RunConsentDialog(session, zenity, kdialog, "Tether — Linux Administrator Access", adminWarning))
+                {
+                    approved.Add("LINUX_ADMIN");
+                }
+            }
+
+            return approved;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"LinuxPairingManager: Sensitive capability approval failed closed: {ex.Message}");
+            return Array.Empty<string>();
+        }
+    }
+
+    private static string DescribeCapability(string capability) => capability.ToUpperInvariant() switch
+    {
+        "FILES" => "Read and write files on this Linux host",
+        "APP_LAUNCH" => "Launch installed desktop applications",
+        "INPUT" => "Send keyboard and pointer input",
+        "TERMINAL" => "Open and control remote terminal sessions",
+        "APP_MANAGEMENT" => "Inspect and manage running applications",
+        "POWER_ELEVATED" => "Unlock, power off, reboot, or suspend the host",
+        "LINUX_ADMIN" => "Perform privileged Linux administration operations",
+        _ => "Access an additional host capability"
+    };
+
+    private static bool RunConsentDialog(
+        LinuxSessionInfo session,
+        string? zenity,
+        string? kdialog,
+        string title,
+        string message)
+    {
+        string? tool = zenity ?? kdialog;
+        if (tool == null) return false;
+
+        IReadOnlyList<string> args = zenity != null
+            ? new[] { "--question", "--title", title, "--text", message, "--timeout=45" }
+            : new[] { "--title", title, "--yesno", message };
+
+        var psi = PlatformDetection.CreateSessionProcessInfo(tool, args, session, redirectOutput: true);
+        using var process = Process.Start(psi);
+        if (process == null) return false;
+
+        if (!process.WaitForExit(45_000))
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            try { process.WaitForExit(1_000); } catch { }
+            return false;
+        }
+
+        return process.ExitCode == 0;
+    }
+
     private static byte[] ComputeServerProof(byte[] authKey, byte[] hostSpki, byte[] phoneSpki)
     {
         using var mac = new HMACSHA256(authKey);
@@ -513,7 +655,7 @@ public sealed class LinuxPairingManager
             {
                 var session = PlatformDetection.GetActiveSessionInfo();
                 string title = "Tether Pairing Code";
-                string body = $"Device: {phoneName}\n\nPairing code: {pin}\n\nEnter this one-time code on your phone.\n\nPairing grants remote media, lock, input, notifications, file access, terminal, application management, power control, and Linux administration permissions.";
+                string body = $"Device: {phoneName}\n\nPairing code: {pin}\n\nEnter this one-time code on your phone.\n\nAdditional permissions such as file access, input, terminal, application management, power control, and Linux administration require a separate approval after secure pairing.";
 
                 string runtimeDir = session.XdgRuntimeDir ?? $"/run/user/{session.Uid}";
                 string busAddr = $"unix:path={runtimeDir}/bus";
