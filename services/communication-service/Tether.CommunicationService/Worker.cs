@@ -19,6 +19,7 @@ using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
+using Tether.Shared.Security;
 using Tether.TrustEngine;
 using Tether.PanicEngine;
 
@@ -565,20 +566,19 @@ public sealed class Worker : BackgroundService
     {
         try
         {
-            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
-            using var rootKey = baseKey.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-            if (rootKey != null)
+            using var machineRegistry = Microsoft.Win32.RegistryKey.OpenBaseKey(
+                Microsoft.Win32.RegistryHive.LocalMachine,
+                Microsoft.Win32.RegistryView.Registry64);
+            FallbackCredentialStore.EnsureVaultRegistryProtection(machineRegistry);
+            if (FallbackCredentialStore.PurgeLegacyVault(machineRegistry))
             {
-                var val = rootKey.GetValue("VaultDaclVersion");
-                if (val == null || (val is int v && v < 2))
-                {
-                    rootKey.SetValue("VaultDaclVersion", 2, Microsoft.Win32.RegistryValueKind.DWord);
-                }
+                _tetherLogger.Warning("Purged legacy machine-scope DPAPI credential blobs from HKLM\\SOFTWARE\\Tether\\Secrets. Treat any password stored there as potentially exposed; rotate the affected Windows account password, then re-save credentials in Tether Vault Settings.");
             }
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Failed ensuring CredentialProvider vault structure.");
+            _logger.LogCritical(ex, "Credential-vault hardening failed. Refusing to start the Tether communication service.");
+            throw new InvalidOperationException("Credential-vault hardening failed; service startup is blocked.", ex);
         }
     }
 
@@ -586,25 +586,35 @@ public sealed class Worker : BackgroundService
     {
         try
         {
-            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
-            using var secretsKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider\Secrets", false);
-            if (secretsKey != null)
+            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
+                Microsoft.Win32.RegistryHive.LocalMachine,
+                Microsoft.Win32.RegistryView.Registry64);
+
+            int authType = 0;
+            using (var secretsKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider\Secrets", false))
             {
-                var val = secretsKey.GetValue("FallbackAuthType") ?? secretsKey.GetValue("MasterAuthType");
-                if (val is int authType)
+                if (secretsKey != null)
                 {
-                    using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-                    if (rootKey != null)
+                    var val = secretsKey.GetValue("FallbackAuthType") ?? secretsKey.GetValue("MasterAuthType");
+                    if (val is int configuredType &&
+                        (configuredType == (int)FallbackAuthType.Pin || configuredType == (int)FallbackAuthType.Password))
                     {
-                        rootKey.SetValue("FallbackAuthType", authType, Microsoft.Win32.RegistryValueKind.DWord);
-                        rootKey.SetValue("MasterAuthType", authType, Microsoft.Win32.RegistryValueKind.DWord);
+                        authType = configuredType;
                     }
                 }
+            }
+
+            // An initialized machine vault is authoritative, including an explicit disabled state.
+            using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
+            if (rootKey != null)
+            {
+                rootKey.SetValue("FallbackAuthType", authType, Microsoft.Win32.RegistryValueKind.DWord);
+                rootKey.SetValue("MasterAuthType", authType, Microsoft.Win32.RegistryValueKind.DWord);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Failed synchronizing FallbackAuthType registry value.");
+            _logger.LogWarning(ex, "Failed synchronizing fallback-auth machine registry state.");
         }
     }
 }

@@ -54,6 +54,25 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
     }
 
     [Fact]
+    public void PurgeLegacyVault_RemovesInheritedDaclMachineSecrets()
+    {
+        string rootPath = @"Software\TetherVaultAclTests\" + Guid.NewGuid().ToString("N");
+        using var root = Registry.CurrentUser.CreateSubKey(rootPath, true);
+        Assert.NotNull(root);
+
+        using (var legacy = root!.CreateSubKey(@"SOFTWARE\Tether\Secrets", true))
+        {
+            Assert.NotNull(legacy);
+            legacy!.SetValue("EncryptedPassword", new byte[] { 1, 2, 3, 4 }, RegistryValueKind.Binary);
+            legacy.SetValue("FallbackAuthPayload", new byte[] { 5, 6, 7, 8 }, RegistryValueKind.Binary);
+        }
+
+        Assert.True(FallbackCredentialStore.PurgeLegacyVault(root));
+        using var removed = root!.OpenSubKey(@"SOFTWARE\Tether\Secrets", false);
+        Assert.Null(removed);
+    }
+
+    [Fact]
     public void SaveFallbackAuth_RejectsMalformedOrWrongTypePayload()
     {
         string rootPath = @"Software\TetherVaultAclTests\" + Guid.NewGuid().ToString("N");
