@@ -491,7 +491,7 @@ public sealed class LinuxPairingManager
             Console.WriteLine("          TETHER DEVICE PAIRING REQUEST          ");
             Console.WriteLine("=================================================");
             Console.WriteLine($" Device:       {phoneName}");
-            Console.WriteLine($" Pairing PIN:  {pin}");
+            Console.WriteLine(" Pairing code is shown only in the desktop pairing dialog.");
             Console.WriteLine(" Enter this 6-digit PIN on your phone to pair.");
             Console.WriteLine("=================================================");
             Console.WriteLine();
@@ -505,7 +505,7 @@ public sealed class LinuxPairingManager
             {
                 var session = PlatformDetection.GetActiveSessionInfo();
                 string title = "Tether Pairing Code";
-                string body = $"Device '{phoneName}' is requesting to pair.\n\nPairing PIN: {pin}\nEnter this 6-digit PIN on your phone.";
+                string body = $"Device '{phoneName}' is requesting to pair. Open the Tether pairing dialog to view the one-time code.";
 
                 string runtimeDir = session.XdgRuntimeDir ?? $"/run/user/{session.Uid}";
                 string busAddr = $"unix:path={runtimeDir}/bus";
@@ -542,7 +542,7 @@ public sealed class LinuxPairingManager
                         psiNotify.ArgumentList.Add("notify-send");
                         psiNotify.ArgumentList.Add("--app-name=Tether");
                         psiNotify.ArgumentList.Add("--urgency=critical");
-                        psiNotify.ArgumentList.Add($"{title}: {pin}");
+                        psiNotify.ArgumentList.Add(title);
                         psiNotify.ArgumentList.Add($"Device '{phoneName}' is requesting to pair.\nPairing PIN: {pin}");
                     }
                     else
