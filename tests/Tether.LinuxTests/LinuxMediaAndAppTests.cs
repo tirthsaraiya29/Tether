@@ -34,6 +34,14 @@ public class LinuxMediaAndAppTests
     }
 
     [Fact]
+    public async Task ApplicationManager_RejectsExecutablePathsAndCommandLines()
+    {
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("/bin/sh -c id", _logger));
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("$(touch /tmp/tether-should-not-exist)", _logger));
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("foo;id", _logger));
+    }
+
+    [Fact]
     public void ApplicationManager_DiscoversInstalledApplications()
     {
         var apps = LinuxApplicationManager.GetInstalledApps(_logger);
