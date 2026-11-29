@@ -119,6 +119,11 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # windows-2025 runners do not guarantee MSBuild is on PATH for PowerShell.
+      # Resolve the installed Visual Studio Build Tools explicitly before native builds.
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
       - name: Restore and test Windows managed projects
         shell: pwsh
         run: |
