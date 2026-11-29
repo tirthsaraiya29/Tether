@@ -280,6 +280,7 @@ public sealed class LinuxPairingManager
 
             if (!string.Equals(clientRound1.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal))
             {
+                RecordSourceFailure(pending.Source);
                 reason = "PAKE participant identity mismatch";
                 return false;
             }
@@ -330,7 +331,10 @@ public sealed class LinuxPairingManager
             if (!string.Equals(clientRound2.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal) ||
                 (clientRound3 != null &&
                  !string.Equals(clientRound3.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal)))
+            {
+                RecordSourceFailure(pending.Source);
                 return Failure("PAKE participant identity mismatch", Remaining(pending));
+            }
 
             try
             {
@@ -342,7 +346,10 @@ public sealed class LinuxPairingManager
             }
 
             if (clientRound3 == null)
+            {
+                RecordSourceFailure(pending.Source);
                 return Failure("Missing PAKE key confirmation", Remaining(pending));
+            }
 
             BigInteger keyingMaterial;
             JPakeRound3Payload serverRound3;
@@ -364,6 +371,13 @@ public sealed class LinuxPairingManager
                 _identity.GetPublicKeySpkiDer(),
                 pending.PhoneSpkiDer);
 
+            if (string.IsNullOrWhiteSpace(phoneSignatureBase64) || phoneSignatureBase64.Length > 1024)
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                RecordSourceFailure(pending.Source);
+                return Failure("Phone pairing signature exceeds protocol limits", Remaining(pending));
+            }
+
             byte[] signature;
             try
             {
@@ -372,12 +386,14 @@ public sealed class LinuxPairingManager
             catch (FormatException)
             {
                 CryptographicOperations.ZeroMemory(authKey);
+                RecordSourceFailure(pending.Source);
                 return Failure("Malformed phone pairing signature", Remaining(pending));
             }
 
             if (!VerifyPhoneSignature(pending.PhoneSpkiBase64, authKey, signature))
             {
                 CryptographicOperations.ZeroMemory(authKey);
+                RecordSourceFailure(pending.Source);
                 RemovePending(requestId);
                 return Failure("Phone identity signature verification failed", 0);
             }
@@ -429,6 +445,7 @@ public sealed class LinuxPairingManager
 
     private LinuxPairingCompletion WrongPinOrInvalidExchange(PendingLinuxPairing pending, string requestId)
     {
+        RecordSourceFailure(pending.Source);
         pending.FailedAttempts++;
         _logger.Warning($"LinuxPairingManager: J-PAKE confirmation failed for '{requestId}' ({pending.FailedAttempts}/{MaxFailedAttempts}).");
 
