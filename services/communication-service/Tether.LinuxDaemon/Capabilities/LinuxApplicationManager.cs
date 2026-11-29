@@ -59,7 +59,7 @@ public static class LinuxApplicationManager
                     try
                     {
                         var app = ParseDesktopFile(file);
-                        if (app != null && !string.IsNullOrWhiteSpace(app.Name) && !apps.ContainsKey(app.Name))
+                        if (app != null && !string.IsNullOrWhiteSpace(app.Name) && IsValidDesktopEntryId(app.Path) && !apps.ContainsKey(app.Name))
                         {
                             apps[app.Name] = app;
                         }
