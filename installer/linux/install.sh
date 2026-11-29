@@ -178,14 +178,12 @@ echo "[6/7] Configuring firewall..."
 if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
     firewall-cmd --permanent --add-port=37123/tcp >/dev/null 2>&1 || true
     firewall-cmd --permanent --add-port=37124/udp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --add-port=37124/tcp >/dev/null 2>&1 || true
     firewall-cmd --permanent --add-port=5353/udp >/dev/null 2>&1 || true
     firewall-cmd --reload >/dev/null 2>&1 || true
     echo "  firewalld rules configured."
 elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
     ufw allow 37123/tcp >/dev/null 2>&1 || true
     ufw allow 37124/udp >/dev/null 2>&1 || true
-    ufw allow 37124/tcp >/dev/null 2>&1 || true
     ufw allow 5353/udp >/dev/null 2>&1 || true
     echo "  ufw rules configured."
 fi
