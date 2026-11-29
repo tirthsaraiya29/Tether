@@ -193,22 +193,31 @@ public sealed class UnlockAuthorizationService
     /// </summary>
     internal static bool IsValidUnlockPublicKey(string spkiBase64, string? identitySpkiBase64)
     {
-        if (string.IsNullOrWhiteSpace(spkiBase64) || spkiBase64.Length > 4096) return false;
-
-        if (!string.IsNullOrWhiteSpace(identitySpkiBase64) &&
-            string.Equals(spkiBase64, identitySpkiBase64, StringComparison.Ordinal))
-        {
+        if (string.IsNullOrWhiteSpace(spkiBase64) || spkiBase64.Length > 4096 ||
+            string.IsNullOrWhiteSpace(identitySpkiBase64) || identitySpkiBase64.Length > 4096)
             return false;
-        }
 
         try
         {
-            byte[] spki = Convert.FromBase64String(spkiBase64);
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
-            var parameters = ecdsa.ExportParameters(includePrivateParameters: false);
-            return ecdsa.KeySize == 256 &&
-                   string.Equals(parameters.Curve.Oid.Value, "1.2.840.10045.3.1.7", StringComparison.Ordinal);
+            using var unlockKey = ECDsa.Create();
+            unlockKey.ImportSubjectPublicKeyInfo(Convert.FromBase64String(spkiBase64), out _);
+            var unlockParameters = unlockKey.ExportParameters(includePrivateParameters: false);
+            if (unlockKey.KeySize != 256 ||
+                !string.Equals(unlockParameters.Curve.Oid.Value, "1.2.840.10045.3.1.7", StringComparison.Ordinal))
+                return false;
+
+            // Compare actual EC points, not SPKI strings: alternate valid encodings of the
+            // same key must not bypass the distinct biometric-key requirement.
+            using var identityKey = ECDsa.Create();
+            identityKey.ImportSubjectPublicKeyInfo(Convert.FromBase64String(identitySpkiBase64), out _);
+            var identityParameters = identityKey.ExportParameters(includePrivateParameters: false);
+            if (identityKey.KeySize != 256 ||
+                !string.Equals(identityParameters.Curve.Oid.Value, "1.2.840.10045.3.1.7", StringComparison.Ordinal))
+                return false;
+
+            bool sameX = CryptographicOperations.FixedTimeEquals(unlockParameters.Q.X!, identityParameters.Q.X!);
+            bool sameY = CryptographicOperations.FixedTimeEquals(unlockParameters.Q.Y!, identityParameters.Q.Y!);
+            return !(sameX && sameY);
         }
         catch
         {
