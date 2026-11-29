@@ -139,10 +139,24 @@ public static class PlatformDetection
             RedirectStandardError = redirectOutput
         };
 
-        bool dropPrivileges = IsRoot && !string.IsNullOrEmpty(session.UserName) && session.UserName != "root";
-        if (dropPrivileges)
+        if (IsRoot)
         {
+            // This helper is exclusively for desktop-session operations. A privileged daemon
+            // must never fall back to launching a desktop-facing process as root when logind
+            // cannot identify a non-root graphical session.
+            if (string.IsNullOrWhiteSpace(session.UserName) ||
+                string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase) ||
+                session.Uid == 0)
+            {
+                throw new InvalidOperationException(
+                    "Refusing desktop process launch: no active non-root graphical session was identified.");
+            }
+
             psi.FileName = File.Exists("/usr/sbin/runuser") ? "/usr/sbin/runuser" : "/sbin/runuser";
+            if (!File.Exists(psi.FileName))
+            {
+                throw new FileNotFoundException("runuser is required to safely enter the desktop user's session.");
+            }
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(session.UserName);
             psi.ArgumentList.Add("--");
