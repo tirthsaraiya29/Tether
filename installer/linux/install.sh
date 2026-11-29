@@ -14,12 +14,25 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-echo "[1/7] Checking dependencies..."
-command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK/Runtime is required but not installed."; exit 1; }
-command -v gcc >/dev/null 2>&1 || { echo "[ERROR] gcc is required for native PAM compilation."; exit 1; }
+case "$(uname -m)" in
+    x86_64|amd64) RUNTIME_ID="linux-x64" ;;
+    aarch64|arm64) RUNTIME_ID="linux-arm64" ;;
+    *) echo "[ERROR] Unsupported Linux architecture: $(uname -m)"; exit 1 ;;
+esac
 
-# Stop active service during upgrades to prevent file lock contention
-systemctl stop tether.service >/dev/null 2>&1 || true
+echo "[1/7] Checking build dependencies..."
+command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK is required to build this source installation."; exit 1; }
+dotnet --list-sdks | grep -Eq '^10\.' || { echo "[ERROR] .NET 10 SDK is required."; exit 1; }
+command -v gcc >/dev/null 2>&1 || { echo "[ERROR] gcc is required for native PAM compilation."; exit 1; }
+command -v make >/dev/null 2>&1 || { echo "[ERROR] make is required for native PAM compilation."; exit 1; }
+[[ -f /usr/include/security/pam_modules.h ]] || { echo "[ERROR] PAM development headers are missing (install libpam0g-dev or pam-devel)."; exit 1; }
+command -v systemctl >/dev/null 2>&1 || { echo "[ERROR] systemd is required for this installer."; exit 1; }
+
+# Build everything in a private staging directory before touching the running service.
+BUILD_DIR="$(mktemp -d /tmp/tether-release.XXXXXX)"
+chmod 0700 "${BUILD_DIR}"
+cleanup_build() { rm -rf -- "${BUILD_DIR}"; }
+trap cleanup_build EXIT
 
 # Target directories
 OPT_DIR="/opt/tether"
@@ -48,14 +61,14 @@ chmod 0755 "${RUN_DIR}"
 
 echo "[3/7] Building Tether Linux Daemon, CLI, and Greeter..."
 dotnet publish "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj" \
-    -c Release -o "${OPT_DIR}/daemon" --nologo -v q
+    -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/daemon" --nologo -v q
 
 dotnet publish "${REPO_ROOT}/tools/tetherctl/Tether.Cli.csproj" \
-    -c Release -o "${OPT_DIR}/cli" --nologo -v q
+    -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/cli" --nologo -v q
 
-# Ensure executables have execute permissions
-chmod +x "${OPT_DIR}/daemon/Tether.LinuxDaemon"
-chmod +x "${OPT_DIR}/cli/tetherctl"
+# Verify expected apphosts exist before stopping or replacing the installed service.
+[[ -x "${BUILD_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Daemon publish did not produce an executable apphost."; exit 1; }
+[[ -x "${BUILD_DIR}/cli/tetherctl" ]] || { echo "[ERROR] CLI publish did not produce an executable apphost."; exit 1; }
 
 # Create symlinks
 ln -sf "${OPT_DIR}/daemon/Tether.LinuxDaemon" "${BIN_DIR}/tether-daemon"
@@ -85,9 +98,16 @@ echo "[4/7] Compiling and configuring native PAM module..."
 make -C "${REPO_ROOT}/services/pam-tether" clean >/dev/null
 make -C "${REPO_ROOT}/services/pam-tether" pam_tether.so >/dev/null
 
+[[ -s "${REPO_ROOT}/services/pam-tether/pam_tether.so" ]] || { echo "[ERROR] Native PAM module build did not produce pam_tether.so."; exit 1; }
+cp -f "${REPO_ROOT}/services/pam-tether/pam_tether.so" "${BUILD_DIR}/pam_tether.so"
+
+# All compile steps succeeded. Only now stop the currently installed daemon and deploy.
+systemctl stop tether.service >/dev/null 2>&1 || true
+cp -a "${BUILD_DIR}/daemon/." "${OPT_DIR}/daemon/"
+cp -a "${BUILD_DIR}/cli/." "${OPT_DIR}/cli/"
+
 mkdir -p "${PAM_DIR}"
-cp -f "${REPO_ROOT}/services/pam-tether/pam_tether.so" "${PAM_DIR}/pam_tether.so"
-chmod 0755 "${PAM_DIR}/pam_tether.so"
+install -o root -g root -m 0755 "${BUILD_DIR}/pam_tether.so" "${PAM_DIR}/pam_tether.so"
 
 # Safely configure PAM service files with backup, multi-DM support, and idempotency
 configure_pam_service() {
