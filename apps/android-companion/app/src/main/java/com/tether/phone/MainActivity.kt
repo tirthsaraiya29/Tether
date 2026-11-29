@@ -716,17 +716,24 @@ class MainActivity : FragmentActivity() {
             list
         }
         if (toSend.isEmpty()) {
-            isProcessingSharedUris.set(false)
+            val restart = synchronized(pendingSharedUris) {
+                isProcessingSharedUris.set(false)
+                pendingSharedUris.isNotEmpty()
+            }
+            if (restart) processPendingSharedUris()
             return
         }
 
         lifecycleScope.launch(Dispatchers.Main) {
+            var deferQueuedSharesUntilConnectionChange = false
+            var tokenAcquired = false
             try {
                 if (checkPermissions()) startLanService()
                 val service = TetherLanService.instance
                 val hostIp = connectedHostAddress.value.ifBlank { service?.connectedHostAddress }
                 if (service == null || hostIp.isNullOrBlank()) {
                     synchronized(pendingSharedUris) { pendingSharedUris.addAll(toSend) }
+                    deferQueuedSharesUntilConnectionChange = true
                     return@launch
                 }
 
@@ -734,8 +741,10 @@ class MainActivity : FragmentActivity() {
                 var failed = 0
                 withContext(Dispatchers.IO) {
                     val token = service.requestFileTransferToken()
-                    if (token.isNullOrBlank()) {
+                    tokenAcquired = token.isNotBlank()
+                    if (!tokenAcquired) {
                         synchronized(pendingSharedUris) { pendingSharedUris.addAll(toSend) }
+                        deferQueuedSharesUntilConnectionChange = true
                     } else {
                         toSend.forEach { uri ->
                             try {
@@ -764,8 +773,23 @@ class MainActivity : FragmentActivity() {
                         Toast.LENGTH_LONG
                     ).show()
                 }
+            } catch (e: Exception) {
+                // Token acquisition can fail before any upload starts. Preserve the batch,
+                // but wait for the next connection/state callback rather than busy-looping.
+                if (!tokenAcquired) {
+                    synchronized(pendingSharedUris) { pendingSharedUris.addAll(toSend) }
+                    deferQueuedSharesUntilConnectionChange = true
+                }
+                Log.e("TetherActivity", "Unable to process queued shares: ${e.message}", e)
             } finally {
-                isProcessingSharedUris.set(false)
+                val restart = synchronized(pendingSharedUris) {
+                    isProcessingSharedUris.set(false)
+                    !deferQueuedSharesUntilConnectionChange &&
+                        pendingSharedUris.isNotEmpty() &&
+                        (connectedHostAddress.value.isNotBlank() ||
+                            !TetherLanService.instance?.connectedHostAddress.isNullOrBlank())
+                }
+                if (restart) processPendingSharedUris()
             }
         }
     }
