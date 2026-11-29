@@ -158,7 +158,7 @@ public class LinuxPairingAndSessionTests : IDisposable
     [Fact]
     public void PairingManager_WrongPin_RequiresFreshJpakeExchangeAndExpiresAfterThreeAttempts()
     {
-        var (phoneSpki, _) = GeneratePhoneKey();
+        var (phoneSpki, phoneKey) = GeneratePhoneKey();
         byte[] initBytes = "test-init-jpake-wrong-pin"u8.ToArray();
 
         var (pending, response, _) = _pairingManager.CreatePairingResponse(
@@ -193,24 +193,29 @@ public class LinuxPairingAndSessionTests : IDisposable
             Assert.NotNull(serverRound2);
 
             var clientRound2 = participant.CreateRound2PayloadToSend();
-            bool wrongPinAccepted = true;
-            try
-            {
-                participant.ValidateRound2PayloadReceived(PakeProtocol.FromWire(serverRound2!));
-            }
-            catch
-            {
-                wrongPinAccepted = false;
-            }
-            Assert.False(wrongPinAccepted, "The wrong PIN unexpectedly validated the server PAKE round 2.");
-            // Continue with the round-2 message but omit the key confirmation, matching the
-            // Android client's fail-closed wrong-PIN handling.
+            participant.ValidateRound2PayloadReceived(PakeProtocol.FromWire(serverRound2!));
+            BigInteger wrongPinKeyingMaterial = participant.CalculateKeyingMaterial();
+            var clientRound3 = participant.CreateRound3PayloadToSend(wrongPinKeyingMaterial);
 
+            byte[] wrongPinAuthKey = PakeProtocol.DeriveAuthKey(
+                wrongPinKeyingMaterial,
+                pending.TranscriptHash,
+                response.RequestId!,
+                _identity.GetPublicKeySpkiDer(),
+                Convert.FromBase64String(phoneSpki));
+            byte[] wrongPinSignature = phoneKey.SignData(
+                wrongPinAuthKey,
+                HashAlgorithmName.SHA256,
+                DSASignatureFormat.Rfc3279DerSequence);
+            CryptographicOperations.ZeroMemory(wrongPinAuthKey);
+
+            // Send a complete but wrong-PIN PAKE proof. The server must reject the
+            // key-confirmation MAC, rotate the PAKE challenge, and count the attempt.
             LinuxPairingCompletion completion = _pairingManager.CompletePake(
                 response.RequestId!,
                 PakeProtocol.ToWire(clientRound2),
-                clientRound3: null,
-                phoneSignatureBase64: "");
+                PakeProtocol.ToWire(clientRound3),
+                Convert.ToBase64String(wrongPinSignature));
 
             Assert.False(completion.Success);
             if (attempt < LinuxPairingManager.MaxFailedAttempts)
