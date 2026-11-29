@@ -333,6 +333,14 @@ internal sealed class TerminalSessionManager
         }
     }
 
+    internal static bool CanCreateLimitedUserTokenForCurrentProcess()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        if (!TryGetLimitedUserToken(out IntPtr token)) return false;
+        if (token != IntPtr.Zero) CloseHandle(token);
+        return token != IntPtr.Zero;
+    }
+
     private static bool TryGetLimitedUserToken(out IntPtr limitedToken)
     {
         limitedToken = IntPtr.Zero;
