@@ -24,6 +24,7 @@ data class FileTransferUiState(
 
 object FileTransferNotificationManager {
     private const val NOTIFICATION_ID_BASE = 9100
+    private fun notificationId(transferId: Int): Int = NOTIFICATION_ID_BASE + (transferId % 1_000_000)
 
     private val _transferState = MutableStateFlow(FileTransferUiState())
     val transferState = _transferState.asStateFlow()
@@ -72,7 +73,7 @@ object FileTransferNotificationManager {
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .build()
 
-        notificationManager.notify(NOTIFICATION_ID_BASE + (transferId % 100), notification)
+        notificationManager.notify(notificationId(transferId), notification)
     }
 
     fun showComplete(
@@ -123,7 +124,7 @@ object FileTransferNotificationManager {
                 }
                 val pendingIntent = PendingIntent.getActivity(
                     context,
-                    NOTIFICATION_ID_BASE + (transferId % 100),
+                    notificationId(transferId),
                     openIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -131,7 +132,7 @@ object FileTransferNotificationManager {
             } catch (_: Exception) {}
         }
 
-        notificationManager.notify(NOTIFICATION_ID_BASE + (transferId % 100), builder.build())
+        notificationManager.notify(notificationId(transferId), builder.build())
     }
 
     fun showError(
@@ -167,7 +168,7 @@ object FileTransferNotificationManager {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        notificationManager.notify(NOTIFICATION_ID_BASE + (transferId % 100), notification)
+        notificationManager.notify(notificationId(transferId), notification)
     }
 
     fun clearState() {
