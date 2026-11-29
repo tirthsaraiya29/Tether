@@ -567,7 +567,6 @@ object FileTransferClient {
             contentResolver.openFileDescriptor(sourceUri, "r")?.use { it.statSize } ?: -1L
         } catch (_: Exception) { -1L }
 
-        val digest = MessageDigest.getInstance("SHA-512")
         val startTime = System.currentTimeMillis()
         var lastProgressTime = 0L
         var totalBytesRead = 0L
@@ -583,8 +582,7 @@ object FileTransferClient {
                     var read: Int
                     while (inputStream.read(buffer).also { read = it } != -1) {
                         sink.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        totalBytesRead += read
+                         totalBytesRead += read
 
                         val now = System.currentTimeMillis()
                         if (now - lastProgressTime >= 250 || (fileSize > 0 && totalBytesRead >= fileSize)) {
@@ -603,17 +601,23 @@ object FileTransferClient {
             }
         }
 
-        // Pre-compute hash for upload header if stream supports reading
+        // The server requires the SHA-512 of the exact request body. Never swallow
+        // source-open/read failures here: an empty digest guarantees HTTP 400 after
+        // the entire file has already been transmitted.
         val uploadDigest = MessageDigest.getInstance("SHA-512")
-        try {
-            contentResolver.openInputStream(sourceUri)?.use { stream ->
-                val buf = ByteArray(81920)
-                var r: Int
-                while (stream.read(buf).also { r = it } != -1) {
-                    uploadDigest.update(buf, 0, r)
-                }
+        var hashedBytes = 0L
+        contentResolver.openInputStream(sourceUri)?.use { stream ->
+            val buf = ByteArray(81920)
+            var read: Int
+            while (stream.read(buf).also { read = it } != -1) {
+                uploadDigest.update(buf, 0, read)
+                hashedBytes += read
             }
-        } catch (_: Exception) {}
+        } ?: throw IOException("Could not open shared file URI for checksum calculation")
+
+        if (fileSize >= 0L && hashedBytes != fileSize) {
+            throw IOException("Shared file changed or could not be read completely (expected $fileSize bytes, read $hashedBytes)")
+        }
         val fileHashHex = uploadDigest.digest().joinToString("") { "%02x".format(it) }
 
         val requestBuilder = Request.Builder()
@@ -627,7 +631,8 @@ object FileTransferClient {
         try {
             client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
                 if (!response.isSuccessful) {
-                    throw Exception("Failed to upload file: ${response.code} ${response.message}")
+                    val detail = response.body?.string()?.take(512)?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
+                    throw Exception("File upload rejected (HTTP ${response.code} ${response.message})$detail")
                 }
                 FileTransferNotificationManager.showComplete(
                     context, transferId, resolvedFileName, true, null, effectiveDestPath

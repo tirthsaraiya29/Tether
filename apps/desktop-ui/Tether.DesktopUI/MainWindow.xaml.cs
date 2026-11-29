@@ -441,6 +441,46 @@ namespace Tether.DesktopUI
             }
         }
 
+        /// <summary>Relaunches DesktopUI elevated only for a narrowly scoped administrative action.</summary>
+        private bool RunElevatedSelf(string arguments)
+        {
+            try
+            {
+                string? executablePath = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(executablePath) || !Path.IsPathFullyQualified(executablePath))
+                {
+                    LogTerminal("Cannot request elevation: executable path could not be resolved.");
+                    return false;
+                }
+
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = executablePath,
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WorkingDirectory = AppContext.BaseDirectory
+                };
+
+                // ArgumentList handles quoting safely and avoids constructing a shell command.
+                if (!string.IsNullOrWhiteSpace(arguments))
+                {
+                    foreach (string argument in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                        startInfo.ArgumentList.Add(argument);
+                }
+
+                return Process.Start(startInfo) is not null;
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+            {
+                return false; // User declined the UAC prompt.
+            }
+            catch (Exception ex)
+            {
+                LogTerminal($"Could not request administrator approval: {ex.Message}");
+                return false;
+            }
+        }
+
         private const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
         private const uint WM_SYSCOMMAND = 0x0112;
         private const uint SC_MONITORPOWER = 0xF170;

@@ -109,6 +109,7 @@ class MainActivity : FragmentActivity() {
 
     private var lastBiometricAuthTime = 0L
     private val pendingSharedUris = java.util.Collections.synchronizedList(mutableListOf<Uri>())
+    private val isProcessingSharedUris = java.util.concurrent.atomic.AtomicBoolean(false)
     private var isPermissionsBannerDismissed = mutableStateOf(false)
     private var permissionStates = mutableStateOf<List<PermissionItemState>>(emptyList())
 
@@ -684,7 +685,7 @@ class MainActivity : FragmentActivity() {
 
         if (uris.isNotEmpty()) {
             synchronized(pendingSharedUris) {
-                pendingSharedUris.addAll(uris)
+                pendingSharedUris.addAll(uris.distinctBy { it.toString() })
             }
             if (!isEnvironmentRestricted.value && !isAppLocked.value) {
                 processPendingSharedUris()
@@ -705,64 +706,69 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun processPendingSharedUris() {
+        // Lifecycle and intent callbacks may overlap for one Android share action.
+        // Only one worker may drain the queue, preventing duplicate uploads.
+        if (!isProcessingSharedUris.compareAndSet(false, true)) return
+
         val toSend = synchronized(pendingSharedUris) {
-            val list = ArrayList(pendingSharedUris)
+            val list = ArrayList(pendingSharedUris.distinctBy { it.toString() })
             pendingSharedUris.clear()
             list
         }
-        if (toSend.isEmpty()) return
+        if (toSend.isEmpty()) {
+            isProcessingSharedUris.set(false)
+            return
+        }
 
         lifecycleScope.launch(Dispatchers.Main) {
-            if (checkPermissions()) {
-                startLanService()
-            }
-            val s = TetherLanService.instance
-            val hostIp = connectedHostAddress.value.ifBlank { s?.connectedHostAddress }
-            if (s == null || hostIp.isNullOrBlank()) {
-                synchronized(pendingSharedUris) {
-                    pendingSharedUris.addAll(toSend)
+            try {
+                if (checkPermissions()) startLanService()
+                val service = TetherLanService.instance
+                val hostIp = connectedHostAddress.value.ifBlank { service?.connectedHostAddress }
+                if (service == null || hostIp.isNullOrBlank()) {
+                    synchronized(pendingSharedUris) { pendingSharedUris.addAll(toSend) }
+                    return@launch
                 }
-                return@launch
-            }
 
-            var count = 0
-            val remaining = mutableListOf<Uri>()
-
-            withContext(Dispatchers.IO) {
-                val token = s.requestFileTransferToken()
-                if (token.isNullOrBlank()) {
-                    remaining.addAll(toSend)
-                } else {
-                    toSend.forEach { uri ->
-                        try {
-                            FileTransferClient.uploadFile(hostIp, uri, "", this@MainActivity, token)
-                            count++
-                        } catch (e: Exception) {
-                            Log.e("TetherActivity", "Failed to upload shared file: ${e.message}")
-                            remaining.add(uri)
+                var succeeded = 0
+                var failed = 0
+                withContext(Dispatchers.IO) {
+                    val token = service.requestFileTransferToken()
+                    if (token.isNullOrBlank()) {
+                        synchronized(pendingSharedUris) { pendingSharedUris.addAll(toSend) }
+                    } else {
+                        toSend.forEach { uri ->
+                            try {
+                                FileTransferClient.uploadFile(hostIp, uri, "", this@MainActivity, token)
+                                succeeded++
+                            } catch (e: Exception) {
+                                // Do not requeue failed uploads. In particular, HTTP 400 is a
+                                // permanent request/content rejection; automatic requeueing
+                                // retransmits the entire file on every subsequent callback.
+                                failed++
+                                Log.e("TetherActivity", "Shared file upload failed; not auto-retrying: ${e.message}")
+                            }
                         }
                     }
                 }
-            }
 
-            if (remaining.isNotEmpty()) {
-                synchronized(pendingSharedUris) {
-                    pendingSharedUris.addAll(remaining)
+                if (succeeded > 0) {
+                    val msg = if (succeeded == 1) getString(R.string.toast_sharing_to_pc)
+                    else getString(R.string.toast_files_sending_to_pc, succeeded)
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                 }
-            }
-
-            if (count > 0) {
-                val msg = if (count == 1) {
-                    getString(R.string.toast_sharing_to_pc)
-                } else {
-                    getString(R.string.toast_files_sending_to_pc, count)
+                if (failed > 0) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "$failed file(s) could not be sent. Check the transfer notification and share again after fixing the issue.",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
-                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            } finally {
+                isProcessingSharedUris.set(false)
             }
         }
     }
-
-
 
     private fun handleVoiceIntent(intent: Intent?) {
         if (intent == null) return
