@@ -278,7 +278,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
             SessionId, DeviceFp, RequestId, challenge, "AA==", long.MaxValue, spki, out string reason);
 
         Assert.False(ok);
-        Assert.Contains("timestamp", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.True(reason.Contains("timestamp", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(0, service.PendingCount);
     }
 
@@ -293,7 +293,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
             SessionId, DeviceFp, RequestId, challenge, new string('A', 4096), NowMs(), spki, out string reason);
 
         Assert.False(ok);
-        Assert.Contains("protocol limits", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.True(reason.Contains("protocol limits", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(0, service.PendingCount);
     }
 
