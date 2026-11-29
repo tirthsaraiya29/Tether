@@ -144,6 +144,54 @@ public class LinuxPairingAndSessionTests : IDisposable
     }
 
     [Fact]
+    public void PairingManager_LimitsPendingRequestsPerRemoteSource()
+    {
+        var (phone1, key1) = GeneratePhoneKey();
+        var (phone2, key2) = GeneratePhoneKey();
+        var (phone3, key3) = GeneratePhoneKey();
+        using (key1)
+        using (key2)
+        using (key3)
+        {
+            var first = _pairingManager.CreatePairingResponse(
+                _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
+                "MEDIA,LOCK", phone1, "Phone 1", "init-1"u8.ToArray(),
+                PakeProtocol.Version, source: "192.0.2.80");
+            var second = _pairingManager.CreatePairingResponse(
+                _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
+                "MEDIA,LOCK", phone2, "Phone 2", "init-2"u8.ToArray(),
+                PakeProtocol.Version, source: "::ffff:192.0.2.80");
+            var third = _pairingManager.CreatePairingResponse(
+                _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
+                "MEDIA,LOCK", phone3, "Phone 3", "init-3"u8.ToArray(),
+                PakeProtocol.Version, source: "192.0.2.80");
+
+            Assert.Equal(HandshakeStatus.PairingPending, first.response.Status);
+            Assert.Equal(HandshakeStatus.PairingPending, second.response.Status);
+            Assert.Equal(HandshakeStatus.PairingDenied, third.response.Status);
+        }
+    }
+
+    [Fact]
+    public void PairingManager_ThrottlesRepeatedFailuresAndNormalizesMappedIpv4()
+    {
+        const string ipv4 = "192.0.2.81";
+        for (int i = 0; i < LinuxPairingManager.MaxFailuresPerSource; i++)
+            _pairingManager.RecordSourceFailure("::ffff:192.0.2.81");
+
+        Assert.True(_pairingManager.IsSourceThrottled(ipv4));
+    }
+
+    [Fact]
+    public void PairingManager_FailureTrackingIsBoundedAndFailsClosedForNewSources()
+    {
+        for (int i = 0; i < LinuxPairingManager.MaxTrackedFailureSources; i++)
+            _pairingManager.RecordSourceFailure($"198.51.{i / 256}.{i % 256}");
+
+        Assert.True(_pairingManager.IsSourceThrottled("203.0.113.250"));
+    }
+
+    [Fact]
     public void PairingManager_CompletesJpakeAndPinsPhoneIdentity()
     {
         var (phoneSpki, phoneKey) = GeneratePhoneKey();
