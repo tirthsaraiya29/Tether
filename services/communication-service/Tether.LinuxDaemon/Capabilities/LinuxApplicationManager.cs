@@ -276,7 +276,7 @@ public static class LinuxApplicationManager
         try
         {
             var psi = PlatformDetection.CreateSessionProcessInfo(
-                "gtk-launch", new[] { desktopId }, redirectOutput: true);
+                "gtk-launch", new[] { desktopId });
             using var process = Process.Start(psi);
             if (process == null) return false;
 
