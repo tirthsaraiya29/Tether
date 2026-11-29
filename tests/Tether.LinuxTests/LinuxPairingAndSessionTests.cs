@@ -202,7 +202,15 @@ public class LinuxPairingAndSessionTests : IDisposable
         Assert.True(completion.Success, completion.Reason);
         Assert.False(string.IsNullOrWhiteSpace(completion.HostProofBase64));
         Assert.NotNull(completion.ServerRound3);
-        Assert.NotNull(_trustStore.FindByFingerprint(phoneFingerprint));
+        var trustedPhone = _trustStore.FindByFingerprint(phoneFingerprint);
+        Assert.NotNull(trustedPhone);
+        Assert.Contains("MEDIA", trustedPhone!.Capabilities);
+        Assert.Contains("NOTIFICATIONS", trustedPhone.Capabilities);
+        Assert.Contains("LOCK", trustedPhone.Capabilities);
+        Assert.DoesNotContain("FILES", trustedPhone.Capabilities);
+        Assert.DoesNotContain("TERMINAL", trustedPhone.Capabilities);
+        Assert.DoesNotContain("POWER_ELEVATED", trustedPhone.Capabilities);
+        Assert.DoesNotContain("LINUX_ADMIN", trustedPhone.Capabilities);
     }
 
     [Fact]
