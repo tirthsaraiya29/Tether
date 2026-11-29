@@ -265,6 +265,7 @@ public sealed class TrustStore
                 _byFingerprint.Clear();
                 foreach (var loadedEntry in list)
                 {
+                    if (loadedEntry == null) continue;
                     var entry = loadedEntry;
                     if (entry.CapabilityConsentVersion < CurrentCapabilityConsentVersion)
                     {
@@ -272,7 +273,7 @@ public sealed class TrustStore
                         // They were not user-approved, so revoke them once and persist the schema version.
                         entry = entry with
                         {
-                            Capabilities = entry.Capabilities
+                            Capabilities = (entry.Capabilities ?? new List<string>())
                                 .Where(LegacySafeCapabilities.Contains)
                                 .Distinct(StringComparer.OrdinalIgnoreCase)
                                 .ToList(),
