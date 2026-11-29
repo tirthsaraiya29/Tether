@@ -331,6 +331,56 @@ public sealed class LinuxDesktopManager
         return process.ExitCode == 0;
     }
 
+    private static async Task<byte[]?> ReadSessionFileAsync(
+        string path,
+        LinuxSessionInfo session,
+        int maximumBytes,
+        CancellationToken ct)
+    {
+        string cat = IsTrustedSystemBinary("/usr/bin/cat") ? "/usr/bin/cat" :
+            IsTrustedSystemBinary("/bin/cat") ? "/bin/cat" : "";
+        if (string.IsNullOrEmpty(cat)) return null;
+
+        using var process = Process.Start(
+            PlatformDetection.CreateSessionProcessInfo(cat, new[] { path }, redirectOutput: true));
+        if (process == null) return null;
+
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+        using var output = new MemoryStream();
+        byte[] buffer = new byte[64 * 1024];
+
+        try
+        {
+            while (true)
+            {
+                int read = await process.StandardOutput.BaseStream.ReadAsync(
+                    buffer.AsMemory(0, buffer.Length), timeoutCts.Token);
+                if (read == 0) break;
+                if (output.Length + read > maximumBytes)
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                    try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+                    return null;
+                }
+                await output.WriteAsync(buffer.AsMemory(0, read), timeoutCts.Token);
+            }
+
+            await process.WaitForExitAsync(timeoutCts.Token);
+            await stderrTask;
+            return process.ExitCode == 0 ? output.ToArray() : null;
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+            try { await stderrTask; } catch { }
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
     /// <summary>
     /// Capture through the active desktop user's compositor-facing tool. This avoids
     /// XWayland-only frames and never attempts privileged KMS/root framebuffer capture.
@@ -439,8 +489,10 @@ public sealed class LinuxDesktopManager
             var jpgInfo = new FileInfo(jpgPath);
             if (jpgInfo.Length is < 4 or > 16 * 1024 * 1024) return Array.Empty<byte>();
 
-            byte[] frame = await File.ReadAllBytesAsync(jpgPath, ct);
-            if (frame.Length < 4 || frame[0] != 0xFF || frame[1] != 0xD8 ||
+            // Read through cat running as the desktop user. Never let the privileged daemon
+            // follow a user-replaceable temporary path and read a root-only target.
+            byte[]? frame = await ReadSessionFileAsync(jpgPath, session, 16 * 1024 * 1024, ct);
+            if (frame == null || frame.Length < 4 || frame[0] != 0xFF || frame[1] != 0xD8 ||
                 frame[^2] != 0xFF || frame[^1] != 0xD9)
                 return Array.Empty<byte>();
 
