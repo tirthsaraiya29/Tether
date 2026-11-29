@@ -2622,16 +2622,13 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
 
     /**
-     * Enrolls (or rotates) the biometric-gated unlock public key with Windows, authenticated by
+     * Enrolls (or rotates) the biometric-gated unlock public key with the paired host, authenticated by
      * the already-paired device identity key over a fresh, session-bound request.
      */
     suspend fun enrollUnlockKey(): Result<Boolean> = kotlinx.coroutines.withContext(Dispatchers.IO) {
         try {
             if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
                 return@withContext Result.failure(IllegalStateException("TLS session not connected"))
-            }
-            if (connectedPeerOs.equals("linux", ignoreCase = true)) {
-                return@withContext Result.success(false)
             }
             val transport = activeTransport
                 ?: return@withContext Result.failure(IllegalStateException("Active transport is null"))

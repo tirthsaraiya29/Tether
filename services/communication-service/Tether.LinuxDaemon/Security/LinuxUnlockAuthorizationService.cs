@@ -1,0 +1,161 @@
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Tether.LinuxDaemon.Security;
+
+/// <summary>
+/// Session-bound, single-use authorization for phone-triggered Linux unlock.
+/// The phone must sign a fresh challenge with its distinct biometric-gated key.
+/// </summary>
+public sealed class LinuxUnlockAuthorizationService
+{
+    public static readonly TimeSpan ChallengeLifetime = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan ProofMaxAge = TimeSpan.FromSeconds(60);
+    public const int MaxPendingChallenges = 256;
+    public const string UnlockTranscriptDomain = "TETHER-UNLOCK-v2";
+    public const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v1";
+
+    private sealed record PendingChallenge(
+        string DeviceFingerprint,
+        byte[] Nonce,
+        DateTimeOffset ExpiresUtc);
+
+    private readonly ConcurrentDictionary<string, PendingChallenge> _pending = new(StringComparer.Ordinal);
+    private static string Key(string sessionId, string requestId) => sessionId + "\n" + requestId;
+
+    public string? IssueChallenge(string sessionId, string deviceFingerprint, string requestId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(deviceFingerprint) ||
+            string.IsNullOrWhiteSpace(requestId) || requestId.Length > 64 || deviceFingerprint.Length > 256)
+            return null;
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var item in _pending.Where(kv => kv.Value.ExpiresUtc <= now).ToArray())
+            _pending.TryRemove(item.Key, out _);
+
+        if (_pending.Count >= MaxPendingChallenges) return null;
+
+        byte[] nonce = RandomNumberGenerator.GetBytes(32);
+        return _pending.TryAdd(Key(sessionId, requestId),
+            new PendingChallenge(deviceFingerprint, nonce, now.Add(ChallengeLifetime)))
+            ? Convert.ToBase64String(nonce)
+            : null;
+    }
+
+    public bool TryAuthorize(
+        string sessionId,
+        string deviceFingerprint,
+        string requestId,
+        string challengeBase64,
+        string proofBase64,
+        long timestampMs,
+        string unlockPublicKeySpkiBase64,
+        string identityPublicKeySpkiBase64,
+        out string reason)
+    {
+        reason = "";
+        if (!IsValidUnlockPublicKey(unlockPublicKeySpkiBase64, identityPublicKeySpkiBase64))
+        {
+            reason = "No enrolled biometric unlock key, or the unlock key is not distinct from the identity key";
+            return false;
+        }
+
+        if (!_pending.TryRemove(Key(sessionId, requestId), out var pending))
+        {
+            reason = "No matching unlock challenge (expired, replayed, or wrong session)";
+            return false;
+        }
+
+        if (pending.ExpiresUtc <= DateTimeOffset.UtcNow ||
+            !string.Equals(pending.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = "Unlock challenge expired or belongs to another device";
+            return false;
+        }
+
+        DateTimeOffset clientTime;
+        try
+        {
+            if (timestampMs <= 0) throw new ArgumentOutOfRangeException(nameof(timestampMs));
+            clientTime = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+        }
+        catch
+        {
+            reason = "Invalid unlock proof timestamp";
+            return false;
+        }
+
+        if (Math.Abs((DateTimeOffset.UtcNow - clientTime).TotalSeconds) > ProofMaxAge.TotalSeconds)
+        {
+            reason = "Unlock proof timestamp outside freshness window";
+            return false;
+        }
+
+        byte[] presentedChallenge;
+        byte[] signature;
+        try
+        {
+            if (challengeBase64.Length > 256 || proofBase64.Length > 4096)
+                throw new FormatException("Unlock proof material is oversized");
+            presentedChallenge = Convert.FromBase64String(challengeBase64);
+            signature = Convert.FromBase64String(proofBase64);
+        }
+        catch
+        {
+            reason = "Malformed unlock proof encoding";
+            return false;
+        }
+
+        if (presentedChallenge.Length != pending.Nonce.Length ||
+            signature.Length == 0 ||
+            !CryptographicOperations.FixedTimeEquals(presentedChallenge, pending.Nonce))
+        {
+            reason = "Unlock challenge mismatch";
+            return false;
+        }
+
+        byte[] transcript = Encoding.UTF8.GetBytes(
+            $"{UnlockTranscriptDomain}:{deviceFingerprint}:{requestId}:{challengeBase64}:{timestampMs}");
+
+        if (!VerifyEcdsaSignature(unlockPublicKeySpkiBase64, transcript, signature))
+        {
+            reason = "Biometric unlock proof signature verification failed";
+            return false;
+        }
+
+        return true;
+    }
+
+    public static bool IsValidUnlockPublicKey(string spkiBase64, string? identitySpkiBase64)
+    {
+        if (string.IsNullOrWhiteSpace(spkiBase64) || spkiBase64.Length > 4096 ||
+            (!string.IsNullOrWhiteSpace(identitySpkiBase64) &&
+             string.Equals(spkiBase64, identitySpkiBase64, StringComparison.Ordinal)))
+            return false;
+
+        try
+        {
+            byte[] spki = Convert.FromBase64String(spkiBase64);
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
+            return ecdsa.KeySize == 256;
+        }
+        catch { return false; }
+    }
+
+    public static bool VerifyEcdsaSignature(string spkiBase64, byte[] data, byte[] signature)
+    {
+        try
+        {
+            byte[] spki = Convert.FromBase64String(spkiBase64);
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
+            return ecdsa.VerifyData(
+                data, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        }
+        catch { return false; }
+    }
+}

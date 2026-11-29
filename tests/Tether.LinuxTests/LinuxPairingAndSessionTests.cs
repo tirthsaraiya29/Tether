@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Org.BouncyCastle.Math;
 using Tether.EventBus;
 using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Devices;
@@ -67,142 +68,165 @@ public class LinuxPairingAndSessionTests : IDisposable
     }
 
     [Fact]
-    public void PairingManager_CreatesPairingResponse_With6DigitPin()
+    public void PairingManager_CreatesPairingResponse_With6DigitPinAndJpake()
     {
         var (phoneSpki, _) = GeneratePhoneKey();
         byte[] initBytes = "test-init-bytes"u8.ToArray();
 
-        var (pending, resp, respBytes) = _pairingManager.CreatePairingResponse(
+        var (pending, response, responseBytes) = _pairingManager.CreatePairingResponse(
             _identity.DeviceId,
             _identity.DeviceName,
             _identity.GetPublicKeySpkiBase64(),
             "MEDIA,LOCK",
             phoneSpki,
             "Pixel 9 Pro",
-            initBytes);
+            initBytes,
+            PakeProtocol.Version);
 
         Assert.NotNull(pending);
-        Assert.Equal(HandshakeStatus.PairingPending, resp.Status);
-        Assert.False(string.IsNullOrEmpty(resp.RequestId));
+        Assert.Equal(HandshakeStatus.PairingPending, response.Status);
+        Assert.Equal(PakeProtocol.Version, response.PairingProtocol);
+        Assert.NotNull(response.PakeRound1);
+        Assert.False(string.IsNullOrEmpty(response.RequestId));
         Assert.Equal(6, pending.Pin.Length);
         Assert.True(int.TryParse(pending.Pin, out _));
-        Assert.True(respBytes.Length > 0);
-    }
-
-    private static string BuildPhoneProofPayload(string pin, byte[] transcriptHash, string requestId, byte[] hostSpki, byte[] phoneSpki, ECDsa phoneKey)
-    {
-        byte[] pinBytes = Encoding.UTF8.GetBytes(pin.Trim());
-        byte[] authKey;
-        using (var hmac = new HMACSHA256(pinBytes))
-        {
-            byte[] label = "TETHER-PAIRING-v2"u8.ToArray();
-            byte[] reqIdBytes = Encoding.UTF8.GetBytes(requestId);
-            using var ms = new MemoryStream();
-            ms.Write(label);
-            ms.Write(transcriptHash);
-            ms.Write(reqIdBytes);
-            ms.Write(hostSpki);
-            ms.Write(phoneSpki);
-            authKey = hmac.ComputeHash(ms.ToArray());
-        }
-
-        byte[] signature = phoneKey.SignData(authKey, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
-
-        byte[] payload = new byte[4 + authKey.Length + 4 + signature.Length];
-        BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(0, 4), authKey.Length);
-        Buffer.BlockCopy(authKey, 0, payload, 4, authKey.Length);
-
-        int sigOffset = 4 + authKey.Length;
-        BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(sigOffset, 4), signature.Length);
-        Buffer.BlockCopy(signature, 0, payload, sigOffset + 4, signature.Length);
-
-        return Convert.ToBase64String(payload);
+        Assert.True(responseBytes.Length > 0);
     }
 
     [Fact]
-    public void PairingManager_VerifiesCorrectProof_AndRejectsInvalidProof()
+    public void PairingManager_CompletesJpakeAndPinsPhoneIdentity()
     {
         var (phoneSpki, phoneKey) = GeneratePhoneKey();
-        byte[] initBytes = "test-init"u8.ToArray();
+        byte[] initBytes = "test-init-jpake"u8.ToArray();
 
-        var (pending, resp, _) = _pairingManager.CreatePairingResponse(
+        var (pending, response, _) = _pairingManager.CreatePairingResponse(
             _identity.DeviceId,
             _identity.DeviceName,
             _identity.GetPublicKeySpkiBase64(),
             "MEDIA,LOCK",
             phoneSpki,
             "Pixel 9 Pro",
-            initBytes);
+            initBytes,
+            PakeProtocol.Version);
 
-        byte[] hostSpki = _identity.GetPublicKeySpkiDer();
-        byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpki);
+        string phoneFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpki)!;
+        string phoneParticipantId = PakeProtocol.PhoneParticipantId(phoneFingerprint);
+        var participant = PakeProtocol.CreateParticipant(phoneParticipantId, pending.Pin);
 
-        // Negative Test 1: Raw PIN string fallback is strictly rejected
-        bool rawPinSuccess = _pairingManager.TryVerifyPhoneProof(resp.RequestId!, Convert.ToBase64String(Encoding.UTF8.GetBytes(pending.Pin)), out _, out _);
-        Assert.False(rawPinSuccess);
+        participant.ValidateRound1PayloadReceived(PakeProtocol.FromWire(response.PakeRound1!));
+        PakeRound1Wire clientRound1 = PakeProtocol.ToWire(participant.CreateRound1PayloadToSend());
 
-        // Negative Test 2: Wrong PIN HMAC proof
-        string wrongPinProof = BuildPhoneProofPayload("000000", pending.TranscriptHash, resp.RequestId!, hostSpki, phoneSpkiDer, phoneKey);
-        bool wrongSuccess = _pairingManager.TryVerifyPhoneProof(resp.RequestId!, wrongPinProof, out _, out _);
-        Assert.False(wrongSuccess);
+        bool round1Accepted = _pairingManager.TryProcessPakeRound1(
+            response.RequestId!,
+            clientRound1,
+            out PakeRound2Wire? serverRound2,
+            out _,
+            out _,
+            out string round1Reason);
+        Assert.True(round1Accepted, round1Reason);
+        Assert.NotNull(serverRound2);
 
-        // Negative Test 3: Correct PIN but signed by untrusted/wrong private key
-        var (_, wrongKey) = GeneratePhoneKey();
-        string wrongKeyProof = BuildPhoneProofPayload(pending.Pin, pending.TranscriptHash, resp.RequestId!, hostSpki, phoneSpkiDer, wrongKey);
-        bool wrongKeySuccess = _pairingManager.TryVerifyPhoneProof(resp.RequestId!, wrongKeyProof, out _, out _);
-        Assert.False(wrongKeySuccess);
+        var clientRound2Payload = participant.CreateRound2PayloadToSend();
+        participant.ValidateRound2PayloadReceived(PakeProtocol.FromWire(serverRound2!));
+        BigInteger keyingMaterial = participant.CalculateKeyingMaterial();
+        var clientRound3Payload = participant.CreateRound3PayloadToSend(keyingMaterial);
 
-        // Positive Test: Correct PIN and signed by paired phone's private key
-        // Need a fresh pairing response since 3 failed attempts above evicted the request
-        var (freshPending, freshResp, _) = _pairingManager.CreatePairingResponse(
-            _identity.DeviceId,
-            _identity.DeviceName,
-            _identity.GetPublicKeySpkiBase64(),
-            "MEDIA,LOCK",
-            phoneSpki,
-            "Pixel 9 Pro",
-            initBytes);
+        byte[] authKey = PakeProtocol.DeriveAuthKey(
+            keyingMaterial,
+            pending.TranscriptHash,
+            response.RequestId!,
+            _identity.GetPublicKeySpkiDer(),
+            Convert.FromBase64String(phoneSpki));
+        byte[] signature = phoneKey.SignData(
+            authKey,
+            HashAlgorithmName.SHA256,
+            DSASignatureFormat.Rfc3279DerSequence);
+        CryptographicOperations.ZeroMemory(authKey);
 
-        string correctProof = BuildPhoneProofPayload(freshPending.Pin, freshPending.TranscriptHash, freshResp.RequestId!, hostSpki, phoneSpkiDer, phoneKey);
-        bool correctSuccess = _pairingManager.TryVerifyPhoneProof(freshResp.RequestId!, correctProof, out string hostProof, out var matchedPending);
-        Assert.True(correctSuccess);
-        Assert.NotNull(matchedPending);
-        Assert.False(string.IsNullOrEmpty(hostProof));
+        LinuxPairingCompletion completion = _pairingManager.CompletePake(
+            response.RequestId!,
+            PakeProtocol.ToWire(clientRound2Payload),
+            PakeProtocol.ToWire(clientRound3Payload),
+            Convert.ToBase64String(signature));
 
-        // Pinned in trust store
-        string phoneFp = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpki)!;
-        Assert.NotNull(_trustStore.FindByFingerprint(phoneFp));
+        Assert.True(completion.Success, completion.Reason);
+        Assert.False(string.IsNullOrWhiteSpace(completion.HostProofBase64));
+        Assert.NotNull(completion.ServerRound3);
+        Assert.NotNull(_trustStore.FindByFingerprint(phoneFingerprint));
     }
 
     [Fact]
-    public void PairingManager_EvictsAfterThreeFailedAttempts()
+    public void PairingManager_WrongPin_RequiresFreshJpakeExchangeAndExpiresAfterThreeAttempts()
     {
-        var (phoneSpki, phoneKey) = GeneratePhoneKey();
-        byte[] initBytes = "test-init"u8.ToArray();
+        var (phoneSpki, _) = GeneratePhoneKey();
+        byte[] initBytes = "test-init-jpake-wrong-pin"u8.ToArray();
 
-        var (pending, resp, _) = _pairingManager.CreatePairingResponse(
+        var (pending, response, _) = _pairingManager.CreatePairingResponse(
             _identity.DeviceId,
             _identity.DeviceName,
             _identity.GetPublicKeySpkiBase64(),
             "MEDIA,LOCK",
             phoneSpki,
             "Pixel 9 Pro",
-            initBytes);
+            initBytes,
+            PakeProtocol.Version);
 
-        byte[] hostSpki = _identity.GetPublicKeySpkiDer();
-        byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpki);
+        string phoneFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpki)!;
+        string phoneParticipantId = PakeProtocol.PhoneParticipantId(phoneFingerprint);
 
-        string wrongProof = BuildPhoneProofPayload("999999", pending.TranscriptHash, resp.RequestId!, hostSpki, phoneSpkiDer, phoneKey);
-
-        for (int i = 0; i < 3; i++)
+        for (int attempt = 1; attempt <= LinuxPairingManager.MaxFailedAttempts; attempt++)
         {
-            _pairingManager.TryVerifyPhoneProof(resp.RequestId!, wrongProof, out _, out _);
+            var participant = PakeProtocol.CreateParticipant(phoneParticipantId, "000000");
+            participant.ValidateRound1PayloadReceived(
+                PakeProtocol.FromWire(pending.ServerRound1 is null
+                    ? response.PakeRound1!
+                    : PakeProtocol.ToWire(pending.ServerRound1)));
+
+            PakeRound1Wire clientRound1 = PakeProtocol.ToWire(participant.CreateRound1PayloadToSend());
+            bool accepted = _pairingManager.TryProcessPakeRound1(
+                response.RequestId!,
+                clientRound1,
+                out PakeRound2Wire? serverRound2,
+                out PakeRound1Wire? retryRound1,
+                out int remainingFromRound1,
+                out string round1Reason);
+            Assert.True(accepted, round1Reason);
+            Assert.NotNull(serverRound2);
+
+            var clientRound2 = participant.CreateRound2PayloadToSend();
+            bool wrongPinAccepted = true;
+            try
+            {
+                participant.ValidateRound2PayloadReceived(PakeProtocol.FromWire(serverRound2!));
+            }
+            catch
+            {
+                wrongPinAccepted = false;
+            }
+            Assert.False(wrongPinAccepted, "The wrong PIN unexpectedly validated the server PAKE round 2.");
+            // Continue with the round-2 message but omit the key confirmation, matching the
+            // Android client's fail-closed wrong-PIN handling.
+
+            LinuxPairingCompletion completion = _pairingManager.CompletePake(
+                response.RequestId!,
+                PakeProtocol.ToWire(clientRound2),
+                clientRound3: null,
+                phoneSignatureBase64: "");
+
+            Assert.False(completion.Success);
+            if (attempt < LinuxPairingManager.MaxFailedAttempts)
+            {
+                Assert.NotNull(completion.RetryRound1);
+                Assert.Equal(LinuxPairingManager.MaxFailedAttempts - attempt, completion.RemainingAttempts);
+            }
+            else
+            {
+                Assert.Null(completion.RetryRound1);
+                Assert.Equal(0, completion.RemainingAttempts);
+            }
         }
 
-        // Even with correct PIN now, request was evicted
-        string correctProof = BuildPhoneProofPayload(pending.Pin, pending.TranscriptHash, resp.RequestId!, hostSpki, phoneSpkiDer, phoneKey);
-        bool fourthAttempt = _pairingManager.TryVerifyPhoneProof(resp.RequestId!, correctProof, out _, out _);
-        Assert.False(fourthAttempt);
+        Assert.Null(_trustStore.FindByFingerprint(phoneFingerprint));
     }
 
     [Fact]

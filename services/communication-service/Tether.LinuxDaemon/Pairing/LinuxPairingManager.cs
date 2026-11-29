@@ -1,13 +1,13 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
-using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Threading.Tasks;
+using Org.BouncyCastle.Crypto.Agreement.JPake;
+using Org.BouncyCastle.Math;
 using Tether.EventBus;
 using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Devices;
@@ -15,7 +15,6 @@ using Tether.LinuxDaemon.Protocol;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
-using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.Pairing;
 
@@ -29,13 +28,29 @@ public sealed class PendingLinuxPairing
     public string Pin { get; init; } = "";
     public byte[] TranscriptHash { get; init; } = Array.Empty<byte>();
     public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
-    public int FailedAttempts { get; set; } = 0;
+    public int FailedAttempts { get; set; }
+    public object Gate { get; } = new();
+    public string HostParticipantId { get; init; } = "";
+    public string PhoneParticipantId { get; init; } = "";
+    public JPakeParticipant? Pake { get; set; }
+    public JPakeRound1Payload? ServerRound1 { get; set; }
+    public JPakeRound2Payload? ServerRound2 { get; set; }
 }
+
+public sealed record LinuxPairingCompletion(
+    bool Success,
+    string Reason,
+    int RemainingAttempts,
+    string HostProofBase64,
+    PakeRound3Wire? ServerRound3,
+    PakeRound1Wire? RetryRound1);
 
 public sealed class LinuxPairingManager
 {
     public const int MaxFailedAttempts = 3;
     public const int ExpirationSeconds = 120;
+    public const int MaxPendingPerPhone = 2;
+    public const int MaxPendingGlobal = 32;
 
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
@@ -65,24 +80,19 @@ public sealed class LinuxPairingManager
         string hostCapabilities,
         string phoneSpkiBase64,
         string phoneDisplayName,
-        byte[] initBytes)
+        byte[] initBytes,
+        string pakeVersion)
     {
-        // Evict expired requests
-        var expiredKeys = _pending
-            .Where(kvp => (DateTime.UtcNow - kvp.Value.CreatedUtc).TotalSeconds > ExpirationSeconds)
-            .Select(kvp => kvp.Key)
-            .ToList();
-        foreach (var key in expiredKeys) _pending.TryRemove(key, out _);
+        CleanupExpired();
 
         byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
         string phoneFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
             ?? throw new ArgumentException("Invalid phone public key base64.", nameof(phoneSpkiBase64));
 
-        int existingFromSamePhone = _pending.Values.Count(p => string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
-        if (existingFromSamePhone >= 2 || _pending.Count >= 32)
+        if (!string.Equals(pakeVersion, PakeProtocol.Version, StringComparison.Ordinal))
         {
-            _logger.Warning($"PairingManager: Pending limits exceeded. Rejecting pairing request from '{phoneDisplayName}'.");
-            var errResp = new HandshakeResponse
+            _logger.Warning($"LinuxPairingManager: Refusing insecure pairing downgrade (client PAKE='{pakeVersion}').");
+            var denied = new HandshakeResponse
             {
                 DeviceId = hostDeviceId,
                 DeviceName = hostDeviceName,
@@ -91,16 +101,40 @@ public sealed class LinuxPairingManager
                 Capabilities = hostCapabilities,
                 Pqc = false,
                 Os = "linux",
-                RequestId = ""
+                Reason = $"This Linux host requires secure {PakeProtocol.Version} pairing. Update the Tether Android app and try again."
             };
-            return (new PendingLinuxPairing(), errResp, JsonSerializer.SerializeToUtf8Bytes(errResp));
+            return (new PendingLinuxPairing(), denied, JsonSerializer.SerializeToUtf8Bytes(denied));
+        }
+
+        int existingFromSamePhone = _pending.Values.Count(p =>
+            string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
+        if (existingFromSamePhone >= MaxPendingPerPhone || _pending.Count >= MaxPendingGlobal)
+        {
+            _logger.Warning($"LinuxPairingManager: Pending pairing limit reached; rejecting '{phoneDisplayName}'.");
+            var denied = new HandshakeResponse
+            {
+                DeviceId = hostDeviceId,
+                DeviceName = hostDeviceName,
+                PublicKey = hostSpkiBase64,
+                Status = HandshakeStatus.PairingDenied,
+                Capabilities = hostCapabilities,
+                Pqc = false,
+                Os = "linux",
+                Reason = "Too many pending pairing requests. Try again shortly."
+            };
+            return (new PendingLinuxPairing(), denied, JsonSerializer.SerializeToUtf8Bytes(denied));
         }
 
         string requestId = Guid.NewGuid().ToString("N");
-        int pinNum = RandomNumberGenerator.GetInt32(100000, 1000000);
-        string pin = pinNum.ToString("D6");
+        string pin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
+        string hostFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(hostSpkiBase64)
+            ?? throw new ArgumentException("Invalid host public key base64.", nameof(hostSpkiBase64));
+        string hostParticipantId = PakeProtocol.ServerParticipantId(hostFingerprint);
+        string phoneParticipantId = PakeProtocol.PhoneParticipantId(phoneFingerprint);
+        JPakeParticipant pake = PakeProtocol.CreateParticipant(hostParticipantId, pin);
+        JPakeRound1Payload serverRound1 = pake.CreateRound1PayloadToSend();
 
-        var respPayload = new HandshakeResponse
+        var response = new HandshakeResponse
         {
             DeviceId = hostDeviceId,
             DeviceName = hostDeviceName,
@@ -109,17 +143,19 @@ public sealed class LinuxPairingManager
             Capabilities = hostCapabilities,
             Pqc = false,
             Os = "linux",
-            RequestId = requestId
+            RequestId = requestId,
+            Commitment = "",
+            PairingProtocol = PakeProtocol.Version,
+            PakeRound1 = PakeProtocol.ToWire(serverRound1)
         };
 
-        byte[] respBytes = JsonSerializer.SerializeToUtf8Bytes(respPayload);
-
+        byte[] responseBytes = JsonSerializer.SerializeToUtf8Bytes(response);
         byte[] transcriptHash;
         using (var sha = SHA512.Create())
         {
-            var combined = new byte[initBytes.Length + respBytes.Length];
+            byte[] combined = new byte[initBytes.Length + responseBytes.Length];
             Buffer.BlockCopy(initBytes, 0, combined, 0, initBytes.Length);
-            Buffer.BlockCopy(respBytes, 0, combined, initBytes.Length, respBytes.Length);
+            Buffer.BlockCopy(responseBytes, 0, combined, initBytes.Length, responseBytes.Length);
             transcriptHash = sha.ComputeHash(combined);
         }
 
@@ -133,12 +169,15 @@ public sealed class LinuxPairingManager
             Pin = pin,
             TranscriptHash = transcriptHash,
             CreatedUtc = DateTime.UtcNow,
-            FailedAttempts = 0
+            FailedAttempts = 0,
+            HostParticipantId = hostParticipantId,
+            PhoneParticipantId = phoneParticipantId,
+            Pake = pake,
+            ServerRound1 = serverRound1
         };
 
         _pending[requestId] = pending;
-
-        _logger.Info($"PairingManager: Generated pairing request {requestId} for phone '{phoneDisplayName}' ({phoneFingerprint}).");
+        _logger.Info($"LinuxPairingManager: Generated secure {PakeProtocol.Version} pairing request {requestId} for '{phoneDisplayName}' ({phoneFingerprint}).");
 
         _eventBus.Publish(new TetherEvent
         {
@@ -146,16 +185,15 @@ public sealed class LinuxPairingManager
             Source = nameof(LinuxPairingManager),
             PayloadJson = JsonSerializer.Serialize(new
             {
-                requestId = requestId,
-                phoneFingerprint = phoneFingerprint,
+                requestId,
+                phoneFingerprint,
                 displayName = phoneDisplayName,
                 timestampUtcTicks = DateTime.UtcNow.Ticks
             })
         });
 
         ShowSecurePairingPrompt(phoneDisplayName, pin);
-
-        return (pending, respPayload, respBytes);
+        return (pending, response, responseBytes);
     }
 
     public IReadOnlyCollection<PendingLinuxPairing> GetPendingRequests()
@@ -163,189 +201,257 @@ public sealed class LinuxPairingManager
         var now = DateTime.UtcNow;
         return _pending.Values
             .Where(p => (now - p.CreatedUtc).TotalSeconds <= ExpirationSeconds)
-            .ToList();
+            .ToArray();
     }
+
+    public bool TryProcessPakeRound1(
+        string requestId,
+        PakeRound1Wire clientRound1,
+        out PakeRound2Wire? serverRound2,
+        out PakeRound1Wire? retryRound1,
+        out int remainingAttempts,
+        out string reason)
+    {
+        serverRound2 = null;
+        retryRound1 = null;
+        remainingAttempts = 0;
+        reason = "";
+
+        if (string.IsNullOrWhiteSpace(requestId) || clientRound1 == null)
+        {
+            reason = "Missing PAKE round 1";
+            return false;
+        }
+
+        if (!_pending.TryGetValue(requestId, out var pending))
+        {
+            reason = "Unknown or expired pairing request ID";
+            return false;
+        }
+
+        lock (pending.Gate)
+        {
+            if (IsExpired(pending))
+            {
+                RemovePending(requestId);
+                reason = "Pairing request expired";
+                return false;
+            }
+
+            if (pending.Pake == null || pending.ServerRound1 == null)
+            {
+                reason = "Pairing PAKE state is unavailable";
+                return false;
+            }
+
+            if (!string.Equals(clientRound1.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal))
+            {
+                reason = "PAKE participant identity mismatch";
+                return false;
+            }
+
+            try
+            {
+                pending.Pake.ValidateRound1PayloadReceived(PakeProtocol.FromWire(clientRound1));
+                JPakeRound2Payload round2 = pending.Pake.CreateRound2PayloadToSend();
+                pending.ServerRound2 = round2;
+                serverRound2 = PakeProtocol.ToWire(round2);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LinuxPairingCompletion failed = WrongPinOrInvalidExchange(pending, requestId);
+                retryRound1 = failed.RetryRound1;
+                remainingAttempts = failed.RemainingAttempts;
+                reason = failed.Reason;
+                _logger.Warning($"LinuxPairingManager: PAKE round 1 rejected for '{requestId}': {ex.Message}");
+                return false;
+            }
+        }
+    }
+
+    public LinuxPairingCompletion CompletePake(
+        string requestId,
+        PakeRound2Wire clientRound2,
+        PakeRound3Wire? clientRound3,
+        string phoneSignatureBase64)
+    {
+        if (string.IsNullOrWhiteSpace(requestId) || clientRound2 == null)
+            return Failure("Missing PAKE completion material", 0);
+
+        if (!_pending.TryGetValue(requestId, out var pending))
+            return Failure("Unknown or expired pairing request ID", 0);
+
+        lock (pending.Gate)
+        {
+            if (IsExpired(pending))
+            {
+                RemovePending(requestId);
+                return Failure("Pairing request expired", 0);
+            }
+
+            if (pending.Pake == null || pending.ServerRound2 == null)
+                return Failure("Pairing PAKE state is unavailable", Remaining(pending));
+
+            if (!string.Equals(clientRound2.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal) ||
+                (clientRound3 != null &&
+                 !string.Equals(clientRound3.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal)))
+                return Failure("PAKE participant identity mismatch", Remaining(pending));
+
+            try
+            {
+                pending.Pake.ValidateRound2PayloadReceived(PakeProtocol.FromWire(clientRound2));
+            }
+            catch
+            {
+                return WrongPinOrInvalidExchange(pending, requestId);
+            }
+
+            if (clientRound3 == null)
+                return Failure("Missing PAKE key confirmation", Remaining(pending));
+
+            BigInteger keyingMaterial;
+            JPakeRound3Payload serverRound3;
+            try
+            {
+                keyingMaterial = pending.Pake.CalculateKeyingMaterial();
+                serverRound3 = pending.Pake.CreateRound3PayloadToSend(keyingMaterial);
+                pending.Pake.ValidateRound3PayloadReceived(PakeProtocol.FromWire(clientRound3), keyingMaterial);
+            }
+            catch
+            {
+                return WrongPinOrInvalidExchange(pending, requestId);
+            }
+
+            byte[] authKey = PakeProtocol.DeriveAuthKey(
+                keyingMaterial,
+                pending.TranscriptHash,
+                requestId,
+                _identity.GetPublicKeySpkiDer(),
+                pending.PhoneSpkiDer);
+
+            byte[] signature;
+            try
+            {
+                signature = Convert.FromBase64String(phoneSignatureBase64);
+            }
+            catch (FormatException)
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                return Failure("Malformed phone pairing signature", Remaining(pending));
+            }
+
+            if (!VerifyPhoneSignature(pending.PhoneSpkiBase64, authKey, signature))
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                RemovePending(requestId);
+                return Failure("Phone identity signature verification failed", 0);
+            }
+
+            string[] capabilities =
+            {
+                "MEDIA", "LOCK", "INPUT", "NOTIFICATIONS", "TERMINAL",
+                "FILES", "APP_LAUNCH", "APP_MANAGEMENT", "POWER_ELEVATED", "LINUX_ADMIN"
+            };
+
+            _trustStore.AddOrUpdate(
+                deviceId: pending.PhoneFingerprint,
+                displayName: pending.DisplayName,
+                spkiBase64: pending.PhoneSpkiBase64,
+                capabilities: capabilities,
+                protocolVersion: "2.0");
+
+            byte[] hostProof = ComputeServerProof(authKey, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer);
+            string hostProofBase64 = Convert.ToBase64String(hostProof);
+            CryptographicOperations.ZeroMemory(authKey);
+
+            RemovePending(requestId);
+            _deviceManager.ReloadFromTrustStore();
+            _deviceManager.MarkConnected(pending.PhoneFingerprint);
+
+            _eventBus.Publish(new TetherEvent
+            {
+                EventType = TetherEventType.PAIRING_DECISION,
+                Source = nameof(LinuxPairingManager),
+                PayloadJson = JsonSerializer.Serialize(new
+                {
+                    requestId,
+                    fingerprint = pending.PhoneFingerprint,
+                    displayName = pending.DisplayName,
+                    allowed = true
+                })
+            });
+
+            _logger.Info($"LinuxPairingManager: Secure pairing completed for '{pending.DisplayName}' ({pending.PhoneFingerprint}).");
+            return new LinuxPairingCompletion(
+                true,
+                "OK",
+                0,
+                hostProofBase64,
+                PakeProtocol.ToWire(serverRound3),
+                null);
+        }
+    }
+
+    private LinuxPairingCompletion WrongPinOrInvalidExchange(PendingLinuxPairing pending, string requestId)
+    {
+        pending.FailedAttempts++;
+        _logger.Warning($"LinuxPairingManager: J-PAKE confirmation failed for '{requestId}' ({pending.FailedAttempts}/{MaxFailedAttempts}).");
+
+        if (pending.FailedAttempts >= MaxFailedAttempts)
+        {
+            RemovePending(requestId);
+            return Failure("Incorrect PIN. Maximum attempts exhausted.", 0);
+        }
+
+        try
+        {
+            JPakeParticipant restarted = PakeProtocol.CreateParticipant(pending.HostParticipantId, pending.Pin);
+            JPakeRound1Payload retryRound1 = restarted.CreateRound1PayloadToSend();
+            pending.Pake = restarted;
+            pending.ServerRound1 = retryRound1;
+            pending.ServerRound2 = null;
+
+            return new LinuxPairingCompletion(
+                false,
+                $"Incorrect PIN. {Remaining(pending)} attempt(s) remaining.",
+                Remaining(pending),
+                "",
+                null,
+                PakeProtocol.ToWire(retryRound1));
+        }
+        catch (Exception ex)
+        {
+            RemovePending(requestId);
+            return Failure($"Pairing exchange could not be restarted: {ex.Message}", 0);
+        }
+    }
+
+    private static LinuxPairingCompletion Failure(string reason, int remaining) =>
+        new(false, reason, remaining, "", null, null);
+
+    private static int Remaining(PendingLinuxPairing pending) =>
+        Math.Max(0, MaxFailedAttempts - pending.FailedAttempts);
+
+    private bool IsExpired(PendingLinuxPairing pending) =>
+        DateTime.UtcNow - pending.CreatedUtc > TimeSpan.FromSeconds(ExpirationSeconds);
 
     public void CancelRequest(string requestId)
     {
-        if (string.IsNullOrEmpty(requestId)) return;
+        if (string.IsNullOrWhiteSpace(requestId)) return;
         if (_pending.TryRemove(requestId, out var pending))
-        {
-            _logger.Info($"PairingManager: Cancelled pairing request '{requestId}' for '{pending.DisplayName}'.");
-        }
+            _logger.Info($"LinuxPairingManager: Cancelled pairing request '{requestId}' for '{pending.DisplayName}'.");
     }
 
-    public bool TryVerifyPhoneProof(string requestId, string presentedProofBase64, out string hostProofBase64, out PendingLinuxPairing? pending)
+    private static byte[] ComputeServerProof(byte[] authKey, byte[] hostSpki, byte[] phoneSpki)
     {
-        hostProofBase64 = "";
-        pending = null;
-
-        if (string.IsNullOrEmpty(requestId) || string.IsNullOrEmpty(presentedProofBase64))
-            return false;
-
-        if (!_pending.TryGetValue(requestId, out pending))
-        {
-            _logger.Warning($"PairingManager: Unknown or expired requestId '{requestId}'.");
-            return false;
-        }
-
-        if ((DateTime.UtcNow - pending.CreatedUtc).TotalSeconds > ExpirationSeconds)
-        {
-            _pending.TryRemove(requestId, out _);
-            _logger.Warning($"PairingManager: Pairing request '{requestId}' expired.");
-            return false;
-        }
-
-        byte[] proofPayload;
-        try { proofPayload = Convert.FromBase64String(presentedProofBase64); }
-        catch
-        {
-            _logger.Warning($"PairingManager: Malformed proof base64 for '{requestId}'.");
-            return false;
-        }
-
-        // Unpack payload: len(authKey) || authKey || len(signature) || signature
-        if (!TryUnpackProof(proofPayload, out byte[] presentedAuthKey, out byte[] signature))
-        {
-            pending.FailedAttempts++;
-            _logger.Warning($"PairingManager: Proof payload framing invalid for '{requestId}'.");
-            if (pending.FailedAttempts >= MaxFailedAttempts)
-            {
-                _pending.TryRemove(requestId, out _);
-            }
-            return false;
-        }
-
-        byte[] hostSpkiDer = _identity.GetPublicKeySpkiDer();
-        byte[] expectedAuthKey = ComputeAuthKey(pending.Pin, pending.TranscriptHash, requestId, hostSpkiDer, pending.PhoneSpkiDer);
-
-        // 1. Verify PIN proof
-        bool isPinMatch = CryptographicOperations.FixedTimeEquals(expectedAuthKey, presentedAuthKey);
-        if (!isPinMatch)
-        {
-            pending.FailedAttempts++;
-            _logger.Warning($"PairingManager: Invalid PIN proof for '{requestId}' (Attempt {pending.FailedAttempts}/{MaxFailedAttempts}).");
-
-            if (pending.FailedAttempts >= MaxFailedAttempts)
-            {
-                _logger.Error($"PairingManager: Max failed attempts reached for '{requestId}'. Invalidating pairing request.");
-                _pending.TryRemove(requestId, out _);
-            }
-            return false;
-        }
-
-        // 2. Verify asymmetric signature from phone private key
-        if (!VerifyPhoneSignature(pending.PhoneSpkiBase64, expectedAuthKey, signature))
-        {
-            pending.FailedAttempts++;
-            _logger.Warning($"PairingManager: Phone private key signature verification failed for '{requestId}'.");
-            if (pending.FailedAttempts >= MaxFailedAttempts)
-            {
-                _pending.TryRemove(requestId, out _);
-            }
-            return false;
-        }
-
-        // Successfully verified!
-        _pending.TryRemove(requestId, out _);
-
-        byte[] hostProof = ComputeServerProof(pending.Pin, expectedAuthKey, hostSpkiDer, pending.PhoneSpkiDer);
-        hostProofBase64 = Convert.ToBase64String(hostProof);
-
-        _trustStore.AddOrUpdate(
-            deviceId: pending.PhoneFingerprint,
-            displayName: pending.DisplayName,
-            spkiBase64: pending.PhoneSpkiBase64,
-            capabilities: new[] { "MEDIA", "LOCK", "INPUT", "NOTIFICATIONS", "TERMINAL", "FILES", "APP_LAUNCH", "APP_MANAGEMENT", "POWER_ELEVATED", "LINUX_ADMIN" },
-            protocolVersion: "2.0");
-
-        _deviceManager.ReloadFromTrustStore();
-        _deviceManager.MarkConnected(pending.PhoneFingerprint);
-
-        _eventBus.Publish(new TetherEvent
-        {
-            EventType = TetherEventType.PAIRING_DECISION,
-            Source = nameof(LinuxPairingManager),
-            PayloadJson = JsonSerializer.Serialize(new
-            {
-                requestId = requestId,
-                fingerprint = pending.PhoneFingerprint,
-                displayName = pending.DisplayName,
-                allowed = true
-            })
-        });
-
-        _logger.Info($"PairingManager: Successfully paired with phone '{pending.DisplayName}' ({pending.PhoneFingerprint})!");
-        return true;
-    }
-
-    private static byte[] ComputeAuthKey(string pin, byte[] transcriptHash, string requestId, byte[] hostSpki, byte[] phoneSpki)
-    {
-        byte[] pinBytes = Encoding.UTF8.GetBytes(pin.Trim());
-        try
-        {
-            using var hmac = new HMACSHA256(pinBytes);
-            byte[] label = "TETHER-PAIRING-v2"u8.ToArray();
-            byte[] reqIdBytes = Encoding.UTF8.GetBytes(requestId);
-
-            using var ms = new MemoryStream();
-            ms.Write(label);
-            ms.Write(transcriptHash);
-            ms.Write(reqIdBytes);
-            ms.Write(hostSpki);
-            ms.Write(phoneSpki);
-
-            return hmac.ComputeHash(ms.ToArray());
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(pinBytes);
-        }
-    }
-
-    private static byte[] ComputeServerProof(string pin, byte[] authKey, byte[] hostSpki, byte[] phoneSpki)
-    {
-        byte[] pinBytes = Encoding.UTF8.GetBytes(pin.Trim());
-        try
-        {
-            using var hmac = new HMACSHA256(pinBytes);
-            byte[] label = "SERVER-OK"u8.ToArray();
-
-            using var ms = new MemoryStream();
-            ms.Write(label);
-            ms.Write(authKey);
-            ms.Write(hostSpki);
-            ms.Write(phoneSpki);
-
-            return hmac.ComputeHash(ms.ToArray());
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(pinBytes);
-        }
-    }
-
-    private static bool TryUnpackProof(byte[] payload, out byte[] authKey, out byte[] signature)
-    {
-        authKey = Array.Empty<byte>();
-        signature = Array.Empty<byte>();
-
-        if (payload.Length < 8) return false;
-
-        int authKeyLen = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(0, 4));
-        if (authKeyLen <= 0 || payload.Length < 4 + authKeyLen + 4) return false;
-
-        authKey = new byte[authKeyLen];
-        Buffer.BlockCopy(payload, 4, authKey, 0, authKeyLen);
-
-        int sigOffset = 4 + authKeyLen;
-        int sigLen = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(sigOffset, 4));
-        if (sigLen <= 0 || payload.Length < sigOffset + 4 + sigLen) return false;
-
-        signature = new byte[sigLen];
-        Buffer.BlockCopy(payload, sigOffset + 4, signature, 0, sigLen);
-
-        return true;
+        using var mac = new HMACSHA256(authKey);
+        using var ms = new MemoryStream();
+        ms.Write(Encoding.UTF8.GetBytes("SERVER-OK"));
+        ms.Write(authKey);
+        ms.Write(hostSpki);
+        ms.Write(phoneSpki);
+        return mac.ComputeHash(ms.ToArray());
     }
 
     private static bool VerifyPhoneSignature(string phoneSpkiBase64, byte[] data, byte[] signature)
@@ -356,14 +462,20 @@ public sealed class LinuxPairingManager
             using var ecdsa = ECDsa.Create();
             ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
             return ecdsa.VerifyData(
-                data,
-                signature,
-                HashAlgorithmName.SHA256,
-                DSASignatureFormat.Rfc3279DerSequence);
+                data, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
         }
-        catch
+        catch { return false; }
+    }
+
+    private void RemovePending(string requestId) => _pending.TryRemove(requestId, out _);
+
+    private void CleanupExpired()
+    {
+        DateTime now = DateTime.UtcNow;
+        foreach (var kvp in _pending)
         {
-            return false;
+            if ((now - kvp.Value.CreatedUtc).TotalSeconds > ExpirationSeconds)
+                RemovePending(kvp.Key);
         }
     }
 
