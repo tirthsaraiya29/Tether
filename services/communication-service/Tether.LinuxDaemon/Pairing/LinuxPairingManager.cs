@@ -502,7 +502,7 @@ public sealed class LinuxPairingManager
         }
         catch { }
 
-        Task.Run(() =>
+        Task.Run(async () =>
         {
             try
             {
@@ -512,12 +512,19 @@ public sealed class LinuxPairingManager
 
                 string runtimeDir = session.XdgRuntimeDir ?? $"/run/user/{session.Uid}";
                 string busAddr = $"unix:path={runtimeDir}/bus";
-                string display = !string.IsNullOrEmpty(session.DisplayName) ? session.DisplayName : ":0";
-                string waylandDisplay = !string.IsNullOrEmpty(session.WaylandDisplay) ? session.WaylandDisplay : "wayland-0";
-                string userHome = $"/home/{session.UserName}";
+                string display = session.DisplayName ?? "";
+                string waylandDisplay = session.WaylandDisplay ?? "";
+                string userHome = PlatformDetection.GetUserHomeDirectory(session.UserName) ?? $"/home/{session.UserName}";
 
                 bool isRoot = PlatformDetection.IsRoot;
-                bool shouldDropPrivileges = isRoot && !string.IsNullOrEmpty(session.UserName) && !string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase);
+                bool shouldDropPrivileges = isRoot && PlatformDetection.IsSafeNonRootDesktopSession(session);
+                if (!session.IsActive || session.DisplayServer is not (DisplayServer.X11 or DisplayServer.Wayland) ||
+                    (isRoot && !shouldDropPrivileges) ||
+                    (!isRoot && !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal)))
+                {
+                    _logger.Warning("LinuxPairingManager: No verified interactive desktop session is available; pairing code will not be written to logs or notifications.");
+                    return;
+                }
 
                 // 2. Try desktop notification via notify-send (dropping privileges to active desktop user)
                 try
