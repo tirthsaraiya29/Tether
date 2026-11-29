@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.IO;
 using Tether.CommunicationService.Devices;
 using Tether.CommunicationService.Pairing;
+using Tether.CommunicationService.Protocol;
 using Tether.CommunicationService.Security;
 using Tether.CommunicationService.Trust;
 using Tether.EventBus;
@@ -57,7 +58,7 @@ public class TETH_SEC_011_PairingThrottleTests
         var (manager, _, dir, identity) = Create();
         using var phoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         manager.CapabilityApprover = _ => Array.Empty<string>();
-        var statuses = new ConcurrentBag<HandshakeStatus>();
+        var statuses = new ConcurrentBag<string>();
         string phoneSpki = Convert.ToBase64String(phoneKey.ExportSubjectPublicKeyInfo());
         string hostSpki = identity.GetPublicKeySpkiBase64();
 

@@ -27,6 +27,100 @@ static const int c_promptCooldownSeconds = 3;
 
 void WriteDebugLog(const wchar_t* format, ...);
 
+static bool IsHardenedVaultRegistryKey(HKEY key)
+{
+    if (key == nullptr) return false;
+
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR securityDescriptor = nullptr;
+    DWORD status = GetSecurityInfo(
+        key,
+        SE_REGISTRY_KEY,
+        DACL_SECURITY_INFORMATION,
+        nullptr,
+        nullptr,
+        &dacl,
+        nullptr,
+        &securityDescriptor);
+
+    if (status != ERROR_SUCCESS || securityDescriptor == nullptr || dacl == nullptr)
+    {
+        if (securityDescriptor != nullptr) LocalFree(securityDescriptor);
+        return false;
+    }
+
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    BOOL daclPresent = FALSE;
+    BOOL daclDefaulted = FALSE;
+    bool valid = GetSecurityDescriptorControl(securityDescriptor, &control, &revision) &&
+        (control & SE_DACL_PROTECTED) != 0 &&
+        GetSecurityDescriptorDacl(securityDescriptor, &daclPresent, &dacl, &daclDefaulted) &&
+        daclPresent && dacl != nullptr;
+
+    BYTE systemSidBuffer[SECURITY_MAX_SID_SIZE] = {};
+    BYTE adminsSidBuffer[SECURITY_MAX_SID_SIZE] = {};
+    DWORD systemSidSize = sizeof(systemSidBuffer);
+    DWORD adminsSidSize = sizeof(adminsSidBuffer);
+    PSID systemSid = systemSidBuffer;
+    PSID adminsSid = adminsSidBuffer;
+
+    valid = valid &&
+        CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid, &systemSidSize) &&
+        CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminsSid, &adminsSidSize);
+
+    bool systemFullControl = false;
+    bool adminsFullControl = false;
+    if (valid)
+    {
+        for (DWORD i = 0; i < dacl->AceCount; ++i)
+        {
+            void* rawAce = nullptr;
+            if (!GetAce(dacl, i, &rawAce) || rawAce == nullptr)
+            {
+                valid = false;
+                break;
+            }
+
+            auto* header = static_cast<ACE_HEADER*>(rawAce);
+            if ((header->AceFlags & INHERITED_ACE) != 0)
+            {
+                valid = false;
+                break;
+            }
+
+            if (header->AceType == ACCESS_ALLOWED_ACE_TYPE)
+            {
+                auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(rawAce);
+                PSID sid = &ace->SidStart;
+                if (EqualSid(sid, systemSid))
+                {
+                    systemFullControl = (ace->Mask & KEY_ALL_ACCESS) == KEY_ALL_ACCESS;
+                }
+                else if (EqualSid(sid, adminsSid))
+                {
+                    adminsFullControl = (ace->Mask & KEY_ALL_ACCESS) == KEY_ALL_ACCESS;
+                }
+                else
+                {
+                    // No other principal may have an allow ACE on the machine vault.
+                    valid = false;
+                    break;
+                }
+            }
+            else if (header->AceType != ACCESS_DENIED_ACE_TYPE)
+            {
+                valid = false;
+                break;
+            }
+        }
+    }
+
+    LocalFree(securityDescriptor);
+    return valid && systemFullControl && adminsFullControl;
+}
+
+
 static bool IsTrustedKernelObjectOwner(HANDLE hObject)
 {
     if (!hObject) return false;
@@ -741,11 +835,18 @@ HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SER
         HKEY hRoot = nullptr;
         DWORD dwVaultDaclVer = 0;
         DWORD dwVerSize = sizeof(dwVaultDaclVer);
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider", 0, KEY_READ | KEY_WOW64_64KEY, &hRoot) == ERROR_SUCCESS ||
-            RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether", 0, KEY_READ | KEY_WOW64_64KEY, &hRoot) == ERROR_SUCCESS)
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider", 0, KEY_READ | KEY_WOW64_64KEY, &hRoot) != ERROR_SUCCESS)
         {
-            RegQueryValueExW(hRoot, L"VaultDaclVersion", nullptr, nullptr, reinterpret_cast<LPBYTE>(&dwVaultDaclVer), &dwVerSize);
-            RegCloseKey(hRoot);
+            WriteDebugLog(L"CTetherCredential::_GetStoredPasswordAndPack: Hardened vault root is unavailable.");
+            return E_ACCESSDENIED;
+        }
+        DWORD markerType = 0;
+        LONG markerResult = RegQueryValueExW(hRoot, L"VaultDaclVersion", nullptr, &markerType, reinterpret_cast<LPBYTE>(&dwVaultDaclVer), &dwVerSize);
+        RegCloseKey(hRoot);
+        if (markerResult != ERROR_SUCCESS || markerType != REG_DWORD || dwVerSize != sizeof(DWORD))
+        {
+            WriteDebugLog(L"CTetherCredential::_GetStoredPasswordAndPack: Vault DACL marker is malformed.");
+            return E_ACCESSDENIED;
         }
         if (dwVaultDaclVer < 2)
         {
@@ -754,9 +855,16 @@ HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SER
         }
 
         HKEY hKey = nullptr;
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider\\Secrets", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider\\Secrets", 0, KEY_READ | READ_CONTROL | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
         {
-            RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\Secrets", 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
+            WriteDebugLog(L"CTetherCredential::_GetStoredPasswordAndPack: Hardened vault Secrets key is unavailable; legacy inherited-DACL locations are not read.");
+            return E_ACCESSDENIED;
+        }
+        if (!IsHardenedVaultRegistryKey(hKey))
+        {
+            RegCloseKey(hKey);
+            WriteDebugLog(L"CTetherCredential::_GetStoredPasswordAndPack: Vault Secrets DACL is not protected for SYSTEM/Administrators.");
+            return E_ACCESSDENIED;
         }
 
         if (hKey != nullptr)
@@ -765,7 +873,8 @@ HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SER
             ZeroMemory(encryptedData, sizeof(encryptedData));
             DWORD dwSize = sizeof(encryptedData);
             DWORD dwType = 0;
-            if (RegQueryValueExW(hKey, L"EncryptedPassword", nullptr, &dwType, encryptedData, &dwSize) == ERROR_SUCCESS)
+            LONG payloadResult = RegQueryValueExW(hKey, L"EncryptedPassword", nullptr, &dwType, encryptedData, &dwSize);
+            if (payloadResult == ERROR_SUCCESS && dwType == REG_BINARY && dwSize > 0 && dwSize <= sizeof(encryptedData))
             {
                 DATA_BLOB dataIn = { dwSize, encryptedData };
                 DATA_BLOB dataOut = { 0 };
@@ -816,11 +925,16 @@ bool CTetherCredential::_IsEncryptedPasswordBlobPresent()
     HKEY hRoot = nullptr;
     DWORD dwVaultDaclVer = 0;
     DWORD dwVerSize = sizeof(dwVaultDaclVer);
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider", 0, KEY_READ | KEY_WOW64_64KEY, &hRoot) == ERROR_SUCCESS ||
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether", 0, KEY_READ | KEY_WOW64_64KEY, &hRoot) == ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider", 0, KEY_READ | KEY_WOW64_64KEY, &hRoot) != ERROR_SUCCESS)
     {
-        RegQueryValueExW(hRoot, L"VaultDaclVersion", nullptr, nullptr, reinterpret_cast<LPBYTE>(&dwVaultDaclVer), &dwVerSize);
-        RegCloseKey(hRoot);
+        return false;
+    }
+    DWORD markerType = 0;
+    LONG markerResult = RegQueryValueExW(hRoot, L"VaultDaclVersion", nullptr, &markerType, reinterpret_cast<LPBYTE>(&dwVaultDaclVer), &dwVerSize);
+    RegCloseKey(hRoot);
+    if (markerResult != ERROR_SUCCESS || markerType != REG_DWORD || dwVerSize != sizeof(DWORD))
+    {
+        return false;
     }
     if (dwVaultDaclVer < 2)
     {
@@ -828,9 +942,13 @@ bool CTetherCredential::_IsEncryptedPasswordBlobPresent()
     }
 
     HKEY hKey = nullptr;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider\\Secrets", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS &&
-        RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\Secrets", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider\\Secrets", 0, KEY_READ | READ_CONTROL | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
     {
+        return false;
+    }
+    if (!IsHardenedVaultRegistryKey(hKey))
+    {
+        RegCloseKey(hKey);
         return false;
     }
 

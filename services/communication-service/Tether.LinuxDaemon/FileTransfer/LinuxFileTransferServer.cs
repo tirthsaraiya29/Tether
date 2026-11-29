@@ -30,6 +30,9 @@ namespace Tether.LinuxDaemon.FileTransfer;
 
 public sealed class LinuxFileTransferServer : IHostedService
 {
+    internal static bool IsLoopbackLocalUiRequest(IPAddress? remoteIp) =>
+        remoteIp != null && IPAddress.IsLoopback(remoteIp);
+
     private const long MaxUploadSizeBytes = 4L * 1024L * 1024L * 1024L; // 4 GB limit
 
     private readonly ITetherLogger _logger;
@@ -140,7 +143,7 @@ public sealed class LinuxFileTransferServer : IHostedService
             }
 
             // TETH-SEC-LNX-003: Mandatory Cryptographic Client Proof & Timestamp Validation (Strict Fail-Closed)
-            bool isLoopback = context.Connection.RemoteIpAddress == null || IPAddress.IsLoopback(context.Connection.RemoteIpAddress);
+            bool isLoopback = IsLoopbackLocalUiRequest(context.Connection.RemoteIpAddress);
             if (isLoopback && tokenInfo.DeviceFingerprint == "LOCAL_UI")
             {
                 context.Items["TokenInfo"] = tokenInfo;

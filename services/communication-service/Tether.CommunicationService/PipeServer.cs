@@ -651,10 +651,12 @@ public class PipeServer : IDisposable
                                 continue;
                             }
 
+                            bool updateSucceeded = false;
                             try
                             {
                                 using var doc = JsonDocument.Parse(evt.PayloadJson ?? "{}");
                                 var root = doc.RootElement;
+
                                 string? hexPayload = root.TryGetProperty("hexPayload", out var hexProp) ? hexProp.GetString() : null;
                                 string? username = root.TryGetProperty("username", out var userProp) ? userProp.GetString() : null;
                                 string? domain = root.TryGetProperty("domain", out var domProp) ? domProp.GetString() : null;
@@ -665,25 +667,98 @@ public class PipeServer : IDisposable
 
                                 if (!string.IsNullOrEmpty(hexPayload))
                                 {
-                                    byte[] protectedPayload = Convert.FromHexString(hexPayload);
-                                    if (ValidateVaultSecretPayload(protectedPayload, clientSid, username))
+                                    if (hexPayload.Length > 8192)
                                     {
-                                        SaveVaultSecret(protectedPayload, clientSid, username);
-                                        _logger.Info($"Vault secret verified and updated securely over IPC for client SID: {clientSid}");
+                                        _logger.Warning("Security Block: Rejected oversized VAULT_UPDATE payload.");
                                     }
                                     else
                                     {
-                                        _logger.Warning($"Security Block: Rejected VAULT_UPDATE from client SID {clientSid} because password validation failed.");
+                                        byte[] protectedPayload = Convert.FromHexString(hexPayload);
+                                        try
+                                        {
+                                            if (ValidateVaultSecretPayload(protectedPayload, clientSid, username))
+                                            {
+                                                SaveVaultSecret(protectedPayload, clientSid, username);
+                                                updateSucceeded = true;
+                                                _logger.Info($"Vault secret verified and updated securely over IPC for client SID: {clientSid}");
+                                            }
+                                            else
+                                            {
+                                                _logger.Warning($"Security Block: Rejected VAULT_UPDATE from client SID {clientSid} because password validation failed.");
+                                            }
+                                        }
+                                        finally
+                                        {
+                                            System.Security.Cryptography.CryptographicOperations.ZeroMemory(protectedPayload);
+                                        }
                                     }
                                 }
-                                else
+
+                                if (root.TryGetProperty("fallbackAuthType", out var authTypeElement) &&
+                                    authTypeElement.TryGetUInt32(out uint authTypeValue))
                                 {
-                                    _logger.Warning("VAULT_UPDATE payload missing hexPayload.");
+                                    var authType = (FallbackAuthType)authTypeValue;
+                                    if (authType == FallbackAuthType.None)
+                                    {
+                                        FallbackCredentialStore.DisableFallbackAuth();
+                                        updateSucceeded = true;
+                                        _logger.Info($"Fallback authentication disabled securely over IPC for client SID: {clientSid}");
+                                    }
+                                    else if ((authType == FallbackAuthType.Pin || authType == FallbackAuthType.Password) &&
+                                             root.TryGetProperty("fallbackAuthPayloadHex", out var fallbackHexElement))
+                                    {
+                                        string? fallbackHex = fallbackHexElement.GetString();
+                                        if (!string.IsNullOrWhiteSpace(fallbackHex) && fallbackHex.Length <= 8192)
+                                        {
+                                            byte[] fallbackPayload = Convert.FromHexString(fallbackHex);
+                                            try
+                                            {
+                                                if (FallbackCredentialStore.IsValidProtectedPayload(fallbackPayload, authType))
+                                                {
+                                                    FallbackCredentialStore.SaveFallbackAuth(fallbackPayload, authType);
+                                                    updateSucceeded = true;
+                                                    _logger.Info($"Fallback authentication updated securely over IPC for client SID: {clientSid}");
+                                                }
+                                                else
+                                                {
+                                                    _logger.Warning($"Security Block: Rejected invalid fallback-auth payload from client SID {clientSid}.");
+                                                }
+                                            }
+                                            finally
+                                            {
+                                                System.Security.Cryptography.CryptographicOperations.ZeroMemory(fallbackPayload);
+                                            }
+                                        }
+                                        else
+                                        {
+                                            _logger.Warning("Security Block: Missing or oversized fallback-auth payload.");
+                                        }
+                                    }
+                                }
+                                else if (string.IsNullOrEmpty(hexPayload))
+                                {
+                                    _logger.Warning("VAULT_UPDATE contained neither a password payload nor fallback-auth update.");
                                 }
                             }
                             catch (Exception ex)
                             {
                                 _logger.Error($"Failed to process VAULT_UPDATE: {ex.Message}", ex);
+                                updateSucceeded = false;
+                            }
+
+                            try
+                            {
+                                byte[] ack = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+                                {
+                                    type = "VAULT_UPDATE_RESULT",
+                                    success = updateSucceeded
+                                }) + "\n");
+                                await pipeStream.WriteAsync(ack, 0, ack.Length, clientCts.Token);
+                                await pipeStream.FlushAsync(clientCts.Token);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.Warning($"Could not acknowledge VAULT_UPDATE to client SID {clientSid}: {ex.Message}");
                             }
                             continue;
                         }

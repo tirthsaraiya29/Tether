@@ -137,7 +137,6 @@ public class TETH_SEC_016_PakePairingTests
     }
 
     [Fact]
-    [Fact]
     public void DefaultPairingGrants_DoNotIncludeFileOrApplicationExecution()
     {
         var granted = PairingManager.ResolveGrantedCapabilities(
@@ -163,6 +162,7 @@ public class TETH_SEC_016_PakePairingTests
         Assert.DoesNotContain("WINDOWS_ADMIN", granted);
     }
 
+    [Fact]
     public void ValidPakePairing_ProducesMutualAuthentication()
     {
         using var fixture = new Fixture();

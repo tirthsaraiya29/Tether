@@ -292,6 +292,9 @@ public sealed class LinuxDesktopManager
 
         try
         {
+            if (!OperatingSystem.IsLinux())
+                throw new PlatformNotSupportedException("Protected desktop capture files require Linux filesystem permissions.");
+
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             if (PlatformDetection.IsRoot && Chown(path, sessionUid, uint.MaxValue) != 0)
                 throw new IOException("Could not assign the capture file to the active desktop user.");

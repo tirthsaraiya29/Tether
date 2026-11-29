@@ -2,15 +2,19 @@ name: Cross-platform build and tests
 
 on:
   push:
-    branches: [main, 'security/**']
+    branches: [main]
     paths:
-      - "services/communication-service/Tether.LinuxDaemon/**"
+      - "services/communication-service/**"
       - "apps/android-companion/**"
       - "shared/**"
       - "services/event-bus/**"
       - "services/trust-engine/**"
       - "services/recovery-engine/**"
       - "services/enforcement-engine/**"
+      - "services/panic-engine/**"
+      - "installer/windows/**"
+      - "tests/**"
+      - ".github/workflows/**"
       - "tests/Tether.LinuxTests/**"
       - "tests/Tether.Tests/**"
       - "tests/Tether.NativeTests/**"
@@ -23,13 +27,17 @@ on:
       - ".github/workflows/cross-platform-ci.yml"
   pull_request:
     paths:
-      - "services/communication-service/Tether.LinuxDaemon/**"
+      - "services/communication-service/**"
       - "apps/android-companion/**"
       - "shared/**"
       - "services/event-bus/**"
       - "services/trust-engine/**"
       - "services/recovery-engine/**"
       - "services/enforcement-engine/**"
+      - "services/panic-engine/**"
+      - "installer/windows/**"
+      - "tests/**"
+      - ".github/workflows/**"
       - "tests/Tether.LinuxTests/**"
       - "tests/Tether.Tests/**"
       - "tests/Tether.NativeTests/**"
@@ -46,9 +54,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-ci-${{ github.ref }}
-  # Preserve queued verification runs while milestone commits are being pushed.
-  cancel-in-progress: false
+  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}
+  # Cancel stale PR runs when a newer commit supersedes the tested tree.
+  cancel-in-progress: true
 
 jobs:
   linux-daemon:

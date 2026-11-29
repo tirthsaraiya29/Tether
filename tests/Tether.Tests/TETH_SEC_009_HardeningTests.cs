@@ -54,7 +54,7 @@ public class TETH_SEC_009_HardeningTests
             new[] { "TERMINAL" });
 
         Assert.Contains("TERMINAL", granted);
-        Assert.Contains("FILES", granted);
+        Assert.DoesNotContain("FILES", granted);
         Assert.DoesNotContain("WINDOWS_ADMIN", granted);
         Assert.DoesNotContain("POWER_ELEVATED", granted);
         Assert.DoesNotContain("*", granted);
@@ -78,7 +78,10 @@ public class TETH_SEC_009_HardeningTests
         Assert.DoesNotContain("TERMINAL", granted);
         Assert.DoesNotContain("INPUT", granted);
         Assert.DoesNotContain("WINDOWS_ADMIN", granted);
-        Assert.Contains("FILES", granted);
+        Assert.Contains("NOTIFICATIONS", granted);
+        Assert.Contains("MEDIA", granted);
+        Assert.DoesNotContain("FILES", granted);
+        Assert.DoesNotContain("APP_LAUNCH", granted);
     }
 
     [Fact]
