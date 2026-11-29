@@ -22,10 +22,16 @@ public sealed record TrustedPhoneRecord
     [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
     [JsonPropertyName("capabilities")] public List<string> Capabilities { get; init; } = new();
     [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "2.0";
+    [JsonPropertyName("capabilityConsentVersion")] public int CapabilityConsentVersion { get; init; }
 }
 
 public sealed class LinuxTrustStore
 {
+    public const int CurrentCapabilityConsentVersion = 1;
+    private static readonly HashSet<string> LegacySafeCapabilities = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "MEDIA", "NOTIFICATIONS", "LOCK"
+    };
     private static readonly byte[] LegacyKeyDerivationSalt = "Tether_Linux_TrustStore_Salt_v1"u8.ToArray();
     private static readonly byte[] Magic = "TLTS"u8.ToArray(); // Tether Linux Trust Store
     private const string KeyPurposeInfo = "Tether_Linux_TrustStore_v2";
@@ -88,7 +94,8 @@ public sealed class LinuxTrustStore
             PairedAtUtc = DateTime.UtcNow,
             LastSeenUtc = DateTime.UtcNow,
             Capabilities = capabilities.ToList(),
-            ProtocolVersion = protocolVersion
+            ProtocolVersion = protocolVersion,
+            CapabilityConsentVersion = CurrentCapabilityConsentVersion
         };
 
         lock (_gate)
@@ -359,8 +366,23 @@ public sealed class LinuxTrustStore
                                 continue;
                             }
 
-                            // Never expand a persisted trust grant during migration. Legacy
-                            // LOCK permission must not imply POWER_ELEVATED.
+                            if (record.CapabilityConsentVersion < CurrentCapabilityConsentVersion)
+                            {
+                                // Older Linux pairings silently granted terminal, file, input,
+                                // power and administrator access. Preserve only passive media,
+                                // notifications and the narrow LOCK capability until the user
+                                // explicitly approves additional permissions during re-pairing.
+                                record = record with
+                                {
+                                    Capabilities = (record.Capabilities ?? new List<string>())
+                                        .Where(LegacySafeCapabilities.Contains)
+                                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                                        .ToList(),
+                                    CapabilityConsentVersion = CurrentCapabilityConsentVersion
+                                };
+                                needsMigration = true;
+                            }
+
                             _byFingerprint[record.Fingerprint] = record;
                         }
                     }
