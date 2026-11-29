@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -65,6 +66,55 @@ public class LinuxPairingAndSessionTests : IDisposable
     {
         var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         return (Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()), ecdsa);
+    }
+
+    [Fact]
+    public void LinuxPairing_DefaultGrantsExcludeSensitiveCapabilities()
+    {
+        var requested = LinuxPairingManager.ParseRequestedSensitiveCapabilities(
+            "FILES,APP_LAUNCH,INPUT,TERMINAL,APP_MANAGEMENT,POWER_ELEVATED,LINUX_ADMIN,MEDIA");
+        var granted = LinuxPairingManager.ResolveGrantedCapabilities(requested, Array.Empty<string>());
+
+        Assert.Contains("MEDIA", granted);
+        Assert.Contains("NOTIFICATIONS", granted);
+        Assert.Contains("LOCK", granted);
+        Assert.DoesNotContain("FILES", granted);
+        Assert.DoesNotContain("APP_LAUNCH", granted);
+        Assert.DoesNotContain("INPUT", granted);
+        Assert.DoesNotContain("TERMINAL", granted);
+        Assert.DoesNotContain("APP_MANAGEMENT", granted);
+        Assert.DoesNotContain("POWER_ELEVATED", granted);
+        Assert.DoesNotContain("LINUX_ADMIN", granted);
+    }
+
+    [Fact]
+    public void LinuxPairing_GrantsOnlyRequestedAndExplicitlyApprovedSensitiveCapabilities()
+    {
+        var requested = LinuxPairingManager.ParseRequestedSensitiveCapabilities(
+            "FILES,APP_LAUNCH,TERMINAL,LINUX_ADMIN");
+        var granted = LinuxPairingManager.ResolveGrantedCapabilities(
+            requested,
+            new[] { "FILES", "LINUX_ADMIN", "WINDOWS_ADMIN" });
+
+        Assert.Contains("FILES", granted);
+        Assert.Contains("LINUX_ADMIN", granted);
+        Assert.DoesNotContain("APP_LAUNCH", granted);
+        Assert.DoesNotContain("TERMINAL", granted);
+        Assert.DoesNotContain("WINDOWS_ADMIN", granted);
+    }
+
+    [Fact]
+    public void LegacyTrustRecord_DoesNotGainLinuxAdministratorCapability()
+    {
+        var (phoneSpki, _) = GeneratePhoneKey();
+        string fingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpki)!;
+        _trustStore.AddOrUpdate(fingerprint, "Legacy Phone", phoneSpki, new[] { "LOCK" }, "2.0");
+        _deviceManager.ReloadFromTrustStore();
+
+        var device = _deviceManager.GetDevice(fingerprint);
+        Assert.NotNull(device);
+        Assert.Contains("LOCK", device!.Capabilities);
+        Assert.DoesNotContain("LINUX_ADMIN", device.Capabilities);
     }
 
     [Fact]
