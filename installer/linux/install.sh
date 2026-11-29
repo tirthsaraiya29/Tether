@@ -32,6 +32,10 @@ if [[ -n "${PREBUILT_DIR}" ]]; then
     [[ -x "${PREBUILT_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Release bundle daemon is missing or not executable."; exit 1; }
     [[ -x "${PREBUILT_DIR}/cli/tetherctl" ]] || { echo "[ERROR] Release bundle CLI is missing or not executable."; exit 1; }
     [[ -s "${PREBUILT_DIR}/pam_tether.so" ]] || { echo "[ERROR] Release bundle PAM module is missing."; exit 1; }
+    [[ -s "${PREBUILT_DIR}/SHA256SUMS" ]] || { echo "[ERROR] Release bundle integrity manifest is missing."; exit 1; }
+    (cd "${PREBUILT_DIR}" && sha256sum --check --status SHA256SUMS) || {
+        echo "[ERROR] Release bundle integrity verification failed."; exit 1;
+    }
 else
     echo "[INFO] No prebuilt bundle supplied; using the developer/source build path."
     command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK is required for source builds. For release installs, set TETHER_PREBUILT_DIR to a matching release bundle."; exit 1; }
