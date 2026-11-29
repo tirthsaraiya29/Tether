@@ -267,4 +267,50 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         identity.Dispose();
         try { Directory.Delete(tempDir, true); } catch { }
     }
+    [Fact]
+    public void OutOfRangeTimestamp_IsRejectedWithoutThrowing()
+    {
+        var service = new UnlockAuthorizationService();
+        var (_, spki) = CreatePhoneKey();
+        string challenge = service.IssueChallenge(SessionId, DeviceFp, RequestId)!;
+
+        bool ok = service.TryAuthorize(
+            SessionId, DeviceFp, RequestId, challenge, "AA==", long.MaxValue, spki, out string reason);
+
+        Assert.False(ok);
+        Assert.Contains("timestamp", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, service.PendingCount);
+    }
+
+    [Fact]
+    public void OversizedProofEncoding_IsRejectedAndConsumesChallenge()
+    {
+        var service = new UnlockAuthorizationService();
+        var (_, spki) = CreatePhoneKey();
+        string challenge = service.IssueChallenge(SessionId, DeviceFp, RequestId)!;
+
+        bool ok = service.TryAuthorize(
+            SessionId, DeviceFp, RequestId, challenge, new string('A', 4096), NowMs(), spki, out string reason);
+
+        Assert.False(ok);
+        Assert.Contains("protocol limits", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, service.PendingCount);
+    }
+
+    [Fact]
+    public void ConcurrentChallengeIssuance_NeverExceedsGlobalCapacity()
+    {
+        var service = new UnlockAuthorizationService();
+        int issued = 0;
+
+        Parallel.For(0, UnlockAuthorizationService.MaxPendingChallenges * 4, i =>
+        {
+            if (service.IssueChallenge(SessionId, DeviceFp, $"req-{i}") != null)
+                Interlocked.Increment(ref issued);
+        });
+
+        Assert.Equal(UnlockAuthorizationService.MaxPendingChallenges, issued);
+        Assert.Equal(UnlockAuthorizationService.MaxPendingChallenges, service.PendingCount);
+    }
+
 }
