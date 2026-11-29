@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Diagnostics;
+using System.Reflection;
 using Tether.LinuxDaemon.Capabilities;
 using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Protocol;
@@ -25,6 +27,29 @@ public class LinuxHardwareExecutorTests
         Assert.False(LinuxHardwareExecutor.SetDefaultAudioDevice(id, false, _logger));
         Assert.False(LinuxHardwareExecutor.SetAppVolume(id, 50, _logger));
         Assert.False(LinuxHardwareExecutor.SetAppMute(id, true, _logger));
+    }
+
+    [Fact]
+    public void AudioProcessInfo_DoesNotDuplicateExecutableForDirectInvocation()
+    {
+        var method = typeof(LinuxHardwareExecutor).GetMethod(
+            "CreateAudioProcessInfo", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        var psi = Assert.IsType<ProcessStartInfo>(method!.Invoke(
+            null, new object[] { "wpctl", new[] { "get-volume", "@DEFAULT_AUDIO_SINK@" } }));
+
+        if (psi.FileName == "wpctl")
+        {
+            Assert.Equal(new[] { "get-volume", "@DEFAULT_AUDIO_SINK@" }, psi.ArgumentList.ToArray());
+        }
+        else
+        {
+            Assert.Contains("runuser", psi.FileName);
+            Assert.Equal("wpctl", psi.ArgumentList[3]);
+            Assert.Equal("get-volume", psi.ArgumentList[4]);
+            Assert.Equal("@DEFAULT_AUDIO_SINK@", psi.ArgumentList[5]);
+        }
     }
 
     [Fact]
