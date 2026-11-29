@@ -236,9 +236,7 @@ public static class LinuxHardwareExecutor
             // PipeWire/PulseAudio belong to the logged-in user. A root daemon must not
             // accidentally query or mutate root's unrelated audio session when logind has
             // no verified non-root desktop session.
-            if (string.IsNullOrWhiteSpace(session.UserName) ||
-                string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase) ||
-                session.Uid == 0)
+            if (!PlatformDetection.IsSafeNonRootDesktopSession(session))
             {
                 throw new InvalidOperationException(
                     "No active non-root desktop session is available for audio control.");
