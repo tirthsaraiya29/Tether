@@ -57,6 +57,28 @@ public class LinuxMediaAndAppTests
         }
     }
 
+    [Theory]
+    [InlineData("org.gnome.Terminal", true)]
+    [InlineData("firefox.desktop", true)]
+    [InlineData("org.kde.konsole", true)]
+    [InlineData("/usr/bin/gnome-calculator", false)]
+    [InlineData("/bin/sh -c id", false)]
+    [InlineData("firefox;touch /tmp/pwned", false)]
+    [InlineData("../applications/evil", false)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    public void ApplicationManager_ValidatesDesktopEntryIds(string value, bool expected)
+    {
+        Assert.Equal(expected, LinuxApplicationManager.IsValidDesktopEntryId(value));
+    }
+
+    [Fact]
+    public async Task ApplicationManager_RejectsExecutableAndShellLaunchStrings()
+    {
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("/bin/sh -c id", _logger));
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("firefox;touch /tmp/pwned", _logger));
+    }
+
     [Fact]
     public void ApplicationManager_GetRunningWindows_ExecutesSafely()
     {
