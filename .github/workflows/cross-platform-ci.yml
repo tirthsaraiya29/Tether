@@ -99,6 +99,26 @@ jobs:
             test -x "$RUNNER_TEMP/tether-$RID/cli/tetherctl"
           done
 
+      - name: Package self-contained Linux x64 release bundle
+        run: |
+          BUNDLE="$RUNNER_TEMP/tether-linux-x64"
+          mkdir -p "$BUNDLE"
+          cp -a "$RUNNER_TEMP/tether-linux-x64/daemon" "$BUNDLE/daemon"
+          cp -a "$RUNNER_TEMP/tether-linux-x64/cli" "$BUNDLE/cli"
+          install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
+          printf '%s\n' "linux-x64" > "$BUNDLE/RUNTIME_ID"
+          tar -czf "$RUNNER_TEMP/tether-linux-x64.tar.gz" -C "$BUNDLE" .
+          sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
+
+      - name: Upload Linux x64 release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: tether-linux-x64-release
+          path: |
+            \${{ runner.temp }}/tether-linux-x64.tar.gz
+            \${{ runner.temp }}/tether-linux-x64.tar.gz.sha256
+          if-no-files-found: error
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -106,6 +126,52 @@ jobs:
           name: linux-test-results
           path: "**/linux-tests.trx"
           if-no-files-found: ignore
+
+
+  linux-arm64-release:
+    name: Linux ARM64 self-contained release bundle
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install native PAM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libpam0g-dev
+
+      - name: Build and test native PAM module
+        run: |
+          make -C services/pam-tether clean
+          make -C services/pam-tether test
+          make -C services/pam-tether pam_tether.so
+
+      - name: Publish and package ARM64 release bundle
+        run: |
+          BUNDLE="$RUNNER_TEMP/tether-linux-arm64"
+          mkdir -p "$BUNDLE"
+          dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/daemon" --nologo
+          dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/cli" --nologo
+          test -x "$BUNDLE/daemon/Tether.LinuxDaemon"
+          test -x "$BUNDLE/cli/tetherctl"
+          install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
+          printf '%s\n' "linux-arm64" > "$BUNDLE/RUNTIME_ID"
+          tar -czf "$RUNNER_TEMP/tether-linux-arm64.tar.gz" -C "$BUNDLE" .
+          sha256sum "$RUNNER_TEMP/tether-linux-arm64.tar.gz" > "$RUNNER_TEMP/tether-linux-arm64.tar.gz.sha256"
+
+      - name: Upload Linux ARM64 release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: tether-linux-arm64-release
+          path: |
+            \${{ runner.temp }}/tether-linux-arm64.tar.gz
+            \${{ runner.temp }}/tether-linux-arm64.tar.gz.sha256
+          if-no-files-found: error
 
 
   windows:
