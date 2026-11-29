@@ -493,12 +493,6 @@ public static class HardwareExecutor
     }
 
     /// <summary>
-    /// Elevation policy for one-shot desktop helpers. Even when an elevated linked token exists,
-    /// it is not used unless the caller is an explicitly authorized privileged operation.
-    /// </summary>
-    internal static bool ShouldUseElevatedToken(bool callerExplicitlyAuthorized) => callerExplicitlyAuthorized;
-
-    /// <summary>
     /// Selects a non-elevated interactive-user token. If WTS returns the full UAC token,
     /// use its linked limited token. If a medium-or-lower token cannot be established,
     /// fail closed rather than launching a desktop helper with administrator integrity.
@@ -553,6 +547,8 @@ public static class HardwareExecutor
         }
     }
 
+    internal static bool IsIntegrityLevelAtMostMedium(uint integrityRid) => integrityRid <= SecurityMandatoryMediumRid;
+
     private static bool IsTokenAtMostMediumIntegrity(IntPtr token)
     {
         if (!GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out uint required) ||
@@ -579,7 +575,7 @@ public static class HardwareExecutor
             IntPtr ridPtr = GetSidSubAuthority(label.Label.Sid, (uint)(count - 1));
             if (ridPtr == IntPtr.Zero) return false;
             uint integrityRid = unchecked((uint)Marshal.ReadInt32(ridPtr));
-            return integrityRid <= SecurityMandatoryMediumRid;
+            return IsIntegrityLevelAtMostMedium(integrityRid);
         }
         finally
         {
