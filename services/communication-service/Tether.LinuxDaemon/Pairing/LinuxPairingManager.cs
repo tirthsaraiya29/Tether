@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -49,6 +50,8 @@ public sealed record LinuxPairingCompletion(
 
 public sealed class LinuxPairingManager
 {
+    [DllImport("libc", SetLastError = true, EntryPoint = "chown")]
+    private static extern int Chown(string pathname, uint owner, uint group);
     public const int MaxFailedAttempts = 3;
     public const int ExpirationSeconds = 120;
     public const int MaxPendingPerPhone = 2;
@@ -505,7 +508,7 @@ public sealed class LinuxPairingManager
             {
                 var session = PlatformDetection.GetActiveSessionInfo();
                 string title = "Tether Pairing Code";
-                string body = $"Device '{phoneName}' is requesting to pair. Open the Tether pairing dialog to view the one-time code.";
+                string body = $"Device: {phoneName}\n\nPairing code: {pin}\n\nEnter this one-time code on your phone.\n\nPairing grants remote media, lock, input, notifications, file access, terminal, application management, power control, and Linux administration permissions.";
 
                 string runtimeDir = session.XdgRuntimeDir ?? $"/run/user/{session.Uid}";
                 string busAddr = $"unix:path={runtimeDir}/bus";
@@ -543,7 +546,7 @@ public sealed class LinuxPairingManager
                         psiNotify.ArgumentList.Add("--app-name=Tether");
                         psiNotify.ArgumentList.Add("--urgency=critical");
                         psiNotify.ArgumentList.Add(title);
-                        psiNotify.ArgumentList.Add($"Device '{phoneName}' is requesting to pair.\nPairing PIN: {pin}");
+                        psiNotify.ArgumentList.Add($"Device '{phoneName}' is requesting to pair. Open the Tether pairing dialog to view the one-time code.");
                     }
                     else
                     {
@@ -557,8 +560,8 @@ public sealed class LinuxPairingManager
                         };
                         psiNotify.ArgumentList.Add("--app-name=Tether");
                         psiNotify.ArgumentList.Add("--urgency=critical");
-                        psiNotify.ArgumentList.Add($"{title}: {pin}");
-                        psiNotify.ArgumentList.Add($"Device '{phoneName}' is requesting to pair.\nPairing PIN: {pin}");
+                        psiNotify.ArgumentList.Add(title);
+                        psiNotify.ArgumentList.Add($"Device '{phoneName}' is requesting to pair. Open the Tether pairing dialog to view the one-time code.");
                         psiNotify.EnvironmentVariables["XDG_RUNTIME_DIR"] = runtimeDir;
                         psiNotify.EnvironmentVariables["DBUS_SESSION_BUS_ADDRESS"] = busAddr;
                         psiNotify.EnvironmentVariables["DISPLAY"] = display;
@@ -571,22 +574,27 @@ public sealed class LinuxPairingManager
                 }
                 catch { }
 
-                // 3. Try interactive GUI dialog (zenity or kdialog) with software rendering constraints to avoid GPU/Vulkan crashes
+                // 3. Display the PIN only through a private user-session dialog. It is never
+                // placed in argv, desktop notifications, or persistent logs.
+                string? temporaryPromptFile = null;
                 try
                 {
                     ProcessStartInfo? psiGui = null;
-                    if (File.Exists("/usr/bin/zenity") || File.Exists("/bin/zenity"))
+                    bool useZenity = File.Exists("/usr/bin/zenity") || File.Exists("/bin/zenity");
+                    bool useKdialog = !useZenity && (File.Exists("/usr/bin/kdialog") || File.Exists("/bin/kdialog"));
+
+                    if (useZenity)
                     {
+                        psiGui = new ProcessStartInfo
+                        {
+                            FileName = shouldDropPrivileges ? "runuser" : "zenity",
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                            RedirectStandardInput = true
+                        };
+
                         if (shouldDropPrivileges)
                         {
-                            psiGui = new ProcessStartInfo
-                            {
-                                FileName = "runuser",
-                                UseShellExecute = false,
-                                CreateNoWindow = true,
-                                RedirectStandardOutput = true,
-                                RedirectStandardError = true
-                            };
                             psiGui.ArgumentList.Add("-u");
                             psiGui.ArgumentList.Add(session.UserName);
                             psiGui.ArgumentList.Add("--");
@@ -601,48 +609,42 @@ public sealed class LinuxPairingManager
                             psiGui.ArgumentList.Add($"WAYLAND_DISPLAY={waylandDisplay}");
                             psiGui.ArgumentList.Add($"HOME={userHome}");
                             psiGui.ArgumentList.Add("zenity");
-                            psiGui.ArgumentList.Add("--info");
-                            psiGui.ArgumentList.Add("--title=Tether Pairing Request");
-                            psiGui.ArgumentList.Add($"--text={body}");
-                            psiGui.ArgumentList.Add("--timeout=60");
                         }
-                        else
-                        {
-                            psiGui = new ProcessStartInfo
-                            {
-                                FileName = "zenity",
-                                UseShellExecute = false,
-                                CreateNoWindow = true,
-                                RedirectStandardOutput = true,
-                                RedirectStandardError = true
-                            };
-                            psiGui.ArgumentList.Add("--info");
-                            psiGui.ArgumentList.Add("--title=Tether Pairing Request");
-                            psiGui.ArgumentList.Add($"--text={body}");
-                            psiGui.ArgumentList.Add("--timeout=60");
-                            psiGui.EnvironmentVariables["LIBGL_ALWAYS_SOFTWARE"] = "1";
-                            psiGui.EnvironmentVariables["GSK_RENDERER"] = "cairo";
-                            psiGui.EnvironmentVariables["GDK_DEBUG"] = "gl-disable";
-                            psiGui.EnvironmentVariables["NO_AT_BRIDGE"] = "1";
-                            psiGui.EnvironmentVariables["XDG_RUNTIME_DIR"] = runtimeDir;
-                            psiGui.EnvironmentVariables["DBUS_SESSION_BUS_ADDRESS"] = busAddr;
-                            psiGui.EnvironmentVariables["DISPLAY"] = display;
-                            psiGui.EnvironmentVariables["WAYLAND_DISPLAY"] = waylandDisplay;
-                            psiGui.EnvironmentVariables["HOME"] = userHome;
-                        }
+
+                        psiGui.ArgumentList.Add("--text-info");
+                        psiGui.ArgumentList.Add("--title=Tether Pairing Request");
+                        psiGui.ArgumentList.Add("--filename=-");
+                        psiGui.ArgumentList.Add("--timeout=60");
                     }
-                    else if (File.Exists("/usr/bin/kdialog") || File.Exists("/bin/kdialog"))
+                    else if (useKdialog)
                     {
+                        temporaryPromptFile = Path.Combine(Path.GetTempPath(), $"tether-pairing-{Guid.NewGuid():N}.txt");
+                        using (var promptFile = new FileStream(
+                            temporaryPromptFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        using (var writer = new StreamWriter(promptFile, new UTF8Encoding(false)))
+                        {
+                            writer.Write(body);
+                            writer.Flush();
+                            promptFile.Flush(flushToDisk: true);
+                        }
+
+                        if (OperatingSystem.IsLinux())
+                        {
+                            File.SetUnixFileMode(temporaryPromptFile,
+                                UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                            if (shouldDropPrivileges && Chown(temporaryPromptFile, session.Uid, uint.MaxValue) != 0)
+                                throw new IOException("Could not transfer the protected pairing prompt to the active desktop user.");
+                        }
+
+                        psiGui = new ProcessStartInfo
+                        {
+                            FileName = shouldDropPrivileges ? "runuser" : "kdialog",
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+
                         if (shouldDropPrivileges)
                         {
-                            psiGui = new ProcessStartInfo
-                            {
-                                FileName = "runuser",
-                                UseShellExecute = false,
-                                CreateNoWindow = true,
-                                RedirectStandardOutput = true,
-                                RedirectStandardError = true
-                            };
                             psiGui.ArgumentList.Add("-u");
                             psiGui.ArgumentList.Add(session.UserName);
                             psiGui.ArgumentList.Add("--");
@@ -653,39 +655,53 @@ public sealed class LinuxPairingManager
                             psiGui.ArgumentList.Add($"WAYLAND_DISPLAY={waylandDisplay}");
                             psiGui.ArgumentList.Add($"HOME={userHome}");
                             psiGui.ArgumentList.Add("kdialog");
-                            psiGui.ArgumentList.Add("--title");
-                            psiGui.ArgumentList.Add("Tether Pairing Request");
-                            psiGui.ArgumentList.Add("--msgbox");
-                            psiGui.ArgumentList.Add(body);
                         }
-                        else
-                        {
-                            psiGui = new ProcessStartInfo
-                            {
-                                FileName = "kdialog",
-                                UseShellExecute = false,
-                                CreateNoWindow = true,
-                                RedirectStandardOutput = true,
-                                RedirectStandardError = true
-                            };
-                            psiGui.ArgumentList.Add("--title");
-                            psiGui.ArgumentList.Add("Tether Pairing Request");
-                            psiGui.ArgumentList.Add("--msgbox");
-                            psiGui.ArgumentList.Add(body);
-                            psiGui.EnvironmentVariables["XDG_RUNTIME_DIR"] = runtimeDir;
-                            psiGui.EnvironmentVariables["DBUS_SESSION_BUS_ADDRESS"] = busAddr;
-                            psiGui.EnvironmentVariables["DISPLAY"] = display;
-                            psiGui.EnvironmentVariables["WAYLAND_DISPLAY"] = waylandDisplay;
-                            psiGui.EnvironmentVariables["HOME"] = userHome;
-                        }
+
+                        psiGui.ArgumentList.Add("--title");
+                        psiGui.ArgumentList.Add("Tether Pairing Request");
+                        psiGui.ArgumentList.Add("--textbox");
+                        psiGui.ArgumentList.Add(temporaryPromptFile);
                     }
 
                     if (psiGui != null)
                     {
-                        using var pZen = Process.Start(psiGui);
+                        psiGui.EnvironmentVariables["XDG_RUNTIME_DIR"] = runtimeDir;
+                        psiGui.EnvironmentVariables["DBUS_SESSION_BUS_ADDRESS"] = busAddr;
+                        psiGui.EnvironmentVariables["DISPLAY"] = display;
+                        psiGui.EnvironmentVariables["WAYLAND_DISPLAY"] = waylandDisplay;
+                        psiGui.EnvironmentVariables["HOME"] = userHome;
+                        if (useZenity)
+                        {
+                            psiGui.EnvironmentVariables["LIBGL_ALWAYS_SOFTWARE"] = "1";
+                            psiGui.EnvironmentVariables["GSK_RENDERER"] = "cairo";
+                            psiGui.EnvironmentVariables["GDK_DEBUG"] = "gl-disable";
+                            psiGui.EnvironmentVariables["NO_AT_BRIDGE"] = "1";
+                        }
+
+                        using var promptProcess = Process.Start(psiGui);
+                        if (promptProcess != null)
+                        {
+                            if (useZenity)
+                            {
+                                await promptProcess.StandardInput.WriteAsync(body);
+                                promptProcess.StandardInput.Close();
+                            }
+
+                            if (!promptProcess.WaitForExit(60_000))
+                            {
+                                try { promptProcess.Kill(entireProcessTree: true); } catch { }
+                                try { promptProcess.WaitForExit(1000); } catch { }
+                            }
+                        }
                     }
                 }
-                catch { }
+                finally
+                {
+                    if (temporaryPromptFile != null)
+                    {
+                        try { File.Delete(temporaryPromptFile); } catch { }
+                    }
+                }
             }
             catch (Exception ex)
             {
