@@ -75,13 +75,14 @@ public sealed class PairingManager
     public const int MaxTrackedFailureSources = 1024;
     public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
 
-    // Low-risk grants that every newly paired phone receives.
+    // Only passive/low-impact capabilities are granted by default.
     private static readonly string[] SafeCapabilities =
-        { "FILES", "NOTIFICATIONS", "MEDIA", "APP_LAUNCH" };
+        { "NOTIFICATIONS", "MEDIA" };
 
-    // Sensitive grants require explicit user approval at pairing time.
+    // File access, app execution, input injection, administration and power control
+    // require explicit, interactive approval for each newly paired device.
     private static readonly string[] SensitiveCapabilities =
-        { "TERMINAL", "POWER_ELEVATED", "INPUT", "WINDOWS_ADMIN", "APP_MANAGEMENT", "SYSTEM_UNLOCK", "SYSTEM_CONTROL" };
+        { "FILES", "APP_LAUNCH", "INPUT", "TERMINAL", "POWER_ELEVATED", "WINDOWS_ADMIN", "APP_MANAGEMENT", "SYSTEM_UNLOCK", "SYSTEM_CONTROL" };
 
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
