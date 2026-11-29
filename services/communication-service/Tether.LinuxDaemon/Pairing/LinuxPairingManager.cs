@@ -581,7 +581,7 @@ public sealed class LinuxPairingManager
             ? new[] { "--question", "--title", title, "--text", message, "--timeout=45" }
             : new[] { "--title", title, "--yesno", message };
 
-        var psi = PlatformDetection.CreateSessionProcessInfo(tool, args, session, redirectOutput: true);
+        var psi = PlatformDetection.CreateSessionProcessInfo(tool, args, session);
         using var process = Process.Start(psi);
         if (process == null) return false;
 
