@@ -446,7 +446,23 @@ public sealed class LinuxPamAuthServer : IDisposable
             }
             else if (action is "STATUS_REQUEST" or "STATUS_QUERY")
             {
-                if (string.IsNullOrEmpty(targetUser) && OperatingSystem.IsLinux() && peerUid != 0 && peerUid != uint.MaxValue)
+                // The socket is intentionally reachable by local PAM clients, but session/device
+                // metadata is not public local IPC. Non-root callers may query only their own
+                // active graphical session; never trust a caller-supplied username for this check.
+                LinuxSessionInfo activeSession = PlatformDetection.GetActiveSessionInfo();
+                if (!BypassUidCheckForTesting &&
+                    !IsStatusPeerAuthorized(peerUid, activeSession.Uid))
+                {
+                    await SendJsonResponseAsync(ns, new
+                    {
+                        status = "DENIED",
+                        reason = "Status metadata is restricted to root and the active session user.",
+                        timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    }, ct);
+                    return;
+                }
+
+                if (OperatingSystem.IsLinux() && peerUid != 0 && peerUid != uint.MaxValue)
                 {
                     targetUser = GetUserForUid(peerUid) ?? "";
                 }
@@ -708,6 +724,9 @@ public sealed class LinuxPamAuthServer : IDisposable
         await ns.WriteAsync(respBytes, ct);
         await ns.FlushAsync(ct);
     }
+
+    public static bool IsStatusPeerAuthorized(uint peerUid, uint activeSessionUid) =>
+        peerUid == 0 || (peerUid != uint.MaxValue && peerUid == activeSessionUid);
 
     private static bool GetPeerCredentials(Socket socket, out uint pid, out uint uid, out uint gid)
     {
