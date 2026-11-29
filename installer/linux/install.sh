@@ -263,6 +263,20 @@ cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/te
 systemctl daemon-reload
 systemctl enable --now tether.service
 
+# Do not report success merely because systemd accepted the start job. Require the
+# daemon to remain active through a short stabilization window; the EXIT trap restores
+# the previous installation if it fails to reach a running state.
+for attempt in {1..10}; do
+    if systemctl is-active --quiet tether.service; then
+        break
+    fi
+    sleep 1
+done
+systemctl is-active --quiet tether.service || {
+    echo "[ERROR] Tether daemon did not become active; rolling back."
+    exit 1
+}
+
 # The new service is healthy enough to start; keep the previous binaries only until this point.
 INSTALL_SUCCEEDED=1
 rm -rf -- "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
