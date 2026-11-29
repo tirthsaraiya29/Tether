@@ -188,7 +188,12 @@ public static class PlatformDetection
             psi.FileName = tool;
         }
 
-        psi.ArgumentList.Add(tool);
+        // FileName already supplies argv[0] for direct execution. Only runuser
+        // needs the target tool inserted as its command argument.
+        if (IsRoot)
+        {
+            psi.ArgumentList.Add(tool);
+        }
         foreach (var a in args) psi.ArgumentList.Add(a);
         ApplySessionEnvironment(psi, session);
         return psi;
