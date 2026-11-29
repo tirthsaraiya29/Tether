@@ -2,7 +2,7 @@ name: Cross-platform build and tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'security/**']
     paths:
       - "services/communication-service/Tether.LinuxDaemon/**"
       - "apps/android-companion/**"
