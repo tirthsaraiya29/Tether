@@ -125,6 +125,21 @@ public static class PlatformDetection
     }
 
     /// <summary>
+    /// Returns true only for an identified, active, non-root graphical login session.
+    /// This predicate is shared by privileged desktop and audio operations.
+    /// </summary>
+    public static bool IsSafeNonRootDesktopSession(LinuxSessionInfo? session)
+    {
+        return session != null &&
+            session.Uid != 0 &&
+            !string.IsNullOrWhiteSpace(session.UserName) &&
+            !string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase) &&
+            session.IsActive &&
+            !session.IsRemote &&
+            session.DisplayServer is DisplayServer.X11 or DisplayServer.Wayland;
+    }
+
+    /// <summary>
     /// Builds a ProcessStartInfo that runs a tool as the active desktop user. The daemon is
     /// root, so running display/audio clients directly would target root's empty session.
     /// </summary>
@@ -144,9 +159,7 @@ public static class PlatformDetection
             // This helper is exclusively for desktop-session operations. A privileged daemon
             // must never fall back to launching a desktop-facing process as root when logind
             // cannot identify a non-root graphical session.
-            if (string.IsNullOrWhiteSpace(session.UserName) ||
-                string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase) ||
-                session.Uid == 0)
+            if (!IsSafeNonRootDesktopSession(session))
             {
                 throw new InvalidOperationException(
                     "Refusing desktop process launch: no active non-root graphical session was identified.");
