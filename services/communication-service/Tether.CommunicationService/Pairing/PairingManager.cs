@@ -88,6 +88,9 @@ public sealed class PairingManager
     private readonly DeviceManager _deviceManager;
     private readonly ConcurrentDictionary<string, PendingPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _pendingCreationGate = new();
+    private readonly Dictionary<string, int> _pendingReservationsByPhone = new(StringComparer.OrdinalIgnoreCase);
+    private int _pendingCreationReservations;
 
     /// <summary>
     /// Prompts the interactive user for the sensitive capabilities a phone requested and returns
@@ -137,19 +140,32 @@ public sealed class PairingManager
             return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
         }
 
-        int existingFromSamePhone = _pending.Values.Count(p => string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
-        if (existingFromSamePhone >= MaxPendingPerPhone)
+        bool reservationHeld = false;
+        lock (_pendingCreationGate)
         {
-            _logger.Warning($"PairingManager: Client {phoneFingerprint} exceeded max pending pairing requests ({existingFromSamePhone}/{MaxPendingPerPhone}). Rejecting request.");
-            return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
+            int existingFromSamePhone = _pending.Values.Count(p =>
+                string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
+            _pendingReservationsByPhone.TryGetValue(phoneFingerprint, out int phoneReservations);
+
+            if (existingFromSamePhone + phoneReservations >= MaxPendingPerPhone)
+            {
+                _logger.Warning($"PairingManager: Client {phoneFingerprint} exceeded max pending pairing requests ({existingFromSamePhone + phoneReservations}/{MaxPendingPerPhone}). Rejecting request.");
+                return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
+            }
+
+            if (_pending.Count + _pendingCreationReservations >= MaxPendingGlobal)
+            {
+                _logger.Warning($"PairingManager: Max pending pairing requests reached ({_pending.Count + _pendingCreationReservations}/{MaxPendingGlobal}). Rejecting new request from '{phoneDisplayName}'.");
+                return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
+            }
+
+            _pendingCreationReservations++;
+            _pendingReservationsByPhone[phoneFingerprint] = phoneReservations + 1;
+            reservationHeld = true;
         }
 
-        if (_pending.Count >= MaxPendingGlobal)
+        try
         {
-            _logger.Warning($"PairingManager: Max pending pairing requests reached ({_pending.Count}/{MaxPendingGlobal}). Rejecting new request from '{phoneDisplayName}'.");
-            return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
-        }
-
         string requestId = Guid.NewGuid().ToString("N");
 
         string pin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
@@ -216,9 +232,18 @@ public sealed class PairingManager
             ServerRound1 = serverRound1,
         };
 
-        // Stash the granted set on the pending entry via a side table keyed by request id.
-        _grantedCapabilities[requestId] = grantedCapabilities;
-        _pending[requestId] = pending;
+        // Commit the pending entry and release its reservation atomically so concurrent
+        // requests cannot overrun either the per-phone or global admission limit.
+        lock (_pendingCreationGate)
+        {
+            ReleasePendingReservationLocked(phoneFingerprint);
+            reservationHeld = false;
+            if (!_pending.TryAdd(requestId, pending))
+            {
+                return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
+            }
+            _grantedCapabilities[requestId] = grantedCapabilities;
+        }
 
         _logger.Info($"PairingManager: Generated pairing request {requestId} for phone '{phoneDisplayName}' ({phoneFingerprint}); granting [{string.Join(",", grantedCapabilities)}].");
 
@@ -238,6 +263,27 @@ public sealed class PairingManager
         ShowSecurePairingPrompt(phoneDisplayName, pin);
 
         return (pending, respPayload, respBytes);
+        }
+        finally
+        {
+            if (reservationHeld)
+            {
+                lock (_pendingCreationGate)
+                {
+                    ReleasePendingReservationLocked(phoneFingerprint);
+                }
+            }
+        }
+    }
+
+    private void ReleasePendingReservationLocked(string phoneFingerprint)
+    {
+        if (_pendingCreationReservations > 0) _pendingCreationReservations--;
+        if (_pendingReservationsByPhone.TryGetValue(phoneFingerprint, out int count))
+        {
+            if (count <= 1) _pendingReservationsByPhone.Remove(phoneFingerprint);
+            else _pendingReservationsByPhone[phoneFingerprint] = count - 1;
+        }
     }
 
     private readonly ConcurrentDictionary<string, string[]> _grantedCapabilities = new(StringComparer.OrdinalIgnoreCase);
