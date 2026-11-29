@@ -483,21 +483,9 @@ public sealed class LinuxPairingManager
 
     private void ShowSecurePairingPrompt(string phoneName, string pin)
     {
-        // 1. Display strictly on the active console screen (per SECURITY.md pairing protocol mandate)
-        try
-        {
-            Console.WriteLine();
-            Console.WriteLine("=================================================");
-            Console.WriteLine("          TETHER DEVICE PAIRING REQUEST          ");
-            Console.WriteLine("=================================================");
-            Console.WriteLine($" Device:       {phoneName}");
-            Console.WriteLine($" Pairing PIN:  {pin}");
-            Console.WriteLine(" Enter this 6-digit PIN on your phone to pair.");
-            Console.WriteLine("=================================================");
-            Console.WriteLine();
-            Console.Out.Flush();
-        }
-        catch { }
+        // Do not write pairing secrets to stdout/stderr: systemd captures both
+        // streams in the persistent journal. The PIN is shown only in the active
+        // user's interactive pairing dialog below.
 
         Task.Run(() =>
         {
@@ -542,8 +530,8 @@ public sealed class LinuxPairingManager
                         psiNotify.ArgumentList.Add("notify-send");
                         psiNotify.ArgumentList.Add("--app-name=Tether");
                         psiNotify.ArgumentList.Add("--urgency=critical");
-                        psiNotify.ArgumentList.Add($"{title}: {pin}");
-                        psiNotify.ArgumentList.Add($"Device '{phoneName}' is requesting to pair.\nPairing PIN: {pin}");
+                        psiNotify.ArgumentList.Add(title);
+                        psiNotify.ArgumentList.Add($"Device '{phoneName}' is requesting to pair. Open the Tether pairing dialog on this desktop to view the code.");
                     }
                     else
                     {
