@@ -4,9 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.util.Base64
 import android.util.Log
-<<<<<<< HEAD
-import org.json.JSONObject
-=======
 import org.bouncycastle.crypto.agreement.jpake.JPAKEParticipant
 import org.bouncycastle.crypto.agreement.jpake.JPAKEPrimeOrderGroups
 import org.bouncycastle.crypto.agreement.jpake.JPAKERound1Payload
@@ -16,7 +13,6 @@ import org.bouncycastle.util.BigIntegers
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigInteger
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -30,10 +26,7 @@ sealed class PairingResult {
         val peerDeviceId: String,
         val peerFingerprint: String,
         val peerCapabilities: String = "",
-<<<<<<< HEAD
-=======
         val peerOs: String = "windows",
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     ) : PairingResult()
 
     data class PairingPending(
@@ -43,10 +36,7 @@ sealed class PairingResult {
         val peerName: String,
         val winEcPubKeyBytes: ByteArray?,
         val transcriptHash: ByteArray,
-<<<<<<< HEAD
-=======
         val pakeRound1Json: String,
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     ) : PairingResult() {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -82,11 +72,8 @@ class TetherPairingManager(
     companion object {
         private const val TAG = "TetherPairingManager"
         const val PROTOCOL_VERSION = "2.0"
-<<<<<<< HEAD
-=======
         const val JPAKE_PROTOCOL_VERSION = "JPAKE-v1"
         private const val AUTH_KEY_DOMAIN = "TETHER-PAIRING-JPAKE-v4"
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
         fun sanitizeLog(input: String?): String {
             if (input == null) return "null"
@@ -142,9 +129,6 @@ class TetherPairingManager(
             val phoneFingerprint = securityEngine.computePublicKeyFingerprint(phonePubKeyBytes)
             val phonePubKeyBase64 = Base64.encodeToString(phonePubKeyBytes, Base64.NO_WRAP)
 
-<<<<<<< HEAD
-            val pinnedKeyBytes = securityEngine.getPinnedKeyDecrypted(context)
-=======
             val pinnedResult = securityEngine.getPinnedKeyResult(context)
             val pinnedKeyBytes = when (pinnedResult) {
                 is PinnedKeyResult.Present -> pinnedResult.keyBytes
@@ -155,7 +139,6 @@ class TetherPairingManager(
                 is PinnedKeyResult.Unprovisioned -> null
             }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             val pinnedFingerprint = securityEngine.computePublicKeyFingerprint(pinnedKeyBytes)
             val isAlreadyPinned = ((pinnedKeyBytes != null) && pinnedKeyBytes.isNotEmpty())
 
@@ -169,12 +152,8 @@ class TetherPairingManager(
                 put("publicKey", phonePubKeyBase64)
                 put("nonce", Base64.encodeToString(clientNonce, Base64.NO_WRAP))
                 put("isPairingRequested", isUserInitiatedPairing || !isAlreadyPinned)
-<<<<<<< HEAD
-                put("capabilities", "CLIPBOARD,FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,APP_MANAGEMENT,AUTOMATION")
-=======
                 put("capabilities", "FILES,NOTIFICATIONS,MEDIA,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
                 put("pake", JPAKE_PROTOCOL_VERSION)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             }
 
             val initJsonStr = initJson.toString()
@@ -190,15 +169,10 @@ class TetherPairingManager(
                 return PairingResult.Error("Invalid handshake response type: $type")
             }
 
-<<<<<<< HEAD
-            val winDeviceId = respJson.optString("deviceId", "UNKNOWN_WIN")
-            val winName = respJson.optString("deviceName", "Windows PC")
-=======
             val os = respJson.optString("os", "windows").lowercase(java.util.Locale.US)
             val defaultHostName = if (os == "linux") "Linux Host" else "Windows PC"
             val winDeviceId = respJson.optString("deviceId", if (os == "linux") "LINUX_HOST" else "WINDOWS_HOST")
             val winName = respJson.optString("deviceName", defaultHostName)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             val winPubKeyBase64 = respJson.optString("publicKey", "")
             val pairingStatus = respJson.optString("status", "UNPAIRED")
             val winCapabilities = respJson.optString("capabilities", "")
@@ -234,81 +208,6 @@ class TetherPairingManager(
                 respBytes,
             )
 
-<<<<<<< HEAD
-            // =========================================================================
-            // PATH 1: KNOWN PAIRED DEVICE RECONNECT
-            // =========================================================================
-            if (isAlreadyPinned) {
-                if (!MessageDigest.isEqual(winPubKeyBytes, pinnedKeyBytes)) {
-                    Log.e(TAG, "SECURITY ALERT: Windows identity key mismatch! Presented: $winFingerprint, Pinned: $pinnedFingerprint")
-                    return PairingResult.KeyMismatch(
-                        presentedFingerprint = winFingerprint,
-                        pinnedFingerprint = pinnedFingerprint,
-                    )
-                }
-
-                if (pairingStatus != "PAIRED") {
-                    Log.w(TAG, "Windows host returned unexpected status '$safeStatus' for pinned device")
-                    return PairingResult.Error("Unexpected status '$safeStatus' from pinned Windows host")
-                }
-
-                val serverNonceB64 = respJson.optString("serverNonce", "")
-                if (serverNonceB64.isBlank()) {
-                    return PairingResult.Error("Windows host did not provide serverNonce challenge")
-                }
-                val serverNonce = Base64.decode(serverNonceB64, Base64.NO_WRAP)
-
-                val transcript = buildHandshakeTranscript(
-                    serverNonce,
-                    clientNonce,
-                    winPubKeyBase64,
-                    phonePubKeyBase64,
-                )
-
-                val signature = securityEngine.signWithIdentityKey(transcript)
-                val signatureBase64 = Base64.encodeToString(signature, Base64.NO_WRAP)
-
-                val proofJson = JSONObject().apply {
-                    put("type", "HANDSHAKE_PROOF")
-                    put("signature", signatureBase64)
-                    put("clientNonce", Base64.encodeToString(clientNonce, Base64.NO_WRAP))
-                }
-                Log.i(TAG, "Transmitting HANDSHAKE_PROOF cryptographic challenge response...")
-                transport.sendFrame(proofJson.toString().toByteArray(StandardCharsets.UTF_8))
-
-                val verifiedBytes = try { transport.readFrame() } catch (e: Exception) { null }
-                if (verifiedBytes == null) {
-                    return PairingResult.Error("Windows host closed connection during HANDSHAKE_PROOF verification")
-                }
-                val verifiedJson = JSONObject(String(verifiedBytes, StandardCharsets.UTF_8))
-                if (verifiedJson.optString("type") != "HANDSHAKE_VERIFIED" ||
-                    verifiedJson.optString("status") != "OK") {
-                    return PairingResult.Error("Windows host rejected HANDSHAKE_PROOF")
-                }
-
-                Log.i(TAG, "Cryptographic proof-of-possession verified against pinned Windows key!")
-                return PairingResult.Authenticated(
-                    peerDeviceId = winDeviceId,
-                    peerFingerprint = winFingerprint,
-                    peerCapabilities = winCapabilities,
-                )
-            }
-
-            // =========================================================================
-            // PATH 2: UNPINNED FIRST-CONTACT / NEW PAIRING (FAIL-CLOSED)
-            // =========================================================================
-            // TETH-003 FIX 2: Never allow an unpinned device to auto-authenticate on PAIRED status
-            if (pairingStatus == "PAIRED" || pairingStatus == "PAIRING_ACCEPTED") {
-                Log.e(TAG, "SECURITY ALERT: Windows host reported PAIRED status, but device has no pinned key locally. Refusing auto-pinning.")
-                return PairingResult.Error("Windows host claims paired status, but no trusted key is pinned locally. Full interactive pairing required.")
-            }
-
-            when (pairingStatus) {
-                "PAIRING_PENDING" -> {
-                    val reqId = respJson.optString("requestId", "REQ_UNKNOWN")
-                    val safeReqId = sanitizeLog(reqId)
-                    Log.i(TAG, "Windows host returned PAIRING_PENDING (reqId=$safeReqId). PIN entry required.")
-=======
             when (pairingStatus) {
                 "PAIRED", "PAIRING_ACCEPTED" -> {
                     // Fail closed if device has no pinned key locally (TETH-003 FIX 2)
@@ -384,7 +283,6 @@ class TetherPairingManager(
                     }
 
                     Log.i(TAG, "Windows host returned PAIRING_PENDING/$JPAKE_PROTOCOL_VERSION (reqId=$safeReqId). PIN entry required.")
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                     return PairingResult.PairingPending(
                         requestId = reqId,
                         peerDeviceId = winDeviceId,
@@ -392,14 +290,6 @@ class TetherPairingManager(
                         peerName = winName,
                         winEcPubKeyBytes = winPubKeyBytes,
                         transcriptHash = transcriptHash,
-<<<<<<< HEAD
-                    )
-                }
-                "PAIRING_DENIED" -> {
-                    Log.w(TAG, "Pairing request rejected by Windows host.")
-                    return PairingResult.PairingDenied("Pairing request rejected on Windows PC")
-                }
-=======
                         pakeRound1Json = pakeRound1.toString(),
                     )
                 }
@@ -412,7 +302,6 @@ class TetherPairingManager(
                     )
                 }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 else -> {
                     return PairingResult.Error("Unrecognized handshake status from Windows host: $safeStatus")
                 }
@@ -424,37 +313,26 @@ class TetherPairingManager(
         }
     }
 
-<<<<<<< HEAD
-=======
     /**
      * Completes pairing with a J-PAKE (RFC 8236) exchange using the user-entered PIN.
      * The PIN is never sent and never appears in the transcript; it is only used as the PAKE
      * password, so a captured transcript cannot be brute-forced offline.
      */
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     fun finalizePairing(
         transport: TetherTransport,
         requestId: String,
         userEnteredPin: String,
         winEcPubKeyBytes: ByteArray?,
         transcriptHash: ByteArray,
-<<<<<<< HEAD
-    ): PairingResult {
-=======
         pakeRound1Json: String,
     ): PairingResult {
         var pinChars: CharArray? = null
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         try {
             if ((winEcPubKeyBytes == null) || winEcPubKeyBytes.isEmpty()) {
                 return PairingResult.Error("Windows public key missing for pairing confirmation")
             }
 
-<<<<<<< HEAD
-            // TETH-003 FIX 3: Bind TLS certificate to pairing identity key during finalization
-=======
             // Bind the TLS peer certificate to the pairing identity key.
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             val peerCert = transport.getPeerCertificate()
                 ?: return PairingResult.Error("No active TLS peer certificate to verify against pairing key")
             val tlsPubKeyBytes = peerCert.publicKey.encoded
@@ -464,109 +342,6 @@ class TetherPairingManager(
             }
 
             val phonePubKeyBytes = securityEngine.getPublicKeyBytes()
-<<<<<<< HEAD
-            val reqIdBytes = requestId.toByteArray(StandardCharsets.UTF_8)
-            val pinBytes = userEnteredPin.trim().toByteArray(StandardCharsets.UTF_8)
-
-            // 1. Compute PIN-bound authentication token
-            val mac = Mac.getInstance("HmacSHA256").apply {
-                init(SecretKeySpec(pinBytes, "HmacSHA256"))
-            }
-            mac.update("TETHER-PAIRING-v2".toByteArray(StandardCharsets.UTF_8))
-            mac.update(transcriptHash)
-            mac.update(reqIdBytes)
-            mac.update(winEcPubKeyBytes)
-            mac.update(phonePubKeyBytes)
-            val authKey = mac.doFinal()
-
-            // 2. Sign authentication token using Android Keystore private key
-            val signature = securityEngine.signWithIdentityKey(authKey)
-
-            // 3. Package: len(authKey) || authKey || len(signature) || signature
-            val proofBuffer = ByteBuffer.allocate(4 + authKey.size + 4 + signature.size).order(ByteOrder.BIG_ENDIAN)
-            proofBuffer.putInt(authKey.size)
-            proofBuffer.put(authKey)
-            proofBuffer.putInt(signature.size)
-            proofBuffer.put(signature)
-
-            val phoneProofBase64 = Base64.encodeToString(proofBuffer.array(), Base64.NO_WRAP)
-
-            val confirmedJson = JSONObject().apply {
-                put("type", "PAIRING_CONFIRMED")
-                put("requestId", requestId)
-                put("proof", phoneProofBase64)
-            }
-            val safeReqId = sanitizeLog(requestId)
-            Log.i(TAG, "Sending PAIRING_CONFIRMED frame for requestId=$safeReqId...")
-            transport.sendFrame(confirmedJson.toString().toByteArray(StandardCharsets.UTF_8))
-
-            val completeBytes = transport.readFrame() ?: return PairingResult.Error("No PAIRING_COMPLETE response from Windows")
-            val completeJson = JSONObject(String(completeBytes, StandardCharsets.UTF_8))
-            val type = completeJson.optString("type", "")
-            val status = completeJson.optString("status", "")
-
-            if (type == "PAIRING_INVALID_PIN" || status == "INVALID_PIN") {
-                val remaining = completeJson.optInt("remainingAttempts", 0)
-                val msg = completeJson.optString("message", "Incorrect PIN. $remaining attempt(s) remaining.")
-                return PairingResult.InvalidPin(remaining, msg)
-            }
-
-            if (status != "OK" && status != "PAIRING_COMPLETE") {
-                return PairingResult.Error("Pairing complete rejected by Windows with status: $status")
-            }
-
-            // TETH-003 FIX 4: Require mutual server proof and fail closed if missing or invalid
-            val winProofBase64 = completeJson.optString("proof", "")
-            if (winProofBase64.isBlank()) {
-                Log.e(TAG, "SECURITY ALERT: Windows host omitted mutual pairing proof in PAIRING_COMPLETE frame!")
-                return PairingResult.Error("Windows host did not provide required mutual pairing proof")
-            }
-
-            val serverMac = Mac.getInstance("HmacSHA256").apply {
-                init(SecretKeySpec(pinBytes, "HmacSHA256"))
-            }
-            serverMac.update("SERVER-OK".toByteArray(StandardCharsets.UTF_8))
-            serverMac.update(authKey)
-            serverMac.update(winEcPubKeyBytes)
-            serverMac.update(phonePubKeyBytes)
-            val expectedWinProof = serverMac.doFinal()
-
-            val presentedWinProof = try {
-                Base64.decode(winProofBase64, Base64.NO_WRAP)
-            } catch (_: IllegalArgumentException) {
-                return PairingResult.Error("Malformed Windows proof encoding")
-            }
-
-            if (!MessageDigest.isEqual(expectedWinProof, presentedWinProof)) {
-                Log.e(TAG, "SECURITY ALERT: Windows pairing proof mismatch. Possible MITM or incorrect PIN.")
-                return PairingResult.Error("Windows proof verification failed: invalid server proof")
-            }
-
-            // TETH-003 FIX 5: Fail closed if persistent storage verification fails
-            val storeSuccess = securityEngine.storePinnedKeySecurely(context, winEcPubKeyBytes)
-            if (!storeSuccess) {
-                Log.e(TAG, "SECURITY ALERT: Failed to securely persist and verify pinned Windows key!")
-                return PairingResult.Error("Failed to store trusted Windows identity key securely on device")
-            }
-
-            Log.i(TAG, "Successfully pinned Windows public key after dual PIN + ECDSA confirmation!")
-
-            val winFp = securityEngine.computePublicKeyFingerprint(winEcPubKeyBytes)
-            val winCaps = completeJson.optString("capabilities", "")
-
-            return PairingResult.Authenticated(
-                peerDeviceId = "WINDOWS_HOST",
-                peerFingerprint = winFp,
-                peerCapabilities = winCaps,
-            )
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Error during finalizePairing: ${e.message}", e)
-            return PairingResult.Error("Failed finalizing pairing: ${e.message}")
-        }
-    }
-}
-=======
             val phoneFingerprint = securityEngine.computePublicKeyFingerprint(phonePubKeyBytes)
             val phoneParticipantId = "TETHER-PHONE:$phoneFingerprint"
 
@@ -831,4 +606,3 @@ class TetherPairingManager(
         BigInteger(Base64.decode(json.getString("macTag"), Base64.NO_WRAP)),
     )
 }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4

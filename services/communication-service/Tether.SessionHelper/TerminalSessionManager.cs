@@ -1,17 +1,8 @@
-<<<<<<< HEAD
-using System;
-=======
 ﻿using System;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-<<<<<<< HEAD
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
-=======
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -20,7 +11,6 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
 namespace Tether.SessionHelper;
 
@@ -35,24 +25,16 @@ internal sealed class TerminalSessionManager
         public StreamWriter Stdin { get; }
         public List<string> HistoryBuffer { get; } = new(500);
         public object Lock { get; } = new();
-<<<<<<< HEAD
-
-        public TerminalSession(string id, string shellType, string currentDirectory, Process process, StreamWriter stdin)
-=======
         public string OwnerDeviceId { get; }
 
         public TerminalSession(string id, string shellType, string currentDirectory, Process process, StreamWriter stdin, string ownerDeviceId)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         {
             Id = id;
             ShellType = shellType;
             CurrentDirectory = currentDirectory;
             Process = process;
             Stdin = stdin;
-<<<<<<< HEAD
-=======
             OwnerDeviceId = ownerDeviceId;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         }
 
         public void AppendHistory(string text)
@@ -90,12 +72,6 @@ internal sealed class TerminalSessionManager
         "takeown", "icacls /grant"
     };
 
-<<<<<<< HEAD
-    private readonly ConcurrentDictionary<string, TerminalSession> _sessions = new();
-    private readonly Action<string, string, string> _onOutputReceived;
-
-    public TerminalSessionManager(Action<string, string, string> onOutputReceived)
-=======
     private const int MaxActiveSessions = 8;
     private readonly object _sessionLock = new();
     private readonly ConcurrentDictionary<string, TerminalSession> _sessions = new();
@@ -107,103 +83,10 @@ internal sealed class TerminalSessionManager
     }
 
     public TerminalSessionManager(Action<string, string, string, string> onOutputReceived)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         _onOutputReceived = onOutputReceived;
     }
 
-<<<<<<< HEAD
-    private const int MaxActiveSessions = 8;
-
-    public TerminalSessionInfo StartSession(string shellType, string? initialDir = null, string? customId = null)
-    {
-        // Evict exited processes
-        foreach (var kvp in _sessions)
-        {
-            if (kvp.Value.Process.HasExited)
-            {
-                if (_sessions.TryRemove(kvp.Key, out var dead)) dead.Dispose();
-            }
-        }
-
-        if (_sessions.Count >= MaxActiveSessions)
-        {
-            throw new InvalidOperationException($"Maximum terminal session capacity ({MaxActiveSessions}) reached.");
-        }
-
-        string id = string.IsNullOrEmpty(customId) ? Guid.NewGuid().ToString("N")[..8] : customId;
-        string workingDir = !string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)
-            ? initialDir
-            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
-        string exeName = shellType.ToLowerInvariant() switch
-        {
-            "cmd" => "cmd.exe",
-            "powershell" or "powershell5" or "winpowershell" => "powershell.exe",
-            "pwsh" or "powershell7" => "pwsh.exe",
-            "wsl" or "bash" => "wsl.exe",
-            _ => "powershell.exe"
-        };
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = exeName,
-            WorkingDirectory = workingDir,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-
-        if (exeName == "powershell.exe" || exeName == "pwsh.exe")
-        {
-            psi.Arguments = "-NoLogo -NoExit";
-        }
-
-        Process proc;
-        try
-        {
-            proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to spawn {exeName}");
-        }
-        catch (Exception ex)
-        {
-            if (exeName != "cmd.exe")
-            {
-                psi.FileName = "cmd.exe";
-                psi.Arguments = "";
-                proc = Process.Start(psi) ?? throw new InvalidOperationException($"Fallback to cmd failed: {ex.Message}");
-                exeName = "cmd.exe";
-            }
-            else
-            {
-                throw;
-            }
-        }
-
-        var session = new TerminalSession(id, exeName, workingDir, proc, proc.StandardInput);
-        _sessions[id] = session;
-
-        Task.Run(() => ReadStreamLoop(proc.StandardOutput, id, session));
-        Task.Run(() => ReadStreamLoop(proc.StandardError, id, session));
-
-        string intro = $"Tether Remote Console [{exeName}]\r\nWorking Directory: {workingDir}\r\nSession ID: {id}\r\n\r\n";
-        session.AppendHistory(intro);
-        _onOutputReceived(id, intro, workingDir);
-
-        return new TerminalSessionInfo
-        {
-            Id = id,
-            ShellType = exeName,
-            WorkingDir = workingDir
-        };
-    }
-
-    public bool SendInput(string sessionId, string input)
-    {
-=======
     #region Win32 Process Creation with Limited User Token
 
     [DllImport("advapi32.dll", SetLastError = true)]
@@ -1090,63 +973,11 @@ internal sealed class TerminalSessionManager
     public bool SendInput(string sessionId, string input, string? ownerDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(ownerDeviceId) || string.IsNullOrEmpty(sessionId) || input == null || input.Contains('\0')) return false;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         TerminalSession? session = null;
         if (!string.IsNullOrEmpty(sessionId) && _sessions.TryGetValue(sessionId, out var s))
         {
             session = s;
         }
-<<<<<<< HEAD
-        else if (_sessions.Count > 0)
-        {
-            // Fallback to the first active session if sessionId is "default" or mismatch
-            foreach (var active in _sessions.Values)
-            {
-                if (!active.Process.HasExited)
-                {
-                    session = active;
-                    break;
-                }
-            }
-        }
-
-        if (session == null)
-        {
-            // Auto-start a default session if none exists
-            var newSession = StartSession("powershell", null, string.IsNullOrEmpty(sessionId) || sessionId == "default" ? null : sessionId);
-            _sessions.TryGetValue(newSession.Id, out session);
-        }
-
-        if (session != null)
-        {
-            string lower = input.ToLowerInvariant();
-            foreach (var pattern in RestrictedAdminPatterns)
-            {
-                if (lower.Contains(pattern))
-                {
-                    string alert = $"\r\n[Security Notice] Command blocked: administrative elevation ({pattern}) is restricted in remote terminal.\r\n";
-                    session.AppendHistory(alert);
-                    _onOutputReceived(session.Id, alert, session.CurrentDirectory);
-                    return false;
-                }
-            }
-
-            try
-            {
-                session.Stdin.Write(input);
-                session.Stdin.Flush();
-                return true;
-            }
-            catch { }
-        }
-        return false;
-    }
-
-    public List<string> GetHistory(string sessionId)
-    {
-        if (_sessions.TryGetValue(sessionId, out var session))
-        {
-=======
 
         if (session == null || session.Process.HasExited)
         {
@@ -1194,7 +1025,6 @@ internal sealed class TerminalSessionManager
                 return new List<string>();
             }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             lock (session.Lock)
             {
                 return new List<string>(session.HistoryBuffer);
@@ -1203,14 +1033,6 @@ internal sealed class TerminalSessionManager
         return new List<string>();
     }
 
-<<<<<<< HEAD
-    public bool CloseSession(string sessionId)
-    {
-        if (_sessions.TryRemove(sessionId, out var session))
-        {
-            session.Dispose();
-            return true;
-=======
     public bool CloseSession(string sessionId, string? ownerDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(ownerDeviceId) || string.IsNullOrEmpty(sessionId)) return false;
@@ -1226,18 +1048,10 @@ internal sealed class TerminalSessionManager
                 session.Dispose();
                 return true;
             }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         }
         return false;
     }
 
-<<<<<<< HEAD
-    public List<TerminalSessionInfo> ListSessions()
-    {
-        var list = new List<TerminalSessionInfo>();
-        foreach (var s in _sessions.Values)
-        {
-=======
     public List<TerminalSessionInfo> ListSessions(string? ownerDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(ownerDeviceId)) return new List<TerminalSessionInfo>();
@@ -1250,18 +1064,13 @@ internal sealed class TerminalSessionManager
                 continue;
             }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             list.Add(new TerminalSessionInfo
             {
                 Id = s.Id,
                 ShellType = s.ShellType,
                 WorkingDir = s.CurrentDirectory,
-<<<<<<< HEAD
-                IsAlive = !s.Process.HasExited
-=======
                 IsAlive = !s.Process.HasExited,
                 OwnerDeviceId = s.OwnerDeviceId
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             });
         }
         return list;
@@ -1272,13 +1081,9 @@ internal sealed class TerminalSessionManager
         var buffer = new char[4096];
         try
         {
-<<<<<<< HEAD
-            while (true)
-=======
             using (reader)
             {
                 while (true)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             {
                 int read = await reader.ReadAsync(buffer, 0, buffer.Length);
                 if (read <= 0) break;
@@ -1287,11 +1092,7 @@ internal sealed class TerminalSessionManager
                 session.AppendHistory(text);
 
                 // Detect prompt directory changes
-<<<<<<< HEAD
-                var match = System.Text.RegularExpressions.Regex.Match(text, @"(?:PS\s+)?([a-zA-Z]:\\[^\r\n<>]+)>");
-=======
                 var match = Regex.Match(text, @"(?:PS\s+)?([a-zA-Z]:\\[^\r\n<>]+)>");
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 if (match.Success)
                 {
                     string parsedDir = match.Groups[1].Value.Trim();
@@ -1301,12 +1102,8 @@ internal sealed class TerminalSessionManager
                     }
                 }
 
-<<<<<<< HEAD
-                _onOutputReceived(sessionId, text, session.CurrentDirectory);
-=======
                 _onOutputReceived(sessionId, text, session.CurrentDirectory, session.OwnerDeviceId);
             }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             }
         }
         catch { }
@@ -1320,8 +1117,5 @@ public sealed class TerminalSessionInfo
     public string ShellType { get; set; } = string.Empty;
     public string WorkingDir { get; set; } = string.Empty;
     public bool IsAlive { get; set; } = true;
-<<<<<<< HEAD
-=======
     public string OwnerDeviceId { get; set; } = string.Empty;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 }

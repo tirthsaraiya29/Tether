@@ -1,16 +1,9 @@
-<<<<<<< HEAD
-﻿using System;
-using System.Collections.Generic;
-using System.IO;
-using System.IO.Pipes;
-=======
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -63,32 +56,6 @@ namespace Tether.DesktopUI
                 return;
             }
 
-<<<<<<< HEAD
-            if (e.Args.Length > 0 && e.Args[0].Equals("--commit-vault-stdin", StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    string? hex = Console.ReadLine();
-                    if (!string.IsNullOrEmpty(hex))
-                    {
-                        byte[] payload = Convert.FromHexString(hex.Trim());
-                        using var secretsKey = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider\Secrets", true);
-                        secretsKey?.SetValue("EncryptedPassword", payload, Microsoft.Win32.RegistryValueKind.Binary);
-
-                        using var rootKey = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-                        rootKey?.SetValue("VaultDaclVersion", 2, Microsoft.Win32.RegistryValueKind.DWord);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Failed writing vault secret: {ex.Message}", "Tether Vault Error", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
-                Environment.Exit(0);
-                return;
-            }
-
-=======
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             _singleInstanceMutex = new Mutex(true, MutexName, out bool isNewInstance);
 
             if (!isNewInstance)
@@ -124,11 +91,6 @@ namespace Tether.DesktopUI
             catch { }
         }
 
-<<<<<<< HEAD
-        private void StartInstancePipeServer()
-        {
-            _pipeCts = new CancellationTokenSource();
-=======
         public static PipeSecurity CreateInstancePipeSecurity()
         {
             var pipeSecurity = new PipeSecurity();
@@ -158,16 +120,12 @@ namespace Tether.DesktopUI
             _pipeCts = new CancellationTokenSource();
             var pipeSecurity = CreateInstancePipeSecurity();
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             Task.Run(async () =>
             {
                 while (!_pipeCts.Token.IsCancellationRequested)
                 {
                     try
                     {
-<<<<<<< HEAD
-                        using var server = new NamedPipeServerStream(InstancePipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-=======
                         using var server = NamedPipeServerStreamAcl.Create(
                             InstancePipeName,
                             PipeDirection.In,
@@ -177,7 +135,6 @@ namespace Tether.DesktopUI
                             0,
                             0,
                             pipeSecurity);
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                         await server.WaitForConnectionAsync(_pipeCts.Token);
 
                         using var ms = new MemoryStream();
@@ -205,8 +162,6 @@ namespace Tether.DesktopUI
             }, _pipeCts.Token);
         }
 
-<<<<<<< HEAD
-=======
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
             base.OnSessionEnding(e);
@@ -237,7 +192,6 @@ namespace Tether.DesktopUI
             catch { }
         }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         public static void ProcessLaunchArgs(string[] args) => ProcessLaunchArgs(args, out _);
 
         public static bool ProcessLaunchArgs(string[] args, out string? errorMessage)

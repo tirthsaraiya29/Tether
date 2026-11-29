@@ -1,32 +1,21 @@
 using System;
 using System.Collections.Concurrent;
-<<<<<<< HEAD
-using System.IO;
-=======
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
-<<<<<<< HEAD
-using Tether.CommunicationService.Security;
-=======
 using System.Text.Json;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
 namespace Tether.CommunicationService.FileTransfer;
 
 public class TokenStore
 {
-<<<<<<< HEAD
-    private sealed record TokenMetaData(DateTimeOffset Expiry, string? DeviceFingerprint);
-=======
     private sealed record TokenMetaData(DateTimeOffset Expiry, string? DeviceFingerprint, IReadOnlySet<string> Capabilities);
 
     private static readonly TimeSpan LocalUiTokenLifetime = TimeSpan.FromDays(7);
@@ -34,24 +23,14 @@ public class TokenStore
     // LOCAL_UI is a first-party local identity. It gets explicit grants only; no wildcard.
     private static readonly string[] LocalUiCapabilities =
         { "FILES", "INPUT", "APP_MANAGEMENT", "NOTIFICATIONS", "MEDIA" };
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
     private readonly ConcurrentDictionary<string, TokenMetaData> _tokens = new(StringComparer.Ordinal);
     private string? _localUiToken;
     private readonly object _lock = new();
-<<<<<<< HEAD
-
-    private static readonly string DataDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
-    private static readonly string LocalTokenFile = Path.Combine(DataDir, "local_ui_token.txt");
-
-    // FIX: WTSGetActiveConsoleSessionId is exported by kernel32.dll, NOT wtsapi32.dll
-=======
     private readonly string _dataDir;
     private readonly string _localTokenFile;
     private readonly ITetherLogger? _logger;
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WTSGetActiveConsoleSessionId();
 
@@ -63,9 +42,6 @@ public class TokenStore
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
 
-<<<<<<< HEAD
-    public string GenerateToken(TimeSpan validFor, string? deviceFingerprint = null)
-=======
     public TokenStore() : this(null, null)
     {
     }
@@ -88,15 +64,11 @@ public class TokenStore
     }
 
     public string GenerateToken(TimeSpan validFor, string? deviceFingerprint = null, IEnumerable<string>? capabilities = null)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         byte[] bytes = new byte[32];
         RandomNumberGenerator.Fill(bytes);
         var token = Convert.ToHexString(bytes).ToLowerInvariant();
 
-<<<<<<< HEAD
-        _tokens[token] = new TokenMetaData(DateTimeOffset.UtcNow.Add(validFor), deviceFingerprint);
-=======
         var capSet = capabilities != null
             ? new HashSet<string>(capabilities.Where(c => !string.IsNullOrWhiteSpace(c)), StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -105,7 +77,6 @@ public class TokenStore
         capSet.Remove("*");
 
         _tokens[token] = new TokenMetaData(DateTimeOffset.UtcNow.Add(validFor), deviceFingerprint, capSet);
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         Cleanup();
         return token;
     }
@@ -119,24 +90,6 @@ public class TokenStore
                 return _localUiToken;
             }
 
-<<<<<<< HEAD
-            Directory.CreateDirectory(DataDir);
-
-            if (File.Exists(LocalTokenFile))
-            {
-                try
-                {
-                    EnsureFileAcl(LocalTokenFile);
-                    var existing = File.ReadAllText(LocalTokenFile).Trim();
-                    if (!string.IsNullOrEmpty(existing) && existing.Length >= 32)
-                    {
-                        _localUiToken = existing;
-                        _tokens[_localUiToken] = new TokenMetaData(DateTimeOffset.UtcNow.AddDays(7), "LOCAL_UI");
-                        return _localUiToken;
-                    }
-                }
-                catch { }
-=======
             Directory.CreateDirectory(_dataDir);
 
             // Establish and read back the directory security descriptor before either loading
@@ -165,23 +118,11 @@ public class TokenStore
                     "LOCAL_UI",
                     new HashSet<string>(LocalUiCapabilities, StringComparer.OrdinalIgnoreCase));
                 return _localUiToken;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             }
 
             byte[] bytes = new byte[32];
             RandomNumberGenerator.Fill(bytes);
             _localUiToken = Convert.ToHexString(bytes).ToLowerInvariant();
-<<<<<<< HEAD
-
-            try
-            {
-                File.WriteAllText(LocalTokenFile, _localUiToken);
-                EnsureFileAcl(LocalTokenFile);
-            }
-            catch { }
-
-            _tokens[_localUiToken] = new TokenMetaData(DateTimeOffset.UtcNow.AddDays(7), "LOCAL_UI");
-=======
             var expiry = DateTimeOffset.UtcNow.Add(LocalUiTokenLifetime);
 
             if (directorySecured)
@@ -208,21 +149,10 @@ public class TokenStore
                 expiry,
                 "LOCAL_UI",
                 new HashSet<string>(LocalUiCapabilities, StringComparer.OrdinalIgnoreCase));
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             return _localUiToken;
         }
     }
 
-<<<<<<< HEAD
-    public static void RefreshLocalUiTokenAcl()
-    {
-        if (File.Exists(LocalTokenFile))
-        {
-            EnsureFileAcl(LocalTokenFile);
-        }
-    }
-
-=======
     /// <summary>Explicitly rotates the LOCAL_UI token and atomically replaces the persisted copy.</summary>
     public string RotateLocalUiToken()
     {
@@ -371,7 +301,6 @@ public class TokenStore
         return File.Exists(file) && EnsureFileAcl(file);
     }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     public bool ValidateToken(string token, string? expectedDeviceFingerprint = null)
     {
         if (string.IsNullOrWhiteSpace(token)) return false;
@@ -384,29 +313,15 @@ public class TokenStore
                 {
                     if (string.Equals(expectedDeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
                     {
-<<<<<<< HEAD
-                        if (metadata.DeviceFingerprint != null &&
-                            !string.Equals(metadata.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
-=======
                         if (!string.Equals(metadata.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                         {
                             return false;
                         }
                     }
                     else
                     {
-<<<<<<< HEAD
-                        if (metadata.DeviceFingerprint != null &&
-                            string.Equals(metadata.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
-                        {
-                            return false;
-                        }
-                        if (metadata.DeviceFingerprint != null &&
-=======
                         if (string.IsNullOrEmpty(metadata.DeviceFingerprint) ||
                             string.Equals(metadata.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal) ||
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             !string.Equals(metadata.DeviceFingerprint, expectedDeviceFingerprint, StringComparison.OrdinalIgnoreCase))
                         {
                             return false;
@@ -420,9 +335,6 @@ public class TokenStore
         return false;
     }
 
-<<<<<<< HEAD
-    public bool TryGetTokenMetadata(string token, out (DateTimeOffset Expiry, string? DeviceFingerprint) metadata)
-=======
     public bool ValidateToken(string token, string? expectedDeviceFingerprint, string requiredCapability)
     {
         if (!ValidateToken(token, expectedDeviceFingerprint)) return false;
@@ -438,15 +350,11 @@ public class TokenStore
     }
 
     public bool TryGetTokenMetadata(string token, out (DateTimeOffset Expiry, string? DeviceFingerprint, IReadOnlySet<string> Capabilities) metadata)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         metadata = default;
         if (string.IsNullOrWhiteSpace(token)) return false;
         if (_tokens.TryGetValue(token, out var data))
         {
-<<<<<<< HEAD
-            metadata = (data.Expiry, data.DeviceFingerprint);
-=======
             metadata = (data.Expiry, data.DeviceFingerprint, data.Capabilities);
             return true;
         }
@@ -464,7 +372,6 @@ public class TokenStore
             expiry = data.Expiry;
             deviceFingerprint = data.DeviceFingerprint;
             capabilities = data.Capabilities;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             return true;
         }
         return false;
@@ -540,60 +447,16 @@ public class TokenStore
         return false;
     }
 
-<<<<<<< HEAD
-    public static void EnsureFileAcl(string filePath)
-=======
     /// <summary>
     /// Applies the restrictive LOCAL_UI token file descriptor. Returns false if the descriptor
     /// could not be applied or the result does not meet the required policy; callers must treat
     /// that as a failure (never read or persist the secret).
     /// </summary>
     public static bool EnsureFileAcl(string filePath)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         try
         {
             var fi = new FileInfo(filePath);
-<<<<<<< HEAD
-            if (fi.Exists)
-            {
-                fi.Attributes = FileAttributes.Normal;
-            }
-
-            var sec = new FileSecurity();
-            sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
-            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-            var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
-            sec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
-            sec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, AccessControlType.Allow));
-
-            // Grant Read strictly to the active logged-in desktop user
-            var consoleUserSid = GetActiveConsoleUserSid();
-            if (consoleUserSid != null)
-            {
-                sec.AddAccessRule(new FileSystemAccessRule(consoleUserSid, FileSystemRights.Read, AccessControlType.Allow));
-            }
-
-            try
-            {
-                var currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User;
-                if (currentSid != null &&
-                    !currentSid.IsWellKnown(WellKnownSidType.LocalSystemSid) &&
-                    !currentSid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
-                {
-                    sec.AddAccessRule(new FileSystemAccessRule(currentSid, FileSystemRights.FullControl, AccessControlType.Allow));
-                }
-            }
-            catch { }
-
-            fi.SetAccessControl(sec);
-        }
-        catch { }
-    }
-}
-=======
             if (!fi.Exists) return false;
 
             fi.Attributes = FileAttributes.Normal;
@@ -802,4 +665,3 @@ public class TokenStore
         return (rights & writeMask) != 0;
     }
 }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4

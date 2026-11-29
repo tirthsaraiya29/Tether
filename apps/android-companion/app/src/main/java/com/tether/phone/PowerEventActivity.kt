@@ -10,13 +10,10 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-<<<<<<< HEAD
-=======
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -132,66 +129,6 @@ class PowerEventActivity : FragmentActivity() {
         lockSessionId = intent.getStringExtra(PowerEventActionReceiver.EXTRA_LOCK_SESSION_ID)
     }
 
-<<<<<<< HEAD
-    private fun triggerBiometricUnlock() {
-        val executor = ContextCompat.getMainExecutor(this)
-        val securityEngine = ProductionSecurityEngine()
-        val cryptoObject = securityEngine.createCryptoObjectForAuthentication()
-
-        val biometricPrompt = BiometricPrompt(
-            this,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    super.onAuthenticationSucceeded(result)
-                    val authenticatedCrypto = result.cryptoObject
-                    val cipher = authenticatedCrypto?.cipher
-                    Log.i(TAG, "Biometric authentication succeeded (cryptoCipher=${cipher != null})")
-
-                    val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
-                    prefs.edit {
-                        putString("last_answered_power_event_type", eventType)
-                        putLong("last_answered_power_event_timestamp_ms", eventTimestamp)
-                        putBoolean("is_unlock_prompt_dismissed", false)
-                    }
-                    val serviceIntent = Intent(this@PowerEventActivity, TetherLanService::class.java).apply {
-                        action = "unlock"
-                    }
-                    startService(serviceIntent)
-                    val nm = NotificationManagerCompat.from(this@PowerEventActivity)
-                    nm.cancel(PowerEventActionReceiver.POWER_EVENT_NOTIFICATION_ID)
-                    nm.cancel(UnlockPromptNotifier.UNLOCK_NOTIFICATION_ID)
-                    finish()
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    super.onAuthenticationError(errorCode, errString)
-                    Log.w(TAG, "Biometric authentication error ($errorCode): $errString")
-                }
-
-                override fun onAuthenticationFailed() {
-                    super.onAuthenticationFailed()
-                    Log.w(TAG, "Biometric authentication failed")
-                }
-            },
-        )
-
-        val promptBuilder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock PC")
-            .setSubtitle("Confirm biometric authentication to unlock your PC")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-
-        try {
-            val promptInfo = promptBuilder.build()
-            if (cryptoObject != null) {
-                biometricPrompt.authenticate(promptInfo, cryptoObject)
-            } else {
-                biometricPrompt.authenticate(promptInfo)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed launching BiometricPrompt: ${e.message}")
-        }
-=======
     /**
      * Unlock from the power-event prompt uses the same biometric-bound unlock key and
      * server-issued challenge as the in-app unlock button. The identity key never signs an
@@ -297,7 +234,6 @@ class PowerEventActivity : FragmentActivity() {
         val nm = NotificationManagerCompat.from(this)
         nm.cancel(PowerEventActionReceiver.POWER_EVENT_NOTIFICATION_ID)
         nm.cancel(UnlockPromptNotifier.UNLOCK_NOTIFICATION_ID)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     private fun dismissAndFinish() {

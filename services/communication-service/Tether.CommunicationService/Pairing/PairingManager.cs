@@ -1,20 +1,14 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
-<<<<<<< HEAD
-=======
 using System.Collections.Generic;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-<<<<<<< HEAD
-=======
 using Org.BouncyCastle.Crypto.Agreement.JPake;
 using Org.BouncyCastle.Math;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 using Tether.CommunicationService.Devices;
 using Tether.CommunicationService.Protocol;
 using Tether.CommunicationService.Security;
@@ -32,13 +26,6 @@ public sealed class PendingPairing
     public byte[] PhoneSpkiDer { get; init; } = Array.Empty<byte>();
     public string DisplayName { get; init; } = "";
     public string Pin { get; init; } = "";
-<<<<<<< HEAD
-    public byte[] TranscriptHash { get; init; } = Array.Empty<byte>();
-    public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
-    public int FailedAttempts { get; set; } = 0;
-}
-
-=======
     public string Source { get; init; } = "";
     public byte[] TranscriptHash { get; init; } = Array.Empty<byte>();
     public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
@@ -62,7 +49,6 @@ public sealed record PairingCompletion(
     PakeRound1Wire? RetryRound1,
     string[] GrantedCapabilities);
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 public sealed class PairingManager
 {
     [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = false)]
@@ -80,10 +66,6 @@ public sealed class PairingManager
         uint Timeout,
         out uint pResponse,
         bool bWait);
-<<<<<<< HEAD
-    public const int MaxFailedAttempts = 3;
-    private const int ExpirationSeconds = 120;
-=======
 
     public const int MaxFailedAttempts = 3;
     public const int ExpirationSeconds = 120;
@@ -101,15 +83,12 @@ public sealed class PairingManager
     // require explicit, interactive approval for each newly paired device.
     private static readonly string[] SensitiveCapabilities =
         { "FILES", "APP_LAUNCH", "INPUT", "TERMINAL", "POWER_ELEVATED", "WINDOWS_ADMIN", "APP_MANAGEMENT", "SYSTEM_UNLOCK", "SYSTEM_CONTROL" };
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private readonly WindowsIdentity _identity;
     private readonly DeviceManager _deviceManager;
     private readonly ConcurrentDictionary<string, PendingPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
-<<<<<<< HEAD
-=======
     private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _failureTrackingGate = new();
     private readonly object _pendingCreationGate = new();
@@ -121,7 +100,6 @@ public sealed class PairingManager
     /// the approved subset. Tests replace this with a deterministic delegate.
     /// </summary>
     public Func<IReadOnlyList<string>, IReadOnlyList<string>> CapabilityApprover { get; set; }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
     public PairingManager(IEventBus eventBus, ITetherLogger logger, WindowsIdentity identity, DeviceManager deviceManager)
     {
@@ -129,10 +107,7 @@ public sealed class PairingManager
         _logger = logger;
         _identity = identity;
         _deviceManager = deviceManager;
-<<<<<<< HEAD
-=======
         CapabilityApprover = PromptForSensitiveCapabilities;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     public (PendingPairing pending, HandshakeResponse response, byte[] responseBytes) CreatePairingResponse(
@@ -142,77 +117,17 @@ public sealed class PairingManager
         string winCapabilities,
         string phoneSpkiBase64,
         string phoneDisplayName,
-<<<<<<< HEAD
-        byte[] initBytes)
-    {
-        // Evict expired requests
-        var expiredKeys = _pending
-            .Where(kvp => (DateTime.UtcNow - kvp.Value.CreatedUtc).TotalSeconds > ExpirationSeconds)
-            .Select(kvp => kvp.Key)
-            .ToList();
-        foreach (var key in expiredKeys)
-        {
-            _pending.TryRemove(key, out _);
-        }
-=======
         byte[] initBytes,
         string phoneCapabilities = "",
         string source = "",
         string pakeVersion = "")
     {
         CleanupExpired();
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
         byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
         string phoneFingerprint = Trust.TrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
             ?? throw new ArgumentException("Invalid phone public key base64.", nameof(phoneSpkiBase64));
 
-<<<<<<< HEAD
-        int existingFromSamePhone = _pending.Values.Count(p => string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
-        if (existingFromSamePhone >= 2)
-        {
-            _logger.Warning($"PairingManager: Client {phoneFingerprint} exceeded max pending pairing requests ({existingFromSamePhone}/2). Rejecting request.");
-            var errResp = new HandshakeResponse
-            {
-                DeviceId = winDeviceId,
-                DeviceName = winDeviceName,
-                PublicKey = winSpkiBase64,
-                Status = HandshakeStatus.PairingDenied,
-                Capabilities = winCapabilities,
-                Pqc = false,
-                RequestId = "",
-                Commitment = ""
-            };
-            byte[] errBytes = JsonSerializer.SerializeToUtf8Bytes(errResp);
-            return (new PendingPairing(), errResp, errBytes);
-        }
-
-        if (_pending.Count >= 32)
-        {
-            _logger.Warning($"PairingManager: Max pending pairing requests reached ({_pending.Count}/32). Rejecting new request from '{phoneDisplayName}'.");
-            var errResp = new HandshakeResponse
-            {
-                DeviceId = winDeviceId,
-                DeviceName = winDeviceName,
-                PublicKey = winSpkiBase64,
-                Status = HandshakeStatus.PairingDenied,
-                Capabilities = winCapabilities,
-                Pqc = false,
-                RequestId = "",
-                Commitment = ""
-            };
-            byte[] errBytes = JsonSerializer.SerializeToUtf8Bytes(errResp);
-            return (new PendingPairing(), errResp, errBytes);
-        }
-
-        string requestId = Guid.NewGuid().ToString("N");
-
-        int pinNum = RandomNumberGenerator.GetInt32(100000, 1000000);
-        string pin = pinNum.ToString("D6");
-
-        // FIX TETH-001: Do NOT transmit a PIN hash/commitment over the wire.
-        // Leaving Commitment empty completely removes the offline oracle.
-=======
         // Refuse to downgrade to the legacy PBKDF2 PIN proof. Older clients see PAIRING_DENIED
         // with an update message; already-paired devices are unaffected by this path.
         if (!string.Equals(pakeVersion, PakeProtocol.Version, StringComparison.Ordinal))
@@ -265,7 +180,6 @@ public sealed class PairingManager
         JPakeParticipant pake = PakeProtocol.CreateParticipant(winParticipantId, pin);
         JPakeRound1Payload serverRound1 = pake.CreateRound1PayloadToSend();
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         var respPayload = new HandshakeResponse
         {
             DeviceId = winDeviceId,
@@ -275,13 +189,9 @@ public sealed class PairingManager
             Capabilities = winCapabilities,
             Pqc = false,
             RequestId = requestId,
-<<<<<<< HEAD
-            Commitment = ""
-=======
             Commitment = "",
             PairingProtocol = PakeProtocol.Version,
             PakeRound1 = PakeProtocol.ToWire(serverRound1),
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         };
 
         byte[] respBytes = JsonSerializer.SerializeToUtf8Bytes(respPayload);
@@ -295,8 +205,6 @@ public sealed class PairingManager
             transcriptHash = sha.ComputeHash(combined);
         }
 
-<<<<<<< HEAD
-=======
         IReadOnlyList<string> requestedSensitive = ParseRequestedSensitiveCapabilities(phoneCapabilities);
         IReadOnlyList<string> approvedSensitive = requestedSensitive.Count == 0
             ? Array.Empty<string>()
@@ -309,7 +217,6 @@ public sealed class PairingManager
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         var pending = new PendingPairing
         {
             RequestId = requestId,
@@ -318,19 +225,6 @@ public sealed class PairingManager
             PhoneSpkiDer = phoneSpkiDer,
             DisplayName = phoneDisplayName,
             Pin = pin,
-<<<<<<< HEAD
-            TranscriptHash = transcriptHash,
-            CreatedUtc = DateTime.UtcNow,
-            FailedAttempts = 0
-        };
-
-        _pending[requestId] = pending;
-
-        // FIX TETH-011: Do NOT write the PIN to disk or plaintext logs.
-        _logger.Info($"PairingManager: Generated pairing request {requestId} for phone '{phoneDisplayName}' ({phoneFingerprint}).");
-
-        // TETHER-2026-005: Do NOT broadcast cleartext PIN over IPC event bus.
-=======
             Source = source ?? "",
             TranscriptHash = transcriptHash,
             CreatedUtc = DateTime.UtcNow,
@@ -356,7 +250,6 @@ public sealed class PairingManager
 
         _logger.Info($"PairingManager: Generated pairing request {requestId} for phone '{phoneDisplayName}' ({phoneFingerprint}); granting [{string.Join(",", grantedCapabilities)}].");
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         _eventBus.Publish(new TetherEvent
         {
             EventType = TetherEventType.PAIRING_REQUESTED,
@@ -370,97 +263,6 @@ public sealed class PairingManager
             })
         });
 
-<<<<<<< HEAD
-        // Display PIN directly to the user on active console desktop via secure WTSSendMessage
-        ShowSecurePairingPrompt(phoneDisplayName, pin);
-
-        return (pending, respPayload, respBytes);
-    }
-
-    public bool TryVerifyPhoneProof(string requestId, string presentedProofBase64, out string winProofBase64, out PendingPairing? pending)
-    {
-        winProofBase64 = "";
-        pending = null;
-
-        if (string.IsNullOrEmpty(requestId) || string.IsNullOrEmpty(presentedProofBase64))
-            return false;
-
-        if (!_pending.TryGetValue(requestId, out pending))
-        {
-            _logger.Warning($"PairingManager: Unknown or expired requestId '{requestId}'.");
-            return false;
-        }
-
-        if (DateTime.UtcNow - pending.CreatedUtc > TimeSpan.FromSeconds(ExpirationSeconds))
-        {
-            _logger.Warning($"PairingManager: Pairing request '{requestId}' expired.");
-            _pending.TryRemove(requestId, out _);
-            return false;
-        }
-
-        byte[] proofPayload;
-        try { proofPayload = Convert.FromBase64String(presentedProofBase64); }
-        catch
-        {
-            _logger.Warning($"PairingManager: Malformed proof base64 for '{requestId}'.");
-            return false;
-        }
-
-        // Unpack payload: len(authKey) || authKey || len(signature) || signature
-        if (!TryUnpackProof(proofPayload, out byte[] presentedAuthKey, out byte[] signature))
-        {
-            pending.FailedAttempts++;
-            _logger.Warning($"PairingManager: Proof payload framing invalid for '{requestId}'.");
-            return false;
-        }
-
-        byte[] winSpkiDer = _identity.GetPublicKeySpkiDer();
-        byte[] expectedAuthKey = ComputeAuthKey(pending.Pin, pending.TranscriptHash, requestId, winSpkiDer, pending.PhoneSpkiDer);
-
-        // 1. Verify PIN proof
-        bool isPinMatch = CryptographicOperations.FixedTimeEquals(expectedAuthKey, presentedAuthKey);
-        if (!isPinMatch)
-        {
-            pending.FailedAttempts++;
-            _logger.Warning($"PairingManager: Invalid PIN proof for '{requestId}' (Attempt {pending.FailedAttempts}/{MaxFailedAttempts}).");
-
-            if (pending.FailedAttempts >= MaxFailedAttempts)
-            {
-                _logger.Error($"PairingManager: Max failed attempts reached for '{requestId}'. Invalidating pairing request.");
-                _pending.TryRemove(requestId, out _);
-            }
-            return false;
-        }
-
-        // 2. Verify asymmetric signature from phone private key
-        if (!VerifyPhoneSignature(pending.PhoneSpkiBase64, expectedAuthKey, signature))
-        {
-            pending.FailedAttempts++;
-            _logger.Warning($"PairingManager: Phone private key signature verification failed for '{requestId}'.");
-            if (pending.FailedAttempts >= MaxFailedAttempts)
-            {
-                _pending.TryRemove(requestId, out _);
-            }
-            return false;
-        }
-
-        // 3. Promote trusted device
-        _deviceManager.PromoteToPaired(
-            pending.PhoneFingerprint,
-            pending.DisplayName,
-            pending.PhoneSpkiBase64,
-            new[] { "CLIPBOARD", "FILES", "NOTIFICATIONS", "MEDIA", "TERMINAL", "POWER_ELEVATED", "INPUT", "WINDOWS_ADMIN", "APP_MANAGEMENT", "AUTOMATION" });
-
-        // 4. Construct mutual server proof
-        byte[] winProof = ComputeServerProof(pending.Pin, expectedAuthKey, winSpkiDer, pending.PhoneSpkiDer);
-        winProofBase64 = Convert.ToBase64String(winProof);
-
-        _pending.TryRemove(requestId, out _);
-        _logger.Info($"PairingManager: Pairing request '{requestId}' successfully verified! Phone '{pending.DisplayName}' pinned.");
-        return true;
-    }
-
-=======
         ShowSecurePairingPrompt(phoneDisplayName, pin);
 
         return (pending, respPayload, respBytes);
@@ -745,72 +547,15 @@ public sealed class PairingManager
     private bool IsExpired(PendingPairing pending) =>
         DateTime.UtcNow - pending.CreatedUtc > TimeSpan.FromSeconds(ExpirationSeconds);
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     public void CancelRequest(string requestId)
     {
         if (_pending.TryRemove(requestId, out var pending))
         {
-<<<<<<< HEAD
-=======
             _grantedCapabilities.TryRemove(requestId, out _);
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             _logger.Info($"PairingManager: Cancelled pairing request '{requestId}' for '{pending.DisplayName}'.");
         }
     }
 
-<<<<<<< HEAD
-    private static byte[] ComputeAuthKey(string pin, byte[] transcriptHash, string requestId, byte[] winSpki, byte[] phoneSpki)
-    {
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(pin.Trim()));
-        byte[] label = Encoding.UTF8.GetBytes("TETHER-PAIRING-v2");
-        byte[] reqIdBytes = Encoding.UTF8.GetBytes(requestId);
-
-        using var ms = new MemoryStream();
-        ms.Write(label);
-        ms.Write(transcriptHash);
-        ms.Write(reqIdBytes);
-        ms.Write(winSpki);
-        ms.Write(phoneSpki);
-
-        return hmac.ComputeHash(ms.ToArray());
-    }
-
-    private static byte[] ComputeServerProof(string pin, byte[] authKey, byte[] winSpki, byte[] phoneSpki)
-    {
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(pin.Trim()));
-        byte[] label = Encoding.UTF8.GetBytes("SERVER-OK");
-
-        using var ms = new MemoryStream();
-        ms.Write(label);
-        ms.Write(authKey);
-        ms.Write(winSpki);
-        ms.Write(phoneSpki);
-
-        return hmac.ComputeHash(ms.ToArray());
-    }
-
-    private static bool TryUnpackProof(byte[] payload, out byte[] authKey, out byte[] signature)
-    {
-        authKey = Array.Empty<byte>();
-        signature = Array.Empty<byte>();
-
-        if (payload.Length < 8) return false;
-
-        int authKeyLen = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(0, 4));
-        if (authKeyLen <= 0 || payload.Length < 4 + authKeyLen + 4) return false;
-
-        authKey = new byte[authKeyLen];
-        Buffer.BlockCopy(payload, 4, authKey, 0, authKeyLen);
-
-        int sigOffset = 4 + authKeyLen;
-        int sigLen = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(sigOffset, 4));
-        if (sigLen <= 0 || payload.Length < sigOffset + 4 + sigLen) return false;
-
-        signature = new byte[sigLen];
-        Buffer.BlockCopy(payload, sigOffset + 4, signature, 0, sigLen);
-
-        return true;
-=======
     internal static IReadOnlyList<string> ParseRequestedSensitiveCapabilities(string? advertisedCapabilities)
     {
         if (string.IsNullOrWhiteSpace(advertisedCapabilities)) return Array.Empty<string>();
@@ -848,7 +593,6 @@ public sealed class PairingManager
         ms.Write(winSpki);
         ms.Write(phoneSpki);
         return mac.ComputeHash(ms.ToArray());
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     private static bool VerifyPhoneSignature(string phoneSpkiBase64, byte[] data, byte[] signature)
@@ -865,17 +609,6 @@ public sealed class PairingManager
             return false;
         }
     }
-<<<<<<< HEAD
-    public bool TryGetPin(string requestId, out string pin)
-    {
-        pin = "";
-        if (!string.IsNullOrEmpty(requestId) && _pending.TryGetValue(requestId, out var pending))
-        {
-            pin = pending.Pin;
-            return true;
-        }
-        return false;
-=======
 
     private void CleanupExpired()
     {
@@ -1006,7 +739,6 @@ public sealed class PairingManager
             _logger.Warning($"PairingManager: Capability approval prompt failed: {ex.Message}");
             return Array.Empty<string>();
         }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     private readonly SemaphoreSlim _pairingPromptGate = new(1, 1);
@@ -1035,11 +767,7 @@ public sealed class PairingManager
                             0x00000040 /* MB_OK | MB_ICONINFORMATION */,
                             60,
                             out _,
-<<<<<<< HEAD
-                            true);
-=======
                             false);
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                     }
                 }
                 finally
@@ -1053,8 +781,4 @@ public sealed class PairingManager
             }
         });
     }
-<<<<<<< HEAD
-
-=======
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 }

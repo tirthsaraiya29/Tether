@@ -79,26 +79,15 @@ fun ApplicationManagementScreen(
     val coroutineScope = rememberCoroutineScope()
     val service = TetherLanService.instance
     val hostIp = service?.connectedHostAddress
-<<<<<<< HEAD
-=======
     val initialPeerFingerprint = service?.let {
         it.resolveExpectedFingerprint(it.connectedHostAddress.orEmpty())
     }.orEmpty()
     var activePeerFingerprint by remember { mutableStateOf(initialPeerFingerprint) }
     val peerStateKey = activePeerFingerprint
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Running Windows", "Installed Apps")
 
-<<<<<<< HEAD
-    // Immediately initialize from persistent cache to eliminate loading latency
-    var runningWindows by remember { mutableStateOf(LaptopStateCache.getWindows(context)) }
-    var installedApps by remember { mutableStateOf(LaptopStateCache.getInstalledApps(context)) }
-    var appFilter by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
-=======
     // Never reuse a previous host's cached windows or application list.
     var runningWindows by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getWindows(context) else emptyList()) }
     var installedApps by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getInstalledApps(context) else emptyList()) }
@@ -106,7 +95,6 @@ fun ApplicationManagementScreen(
     var token by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     var windowsUnsupportedReason by remember { mutableStateOf<String?>(null) }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
     DisposableEffect(context) {
         service?.currentActiveScreen = "AppManagement"
@@ -114,9 +102,6 @@ fun ApplicationManagementScreen(
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 when (intent?.action) {
-<<<<<<< HEAD
-                    TetherLanService.ACTION_WINDOWS_LIST -> {
-=======
                     TetherLanService.ACTION_LAN_STATE_CHANGED -> {
                         activePeerFingerprint = intent.getStringExtra(TetherLanService.EXTRA_WINDOWS_FINGERPRINT).orEmpty()
                     }
@@ -125,7 +110,6 @@ fun ApplicationManagementScreen(
                             else intent.getStringExtra("windowsUnsupportedReason")?.ifBlank {
                                 "Window enumeration is not supported by this host."
                             }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                         val jsonStr = intent.getStringExtra("windowsJson") ?: "[]"
                         try {
                             val arr = JSONArray(jsonStr)
@@ -182,10 +166,7 @@ fun ApplicationManagementScreen(
         }
 
         val filter = IntentFilter().apply {
-<<<<<<< HEAD
-=======
             addAction(TetherLanService.ACTION_LAN_STATE_CHANGED)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             addAction(TetherLanService.ACTION_WINDOWS_LIST)
             addAction(TetherLanService.ACTION_INSTALLED_APPS)
         }
@@ -326,14 +307,10 @@ fun ApplicationManagementScreen(
                                         .padding(vertical = 30.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-<<<<<<< HEAD
-                                    Text("No interactive desktop windows enumerated.", color = TextMuted)
-=======
                                     Text(
                                         windowsUnsupportedReason ?: "No interactive desktop windows enumerated.",
                                         color = TextMuted
                                     )
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                 }
                             }
                         }
@@ -396,11 +373,7 @@ fun ApplicationManagementScreen(
                                             Text("Focus", fontSize = 10.sp, maxLines = 1)
                                         }
                                         OutlinedButton(
-<<<<<<< HEAD
-                                            onClick = { service?.sendWindowSnap(win.hwnd, "LEFT") },
-=======
                                             onClick = { service?.sendWindowSnap(win.hwnd, "snap_left") },
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                             modifier = Modifier.weight(1f),
                                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
@@ -408,11 +381,7 @@ fun ApplicationManagementScreen(
                                             Text("Snap L", fontSize = 10.sp, maxLines = 1)
                                         }
                                         OutlinedButton(
-<<<<<<< HEAD
-                                            onClick = { service?.sendWindowSnap(win.hwnd, "RIGHT") },
-=======
                                             onClick = { service?.sendWindowSnap(win.hwnd, "snap_right") },
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                             modifier = Modifier.weight(1f),
                                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)

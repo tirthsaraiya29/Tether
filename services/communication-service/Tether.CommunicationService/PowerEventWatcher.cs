@@ -1,11 +1,6 @@
-<<<<<<< HEAD
-﻿using System;
-using System.Collections.Generic;
-=======
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.Eventing.Reader;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 using System.Management;
 using Microsoft.Win32;
 using Tether.Shared.Logging;
@@ -42,10 +37,7 @@ public sealed class PowerEventWatcher : IDisposable
 
     private ManagementEventWatcher? _wmiShutdownWatcher;
     private ManagementEventWatcher? _wmiPowerWatcher;
-<<<<<<< HEAD
-=======
     private EventLogWatcher? _eventLogWatcher;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     private bool _disposed;
 
     private TetherPowerEventType _lastRecordedType = TetherPowerEventType.None;
@@ -75,8 +67,6 @@ public sealed class PowerEventWatcher : IDisposable
 
         try
         {
-<<<<<<< HEAD
-=======
             var eventQuery = new EventLogQuery("System", PathType.LogName, "*[System[Provider[@Name='USER32'] and (EventID=1074)]]");
             _eventLogWatcher = new EventLogWatcher(eventQuery);
             _eventLogWatcher.EventRecordWritten += OnEvent1074Written;
@@ -90,7 +80,6 @@ public sealed class PowerEventWatcher : IDisposable
 
         try
         {
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             var shutdownQuery = new WqlEventQuery("SELECT * FROM Win32_ComputerShutdownEvent");
             _wmiShutdownWatcher = new ManagementEventWatcher(shutdownQuery);
             _wmiShutdownWatcher.EventArrived += OnWmiShutdown;
@@ -178,13 +167,6 @@ public sealed class PowerEventWatcher : IDisposable
     {
         try
         {
-<<<<<<< HEAD
-            var kind = e.NewEvent.Properties["EventType"]?.Value;
-            var type = kind switch
-            {
-                (ushort)1 or (uint)1 or 1 => TetherPowerEventType.Shutdown,
-                (ushort)2 or (uint)2 or 2 => TetherPowerEventType.Restart,
-=======
             object? kind = null;
             foreach (var prop in e.NewEvent.Properties)
             {
@@ -202,7 +184,6 @@ public sealed class PowerEventWatcher : IDisposable
                 (ushort)2 or (uint)2 or 2 => TetherPowerEventType.Restart,
                 (ushort)4 or (uint)4 or 4 => TetherPowerEventType.Logoff,
                 (ushort)8 or (uint)8 or 8 => TetherPowerEventType.Shutdown,
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 _ => TetherPowerEventType.Shutdown,
             };
             Record(type, "WMI.Win32_ComputerShutdownEvent");
@@ -217,9 +198,6 @@ public sealed class PowerEventWatcher : IDisposable
     {
         try
         {
-<<<<<<< HEAD
-            var evType = e.NewEvent.Properties["EventType"]?.Value;
-=======
             object? evType = null;
             foreach (var prop in e.NewEvent.Properties)
             {
@@ -229,7 +207,6 @@ public sealed class PowerEventWatcher : IDisposable
                     break;
                 }
             }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             var type = evType switch
             {
                 (ushort)4 or (uint)4 or 4 => TetherPowerEventType.Sleep,
@@ -247,8 +224,6 @@ public sealed class PowerEventWatcher : IDisposable
         }
     }
 
-<<<<<<< HEAD
-=======
     private void OnEvent1074Written(object? sender, EventRecordWrittenEventArgs e)
     {
         if (e.EventRecord == null) return;
@@ -288,7 +263,6 @@ public sealed class PowerEventWatcher : IDisposable
         }
     }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     private void Record(TetherPowerEventType type, string source)
     {
         TetherPowerEvent? evt = null;
@@ -337,15 +311,8 @@ public sealed class PowerEventWatcher : IDisposable
         try { SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
         try { SystemEvents.SessionEnding -= OnSessionEnding; } catch { }
 
-<<<<<<< HEAD
-        try { _wmiShutdownWatcher?.Stop(); _wmiShutdownWatcher?.Dispose(); } catch { }
-        try { _wmiPowerWatcher?.Stop(); _wmiPowerWatcher?.Dispose(); } catch { }
-    }
-}
-=======
         try { _eventLogWatcher?.Dispose(); } catch { }
         try { _wmiShutdownWatcher?.Stop(); _wmiShutdownWatcher?.Dispose(); } catch { }
         try { _wmiPowerWatcher?.Stop(); _wmiPowerWatcher?.Dispose(); } catch { }
     }
 }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4

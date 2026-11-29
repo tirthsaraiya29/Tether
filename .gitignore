@@ -38,21 +38,15 @@ captures/
 .cxx/
 *.exe
 *.dll
-<<<<<<< HEAD
-=======
 *.so
 test_pam_tether
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
 # Bundles
 *.bundle
 *.zip
 
 *.rc
-<<<<<<< HEAD
-=======
 !TetherCredentialProvider/resources.rc
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 release/
 
 # C++ / Visual Studio C++ Artifacts
@@ -83,10 +77,7 @@ data/logs/
 data/secure-storage/
 *.docx
 "codes copier.py"
-<<<<<<< HEAD
-=======
 /skills/
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
 # -----------------------------------------------------------------------------
 # Inno Setup — installer build artifacts
@@ -116,8 +107,6 @@ build.bat
 keystore.properties
 *.secret
 .aider*
-<<<<<<< HEAD
-=======
 
 CHANGELOG.md
 
@@ -135,4 +124,3 @@ unsloth-tmp/
 .vercel
 *.mod
 *.pp
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4

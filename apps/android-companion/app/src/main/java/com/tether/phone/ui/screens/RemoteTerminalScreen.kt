@@ -4,29 +4,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-<<<<<<< HEAD
-=======
 import androidx.activity.compose.BackHandler
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-<<<<<<< HEAD
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-=======
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,11 +24,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-<<<<<<< HEAD
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-=======
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -49,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -59,11 +41,8 @@ import androidx.core.content.ContextCompat
 import com.tether.phone.*
 import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.theme.*
-<<<<<<< HEAD
-=======
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,26 +51,6 @@ fun RemoteTerminalScreen(
 ) {
     val context = LocalContext.current
     val service = TetherLanService.instance
-<<<<<<< HEAD
-
-    // Session tabs: id -> TerminalTab
-    var activeSessions by remember {
-        mutableStateOf(
-            listOf(TerminalTab(id = "default", shellType = "powershell", workingDir = ""))
-        )
-    }
-    var currentSessionId by remember { mutableStateOf("default") }
-    // Session output buffers: id -> String
-    val sessionOutputs = remember { mutableStateMapOf<String, StringBuilder>() }
-    if (!sessionOutputs.containsKey("default")) {
-        sessionOutputs["default"] = StringBuilder("Windows PowerShell Interactive Console\nReady.\n\n")
-    }
-
-    var commandInput by remember { mutableStateOf("") }
-    var showNewSessionDialog by remember { mutableStateOf(false) }
-    val outputScrollState = rememberScrollState()
-
-=======
     val peerIsLinux = service?.connectedPeerOs.equals("linux", ignoreCase = true)
     val defaultShell = if (peerIsLinux) "bash" else "powershell"
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -136,7 +95,6 @@ fun RemoteTerminalScreen(
         keyboardController?.show()
     }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -147,22 +105,12 @@ fun RemoteTerminalScreen(
                         val wd = intent.getStringExtra("workingDir")
                         if (!wd.isNullOrBlank()) {
                             activeSessions = activeSessions.map {
-<<<<<<< HEAD
-                                if (it.id == sessId || (it.id == "default" && activeSessions.size == 1)) it.copy(workingDir = wd) else it
-                            }
-                        }
-                        if (currentSessionId == "default" && sessId != "default" && activeSessions.size == 1 && activeSessions[0].id == "default") {
-                            activeSessions = listOf(TerminalTab(sessId, "powershell", wd ?: ""))
-                            currentSessionId = sessId
-                        }
-=======
                                 if (it.id == sessId) it.copy(workingDir = wd) else it
                             }
                         }
                         // Never fabricate a tab (with a guessed shell) here: the server's
                         // TERMINAL_START_RESPONSE is the authority on the session id and shell.
                         // Output is buffered under the server id and shown once the tab exists.
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                         val sb = sessionOutputs.getOrPut(sessId) { StringBuilder() }
                         sb.append(data)
                         sessionOutputs[sessId] = StringBuilder(sb.toString())
@@ -172,18 +120,6 @@ fun RemoteTerminalScreen(
                         val sessId = intent.getStringExtra("sessionId") ?: ""
                         val shell = intent.getStringExtra("shellType") ?: "powershell"
                         val dir = intent.getStringExtra("workingDir") ?: ""
-<<<<<<< HEAD
-
-                        if (type == "TERMINAL_SESSION_STARTED" && sessId.isNotEmpty()) {
-                            if (activeSessions.size == 1 && activeSessions[0].id == "default") {
-                                activeSessions = listOf(TerminalTab(sessId, shell, dir))
-                                currentSessionId = sessId
-                                sessionOutputs[sessId] = StringBuilder("Session started: $shell ($sessId)\n\n")
-                            } else if (activeSessions.none { it.id == sessId }) {
-                                activeSessions = activeSessions + TerminalTab(sessId, shell, dir)
-                                currentSessionId = sessId
-                                sessionOutputs[sessId] = StringBuilder("Session started: $shell ($sessId)\n\n")
-=======
                         val success = intent.getBooleanExtra("success", true)
 
                         if (!success) {
@@ -208,7 +144,6 @@ fun RemoteTerminalScreen(
                                     sb.append("Session started: $shell ($sessId)\n\n")
                                     sessionOutputs[sessId] = StringBuilder(sb.toString())
                                 }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             }
                         } else if (type == "TERMINAL_SESSION_CLOSED" && sessId.isNotEmpty()) {
                             activeSessions = activeSessions.filter { it.id != sessId }
@@ -232,18 +167,6 @@ fun RemoteTerminalScreen(
         }
     }
 
-<<<<<<< HEAD
-    LaunchedEffect(Unit) {
-        if (activeSessions.all { it.id == "default" }) {
-            service?.sendTerminalStart("powershell")
-        }
-    }
-
-    // Auto-scroll output on new lines
-    val currentOutputText = sessionOutputs[currentSessionId]?.toString() ?: ""
-    LaunchedEffect(currentOutputText) {
-        outputScrollState.animateScrollTo(outputScrollState.maxValue)
-=======
     LaunchedEffect(service) {
         if (service != null && activeSessions.all { it.id == "default" }) {
             service.sendTerminalStart()
@@ -289,16 +212,11 @@ fun RemoteTerminalScreen(
         if (cursorVisible) {
             append("█")
         }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
 
-<<<<<<< HEAD
-        Scaffold(
-            topBar = {
-=======
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -307,7 +225,6 @@ fun RemoteTerminalScreen(
         ) {
             if (!isFullscreen) {
                 // Top App Bar
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 TopAppBar(
                     title = { Text("Remote Terminal", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
@@ -316,15 +233,6 @@ fun RemoteTerminalScreen(
                         }
                     },
                     actions = {
-<<<<<<< HEAD
-                        IconButton(onClick = { showNewSessionDialog = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "New Terminal Session", tint = LiquidCyan)
-                        }
-                        IconButton(onClick = {
-                            sessionOutputs[currentSessionId]?.clear()
-                            sessionOutputs[currentSessionId] = StringBuilder()
-                        }) {
-=======
                         IconButton(onClick = { isFullscreen = true }) {
                             Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = LiquidCyan)
                         }
@@ -332,24 +240,12 @@ fun RemoteTerminalScreen(
                             Icon(Icons.Default.Add, contentDescription = "New Terminal Session", tint = LiquidCyan)
                         }
                         IconButton(onClick = { clearTerminal() }) {
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             Icon(Icons.Default.DeleteSweep, contentDescription = "Clear Terminal", tint = TextSecondary)
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
                 )
-<<<<<<< HEAD
-            },
-            containerColor = Color.Transparent
-        ) { padding ->
-            Column(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize()
-            ) {
-=======
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 // Session Tabs Row
                 ScrollableTabRow(
                     selectedTabIndex = activeSessions.indexOfFirst { it.id == currentSessionId }.coerceAtLeast(0),
@@ -394,13 +290,9 @@ fun RemoteTerminalScreen(
 
                 // Working Directory Status Bar
                 val currentTab = activeSessions.find { it.id == currentSessionId }
-<<<<<<< HEAD
-                val displayDir = currentTab?.workingDir?.ifBlank { "C:\\Users\\" } ?: "C:\\"
-=======
                 val displayDir = currentTab?.workingDir?.ifBlank {
                     if (peerIsLinux) "~" else "C:\\Users\\"
                 } ?: if (peerIsLinux) "/" else "C:\\"
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 Surface(
                     color = SurfaceElevated.copy(alpha = 0.5f),
                     modifier = Modifier
@@ -439,79 +331,6 @@ fun RemoteTerminalScreen(
                         }
                     }
                 }
-<<<<<<< HEAD
-
-                // Monospace Terminal Canvas
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF0C0E14))
-                        .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
-                        .padding(12.dp)
-                ) {
-                    Text(
-                        text = if (currentOutputText.isNotEmpty()) currentOutputText else "No terminal output yet.",
-                        color = Color(0xFF4AF626), // Classic Phosphor Terminal Green
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(outputScrollState)
-                    )
-                }
-
-                // Virtual Terminal Shortcut Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    fun sendKey(k: String) {
-                        service?.sendTerminalInput(currentSessionId, k)
-                    }
-
-                    OutlinedButton(
-                        onClick = { sendKey("\u0003") }, // Ctrl+C
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertRed)
-                    ) {
-                        Text("Ctrl+C", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = { sendKey("\t") }, // Tab
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = LiquidCyan)
-                    ) {
-                        Text("TAB", fontSize = 11.sp)
-                    }
-                    OutlinedButton(
-                        onClick = { sendKey("\u001b") }, // Esc
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
-                    ) {
-                        Text("ESC", fontSize = 11.sp)
-                    }
-                    OutlinedButton(
-                        onClick = { sendKey("\u001b[A") }, // Up arrow
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
-                    ) {
-                        Text("↑", fontSize = 11.sp)
-                    }
-                    OutlinedButton(
-                        onClick = { sendKey("\u001b[B") }, // Down arrow
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
-                    ) {
-                        Text("↓", fontSize = 11.sp)
-                    }
-=======
             }
 
             // Direct Termux-Style Monospace Terminal Canvas
@@ -710,7 +529,6 @@ fun RemoteTerminalScreen(
                         Text("ls -la", fontSize = 11.sp)
                     }
                 } else {
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                     OutlinedButton(
                         onClick = { sendKey("ipconfig\r\n") },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -719,63 +537,6 @@ fun RemoteTerminalScreen(
                         Text("ipconfig", fontSize = 11.sp)
                     }
                     OutlinedButton(
-<<<<<<< HEAD
-                        onClick = { sendKey("git status\r\n") },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = IntegrityGreen)
-                    ) {
-                        Text("git status", fontSize = 11.sp)
-                    }
-                }
-
-                // Command Input Field
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = commandInput,
-                        onValueChange = { commandInput = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Enter shell command...", color = TextMuted) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            if (commandInput.isNotEmpty()) {
-                                service?.sendTerminalInput(currentSessionId, commandInput + "\r\n")
-                                commandInput = ""
-                            }
-                        }),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = SurfaceElevated,
-                            unfocusedContainerColor = SurfaceElevated,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            focusedIndicatorColor = LiquidCyan,
-                            unfocusedIndicatorColor = GlassBorder
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    IconButton(
-                        onClick = {
-                            if (commandInput.isNotEmpty()) {
-                                service?.sendTerminalInput(currentSessionId, commandInput + "\r\n")
-                                commandInput = ""
-                            }
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(LiquidCyan)
-                    ) {
-                        Icon(Icons.Default.Send, contentDescription = "Send Command", tint = DeepSpace)
-                    }
-=======
                         onClick = { sendKey("dir\r\n") },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = LiquidCyan)
@@ -796,7 +557,6 @@ fun RemoteTerminalScreen(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertRed)
                 ) {
                     Text("exit", fontSize = 11.sp)
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 }
             }
         }
@@ -804,14 +564,9 @@ fun RemoteTerminalScreen(
 
     // New Session Dialog
     if (showNewSessionDialog) {
-<<<<<<< HEAD
-        val shells = listOf("powershell", "cmd", "pwsh", "wsl")
-        var selectedShell by remember { mutableStateOf("powershell") }
-=======
         val isLinux = service?.connectedPeerOs.equals("linux", ignoreCase = true)
         val shells = if (isLinux) listOf("bash", "sh", "zsh", "pwsh") else listOf("powershell", "cmd", "pwsh", "wsl")
         var selectedShell by remember(isLinux) { mutableStateOf(if (isLinux) "bash" else "powershell") }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
         AlertDialog(
             onDismissRequest = { showNewSessionDialog = false },
@@ -836,18 +591,12 @@ fun RemoteTerminalScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 when (s) {
-<<<<<<< HEAD
-                                    "powershell" -> "Windows PowerShell (5.1)"
-                                    "cmd" -> "Command Prompt (cmd.exe)"
-                                    "pwsh" -> "PowerShell 7 Core (pwsh.exe)"
-=======
                                     "bash" -> "Linux Bash (/bin/bash)"
                                     "sh" -> "Standard Shell (/bin/sh)"
                                     "zsh" -> "Z Shell (/bin/zsh)"
                                     "powershell" -> "Windows PowerShell (5.1)"
                                     "cmd" -> "Command Prompt (cmd.exe)"
                                     "pwsh" -> "PowerShell 7 Core (pwsh)"
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                     "wsl" -> "Windows Subsystem for Linux (WSL)"
                                     else -> s
                                 },

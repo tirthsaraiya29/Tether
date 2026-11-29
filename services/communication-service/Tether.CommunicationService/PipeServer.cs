@@ -37,8 +37,6 @@ public class PipeServer : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
 
-<<<<<<< HEAD
-=======
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
 
@@ -47,7 +45,6 @@ public class PipeServer : IDisposable
 
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(
         IntPtr TokenHandle,
@@ -56,8 +53,6 @@ public class PipeServer : IDisposable
         uint TokenInformationLength,
         out uint ReturnLength);
 
-<<<<<<< HEAD
-=======
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct DATA_BLOB
     {
@@ -95,16 +90,12 @@ public class PipeServer : IDisposable
     private const int LOGON32_LOGON_INTERACTIVE = 2;
     private const int LOGON32_PROVIDER_DEFAULT = 0;
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
     private bool _disposed = false;
-<<<<<<< HEAD
-=======
     private bool _firstInstanceCreated = false;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
     public PipeServer(IEventBus eventBus, ITetherLogger logger)
     {
@@ -117,14 +108,10 @@ public class PipeServer : IDisposable
         type == TetherEventType.HARDWARE_SYNC_REQUESTED ||
         type == TetherEventType.FORGET_PHONE ||
         type == TetherEventType.VAULT_UPDATE ||
-<<<<<<< HEAD
-        type == TetherEventType.TELEMETRY_SYNC_REQUESTED;
-=======
         type == TetherEventType.TELEMETRY_SYNC_REQUESTED ||
         type == TetherEventType.SHUTDOWN_INITIATED ||
         type == TetherEventType.RESTART_INITIATED ||
         type == TetherEventType.POWER_EVENT_DETECTED;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
     public void Start()
     {
@@ -133,11 +120,7 @@ public class PipeServer : IDisposable
         _logger.Info("Pipe server started with concurrent client dispatch and idle timeouts.");
     }
 
-<<<<<<< HEAD
-    private static PipeSecurity CreatePipeSecurity()
-=======
     internal static PipeSecurity CreatePipeSecurity()
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         var pipeSecurity = new PipeSecurity();
 
@@ -147,9 +130,6 @@ public class PipeServer : IDisposable
             PipeAccessRights.ReadWrite,
             AccessControlType.Deny));
 
-<<<<<<< HEAD
-        // 2. Allow SYSTEM Full Control
-=======
         // 2. Explicitly DENY Anonymous SID to reject unauthenticated / null session connections
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.AnonymousSid, null),
@@ -157,29 +137,17 @@ public class PipeServer : IDisposable
             AccessControlType.Deny));
 
         // 3. Allow SYSTEM Full Control
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
 
-<<<<<<< HEAD
-        // 3. Allow Administrators Full Control
-=======
         // 4. Allow Administrators Full Control
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
 
-<<<<<<< HEAD
-        // 4. Allow Authenticated Users ReadWrite to connect from the local interactive session
-        pipeSecurity.AddAccessRule(new PipeAccessRule(
-            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
-            PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
-            AccessControlType.Allow));
-=======
         // 5. Allow only the active console user (the legitimate DesktopUI/SessionHelper owner).
         // Authenticated Users is intentionally not granted: it would expose the service bus to
         // every local account and to processes outside the interactive session.
@@ -194,7 +162,6 @@ public class PipeServer : IDisposable
                 PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize,
                 AccessControlType.Allow));
         }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
         return pipeSecurity;
     }
@@ -208,31 +175,21 @@ public class PipeServer : IDisposable
             {
                 var pipeSecurity = CreatePipeSecurity();
 
-<<<<<<< HEAD
-=======
                 // FAIL_IF_EXISTS on the very first instance prevents a squatter from owning the
                 // pipe name before the service does. Later instances deliberately reuse the name.
                 var options = PipeOptions.Asynchronous |
                               (_firstInstanceCreated ? PipeOptions.None : PipeOptions.FirstPipeInstance);
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 pipeServer = NamedPipeServerStreamAcl.Create(
                     IpcConstants.PipeName,
                     PipeDirection.InOut,
                     MaxServerInstances,
                     PipeTransmissionMode.Message,
-<<<<<<< HEAD
-                    PipeOptions.Asynchronous,
-                    0,
-                    0,
-                    pipeSecurity);
-=======
                     options,
                     0,
                     0,
                     pipeSecurity);
                 _firstInstanceCreated = true;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
                 await pipeServer.WaitForConnectionAsync(_cts.Token);
 
@@ -281,81 +238,6 @@ public class PipeServer : IDisposable
         return 0xFFFFFFFF;
     }
 
-<<<<<<< HEAD
-    private bool AuthenticateClient(NamedPipeServerStream pipeStream, out string clientSid, out uint clientSessionId)
-    {
-        clientSid = string.Empty;
-        clientSessionId = GetClientSessionId(pipeStream);
-
-        bool clientAuthorized = false;
-        string? extractedSid = null;
-        bool isClientSystem = false;
-        uint tokenSessionId = 0xFFFFFFFF;
-
-        try
-        {
-            pipeStream.RunAsClient(() =>
-            {
-                using var clientIdentity = WindowsIdentity.GetCurrent();
-                if (clientIdentity.User != null)
-                {
-                    extractedSid = clientIdentity.User.Value;
-                    isClientSystem = clientIdentity.User.IsWellKnown(WellKnownSidType.LocalSystemSid);
-
-                    if (GetTokenInformation(clientIdentity.Token, 12, out uint sessionInfo, sizeof(uint), out _))
-                    {
-                        tokenSessionId = sessionInfo;
-                    }
-                }
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.Error($"Failed to collect client identification tokens: {ex.Message}");
-            return false;
-        }
-
-        if (string.IsNullOrEmpty(extractedSid))
-        {
-            _logger.Warning("Rejected connection: Client identity could not be resolved.");
-            return false;
-        }
-
-        clientSid = extractedSid;
-        SecurityIdentifier? serviceOwnerSid = WindowsIdentity.GetCurrent().User;
-
-        if (serviceOwnerSid != null && clientSid.Equals(serviceOwnerSid.Value, StringComparison.OrdinalIgnoreCase))
-        {
-            clientAuthorized = true;
-        }
-        else if (isClientSystem)
-        {
-            clientAuthorized = true;
-        }
-        else
-        {
-            uint consoleSessionId = WTSGetActiveConsoleSessionId();
-            uint[] sessionIdsToCheck = new[] { tokenSessionId, clientSessionId, consoleSessionId };
-
-            foreach (var sid in sessionIdsToCheck)
-            {
-                if (sid != 0xFFFFFFFF && WTSQueryUserToken(sid, out IntPtr userToken))
-                {
-                    try
-                    {
-                        using var tokenIdentity = new WindowsIdentity(userToken);
-                        if (tokenIdentity.User != null && clientSid.Equals(tokenIdentity.User.Value, StringComparison.OrdinalIgnoreCase))
-                        {
-                            clientAuthorized = true;
-                            break;
-                        }
-                    }
-                    finally
-                    {
-                        CloseHandle(userToken);
-                    }
-                }
-=======
     /// <summary>
     /// Restricts the service bus to the two first-party executables shipped beside the service.
     /// The token/session checks establish who the client is; the PID is read from the connected
@@ -370,7 +252,6 @@ public class PipeServer : IDisposable
             if (!GetNamedPipeClientProcessId(pipeStream.SafePipeHandle.DangerousGetHandle(), out uint clientPid))
             {
                 return false;
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             }
 
             IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, clientPid);
@@ -905,136 +786,6 @@ public class PipeServer : IDisposable
                             if (!string.IsNullOrEmpty(evt.PayloadJson) && evt.PayloadJson.Contains("restart", StringComparison.OrdinalIgnoreCase))
                                 powerType = Power.TetherPowerEventType.Restart;
                             Power.PowerEventHub.Watcher?.RecordInitiated(powerType, evt.Source ?? "IPC.DesktopUI");
-                        }
-
-                        _logger.Debug($"IPC received event: {evt.EventType} from Desktop UI");
-                        _eventBus.Publish(evt);
-                    }
-                }
-                catch (OperationCanceledException) when (!serviceCt.IsCancellationRequested)
-                {
-                    _logger.Info($"Pipe client timed out after {IdleTimeout.TotalMinutes:0} min of inactivity. Disconnecting idle client.");
-                    break;
-                }
-                catch (IOException ex) when (ex.Message.Contains("pipe") || ex.Message.Contains("broken"))
-                {
-                    _logger.Info("Pipe client disconnected cleanly.");
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    _logger.Error($"Failed to handle pipe message: {ex.Message}");
-                    break;
-                }
-            }
-
-            _logger.Info($"Pipe client disconnected (Session: {clientSessionId}).");
-        }
-
-        return clientAuthorized;
-    }
-
-    private static void SaveVaultSecret(byte[] encryptedPassword, string clientSid, string? username)
-    {
-        using var rootKey = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-        rootKey?.SetValue("VaultDaclVersion", 2, Microsoft.Win32.RegistryValueKind.DWord);
-
-        var rs = new RegistrySecurity();
-        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
-        rs.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        rs.AddAccessRule(new RegistryAccessRule(systemSid, RegistryRights.FullControl, AccessControlType.Allow));
-        rs.AddAccessRule(new RegistryAccessRule(adminsSid, RegistryRights.FullControl, AccessControlType.Allow));
-
-        using var secretsKey = rootKey?.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, rs);
-        if (secretsKey != null)
-        {
-            secretsKey.SetAccessControl(rs);
-            secretsKey.SetValue("EncryptedPassword", encryptedPassword, Microsoft.Win32.RegistryValueKind.Binary);
-            if (!string.IsNullOrEmpty(clientSid))
-            {
-                secretsKey.SetValue("TargetUserSid", clientSid, Microsoft.Win32.RegistryValueKind.String);
-            }
-            if (!string.IsNullOrEmpty(username))
-            {
-                secretsKey.SetValue("TargetUsername", username, Microsoft.Win32.RegistryValueKind.String);
-            }
-        }
-    }
-
-    private async Task ProcessClientAsync(NamedPipeServerStream pipeStream, CancellationToken serviceCt)
-    {
-        using (pipeStream)
-        using (var clientCts = CancellationTokenSource.CreateLinkedTokenSource(serviceCt))
-        {
-            // Immediate client authentication prior to accepting any data
-            if (!AuthenticateClient(pipeStream, out string clientSid, out uint clientSessionId))
-            {
-                _logger.Warning($"Rejected unauthorized named pipe client (SID: {clientSid}, Session: {clientSessionId}). Closing connection.");
-                return;
-            }
-
-            _logger.Info($"Authorized client connected to pipe (SID: {clientSid}, Session: {clientSessionId}).");
-
-            var buffer = new byte[IpcConstants.PipeBufferSize];
-
-            while (pipeStream.IsConnected && !clientCts.IsCancellationRequested)
-            {
-                try
-                {
-                    using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(clientCts.Token);
-                    readTimeoutCts.CancelAfter(IdleTimeout);
-
-                    int read = await pipeStream.ReadAsync(buffer, 0, buffer.Length, readTimeoutCts.Token);
-                    if (read == 0)
-                    {
-                        break;
-                    }
-
-                    var json = Encoding.UTF8.GetString(buffer, 0, read);
-                    var evt = JsonSerializer.Deserialize<TetherEvent>(json);
-
-                    if (evt != null)
-                    {
-                        if (evt.EventType == TetherEventType.PHONE_UNLOCKED ||
-                            evt.EventType == TetherEventType.AUTH_SUCCESS)
-                        {
-                            _logger.Warning($"Security Block: Disallowed state injection event attempt rejected over IPC: {evt.EventType}");
-                            continue;
-                        }
-
-                        if (!IsAllowedIpcEvent(evt.EventType))
-                        {
-                            _logger.Warning($"Rejected disallowed event type: {evt.EventType}");
-                            continue;
-                        }
-
-                        if (evt.EventType == TetherEventType.VAULT_UPDATE)
-                        {
-                            try
-                            {
-                                using var doc = JsonDocument.Parse(evt.PayloadJson ?? "{}");
-                                var root = doc.RootElement;
-                                string? hexPayload = root.TryGetProperty("hexPayload", out var hexProp) ? hexProp.GetString() : null;
-                                string? username = root.TryGetProperty("username", out var userProp) ? userProp.GetString() : null;
-
-                                if (!string.IsNullOrEmpty(hexPayload))
-                                {
-                                    byte[] protectedPayload = Convert.FromHexString(hexPayload);
-                                    SaveVaultSecret(protectedPayload, clientSid, username);
-                                    _logger.Info($"Vault secret updated securely over IPC for client SID: {clientSid}");
-                                }
-                                else
-                                {
-                                    _logger.Warning("VAULT_UPDATE payload missing hexPayload.");
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                _logger.Error($"Failed to process VAULT_UPDATE: {ex.Message}", ex);
-                            }
-                            continue;
                         }
 
                         _logger.Debug($"IPC received event: {evt.EventType} from Desktop UI");

@@ -1,16 +1,3 @@
-<<<<<<< HEAD
-Windows Registry Editor Version 5.00
-
-[HKEY_CLASSES_ROOT\CLSID\{c8c8d282-f4f1-451d-96fc-a8b1f783117b}]
-@="TetherCredentialProvider"
-
-[HKEY_CLASSES_ROOT\CLSID\{c8c8d282-f4f1-451d-96fc-a8b1f783117b}\InprocServer32]
-@="C:\\Windows\\System32\\TetherCredentialProvider.dll"
-"ThreadingModel"="Apartment"
-
-[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{c8c8d282-f4f1-451d-96fc-a8b1f783117b}]
-@="TetherCredentialProvider"
-=======
 Windows Registry Editor Version 5.00
 
 [HKEY_CLASSES_ROOT\CLSID\{c8c8d282-f4f1-451d-96fc-a8b1f783117b}]
@@ -25,4 +12,3 @@ Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Provider Filters\{c8c8d282-f4f1-451d-96fc-a8b1f783117b}]
 @="TetherCredentialProvider"
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4

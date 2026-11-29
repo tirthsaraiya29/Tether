@@ -1,18 +1,3 @@
-<<<<<<< HEAD
-﻿<Project Sdk="Microsoft.NET.Sdk">
-
-	<PropertyGroup>
-		<TargetFramework>net10.0</TargetFramework>
-		<ImplicitUsings>enable</ImplicitUsings>
-		<Nullable>enable</Nullable>
-	</PropertyGroup>
-
-	<ItemGroup>
-		<ProjectReference Include="..\..\..\shared\Tether.Shared\Tether.Shared.csproj" />
-		<ProjectReference Include="..\..\event-bus\Tether.EventBus\Tether.EventBus.csproj" />
-	</ItemGroup>
-
-=======
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
@@ -30,5 +15,4 @@
 		<ProjectReference Include="..\..\event-bus\Tether.EventBus\Tether.EventBus.csproj" />
 	</ItemGroup>
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 </Project>

@@ -263,15 +263,11 @@ internal sealed class InputInjector : IDisposable
 
     private void HandleAbsoluteMove(ushort normX, ushort normY)
     {
-<<<<<<< HEAD
-        var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-=======
         var bounds = System.Windows.Forms.SystemInformation.VirtualScreen;
         if (bounds.Width <= 0 || bounds.Height <= 0)
         {
             bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
         }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         int targetX = bounds.Left + (int)((long)normX * bounds.Width / 65535);
         int targetY = bounds.Top + (int)((long)normY * bounds.Height / 65535);
         var input = new INPUT
@@ -604,22 +600,14 @@ internal sealed class InputInjector : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-<<<<<<< HEAD
-    private struct INPUT
-=======
     internal struct INPUT
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         public uint type;
         public InputUnion u;
     }
 
     [StructLayout(LayoutKind.Explicit)]
-<<<<<<< HEAD
-    private struct InputUnion
-=======
     internal struct InputUnion
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         [FieldOffset(0)] public MOUSEINPUT mi;
         [FieldOffset(0)] public KEYBDINPUT ki;
@@ -627,11 +615,7 @@ internal sealed class InputInjector : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-<<<<<<< HEAD
-    private struct MOUSEINPUT
-=======
     internal struct MOUSEINPUT
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         public int dx;
         public int dy;
@@ -642,11 +626,7 @@ internal sealed class InputInjector : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-<<<<<<< HEAD
-    private struct KEYBDINPUT
-=======
     internal struct KEYBDINPUT
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         public ushort wVk;
         public ushort wScan;
@@ -656,11 +636,7 @@ internal sealed class InputInjector : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-<<<<<<< HEAD
-    private struct HARDWAREINPUT
-=======
     internal struct HARDWAREINPUT
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     {
         public uint uMsg;
         public ushort wParamL;

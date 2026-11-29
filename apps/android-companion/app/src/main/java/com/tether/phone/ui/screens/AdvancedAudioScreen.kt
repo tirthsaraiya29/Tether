@@ -338,51 +338,6 @@ fun AdvancedAudioScreen(
 
                 // Master & Mic Quick Controls
                 item {
-<<<<<<< HEAD
-                    ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Master Volume Mute Toggle
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = {
-                                    isMasterMuted = !isMasterMuted
-                                    service?.sendSetMasterMute(isMasterMuted)
-                                }) {
-                                    Icon(
-                                        if (isMasterMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                        contentDescription = "Master Mute",
-                                        tint = if (isMasterMuted) AlertRed else LiquidCyan
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text("Master Audio", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                    Text(if (isMasterMuted) "MUTED" else "UNMUTED", color = if (isMasterMuted) AlertRed else IntegrityGreen, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-
-                            // Microphone Mute Toggle
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = {
-                                    isMicMuted = !isMicMuted
-                                    service?.sendSetMicMute(isMicMuted)
-                                }) {
-                                    Icon(
-                                        if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                                        contentDescription = "Microphone Mute",
-                                        tint = if (isMicMuted) AlertRed else IntegrityGreen
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text("Microphone", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                    Text(if (isMicMuted) "MUTED" else "ACTIVE", color = if (isMicMuted) AlertRed else IntegrityGreen, style = MaterialTheme.typography.labelSmall)
-=======
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -461,7 +416,6 @@ fun AdvancedAudioScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold
                                     )
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                 }
                             }
                         }
@@ -539,8 +493,6 @@ fun AdvancedAudioScreen(
                                         inactiveTrackColor = SurfaceElevated
                                     )
                                 )
-<<<<<<< HEAD
-=======
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -560,7 +512,6 @@ fun AdvancedAudioScreen(
                                         )
                                     }
                                 }
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             }
                             IconButton(
                                 onClick = {

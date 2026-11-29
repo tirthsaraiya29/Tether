@@ -153,8 +153,6 @@ internal sealed class ApplicationManager
         return list;
     }
 
-<<<<<<< HEAD
-=======
     private static readonly HashSet<string> BlockedBinaries = new(StringComparer.OrdinalIgnoreCase)
     {
         "cmd", "powershell", "pwsh", "mshta", "cscript", "wscript", "bash", "wsl", "sh", "reg", "vssadmin"
@@ -165,13 +163,10 @@ internal sealed class ApplicationManager
         ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".msc", ".reg"
     };
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     public static bool LaunchApplication(string pathOrName, string? arguments = null)
     {
         if (string.IsNullOrWhiteSpace(pathOrName)) return false;
 
-<<<<<<< HEAD
-=======
         pathOrName = pathOrName.Trim();
         if (arguments != null) arguments = arguments.Trim();
 
@@ -208,7 +203,6 @@ internal sealed class ApplicationManager
             return false;
         }
 
->>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         try
         {
             var psi = new ProcessStartInfo
