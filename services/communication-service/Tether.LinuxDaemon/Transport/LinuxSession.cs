@@ -340,7 +340,8 @@ public sealed class LinuxSession : IDisposable
             init.PublicKey,
             init.DeviceName,
             initFrameBytes,
-            init.Pake);
+            init.Pake,
+            phoneCapabilities: init.Capabilities);
 
         if (pairResp.Status == HandshakeStatus.PairingDenied)
         {
