@@ -307,10 +307,11 @@ public sealed class LinuxDesktopManager
     private static async Task<bool> RunSessionToolAsync(
         string tool,
         IReadOnlyList<string> args,
+        LinuxSessionInfo session,
         TimeSpan timeout,
         CancellationToken ct)
     {
-        using var process = Process.Start(PlatformDetection.CreateSessionProcessInfo(tool, args, redirectOutput: true));
+        using var process = Process.Start(PlatformDetection.CreateSessionProcessInfo(tool, args, session, redirectOutput: true));
         if (process == null) return false;
 
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
@@ -346,7 +347,7 @@ public sealed class LinuxDesktopManager
         if (string.IsNullOrEmpty(cat)) return null;
 
         using var process = Process.Start(
-            PlatformDetection.CreateSessionProcessInfo(cat, new[] { path }, redirectOutput: true));
+            PlatformDetection.CreateSessionProcessInfo(cat, new[] { path }, session, redirectOutput: true));
         if (process == null) return null;
 
         var stderrTask = process.StandardError.ReadToEndAsync();
@@ -458,7 +459,7 @@ public sealed class LinuxDesktopManager
                     string[] candidateArgs = candidate.Item2
                         .Select(arg => string.Equals(arg, initialPngPath, StringComparison.Ordinal) ? pngPath : arg)
                         .ToArray();
-                    if (await RunSessionToolAsync(candidate.Item1, candidateArgs, TimeSpan.FromSeconds(5), ct) &&
+                    if (await RunSessionToolAsync(candidate.Item1, candidateArgs, session, TimeSpan.FromSeconds(5), ct) &&
                         File.Exists(pngPath) && new FileInfo(pngPath).Length is > 8 and <= 32 * 1024 * 1024)
                     {
                         captured = true;
@@ -487,7 +488,7 @@ public sealed class LinuxDesktopManager
                 "-y", jpgPath
             };
 
-            if (!await RunSessionToolAsync(ffmpeg, ffmpegArgs, TimeSpan.FromSeconds(8), ct))
+            if (!await RunSessionToolAsync(ffmpeg, ffmpegArgs, session, TimeSpan.FromSeconds(8), ct))
                 return Array.Empty<byte>();
 
             if (!File.Exists(jpgPath)) return Array.Empty<byte>();
