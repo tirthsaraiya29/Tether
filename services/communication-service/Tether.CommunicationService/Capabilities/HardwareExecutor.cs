@@ -66,6 +66,32 @@ public static class HardwareExecutor
         uint TokenInformationLength,
         out uint ReturnLength);
 
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthorityCount(IntPtr pSid);
+
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthority(IntPtr pSid, uint nSubAuthority);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SID_AND_ATTRIBUTES
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TOKEN_MANDATORY_LABEL
+    {
+        public SID_AND_ATTRIBUTES Label;
+    }
+
+    private const int TokenElevationType = 18;
+    private const int TokenIntegrityLevel = 25;
+    private const int TokenElevationTypeDefault = 1;
+    private const int TokenElevationTypeFull = 2;
+    private const int TokenElevationTypeLimited = 3;
+    private const uint SecurityMandatoryMediumRid = 0x2000;
+
     [DllImport("userenv.dll", SetLastError = true)]
     private static extern bool CreateEnvironmentBlock(
         out IntPtr lpEnvironment,
@@ -468,6 +494,95 @@ public static class HardwareExecutor
     /// it is not used unless the caller is an explicitly authorized privileged operation.
     /// </summary>
     internal static bool ShouldUseElevatedToken(bool callerExplicitlyAuthorized) => callerExplicitlyAuthorized;
+
+    /// <summary>
+    /// Selects a non-elevated interactive-user token. If WTS returns the full UAC token,
+    /// use its linked limited token. If a medium-or-lower token cannot be established,
+    /// fail closed rather than launching a desktop helper with administrator integrity.
+    /// </summary>
+    private static bool TryGetStandardUserToken(IntPtr sessionToken, out IntPtr standardToken, out bool ownsStandardToken)
+    {
+        standardToken = sessionToken;
+        ownsStandardToken = false;
+
+        IntPtr elevationBuffer = Marshal.AllocHGlobal(sizeof(int));
+        try
+        {
+            if (!GetTokenInformation(sessionToken, TokenElevationType, elevationBuffer,
+                    sizeof(int), out _))
+                return false;
+
+            int elevationType = Marshal.ReadInt32(elevationBuffer);
+            if (elevationType == TokenElevationTypeFull)
+            {
+                IntPtr linkedBuffer = Marshal.AllocHGlobal(IntPtr.Size);
+                try
+                {
+                    if (!GetTokenInformation(sessionToken, TokenLinkedToken, linkedBuffer,
+                            (uint)IntPtr.Size, out _))
+                        return false;
+
+                    standardToken = Marshal.ReadIntPtr(linkedBuffer);
+                    if (standardToken == IntPtr.Zero) return false;
+                    ownsStandardToken = true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(linkedBuffer);
+                }
+            }
+            else if (elevationType != TokenElevationTypeDefault &&
+                     elevationType != TokenElevationTypeLimited)
+            {
+                return false;
+            }
+
+            if (IsTokenAtMostMediumIntegrity(standardToken)) return true;
+
+            if (ownsStandardToken) CloseHandle(standardToken);
+            standardToken = IntPtr.Zero;
+            ownsStandardToken = false;
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(elevationBuffer);
+        }
+    }
+
+    private static bool IsTokenAtMostMediumIntegrity(IntPtr token)
+    {
+        if (!GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out uint required) ||
+            required == 0 || required > 4096)
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (error != 122 || required == 0 || required > 4096) return false;
+        }
+
+        IntPtr buffer = Marshal.AllocHGlobal((int)required);
+        try
+        {
+            if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, required, out _))
+                return false;
+
+            var label = Marshal.PtrToStructure<TOKEN_MANDATORY_LABEL>(buffer);
+            if (label.Label.Sid == IntPtr.Zero) return false;
+
+            IntPtr countPtr = GetSidSubAuthorityCount(label.Label.Sid);
+            if (countPtr == IntPtr.Zero) return false;
+            byte count = Marshal.ReadByte(countPtr);
+            if (count == 0) return false;
+
+            IntPtr ridPtr = GetSidSubAuthority(label.Label.Sid, (uint)(count - 1));
+            if (ridPtr == IntPtr.Zero) return false;
+            uint integrityRid = unchecked((uint)Marshal.ReadInt32(ridPtr));
+            return integrityRid <= SecurityMandatoryMediumRid;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
 
     private static bool SpawnHelperDaemonInUserSession(uint activeSession, ITetherLogger logger)
     {
