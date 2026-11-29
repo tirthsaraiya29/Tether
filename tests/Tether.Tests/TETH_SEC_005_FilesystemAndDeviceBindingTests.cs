@@ -260,6 +260,32 @@ public class TETH_SEC_005_FilesystemAndDeviceBindingTests : IDisposable
     }
 
     [Fact]
+    public void PromoteFileHandle_NoReplace_PreservesExistingDestination()
+    {
+        string sourceFile = Path.Combine(_testBaseDir, "source-no-replace.txt");
+        string destFile = Path.Combine(_testBaseDir, "dest-no-replace.txt");
+        File.WriteAllText(sourceFile, "NEW_CONTENT");
+        File.WriteAllText(destFile, "EXISTING_CONTENT");
+
+        using var hFile = CreateFile(
+            sourceFile,
+            GENERIC_READ | GENERIC_WRITE | DELETE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            IntPtr.Zero,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            IntPtr.Zero);
+
+        Assert.False(hFile.IsInvalid);
+
+        bool promoted = FileTransferServer.PromoteFileHandle(hFile, destFile, replaceIfExists: false);
+
+        Assert.False(promoted, "No-replace promotion must fail when the destination already exists.");
+        Assert.True(File.Exists(sourceFile), "Failed no-replace promotion must preserve the source staging file.");
+        Assert.Equal("EXISTING_CONTENT", File.ReadAllText(destFile));
+    }
+
+    [Fact]
     public void PromoteFileHandle_ExecutesAtomicHandleRename()
     {
         string sourceFile = Path.Combine(_testBaseDir, "source.txt");
