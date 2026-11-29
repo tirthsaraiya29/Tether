@@ -2676,19 +2676,23 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         val reqId = UUID.randomUUID().toString()
         val deferred = kotlinx.coroutines.CompletableDeferred<String>()
         pendingTokenRequests[reqId] = deferred
-        val cmdJson = JSONObject().apply {
-            put("type", "FILE_TRANSFER_TOKEN_REQUEST")
-            put("requestId", reqId)
-            put("timestamp", System.currentTimeMillis())
-        }
-        val transport = activeTransport ?: throw IllegalStateException("Active transport is null")
-        if (!transport.isConnected()) {
-            throw IllegalStateException("Transport socket is disconnected")
-        }
-        transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
-        
-        kotlinx.coroutines.withTimeout(10000L) {
-            deferred.await()
+        try {
+            val cmdJson = JSONObject().apply {
+                put("type", "FILE_TRANSFER_TOKEN_REQUEST")
+                put("requestId", reqId)
+                put("timestamp", System.currentTimeMillis())
+            }
+            val transport = activeTransport ?: throw IllegalStateException("Active transport is null")
+            if (!transport.isConnected()) {
+                throw IllegalStateException("Transport socket is disconnected")
+            }
+            transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
+            kotlinx.coroutines.withTimeout(10000L) {
+                deferred.await()
+            }
+        } finally {
+            // A failed send, timeout, cancellation, or disconnect must not leak a waiter.
+            pendingTokenRequests.remove(reqId, deferred)
         }
     }
 
