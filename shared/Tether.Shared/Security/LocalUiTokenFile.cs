@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -14,6 +15,7 @@ public sealed record LocalUiTokenRecord(string Token, DateTimeOffset ExpiresUtc)
 /// the file ACL applied at creation (SYSTEM/Administrators write, active console user read) is
 /// the actual access boundary. The service never creates the file with a weaker descriptor.
 /// </summary>
+[SupportedOSPlatform("windows")]
 public static class LocalUiTokenFile
 {
     public static readonly byte[] Entropy = "Tether_LocalUiToken_DPAPI_v2"u8.ToArray();

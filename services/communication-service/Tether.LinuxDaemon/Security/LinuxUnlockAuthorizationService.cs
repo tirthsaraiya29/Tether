@@ -26,13 +26,13 @@ public sealed class LinuxUnlockAuthorizationService
     private readonly ConcurrentDictionary<string, PendingChallenge> _pending = new(StringComparer.Ordinal);
     private static string Key(string sessionId, string requestId) => sessionId + "\n" + requestId;
 
-    public string? IssueChallenge(string sessionId, string deviceFingerprint, string requestId)
+    public string? IssueChallenge(string sessionId, string deviceFingerprint, string requestId, DateTimeOffset? nowUtc = null)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(deviceFingerprint) ||
             string.IsNullOrWhiteSpace(requestId) || requestId.Length > 64 || deviceFingerprint.Length > 256)
             return null;
 
-        var now = DateTimeOffset.UtcNow;
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
         foreach (var item in _pending.Where(kv => kv.Value.ExpiresUtc <= now).ToArray())
             _pending.TryRemove(item.Key, out _);
 

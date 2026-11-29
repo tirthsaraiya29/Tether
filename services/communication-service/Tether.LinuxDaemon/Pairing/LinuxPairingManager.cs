@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -15,6 +16,7 @@ using Tether.LinuxDaemon.Protocol;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.Pairing;
 

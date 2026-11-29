@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
@@ -13,6 +14,7 @@ namespace Tether.Shared.Security;
 /// the expected ImagePath and either its Authenticode publisher is the Tether publisher, or it is
 /// an unsigned portable/development build located in a directory the connecting user cannot modify.
 /// </summary>
+[SupportedOSPlatform("windows")]
 public static class ProcessImageTrust
 {
     private const uint ProcessQueryLimitedInformation = 0x1000;
