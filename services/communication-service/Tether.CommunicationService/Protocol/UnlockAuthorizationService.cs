@@ -9,7 +9,7 @@ namespace Tether.CommunicationService.Protocol;
 /// <summary>
 /// Server-side authorization for phone-triggered workstation unlock. A fresh random challenge is
 /// issued per (session, requestId), bound to the authenticated device fingerprint, and consumed
-/// exactly once. The phone must sign the challenge transcript with its pinned identity key within
+/// exactly once. The phone must sign the challenge transcript with its enrolled biometric-gated key within
 /// a short freshness window. Client-side biometrics are never treated as authorization.
 /// </summary>
 public sealed class UnlockAuthorizationService
@@ -30,6 +30,7 @@ public sealed class UnlockAuthorizationService
         DateTimeOffset ExpiresUtc);
 
     private readonly ConcurrentDictionary<string, PendingChallenge> _pending = new(StringComparer.Ordinal);
+    private readonly object _challengeCreationGate = new();
 
     private static string Key(string sessionId, string requestId) => sessionId + "\n" + requestId;
 
@@ -46,29 +47,30 @@ public sealed class UnlockAuthorizationService
         }
 
         var now = nowUtc ?? DateTimeOffset.UtcNow;
-        Cleanup(now);
-
-        if (_pending.Count >= MaxPendingChallenges)
+        lock (_challengeCreationGate)
         {
-            foreach (var key in _pending.Where(kvp => kvp.Value.ExpiresUtc <= now).Select(kvp => kvp.Key).ToList())
-            {
-                _pending.TryRemove(key, out _);
-            }
+            Cleanup(now);
             if (_pending.Count >= MaxPendingChallenges)
             {
                 return null;
             }
+
+            byte[] nonce = RandomNumberGenerator.GetBytes(32);
+            var pending = new PendingChallenge(
+                new string(sessionId),
+                new string(deviceFingerprint),
+                new string(requestId),
+                nonce,
+                now.Add(ChallengeLifetime));
+
+            if (!_pending.TryAdd(Key(sessionId, requestId), pending))
+            {
+                CryptographicOperations.ZeroMemory(nonce);
+                return null;
+            }
+
+            return Convert.ToBase64String(nonce);
         }
-
-        byte[] nonce = RandomNumberGenerator.GetBytes(32);
-        var pending = new PendingChallenge(new string(sessionId), new string(deviceFingerprint), new string(requestId), nonce, now.Add(ChallengeLifetime));
-
-        if (!_pending.TryAdd(Key(sessionId, requestId), pending))
-        {
-            return null;
-        }
-
-        return Convert.ToBase64String(nonce);
     }
 
     /// <summary>
@@ -129,10 +131,28 @@ public sealed class UnlockAuthorizationService
             return false;
         }
 
-        var clientTime = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+        DateTimeOffset clientTime;
+        try
+        {
+            clientTime = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            reason = "Unlock proof timestamp is outside the supported range";
+            return false;
+        }
+
         if (Math.Abs((now - clientTime).TotalSeconds) > ProofMaxAge.TotalSeconds)
         {
             reason = "Unlock proof timestamp outside freshness window";
+            return false;
+        }
+
+        // A 32-byte nonce encodes to exactly 44 Base64 characters. Bound all attacker-
+        // controlled encodings before allocating decoded buffers.
+        if (challengeBase64.Length != 44 || proofBase64.Length > 1024)
+        {
+            reason = "Unlock proof encoding exceeds protocol limits";
             return false;
         }
 
@@ -186,7 +206,9 @@ public sealed class UnlockAuthorizationService
             byte[] spki = Convert.FromBase64String(spkiBase64);
             using var ecdsa = ECDsa.Create();
             ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
-            return ecdsa.KeySize == 256;
+            var parameters = ecdsa.ExportParameters(includePrivateParameters: false);
+            return ecdsa.KeySize == 256 &&
+                   string.Equals(parameters.Curve.Oid.Value, "1.2.840.10045.3.1.7", StringComparison.Ordinal);
         }
         catch
         {
