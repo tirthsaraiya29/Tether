@@ -870,7 +870,8 @@ public sealed class LinuxPairingManager
 
                         psiGui.ArgumentList.Add("--text-info");
                         psiGui.ArgumentList.Add("--title=Tether Pairing Request");
-                        psiGui.ArgumentList.Add("--filename=-");
+                        psiGui.ArgumentList.Add("--width=520");
+                        psiGui.ArgumentList.Add("--height=360");
                         psiGui.ArgumentList.Add("--timeout=60");
                     }
                     else if (useKdialog)
