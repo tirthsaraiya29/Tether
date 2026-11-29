@@ -245,7 +245,12 @@ public static class LinuxHardwareExecutor
             psi.FileName = tool;
         }
 
-        psi.ArgumentList.Add(tool);
+        // The tool name is argv[0] only when runuser is the executable.
+        // Direct execution must receive only the requested subcommand arguments.
+        if (dropPrivileges)
+        {
+            psi.ArgumentList.Add(tool);
+        }
         foreach (var a in args) psi.ArgumentList.Add(a);
 
         string runtimeDir = !string.IsNullOrEmpty(session.XdgRuntimeDir)
