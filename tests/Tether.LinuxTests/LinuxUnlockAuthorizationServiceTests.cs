@@ -148,7 +148,7 @@ public sealed class LinuxUnlockAuthorizationServiceTests
             unlockSpki, identitySpki, out string reason);
 
         Assert.False(accepted);
-        Assert.Contains("timestamp", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.True(reason.Contains("timestamp", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(0, service.PendingCount);
     }
 
