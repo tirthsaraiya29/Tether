@@ -103,8 +103,6 @@ jobs:
         run: |
           BUNDLE="$RUNNER_TEMP/tether-linux-x64"
           mkdir -p "$BUNDLE"
-          cp -a "$RUNNER_TEMP/tether-linux-x64/daemon" "$BUNDLE/daemon"
-          cp -a "$RUNNER_TEMP/tether-linux-x64/cli" "$BUNDLE/cli"
           install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
           printf '%s\n' "linux-x64" > "$BUNDLE/RUNTIME_ID"
           tar -czf "$RUNNER_TEMP/tether-linux-x64.tar.gz" -C "$BUNDLE" .
