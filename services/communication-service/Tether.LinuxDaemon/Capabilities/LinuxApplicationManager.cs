@@ -249,39 +249,42 @@ public static class LinuxApplicationManager
     {
         if (string.IsNullOrWhiteSpace(appNameOrExec)) return false;
 
+        // Only launch an installed desktop-entry ID. Never accept executable paths,
+        // command lines, shell fragments, or arbitrary arguments from a paired device.
+        string desktopId = appNameOrExec.Trim();
+        if (desktopId.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase))
+            desktopId = desktopId[..^8];
+
+        if (!Regex.IsMatch(desktopId, @"^[A-Za-z0-9_.-]{1,255}$"))
+        {
+            logger.Warning("LinuxApplicationManager: Rejected APP_LAUNCH value that is not a desktop-entry ID.");
+            return false;
+        }
+
         try
         {
-            // If desktop file id, try gtk-launch
-            string clean = appNameOrExec.Trim();
-            if (clean.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase))
+            var psi = PlatformDetection.CreateSessionProcessInfo("gtk-launch", new[] { desktopId });
+            using var process = Process.Start(psi);
+            if (process == null) return false;
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try
             {
-                clean = clean.Substring(0, clean.Length - 8);
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+                logger.Warning("LinuxApplicationManager: gtk-launch timed out.");
+                return false;
             }
 
-            var psi = PlatformDetection.CreateSessionProcessInfo("gtk-launch", new[] { clean });
-            using (var p = Process.Start(psi))
-            {
-                if (p != null)
-                {
-                    await p.WaitForExitAsync();
-                    if (p.ExitCode == 0) return true;
-                }
-            }
-
-            // Fallback: spawn the binary directly, still as the desktop user.
-            string exe = clean.Split(' ')[0];
-            if (string.IsNullOrWhiteSpace(exe)) return false;
-            var directArgs = clean.Length > exe.Length
-                ? clean.Substring(exe.Length).Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                : Array.Empty<string>();
-
-            var psiDirect = PlatformDetection.CreateSessionProcessInfo(exe, directArgs);
-            using var pDirect = Process.Start(psiDirect);
-            return pDirect != null;
+            return process.ExitCode == 0;
         }
         catch (Exception ex)
         {
-            logger.Warning($"LinuxApplicationManager: LaunchAppAsync '{appNameOrExec}' error: {ex.Message}");
+            logger.Warning($"LinuxApplicationManager: LaunchAppAsync failed: {ex.Message}");
             return false;
         }
     }
