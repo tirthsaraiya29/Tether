@@ -105,6 +105,7 @@ jobs:
           mkdir -p "$BUNDLE"
           install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
           printf '%s\n' "linux-x64" > "$BUNDLE/RUNTIME_ID"
+          (cd "$BUNDLE" && find daemon cli -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum pam_tether.so RUNTIME_ID >> SHA256SUMS)
           tar -czf "$RUNNER_TEMP/tether-linux-x64.tar.gz" -C "$BUNDLE" .
           sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
 
@@ -159,6 +160,7 @@ jobs:
           test -x "$BUNDLE/cli/tetherctl"
           install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
           printf '%s\n' "linux-arm64" > "$BUNDLE/RUNTIME_ID"
+          (cd "$BUNDLE" && find daemon cli -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum pam_tether.so RUNTIME_ID >> SHA256SUMS)
           tar -czf "$RUNNER_TEMP/tether-linux-arm64.tar.gz" -C "$BUNDLE" .
           sha256sum "$RUNNER_TEMP/tether-linux-arm64.tar.gz" > "$RUNNER_TEMP/tether-linux-arm64.tar.gz.sha256"
 
