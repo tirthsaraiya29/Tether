@@ -137,6 +137,8 @@ public sealed class LinuxUnlockAuthorizationService
         return true;
     }
 
+    public int PendingCount => _pending.Count;
+
     public static bool IsValidUnlockPublicKey(string spkiBase64, string? identitySpkiBase64)
     {
         if (string.IsNullOrWhiteSpace(spkiBase64) || spkiBase64.Length > 4096 ||
