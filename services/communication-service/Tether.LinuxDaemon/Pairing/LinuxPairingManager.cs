@@ -63,6 +63,7 @@ public sealed class LinuxPairingManager
     private readonly LinuxDeviceManager _deviceManager;
     private readonly LinuxTrustStore _trustStore;
     private readonly ConcurrentDictionary<string, PendingLinuxPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _pendingCreationGate = new();
 
     public LinuxPairingManager(
         IEventBus eventBus,
@@ -88,6 +89,9 @@ public sealed class LinuxPairingManager
         byte[] initBytes,
         string pakeVersion)
     {
+        // Capacity checks and insertion must be atomic across concurrent handshake requests.
+        lock (_pendingCreationGate)
+        {
         CleanupExpired();
 
         byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
@@ -199,6 +203,7 @@ public sealed class LinuxPairingManager
 
         ShowSecurePairingPrompt(phoneDisplayName, pin);
         return (pending, response, responseBytes);
+        }
     }
 
     public IReadOnlyCollection<PendingLinuxPairing> GetPendingRequests()
