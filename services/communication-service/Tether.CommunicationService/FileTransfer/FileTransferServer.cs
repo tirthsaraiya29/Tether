@@ -1293,16 +1293,11 @@ public class FileTransferServer : IHostedService
                     fullPath = Path.Combine(fullPath, safeName);
                 }
 
-                // Disallow overwriting read-only, hidden, or reparse point files
+                // Never silently replace an existing user file. The upload endpoint has no
+                // explicit overwrite-consent handshake, so collisions must fail closed.
                 if (File.Exists(fullPath))
                 {
-                    var existingAttrs = File.GetAttributes(fullPath);
-                    if ((existingAttrs & FileAttributes.ReparsePoint) != 0 ||
-                        (existingAttrs & FileAttributes.ReadOnly) != 0 ||
-                        (existingAttrs & FileAttributes.System) != 0)
-                    {
-                        return Results.BadRequest("Cannot overwrite protected or reparse destination file");
-                    }
+                    return Results.StatusCode(StatusCodes.Status409Conflict);
                 }
 
                 // Check free space on target volume
@@ -1471,19 +1466,17 @@ public class FileTransferServer : IHostedService
                         return Results.BadRequest("Destination hierarchy contains reparse points");
                     }
 
+                    // Recheck immediately before promotion. Another transfer or local process may
+                    // have created the destination after the initial validation.
                     if (File.Exists(fullPath))
                     {
-                        var destAttrs = File.GetAttributes(fullPath);
-                        if ((destAttrs & (FileAttributes.ReparsePoint | FileAttributes.ReadOnly | FileAttributes.System | FileAttributes.Hidden)) != 0)
-                        {
-                            tempStream.Dispose();
-                            try { File.Delete(tempPath); } catch { }
-                            return Results.BadRequest("Cannot overwrite protected or reparse destination file");
-                        }
+                        tempStream.Dispose();
+                        try { File.Delete(tempPath); } catch { }
+                        return Results.StatusCode(StatusCodes.Status409Conflict);
                     }
 
                     // Atomically promote the open handle to destination (strictly fail closed, zero copy fallback)
-                    if (!PromoteFileHandle(handle, fullPath))
+                    if (!PromoteFileHandle(handle, fullPath, replaceIfExists: false))
                     {
                         int err = Marshal.GetLastWin32Error();
                         _logger.Error($"Atomic promotion of {tempPath} to {fullPath} failed: Win32 error {err}");

@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import java.security.MessageDigest
 import android.content.Context
+import android.content.ContentValues
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -26,6 +27,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
@@ -45,6 +47,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
@@ -1942,19 +1945,36 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                             throw IllegalArgumentException("Invalid filename in file receive request")
                         }
 
-                        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                        if (!downloadsDir.exists()) {
-                            downloadsDir.mkdirs()
+                        // Use MediaStore instead of direct public-storage paths. This keeps
+                        // incoming transfers compatible with scoped storage and avoids requiring
+                        // MANAGE_EXTERNAL_STORAGE just to receive a file.
+                        val safeDisplayName = safeFileName
+                            .replace('/', '_')
+                            .replace('\\', '_')
+                            .filterNot { Character.isISOControl(it) }
+                            .ifBlank { "tether_received_${System.currentTimeMillis()}" }
+                        val values = ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, safeDisplayName)
+                            put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
                         }
-                        val destFile = File(downloadsDir, safeFileName)
-                        if (!destFile.canonicalPath.startsWith(downloadsDir.canonicalPath)) {
-                            throw SecurityException("Path traversal attempt detected in file receive request")
+                        val destUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                            ?: throw IOException("Could not create a Downloads entry for the incoming file")
+
+                        try {
+                            FileTransferClient.downloadFile(hostIp, windowsPath, destUri, this@TetherLanService, token)
+                            val publishValues = ContentValues().apply {
+                                put(MediaStore.MediaColumns.IS_PENDING, 0)
+                            }
+                            if (contentResolver.update(destUri, publishValues, null, null) != 1) {
+                                throw IOException("Could not publish the verified file in Downloads")
+                            }
+                        } catch (e: Exception) {
+                            try { contentResolver.delete(destUri, null, null) } catch (_: Exception) { }
+                            throw e
                         }
 
-                        val destUri = Uri.fromFile(destFile)
-                        
-                        FileTransferClient.downloadFile(hostIp, windowsPath, destUri, this@TetherLanService, token)
-                        
                         val responseJson = JSONObject().apply {
                             put("type", "FS_TRANSFER_STATUS")
                             put("requestId", requestId)
@@ -2676,19 +2696,23 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         val reqId = UUID.randomUUID().toString()
         val deferred = kotlinx.coroutines.CompletableDeferred<String>()
         pendingTokenRequests[reqId] = deferred
-        val cmdJson = JSONObject().apply {
-            put("type", "FILE_TRANSFER_TOKEN_REQUEST")
-            put("requestId", reqId)
-            put("timestamp", System.currentTimeMillis())
-        }
-        val transport = activeTransport ?: throw IllegalStateException("Active transport is null")
-        if (!transport.isConnected()) {
-            throw IllegalStateException("Transport socket is disconnected")
-        }
-        transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
-        
-        kotlinx.coroutines.withTimeout(10000L) {
-            deferred.await()
+        try {
+            val cmdJson = JSONObject().apply {
+                put("type", "FILE_TRANSFER_TOKEN_REQUEST")
+                put("requestId", reqId)
+                put("timestamp", System.currentTimeMillis())
+            }
+            val transport = activeTransport ?: throw IllegalStateException("Active transport is null")
+            if (!transport.isConnected()) {
+                throw IllegalStateException("Transport socket is disconnected")
+            }
+            transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
+            kotlinx.coroutines.withTimeout(10000L) {
+                deferred.await()
+            }
+        } finally {
+            // A failed send, timeout, cancellation, or disconnect must not leak a waiter.
+            pendingTokenRequests.remove(reqId, deferred)
         }
     }
 
