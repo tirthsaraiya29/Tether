@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Tether Linux Production Installer
-# Supported on Fedora, RHEL, CentOS, Ubuntu, Debian, Arch Linux
+# Supported: glibc + systemd + PAM on linux-x64 and linux-arm64 (Fedora, RHEL, Ubuntu, Debian, Arch).
 
-echo "=== Tether Linux Production Installer ==="
+echo "=== Tether Linux Installer (glibc/systemd, x64/arm64) ==="
 
 if [[ $EUID -ne 0 ]]; then
    echo "[ERROR] This installer must be run as root. Use: sudo ./install.sh"
