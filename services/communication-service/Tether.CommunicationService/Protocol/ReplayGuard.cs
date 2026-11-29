@@ -20,7 +20,7 @@ public sealed class ReplayGuard
     private static readonly TimeSpan RetentionPadding = TimeSpan.FromSeconds(30);
 
     private readonly TimeSpan _window;
-    private readonly Dictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _seen = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
 
     public ReplayGuard(TimeSpan? window = null)
@@ -67,7 +67,17 @@ public sealed class ReplayGuard
                 return false;
             }
 
-            var clientTime = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+            DateTimeOffset clientTime;
+            try
+            {
+                clientTime = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                reason = "Request timestamp is outside the supported range";
+                return false;
+            }
+
             if (Math.Abs((now - clientTime).TotalSeconds) > _window.TotalSeconds)
             {
                 reason = "Request timestamp outside freshness window";
