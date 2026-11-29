@@ -113,8 +113,8 @@ jobs:
         with:
           name: tether-linux-x64-release
           path: |
-            \${{ runner.temp }}/tether-linux-x64.tar.gz
-            \${{ runner.temp }}/tether-linux-x64.tar.gz.sha256
+            ${{ runner.temp }}/tether-linux-x64.tar.gz
+            ${{ runner.temp }}/tether-linux-x64.tar.gz.sha256
           if-no-files-found: error
 
       - name: Upload test results
@@ -167,8 +167,8 @@ jobs:
         with:
           name: tether-linux-arm64-release
           path: |
-            \${{ runner.temp }}/tether-linux-arm64.tar.gz
-            \${{ runner.temp }}/tether-linux-arm64.tar.gz.sha256
+            ${{ runner.temp }}/tether-linux-arm64.tar.gz
+            ${{ runner.temp }}/tether-linux-arm64.tar.gz.sha256
           if-no-files-found: error
 
 
