@@ -113,8 +113,8 @@ public class LinuxPairingAndSessionTests : IDisposable
         string phoneParticipantId = PakeProtocol.PhoneParticipantId(phoneFingerprint);
         var participant = PakeProtocol.CreateParticipant(phoneParticipantId, pending.Pin);
 
-        participant.ValidateRound1PayloadReceived(PakeProtocol.FromWire(response.PakeRound1!));
         PakeRound1Wire clientRound1 = PakeProtocol.ToWire(participant.CreateRound1PayloadToSend());
+        participant.ValidateRound1PayloadReceived(PakeProtocol.FromWire(response.PakeRound1!));
 
         bool round1Accepted = _pairingManager.TryProcessPakeRound1(
             response.RequestId!,
@@ -177,12 +177,11 @@ public class LinuxPairingAndSessionTests : IDisposable
         for (int attempt = 1; attempt <= LinuxPairingManager.MaxFailedAttempts; attempt++)
         {
             var participant = PakeProtocol.CreateParticipant(phoneParticipantId, "000000");
+            PakeRound1Wire clientRound1 = PakeProtocol.ToWire(participant.CreateRound1PayloadToSend());
             participant.ValidateRound1PayloadReceived(
                 PakeProtocol.FromWire(pending.ServerRound1 is null
                     ? response.PakeRound1!
                     : PakeProtocol.ToWire(pending.ServerRound1)));
-
-            PakeRound1Wire clientRound1 = PakeProtocol.ToWire(participant.CreateRound1PayloadToSend());
             bool accepted = _pairingManager.TryProcessPakeRound1(
                 response.RequestId!,
                 clientRound1,
