@@ -349,9 +349,12 @@ public sealed class LinuxDesktopManager
             return Array.Empty<byte>();
         }
 
-        if (!PlatformDetection.IsSafeNonRootDesktopSession(session))
+        if (!PlatformDetection.IsSafeNonRootDesktopSession(session) ||
+            (!PlatformDetection.IsRoot &&
+             (geteuid() != session.Uid ||
+              !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal))))
         {
-            _logger.Warning("LinuxDesktopManager: Refusing Wayland capture without a verified active non-root local session.");
+            _logger.Warning("LinuxDesktopManager: Refusing Wayland capture without a verified active session owned by the daemon's user context.");
             return Array.Empty<byte>();
         }
 
@@ -394,6 +397,8 @@ public sealed class LinuxDesktopManager
                 if (!IsTrustedSystemBinary(candidate.Item1)) continue;
                 try
                 {
+                    if (File.Exists(pngPath)) File.Delete(pngPath);
+                    pngPath = CreateSessionTempFile(session.Uid, ".png");
                     if (await RunSessionToolAsync(candidate.Item1, candidate.Item2, TimeSpan.FromSeconds(5), ct) &&
                         File.Exists(pngPath) && new FileInfo(pngPath).Length is > 8 and <= 32 * 1024 * 1024)
                     {
