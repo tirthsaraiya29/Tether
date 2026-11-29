@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
 using System.IO;
 using Tether.CommunicationService.Devices;
 using Tether.CommunicationService.Pairing;
@@ -39,6 +43,47 @@ public class TETH_SEC_011_PairingThrottleTests
             Assert.True(manager.IsSourceThrottled("203.0.113.9"));
             Assert.False(manager.IsSourceThrottled("198.51.100.4"));
             Assert.False(manager.IsSourceThrottled(""));
+        }
+        finally
+        {
+            identity.Dispose();
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void ConcurrentPairingCreation_CannotExceedPerPhonePendingLimit()
+    {
+        var (manager, _, dir, identity) = Create();
+        using var phoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        manager.CapabilityApprover = _ => Array.Empty<string>();
+        var statuses = new ConcurrentBag<HandshakeStatus>();
+        string phoneSpki = Convert.ToBase64String(phoneKey.ExportSubjectPublicKeyInfo());
+        string hostSpki = identity.GetPublicKeySpkiBase64();
+
+        try
+        {
+            Parallel.For(0, 64, i =>
+            {
+                var result = manager.CreatePairingResponse(
+                    identity.DeviceId,
+                    identity.DeviceName,
+                    hostSpki,
+                    "FILES,NOTIFICATIONS,MEDIA,APP_LAUNCH",
+                    phoneSpki,
+                    "CapacityTestPhone",
+                    new byte[] { 1, 2, 3, 4 },
+                    phoneCapabilities: "",
+                    source: "192.0.2.40",
+                    pakeVersion: PakeProtocol.Version);
+
+                statuses.Add(result.response.Status);
+            });
+
+            Assert.Equal(PairingManager.MaxPendingPerPhone,
+                statuses.Count(status => status == HandshakeStatus.PairingPending));
+            Assert.Equal(64 - PairingManager.MaxPendingPerPhone,
+                statuses.Count(status => status == HandshakeStatus.PairingDenied));
         }
         finally
         {
