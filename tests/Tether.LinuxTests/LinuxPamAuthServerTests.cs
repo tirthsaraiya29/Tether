@@ -46,6 +46,16 @@ public class LinuxPamAuthServerTests : IDisposable
         catch { }
     }
 
+    [Theory]
+    [InlineData(0u, 1000u, true)]
+    [InlineData(1000u, 1000u, true)]
+    [InlineData(1001u, 1000u, false)]
+    [InlineData(uint.MaxValue, 1000u, false)]
+    public void PamStatus_AuthorizesOnlyRootOrActiveSessionUser(uint peerUid, uint activeUid, bool expected)
+    {
+        Assert.Equal(expected, LinuxPamAuthServer.IsStatusPeerAuthorized(peerUid, activeUid));
+    }
+
     [Fact]
     public void ArmUnlockGrant_AllowsSingleConsumption_AndExpires()
     {
