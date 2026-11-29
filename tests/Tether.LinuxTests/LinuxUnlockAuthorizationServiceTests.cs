@@ -1,6 +1,8 @@
 using System;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Tether.LinuxDaemon.Security;
 using Tether.LinuxDaemon.Devices;
 using Tether.LinuxDaemon.Trust;
@@ -128,6 +130,42 @@ public sealed class LinuxUnlockAuthorizationServiceTests
 
         Assert.Contains("LOCK", device.Capabilities);
         Assert.DoesNotContain("POWER_ELEVATED", device.Capabilities);
+        Assert.DoesNotContain("LINUX_ADMIN", device.Capabilities);
+    }
+
+    [Fact]
+    public void OutOfRangeTimestamp_IsRejectedWithoutThrowing()
+    {
+        using var identity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var unlock = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string identitySpki = Convert.ToBase64String(identity.ExportSubjectPublicKeyInfo());
+        string unlockSpki = Convert.ToBase64String(unlock.ExportSubjectPublicKeyInfo());
+        var service = new LinuxUnlockAuthorizationService();
+        string challenge = service.IssueChallenge("session-a", "AA:BB", "unlock-range")!;
+
+        bool accepted = service.TryAuthorize(
+            "session-a", "AA:BB", "unlock-range", challenge, "AA==", long.MaxValue,
+            unlockSpki, identitySpki, out string reason);
+
+        Assert.False(accepted);
+        Assert.Contains("timestamp", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, service.PendingCount);
+    }
+
+    [Fact]
+    public void ConcurrentChallengeIssuance_NeverExceedsCapacity()
+    {
+        var service = new LinuxUnlockAuthorizationService();
+        int issued = 0;
+
+        Parallel.For(0, LinuxUnlockAuthorizationService.MaxPendingChallenges * 4, i =>
+        {
+            if (service.IssueChallenge("session-a", "AA:BB", $"unlock-{i}") != null)
+                Interlocked.Increment(ref issued);
+        });
+
+        Assert.Equal(LinuxUnlockAuthorizationService.MaxPendingChallenges, issued);
+        Assert.Equal(LinuxUnlockAuthorizationService.MaxPendingChallenges, service.PendingCount);
     }
 
     [Fact]
