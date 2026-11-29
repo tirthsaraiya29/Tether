@@ -579,7 +579,14 @@ object FileTransferClient {
         customPinnedKey: ByteArray? = null,
         onProgress: ((bytesTransferred: Long, totalBytes: Long, speedBps: Long, etaSec: Long) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
+        // A streamed POST is not safe to replay after an ambiguous disconnect: the
+        // receiver may already have committed it. Let the caller decide whether to retry.
         val client = getPinnedClient(context, customPinnedKey, hostIp)
+            .newBuilder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
         val resolvedFileName = queryDisplayName(context, sourceUri)
         val transferId = UUID.randomUUID().hashCode() and Int.MAX_VALUE
 
