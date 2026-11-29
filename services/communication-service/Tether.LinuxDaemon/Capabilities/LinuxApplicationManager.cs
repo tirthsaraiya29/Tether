@@ -79,7 +79,6 @@ public static class LinuxApplicationManager
     private static LinuxInstalledApp? ParseDesktopFile(string path)
     {
         string? name = null;
-        string? exec = null;
         string? icon = null;
         bool noDisplay = false;
         bool isApplication = false;
@@ -103,10 +102,6 @@ public static class LinuxApplicationManager
             {
                 name = line.Substring(5).Trim();
             }
-            else if (line.StartsWith("Exec=", StringComparison.OrdinalIgnoreCase) && exec == null)
-            {
-                exec = line.Substring(5).Trim();
-            }
             else if (line.StartsWith("Icon=", StringComparison.OrdinalIgnoreCase) && icon == null)
             {
                 icon = line.Substring(5).Trim();
@@ -125,15 +120,19 @@ public static class LinuxApplicationManager
             return null;
         }
 
-        // Clean exec flags (%u, %f, %U, %F, etc.)
-        string cleanExec = exec != null ? Regex.Replace(exec, @"%[a-zA-Z]", "").Trim() : Path.GetFileNameWithoutExtension(path);
+        // Return the desktop-entry identifier, never the untrusted Exec command.
+        // Launching is restricted to desktop entries via gtk-launch; no client text
+        // is ever interpreted as an executable path or shell command.
+        string desktopId = Path.GetFileNameWithoutExtension(path);
+        if (!Regex.IsMatch(desktopId, @"^[A-Za-z0-9_.-]{1,255}$"))
+            return null;
 
         string? iconB64 = ResolveIconBase64(icon);
 
         return new LinuxInstalledApp
         {
             Name = name,
-            Path = cleanExec,
+            Path = desktopId,
             IconB64 = iconB64
         };
     }
