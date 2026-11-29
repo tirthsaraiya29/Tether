@@ -46,9 +46,15 @@ object UpdateChecker {
         return isDebuggable
     }
 
+<<<<<<< HEAD
     suspend fun fetchLatestRelease(context: Context): UpdateInfo? = withContext(Dispatchers.IO) {
         if (isDebugMode(context)) {
             Log.d(TAG, "Debug build detected - update checks bypassed.")
+=======
+    suspend fun fetchLatestRelease(context: Context, force: Boolean = false): UpdateInfo? = withContext(Dispatchers.IO) {
+        if (!force && isDebugMode(context)) {
+            Log.d(TAG, "Debug build detected - background update checks bypassed.")
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             return@withContext null
         }
 
@@ -61,7 +67,11 @@ object UpdateChecker {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "Tether-Android-UpdateChecker")
+<<<<<<< HEAD
                 if (!cachedEtag.isNullOrBlank()) {
+=======
+                if (!force && !cachedEtag.isNullOrBlank()) {
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                     setRequestProperty("If-None-Match", cachedEtag)
                 }
                 connectTimeout = 8_000

@@ -1,3 +1,8 @@
+<<<<<<< HEAD
+=======
+﻿using System.Security.Principal;
+using System.Security.AccessControl;
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -64,6 +69,35 @@ public static class HardwareExecutor
         uint TokenInformationLength,
         out uint ReturnLength);
 
+<<<<<<< HEAD
+=======
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthorityCount(IntPtr pSid);
+
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthority(IntPtr pSid, uint nSubAuthority);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SID_AND_ATTRIBUTES
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TOKEN_MANDATORY_LABEL
+    {
+        public SID_AND_ATTRIBUTES Label;
+    }
+
+    private const int TokenElevationType = 18;
+    private const int TokenIntegrityLevel = 25;
+    private const int TokenElevationTypeDefault = 1;
+    private const int TokenElevationTypeFull = 2;
+    private const int TokenElevationTypeLimited = 3;
+    private const uint SecurityMandatoryMediumRid = 0x2000;
+
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     [DllImport("userenv.dll", SetLastError = true)]
     private static extern bool CreateEnvironmentBlock(
         out IntPtr lpEnvironment,
@@ -97,6 +131,12 @@ public static class HardwareExecutor
     private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+<<<<<<< HEAD
+=======
+    private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
 
     [DllImport("powrprof.dll", SetLastError = true)]
@@ -178,6 +218,15 @@ public static class HardwareExecutor
         return ok ? vol : -1;
     }
 
+<<<<<<< HEAD
+=======
+    public static bool GetSystemMuteInUserSession(ITetherLogger logger)
+    {
+        bool ok = RunHelperAsUser(new[] { "get-mute" }, logger, out int mute);
+        return ok && mute == 1;
+    }
+
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     public static int GetSystemBrightnessLevelInUserSession(ITetherLogger logger)
     {
         bool ok = RunHelperAsUser(new[] { "get-brightness" }, logger, out int bri);
@@ -242,10 +291,24 @@ public static class HardwareExecutor
             switch (cmd)
             {
                 case "unlock":
+<<<<<<< HEAD
+=======
+                    if (!IsWorkstationLockedInActiveSession())
+                    {
+                        ResetUnlockEvent(@"Global\TetherPhoneAppUnlocked", logger);
+                        logger.Info("HardwareExecutor: Workstation is already unlocked; cleared any stale unlock signal.");
+                        return true;
+                    }
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                     return SignalUnlockEvent(@"Global\TetherPhoneAppUnlocked", logger);
 
                 case "lock":
                 case "lock_now":
+<<<<<<< HEAD
+=======
+                case "panic":
+                    ResetUnlockEvent(@"Global\TetherPhoneAppUnlocked", logger);
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                     bool locked = LockWorkStation();
                     if (!locked)
                     {
@@ -315,6 +378,24 @@ public static class HardwareExecutor
                     logger.Info($"HardwareExecutor: toggle-mute -> {muteOk}");
                     return muteOk;
 
+<<<<<<< HEAD
+=======
+                case "volume_mute_on":
+                case "mute_on":
+                    bool muteOnOk = RunHelperAsUser(new[] { "set-mute", "true" }, logger, out _);
+                    if (muteOnOk) RunHelperAsUser(new[] { "get-volume" }, logger, out currentVol);
+                    logger.Info($"HardwareExecutor: set-mute true -> {muteOnOk}");
+                    return muteOnOk;
+
+                case "volume_mute_off":
+                case "unmute":
+                case "mute_off":
+                    bool muteOffOk = RunHelperAsUser(new[] { "set-mute", "false" }, logger, out _);
+                    if (muteOffOk) RunHelperAsUser(new[] { "get-volume" }, logger, out currentVol);
+                    logger.Info($"HardwareExecutor: set-mute false -> {muteOffOk}");
+                    return muteOffOk;
+
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 case "bright_get":
                 case "brightness_get":
                 case "get_brightness":
@@ -332,7 +413,11 @@ public static class HardwareExecutor
 
                 case "launch_browser":
                 case "browser":
+<<<<<<< HEAD
                     return LaunchInUserSession("cmd.exe /c start https://www.google.com", logger);
+=======
+                    return LaunchInUserSession("explorer.exe https://www.google.com", logger);
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
                 case "launch_task_manager":
                 case "taskmgr":
@@ -344,7 +429,11 @@ public static class HardwareExecutor
 
                 case "launch_settings":
                 case "settings":
+<<<<<<< HEAD
                     return LaunchInUserSession("cmd.exe /c start ms-settings:", logger);
+=======
+                    return LaunchInUserSession("explorer.exe ms-settings:", logger);
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
                 case "launch_calc":
                 case "calc":
@@ -404,6 +493,19 @@ public static class HardwareExecutor
             return false;
         }
 
+<<<<<<< HEAD
+=======
+        if (helperArgs.Length > 0 && string.Equals(helperArgs[0], "get-mute", StringComparison.OrdinalIgnoreCase))
+        {
+            if (exitCode == 0 || exitCode == 1)
+            {
+                numericResult = (int)exitCode;
+                return true;
+            }
+            return false;
+        }
+
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         bool isGetVolumeOrBrightness =
             helperArgs.Length > 0 &&
             (string.Equals(helperArgs[0], "get-volume", StringComparison.OrdinalIgnoreCase) ||
@@ -422,6 +524,7 @@ public static class HardwareExecutor
         return exitCode == 0;
     }
 
+<<<<<<< HEAD
     private static IntPtr GetBestSessionToken(IntPtr userToken, out IntPtr linkedTokenToClose, ITetherLogger? logger = null)
     {
         linkedTokenToClose = IntPtr.Zero;
@@ -445,11 +548,103 @@ public static class HardwareExecutor
             Marshal.FreeHGlobal(pLinked);
         }
         return userToken;
+=======
+    /// <summary>
+    /// Selects a non-elevated interactive-user token. If WTS returns the full UAC token,
+    /// use its linked limited token. If a medium-or-lower token cannot be established,
+    /// fail closed rather than launching a desktop helper with administrator integrity.
+    /// </summary>
+    private static bool TryGetStandardUserToken(IntPtr sessionToken, out IntPtr standardToken, out bool ownsStandardToken)
+    {
+        standardToken = sessionToken;
+        ownsStandardToken = false;
+
+        IntPtr elevationBuffer = Marshal.AllocHGlobal(sizeof(int));
+        try
+        {
+            if (!GetTokenInformation(sessionToken, TokenElevationType, elevationBuffer,
+                    sizeof(int), out _))
+                return false;
+
+            int elevationType = Marshal.ReadInt32(elevationBuffer);
+            if (elevationType == TokenElevationTypeFull)
+            {
+                IntPtr linkedBuffer = Marshal.AllocHGlobal(IntPtr.Size);
+                try
+                {
+                    if (!GetTokenInformation(sessionToken, TokenLinkedToken, linkedBuffer,
+                            (uint)IntPtr.Size, out _))
+                        return false;
+
+                    standardToken = Marshal.ReadIntPtr(linkedBuffer);
+                    if (standardToken == IntPtr.Zero) return false;
+                    ownsStandardToken = true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(linkedBuffer);
+                }
+            }
+            else if (elevationType != TokenElevationTypeDefault &&
+                     elevationType != TokenElevationTypeLimited)
+            {
+                return false;
+            }
+
+            if (IsTokenAtMostMediumIntegrity(standardToken)) return true;
+
+            if (ownsStandardToken) CloseHandle(standardToken);
+            standardToken = IntPtr.Zero;
+            ownsStandardToken = false;
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(elevationBuffer);
+        }
+    }
+
+    internal static bool IsIntegrityLevelAtMostMedium(uint integrityRid) => integrityRid <= SecurityMandatoryMediumRid;
+
+    private static bool IsTokenAtMostMediumIntegrity(IntPtr token)
+    {
+        if (!GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out uint required) ||
+            required == 0 || required > 4096)
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (error != 122 || required == 0 || required > 4096) return false;
+        }
+
+        IntPtr buffer = Marshal.AllocHGlobal((int)required);
+        try
+        {
+            if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, required, out _))
+                return false;
+
+            var label = Marshal.PtrToStructure<TOKEN_MANDATORY_LABEL>(buffer);
+            if (label.Label.Sid == IntPtr.Zero) return false;
+
+            IntPtr countPtr = GetSidSubAuthorityCount(label.Label.Sid);
+            if (countPtr == IntPtr.Zero) return false;
+            byte count = Marshal.ReadByte(countPtr);
+            if (count == 0) return false;
+
+            IntPtr ridPtr = GetSidSubAuthority(label.Label.Sid, (uint)(count - 1));
+            if (ridPtr == IntPtr.Zero) return false;
+            uint integrityRid = unchecked((uint)Marshal.ReadInt32(ridPtr));
+            return IsIntegrityLevelAtMostMedium(integrityRid);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     private static bool SpawnHelperDaemonInUserSession(uint activeSession, ITetherLogger logger)
     {
         if (!WTSQueryUserToken(activeSession, out IntPtr userToken))
+<<<<<<< HEAD
         {
             return false;
         }
@@ -461,11 +656,21 @@ public static class HardwareExecutor
             {
                 if (!DuplicateTokenEx(tokenToDuplicate, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
             {
+=======
+            return false;
+
+        try
+        {
+            if (!TryGetStandardUserToken(userToken, out IntPtr standardToken, out bool ownsStandardToken))
+            {
+                logger.Warning("HardwareExecutor: refusing to launch SessionHelper without a verified medium-integrity user token.");
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 return false;
             }
 
             try
             {
+<<<<<<< HEAD
                 uint sid = activeSession;
                 SetTokenInformation(primaryToken, TokenSessionId, ref sid, sizeof(uint));
 
@@ -526,29 +731,120 @@ public static class HardwareExecutor
             }
         }
         finally { CloseHandle(userToken); }
+=======
+                if (!DuplicateTokenEx(standardToken, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
+                {
+                    logger.Warning($"HardwareExecutor: DuplicateTokenEx failed err={Marshal.GetLastWin32Error()}.");
+                    return false;
+                }
+
+                try
+                {
+                    uint sessionId = activeSession;
+                    if (!SetTokenInformation(primaryToken, TokenSessionId, ref sessionId, sizeof(uint)))
+                    {
+                        logger.Warning($"HardwareExecutor: SetTokenInformation(TokenSessionId) failed err={Marshal.GetLastWin32Error()}.");
+                        return false;
+                    }
+
+                    if (!CreateEnvironmentBlock(out IntPtr envBlock, primaryToken, false))
+                    {
+                        logger.Warning($"HardwareExecutor: CreateEnvironmentBlock failed err={Marshal.GetLastWin32Error()}.");
+                        return false;
+                    }
+
+                    try
+                    {
+                        var startupInfo = new STARTUPINFO
+                        {
+                            cb = Marshal.SizeOf<STARTUPINFO>(),
+                            lpDesktop = @"WinSta0\Default"
+                        };
+                        string workingDir = Path.GetDirectoryName(SessionHelperPath) ?? AppContext.BaseDirectory;
+                        string commandLine = "\"" + SessionHelperPath + "\"";
+
+                        bool started = CreateProcessAsUser(
+                            primaryToken,
+                            SessionHelperPath,
+                            commandLine,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            false,
+                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                            envBlock,
+                            workingDir,
+                            ref startupInfo,
+                            out PROCESS_INFORMATION processInfo);
+
+                        if (!started)
+                        {
+                            logger.Warning($"HardwareExecutor: SessionHelper CreateProcessAsUser failed err={Marshal.GetLastWin32Error()}.");
+                            return false;
+                        }
+
+                        logger.Info($"HardwareExecutor: launched standard-token SessionHelper in session {activeSession} (PID {processInfo.dwProcessId}).");
+                        CloseHandle(processInfo.hProcess);
+                        CloseHandle(processInfo.hThread);
+                        return true;
+                    }
+                    finally
+                    {
+                        DestroyEnvironmentBlock(envBlock);
+                    }
+                }
+                finally
+                {
+                    CloseHandle(primaryToken);
+                }
+            }
+            finally
+            {
+                if (ownsStandardToken) CloseHandle(standardToken);
+            }
+        }
+        finally
+        {
+            CloseHandle(userToken);
+        }
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     private static long SpawnHelperDirectInUserSession(string cmdLine, uint activeSession, ITetherLogger logger)
     {
         if (!WTSQueryUserToken(activeSession, out IntPtr userToken))
         {
+<<<<<<< HEAD
             logger.Warning($"HardwareExecutor: WTSQueryUserToken failed err={Marshal.GetLastWin32Error()}.");
+=======
+            int error = Marshal.GetLastWin32Error();
+            if (error == 1008)
+                logger.Debug($"HardwareExecutor: WTSQueryUserToken session {activeSession} has no token (workstation locked/logon screen).");
+            else
+                logger.Warning($"HardwareExecutor: WTSQueryUserToken failed err={error}.");
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             return -1;
         }
 
         try
         {
+<<<<<<< HEAD
             IntPtr tokenToDuplicate = GetBestSessionToken(userToken, out IntPtr linkedTokenToClose, logger);
             try
             {
                 if (!DuplicateTokenEx(tokenToDuplicate, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
             {
                 logger.Warning($"HardwareExecutor: DuplicateTokenEx failed err={Marshal.GetLastWin32Error()}.");
+=======
+            if (!TryGetStandardUserToken(userToken, out IntPtr standardToken, out bool ownsStandardToken))
+            {
+                logger.Warning("HardwareExecutor: refusing one-shot helper without a verified medium-integrity user token.");
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 return -1;
             }
 
             try
             {
+<<<<<<< HEAD
                 uint sid = activeSession;
                 SetTokenInformation(primaryToken, TokenSessionId, ref sid, sizeof(uint));
 
@@ -615,12 +911,164 @@ public static class HardwareExecutor
             }
         }
         finally { CloseHandle(userToken); }
+=======
+                if (!DuplicateTokenEx(standardToken, 0x10000000, IntPtr.Zero, 2, 1, out IntPtr primaryToken))
+                {
+                    logger.Warning($"HardwareExecutor: DuplicateTokenEx failed err={Marshal.GetLastWin32Error()}.");
+                    return -1;
+                }
+
+                try
+                {
+                    uint sessionId = activeSession;
+                    if (!SetTokenInformation(primaryToken, TokenSessionId, ref sessionId, sizeof(uint)))
+                    {
+                        logger.Warning($"HardwareExecutor: SetTokenInformation(TokenSessionId) failed err={Marshal.GetLastWin32Error()}.");
+                        return -1;
+                    }
+
+                    if (!CreateEnvironmentBlock(out IntPtr envBlock, primaryToken, false))
+                    {
+                        logger.Warning($"HardwareExecutor: CreateEnvironmentBlock failed err={Marshal.GetLastWin32Error()}.");
+                        return -1;
+                    }
+
+                    try
+                    {
+                        var startupInfo = new STARTUPINFO
+                        {
+                            cb = Marshal.SizeOf<STARTUPINFO>(),
+                            lpDesktop = @"WinSta0\Default"
+                        };
+                        string workingDir = Path.GetDirectoryName(SessionHelperPath) ?? AppContext.BaseDirectory;
+                        var processInfo = new PROCESS_INFORMATION();
+
+                        bool started = CreateProcessAsUser(
+                            primaryToken,
+                            SessionHelperPath,
+                            cmdLine,
+                            IntPtr.Zero,
+                            IntPtr.Zero,
+                            false,
+                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                            envBlock,
+                            workingDir,
+                            ref startupInfo,
+                            out processInfo);
+
+                        if (!started)
+                        {
+                            logger.Warning($"HardwareExecutor: CreateProcessAsUser failed err={Marshal.GetLastWin32Error()} cmdLine={cmdLine}");
+                            return -1;
+                        }
+
+                        try
+                        {
+                            uint waitResult = WaitForSingleObject(processInfo.hProcess, 5000);
+                            if (waitResult != 0)
+                            {
+                                // Do not leave a timed-out helper running after its caller has failed.
+                                TerminateProcess(processInfo.hProcess, 1);
+                                WaitForSingleObject(processInfo.hProcess, 1000);
+                                logger.Warning("HardwareExecutor: helper process timed out and was terminated.");
+                                return -1;
+                            }
+
+                            if (!GetExitCodeProcess(processInfo.hProcess, out uint exitCode))
+                            {
+                                logger.Warning($"HardwareExecutor: GetExitCodeProcess failed err={Marshal.GetLastWin32Error()}.");
+                                return -1;
+                            }
+
+                            return exitCode;
+                        }
+                        finally
+                        {
+                            CloseHandle(processInfo.hProcess);
+                            CloseHandle(processInfo.hThread);
+                        }
+                    }
+                    finally
+                    {
+                        DestroyEnvironmentBlock(envBlock);
+                    }
+                }
+                finally
+                {
+                    CloseHandle(primaryToken);
+                }
+            }
+            finally
+            {
+                if (ownsStandardToken) CloseHandle(standardToken);
+            }
+        }
+        finally
+        {
+            CloseHandle(userToken);
+        }
+    }
+
+    private static bool IsWorkstationLockedInActiveSession()
+    {
+        try
+        {
+            uint activeSession = WTSGetActiveConsoleSessionId();
+            if (activeSession == 0xFFFFFFFF) return true;
+
+            var logonProcesses = Process.GetProcessesByName("LogonUI");
+            try
+            {
+                foreach (var p in logonProcesses)
+                {
+                    try
+                    {
+                        if ((uint)p.SessionId == activeSession) return true;
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                foreach (var p in logonProcesses) { try { p.Dispose(); } catch { } }
+            }
+            return false;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    public static void ResetUnlockEvent(string eventName = @"Global\TetherPhoneAppUnlocked", ITetherLogger? logger = null)
+    {
+        try
+        {
+            if (EventWaitHandleAcl.TryOpenExisting(eventName, System.Security.AccessControl.EventWaitHandleRights.Modify | System.Security.AccessControl.EventWaitHandleRights.ReadPermissions, out var evt))
+            {
+                using (evt)
+                {
+                    var accessControl = evt.GetAccessControl();
+                    var owner = accessControl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                    if (owner != null && (owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)))
+                    {
+                        evt.Reset();
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger?.Warning($"HardwareExecutor: Failed to reset unlock event '{eventName}': {ex.Message}");
+        }
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     private static bool SignalUnlockEvent(string eventName, ITetherLogger logger)
     {
         try
         {
+<<<<<<< HEAD
             var sec = new System.Security.AccessControl.EventWaitHandleSecurity();
             sec.SetSecurityDescriptorSddlForm("D:P(A;;GA;;;SY)(A;;GA;;;BA)");
             using var evt = EventWaitHandleAcl.Create(false, EventResetMode.ManualReset, eventName, out bool createdNew, sec);
@@ -642,6 +1090,37 @@ public static class HardwareExecutor
                 logger.Error($"HardwareExecutor: Failed to signal unlock event '{eventName}': {createEx.Message} / {ex.Message}");
                 return false;
             }
+=======
+            if (EventWaitHandleAcl.TryOpenExisting(eventName, EventWaitHandleRights.Modify | EventWaitHandleRights.ReadPermissions, out var existingEvt))
+            {
+                using (existingEvt)
+                {
+                    var accessControl = existingEvt.GetAccessControl();
+                    var owner = accessControl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                    if (owner == null || (!owner.IsWellKnown(WellKnownSidType.LocalSystemSid) && !owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)))
+                    {
+                        logger.Warning($"HardwareExecutor: Untrusted owner '{owner?.Value}' on existing event '{eventName}'. Signal aborted.");
+                        return false;
+                    }
+
+                    bool setOk = existingEvt.Set();
+                    logger.Info($"HardwareExecutor: Signaled existing unlock event '{eventName}', setOk={setOk}");
+                    return setOk;
+                }
+            }
+
+            var sec = new System.Security.AccessControl.EventWaitHandleSecurity();
+            sec.SetSecurityDescriptorSddlForm("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;AU)");
+            using var evt = EventWaitHandleAcl.Create(false, EventResetMode.ManualReset, eventName, out bool createdNew, sec);
+            bool createdSetOk = evt.Set();
+            logger.Info($"HardwareExecutor: Created & Signaled unlock event '{eventName}', setOk={createdSetOk}");
+            return createdSetOk;
+        }
+        catch (Exception ex)
+        {
+            logger.Error($"HardwareExecutor: Failed to create or signal unlock event '{eventName}': {ex.Message}");
+            return false;
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         }
     }
 
@@ -777,7 +1256,12 @@ public static class HardwareExecutor
                             else
                             {
                                 int err = Marshal.GetLastWin32Error();
+<<<<<<< HEAD
                                 logger.Warning($"HardwareExecutor: CreateProcessAsUser failed with error code {err}. Falling back to ShellExecute.");
+=======
+                                logger.Warning($"HardwareExecutor: CreateProcessAsUser failed with error code {err}. Failing closed to preserve Session 0 isolation.");
+                                return false;
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             }
                         }
                         finally
@@ -797,6 +1281,7 @@ public static class HardwareExecutor
             }
         }
 
+<<<<<<< HEAD
         try
         {
             Process.Start(new ProcessStartInfo(commandLine) { UseShellExecute = true });
@@ -807,6 +1292,10 @@ public static class HardwareExecutor
             logger.Error($"HardwareExecutor: Fallback launch failed for '{commandLine}': {ex.Message}");
             return false;
         }
+=======
+        logger.Warning($"HardwareExecutor: Unable to launch '{commandLine}' in user session {activeSession}. Failing closed.");
+        return false;
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     private static void SendKeyPress(byte vkCode, int times)

@@ -42,9 +42,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+<<<<<<< HEAD
 import okhttp3.CertificatePinner
 import okhttp3.OkHttpClient
 import okhttp3.Request
+=======
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 import java.io.BufferedInputStream
 import java.security.MessageDigest
 import java.io.ByteArrayOutputStream
@@ -101,11 +104,16 @@ fun RemoteDesktopScreen(
                 streamError = "Failed to acquire session token: ${e.message}"
             }
         } else {
+<<<<<<< HEAD
             streamError = "Windows host not connected."
+=======
+            streamError = "Host computer not connected."
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         }
     }
 
     // High-performance MJPEG Streaming coroutine
+<<<<<<< HEAD
     LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality) {
         if (!isStreaming || hostIp == null || token == null) return@LaunchedEffect
 
@@ -144,6 +152,23 @@ fun RemoteDesktopScreen(
                 }
 
                 client.newCall(requestBuilder.build()).execute().use { response ->
+=======
+    LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow) {
+        val currentHost = hostIp ?: return@LaunchedEffect
+        val currentToken = token ?: return@LaunchedEffect
+        if (!isStreaming) return@LaunchedEffect
+
+        withContext(Dispatchers.IO) {
+            try {
+                FileTransferClient.openDesktopStream(
+                    hostIp = currentHost,
+                    token = currentToken,
+                    targetFps = targetFps,
+                    targetQuality = targetQuality,
+                    windowId = selectedWindow?.hwnd,
+                    context = context,
+                ).use { response ->
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                     if (!response.isSuccessful) {
                         streamError = "Stream connection failed: HTTP ${response.code}"
                         return@use
@@ -152,6 +177,7 @@ fun RemoteDesktopScreen(
                     val bis = BufferedInputStream(rawStream, 65536)
 
                     val headerBuf = ByteArrayOutputStream(256)
+<<<<<<< HEAD
                     val frameBuffer = ByteArrayOutputStream(65536)
 
                     fun readLine(): String {
@@ -168,19 +194,75 @@ fun RemoteDesktopScreen(
                             prev = c
                         }
                         return ""
+=======
+                    val maxHeaderBytes = 8192
+
+                    fun readLine(): String? {
+                        headerBuf.reset()
+                        while (isActive && isStreaming) {
+                            val c = bis.read()
+                            if (c == -1) {
+                                if (headerBuf.size() == 0) return null
+                                break
+                            }
+                            if (c == '\n'.code) {
+                                val bytes = headerBuf.toByteArray()
+                                var len = bytes.size
+                                if (len > 0 && bytes[len - 1] == '\r'.code.toByte()) {
+                                    len--
+                                }
+                                return String(bytes, 0, len, Charsets.US_ASCII)
+                            }
+                            headerBuf.write(c)
+                            if (headerBuf.size() > maxHeaderBytes) {
+                                throw java.io.IOException("Stream header exceeded maximum allowed size (8KB)")
+                            }
+                        }
+                        return if (headerBuf.size() > 0) String(headerBuf.toByteArray(), Charsets.US_ASCII) else null
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                     }
 
                     while (isActive && isStreaming) {
                         var contentLength = -1
+<<<<<<< HEAD
                         while (isActive && isStreaming) {
                             val line = readLine()
                             if (line.isEmpty()) break
+=======
+                        var inHeaderSection = false
+                        var eofDetected = false
+                        while (isActive && isStreaming) {
+                            val rawLine = readLine()
+                            if (rawLine == null) {
+                                eofDetected = true
+                                break
+                            }
+                            val line = rawLine.trim()
+                            if (line.isEmpty()) {
+                                if (inHeaderSection) break
+                                continue
+                            }
+                            if (line.startsWith("--")) {
+                                inHeaderSection = true
+                                continue
+                            }
+                            inHeaderSection = true
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             if (line.startsWith("Content-Length:", ignoreCase = true)) {
                                 contentLength = line.substringAfter(":").trim().toIntOrNull() ?: -1
                             }
                         }
 
+<<<<<<< HEAD
                         if (contentLength > 0 && contentLength < 10_000_000) {
+=======
+                        if (eofDetected) {
+                            streamError = "Stream closed by server"
+                            break
+                        }
+
+                        if (contentLength > 0 && contentLength <= 10_485_760) {
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             val imgBytes = ByteArray(contentLength)
                             var readTotal = 0
                             while (readTotal < contentLength && isActive && isStreaming) {
@@ -194,6 +276,7 @@ fun RemoteDesktopScreen(
                                 if (bmp != null) {
                                     currentFrame = bmp
                                 }
+<<<<<<< HEAD
                             }
                         } else {
                             val buf = ByteArray(8192)
@@ -219,6 +302,14 @@ fun RemoteDesktopScreen(
                             } else if (frameBuffer.size() > 2_000_000) {
                                 frameBuffer.reset()
                             }
+=======
+                            } else {
+                                streamError = "Stream connection truncated"
+                                break
+                            }
+                        } else if (contentLength > 10_485_760) {
+                            throw java.io.IOException("Stream frame exceeded maximum allowed size (10MB)")
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                         }
                     }
                 }

@@ -6,10 +6,21 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+<<<<<<< HEAD
+=======
+    <ApplicationIcon>assets\tether.ico</ApplicationIcon>
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
   </ItemGroup>
 
+<<<<<<< HEAD
+=======
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\shared\Tether.Shared\Tether.Shared.csproj" />
+  </ItemGroup>
+
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 </Project>

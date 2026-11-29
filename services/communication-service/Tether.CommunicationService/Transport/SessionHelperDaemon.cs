@@ -43,6 +43,10 @@ public sealed class SessionHelperDaemon : IHostedService, IDisposable
         {
             try { await Task.WhenAny(_loop, Task.Delay(2000, cancellationToken)); } catch { }
         }
+<<<<<<< HEAD
+=======
+        TerminateHelperProcesses();
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         _logger.Info("SessionHelperDaemon: stopped.");
     }
 
@@ -143,5 +147,37 @@ public sealed class SessionHelperDaemon : IHostedService, IDisposable
     {
         try { _cts.Cancel(); } catch { }
         try { _cts.Dispose(); } catch { }
+<<<<<<< HEAD
+=======
+        TerminateHelperProcesses();
+    }
+
+    private void TerminateHelperProcesses()
+    {
+        try
+        {
+            var procs = Process.GetProcessesByName(HelperProcessName);
+            foreach (var p in procs)
+            {
+                try
+                {
+                    if (!p.HasExited)
+                    {
+                        _logger.Info($"SessionHelperDaemon: terminating helper PID {p.Id} on service stop.");
+                        p.Kill();
+                    }
+                }
+                catch { }
+                finally
+                {
+                    try { p.Dispose(); } catch { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"SessionHelperDaemon: error stopping helper processes: {ex.Message}");
+        }
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 }

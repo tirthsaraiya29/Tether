@@ -10,6 +10,13 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+<<<<<<< HEAD
+=======
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -125,6 +132,7 @@ class PowerEventActivity : FragmentActivity() {
         lockSessionId = intent.getStringExtra(PowerEventActionReceiver.EXTRA_LOCK_SESSION_ID)
     }
 
+<<<<<<< HEAD
     private fun triggerBiometricUnlock() {
         val executor = ContextCompat.getMainExecutor(this)
         val securityEngine = ProductionSecurityEngine()
@@ -183,6 +191,113 @@ class PowerEventActivity : FragmentActivity() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed launching BiometricPrompt: ${e.message}")
         }
+=======
+    /**
+     * Unlock from the power-event prompt uses the same biometric-bound unlock key and
+     * server-issued challenge as the in-app unlock button. The identity key never signs an
+     * unlock proof.
+     */
+    private fun triggerBiometricUnlock() {
+        if (BiometricManager.from(this)
+                .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
+            BiometricManager.BIOMETRIC_SUCCESS
+        ) {
+            Log.w(TAG, "Unlock refused: strong biometric authentication is unavailable.")
+            finish()
+            return
+        }
+
+        val service = TetherLanService.instance
+        if (service == null) {
+            Log.w(TAG, "Unlock refused: LAN service is not running.")
+            finish()
+            return
+        }
+
+        val securityEngine = ProductionSecurityEngine()
+
+        lifecycleScope.launch {
+            val prepared = withContext(Dispatchers.IO) { service.prepareUnlockChallenge() }.getOrNull()
+            if (prepared == null) {
+                Log.w(TAG, "Unlock aborted: server challenge unavailable.")
+                finish()
+                return@launch
+            }
+
+            val cryptoObject = withContext(Dispatchers.IO) {
+                securityEngine.createUnlockSignatureCryptoObject(prepared.transcript)
+            }
+            if (cryptoObject == null) {
+                Log.e(TAG, "Unlock aborted: biometric unlock key unavailable (fail-closed).")
+                finish()
+                return@launch
+            }
+
+            val biometricPrompt = BiometricPrompt(
+                this@PowerEventActivity,
+                ContextCompat.getMainExecutor(this@PowerEventActivity),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        val signature = result.cryptoObject?.signature
+                        if (signature == null) {
+                            Log.w(TAG, "Authentication succeeded without a CryptoObject signature (fail-closed).")
+                            finish()
+                            return
+                        }
+
+                        lifecycleScope.launch {
+                            val proof = withContext(Dispatchers.IO) {
+                                securityEngine.completeUnlockSignature(signature)
+                            }
+                            if (proof == null) {
+                                finish()
+                                return@launch
+                            }
+                            withContext(Dispatchers.IO) {
+                                service.sendUnlockCommand(prepared, proof)
+                            }
+                            recordAnswered()
+                            withContext(Dispatchers.Main) { finish() }
+                        }
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        Log.w(TAG, "Biometric authentication error ($errorCode): $errString")
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        Log.w(TAG, "Biometric authentication failed")
+                    }
+                },
+            )
+
+            val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock PC")
+                .setSubtitle("Confirm biometric authentication to unlock your PC")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .setNegativeButtonText(getString(R.string.btn_abort))
+                .build()
+
+            try {
+                biometricPrompt.authenticate(promptInfo, cryptoObject)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed launching BiometricPrompt: ${e.message}")
+                finish()
+            }
+        }
+    }
+
+    private fun recordAnswered() {
+        val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
+        prefs.edit {
+            putString("last_answered_power_event_type", eventType)
+            putLong("last_answered_power_event_timestamp_ms", eventTimestamp)
+            putBoolean("is_unlock_prompt_dismissed", false)
+        }
+        val nm = NotificationManagerCompat.from(this)
+        nm.cancel(PowerEventActionReceiver.POWER_EVENT_NOTIFICATION_ID)
+        nm.cancel(UnlockPromptNotifier.UNLOCK_NOTIFICATION_ID)
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     }
 
     private fun dismissAndFinish() {

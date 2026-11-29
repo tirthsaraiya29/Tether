@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
@@ -11,4 +12,23 @@
 		<ProjectReference Include="..\..\event-bus\Tether.EventBus\Tether.EventBus.csproj" />
 	</ItemGroup>
 
+=======
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\..\shared\Tether.Shared\Tether.Shared.csproj" />
+		<ProjectReference Include="..\..\event-bus\Tether.EventBus\Tether.EventBus.csproj" />
+	</ItemGroup>
+
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 </Project>

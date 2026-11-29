@@ -338,6 +338,7 @@ fun AdvancedAudioScreen(
 
                 // Master & Mic Quick Controls
                 item {
+<<<<<<< HEAD
                     ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
@@ -381,6 +382,86 @@ fun AdvancedAudioScreen(
                                 Column {
                                     Text("Microphone", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                                     Text(if (isMicMuted) "MUTED" else "ACTIVE", color = if (isMicMuted) AlertRed else IntegrityGreen, style = MaterialTheme.typography.labelSmall)
+=======
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Master Audio Card
+                        ProfessionalGlassSurface(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        isMasterMuted = !isMasterMuted
+                                        service?.sendSetMasterMute(isMasterMuted)
+                                    }
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isMasterMuted) AlertRed.copy(alpha = 0.15f) else LiquidCyan.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        if (isMasterMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                        contentDescription = "Master Mute",
+                                        tint = if (isMasterMuted) AlertRed else LiquidCyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text("Master Audio", color = TextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        if (isMasterMuted) "MUTED" else "UNMUTED",
+                                        color = if (isMasterMuted) AlertRed else IntegrityGreen,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        // Microphone Card
+                        ProfessionalGlassSurface(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        isMicMuted = !isMicMuted
+                                        service?.sendSetMicMute(isMicMuted)
+                                    }
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isMicMuted) AlertRed.copy(alpha = 0.15f) else IntegrityGreen.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                                        contentDescription = "Microphone Mute",
+                                        tint = if (isMicMuted) AlertRed else IntegrityGreen,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text("Microphone", color = TextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        if (isMicMuted) "MUTED" else "ACTIVE",
+                                        color = if (isMicMuted) AlertRed else IntegrityGreen,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                 }
                             }
                         }
@@ -458,6 +539,28 @@ fun AdvancedAudioScreen(
                                         inactiveTrackColor = SurfaceElevated
                                     )
                                 )
+<<<<<<< HEAD
+=======
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    listOf(0, 25, 50, 75, 100).forEach { jumpVal ->
+                                        Text(
+                                            text = "$jumpVal%",
+                                            color = if (vol == jumpVal) LiquidCyan else TextMuted,
+                                            fontSize = 9.sp,
+                                            fontWeight = if (vol == jumpVal) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    vol = jumpVal
+                                                    service?.sendSetAppVolume(app.pid, jumpVal)
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             }
                             IconButton(
                                 onClick = {

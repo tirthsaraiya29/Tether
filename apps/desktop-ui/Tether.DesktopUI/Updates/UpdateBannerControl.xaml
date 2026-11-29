@@ -7,10 +7,17 @@
              d:DesignWidth="800"
              Visibility="Collapsed">
 
+<<<<<<< HEAD
     <Border Margin="18,10,18,6"
             CornerRadius="10"
             Background="#1C0E1422"
             BorderBrush="#4438BDF8"
+=======
+    <Border Margin="20,10,20,6"
+            CornerRadius="10"
+            Background="{StaticResource GlassPanelBackgroundBrush}"
+            BorderBrush="{StaticResource GlassSpecularBorderBrush}"
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             BorderThickness="1"
             Padding="16,12">
         <Grid>
@@ -29,32 +36,53 @@
                 <Border Grid.Column="0"
                         Width="36" Height="36"
                         CornerRadius="8"
+<<<<<<< HEAD
                         Background="#2238BDF8"
                         BorderBrush="#6638BDF8"
+=======
+                        Background="{StaticResource AccentPillBackgroundBrush}"
+                        BorderBrush="{StaticResource AccentPillBorderBrush}"
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                         BorderThickness="1"
                         Margin="0,0,14,0"
                         VerticalAlignment="Center">
                     <TextBlock Text="&#xE777;"
                                FontFamily="{StaticResource IconFontFamily}"
                                FontSize="16"
+<<<<<<< HEAD
                                Foreground="#38BDF8"
+=======
+                               Foreground="{StaticResource SystemAccentBrush}"
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center"/>
                 </Border>
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+<<<<<<< HEAD
                         <Border Background="#22F43F5E"
                                 BorderBrush="#66F43F5E"
                                 BorderThickness="1"
                                 CornerRadius="4"
                                 Padding="6,1"
+=======
+                        <Border Background="{StaticResource CriticalPillBackgroundBrush}"
+                                BorderBrush="{StaticResource CriticalPillBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="5"
+                                Padding="7,2"
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                 Margin="0,0,8,0">
                             <TextBlock Text="SECURITY &amp; SYSTEM UPDATE"
                                        FontFamily="{StaticResource MonoFontFamily}"
                                        FontSize="9"
                                        FontWeight="Bold"
+<<<<<<< HEAD
                                        Foreground="#F43F5E"
+=======
+                                       Foreground="{StaticResource StatusCriticalBrush}"
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                                        VerticalAlignment="Center"/>
                         </Border>
 
@@ -77,7 +105,11 @@
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="BtnToggleNotes"
+<<<<<<< HEAD
                             Style="{DynamicResource SubtleIconButton}"
+=======
+                            Style="{StaticResource SubtleIconButton}"
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                             Height="32"
                             Padding="8,0"
                             Margin="0,0,8,0"
@@ -90,6 +122,7 @@
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                     </Button>
 
+<<<<<<< HEAD
                     <ComboBox x:Name="CmbRemindMe"
                               Height="32"
                               Width="140"
@@ -100,6 +133,43 @@
                         <ComboBoxItem Content="Remind in 4h" Tag="4"/>
                         <ComboBoxItem Content="Remind in 24h" Tag="24"/>
                     </ComboBox>
+=======
+                    <Button x:Name="BtnRemindMenu"
+                            Style="{StaticResource SubtleIconButton}"
+                            Height="32"
+                            Padding="10,0"
+                            Margin="0,0,8,0"
+                            Click="BtnRemindMenu_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE823;"
+                                       FontFamily="{StaticResource IconFontFamily}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       Margin="0,0,6,0"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock Text="Remind in 4h"
+                                       FontFamily="{StaticResource FluentFontFamily}"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Button.ContextMenu>
+                            <ContextMenu Background="{StaticResource RailBackgroundBrush}"
+                                         BorderBrush="{StaticResource GlassSpecularBorderBrush}"
+                                         BorderThickness="1">
+                                <MenuItem Header="Remind in 1 hour" Tag="1" Click="MenuItem_Remind_Click"
+                                          Background="Transparent" Foreground="{StaticResource TextPrimaryBrush}"
+                                          FontFamily="{StaticResource FluentFontFamily}" FontSize="12"/>
+                                <MenuItem Header="Remind in 4 hours" Tag="4" Click="MenuItem_Remind_Click"
+                                          Background="Transparent" Foreground="{StaticResource TextPrimaryBrush}"
+                                          FontFamily="{StaticResource FluentFontFamily}" FontSize="12"/>
+                                <MenuItem Header="Remind in 24 hours" Tag="24" Click="MenuItem_Remind_Click"
+                                          Background="Transparent" Foreground="{StaticResource TextPrimaryBrush}"
+                                          FontFamily="{StaticResource FluentFontFamily}" FontSize="12"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 
                     <Button x:Name="BtnUpdateNow"
                             Style="{StaticResource AccentButton}"
@@ -129,9 +199,15 @@
                     Background="{StaticResource RecessedWellBrush}"
                     BorderBrush="{StaticResource SubtleDividerBrush}"
                     BorderThickness="1"
+<<<<<<< HEAD
                     CornerRadius="6"
                     Margin="0,10,0,0"
                     Padding="12,10">
+=======
+                    CornerRadius="8"
+                    Margin="0,10,0,0"
+                    Padding="14,12">
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                 <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
                     <TextBlock x:Name="TxtReleaseNotes"
                                Text=""

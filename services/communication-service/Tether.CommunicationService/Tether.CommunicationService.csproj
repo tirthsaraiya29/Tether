@@ -11,9 +11,17 @@
 		<SelfContained>true</SelfContained>
 		<PublishSingleFile>true</PublishSingleFile>
 		<PublishReadyToRun>true</PublishReadyToRun>
+<<<<<<< HEAD
 	</PropertyGroup>
 
 	<ItemGroup>
+=======
+		<ApplicationIcon>assets\tether.ico</ApplicationIcon>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2" />
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
 		<PackageReference Include="Makaretu.Dns.Multicast" Version="0.27.0" />
 		<PackageReference Include="System.Management" Version="8.0.0" />
@@ -41,9 +49,21 @@
 		<Copy
 		  SourceFiles="@(SessionHelperFiles)"
 		  DestinationFolder="$(OutDir)"
+<<<<<<< HEAD
 		  SkipUnchangedFiles="true" />
+=======
+		  SkipUnchangedFiles="true"
+		  ContinueOnError="true" />
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 	</Target>
 	<ItemGroup>
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 	</ItemGroup>
+<<<<<<< HEAD
 </Project>
+=======
+	<ItemGroup>
+		<InternalsVisibleTo Include="Tether.Tests" />
+	</ItemGroup>
+</Project>
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4

@@ -28,6 +28,11 @@ public sealed class TetherDevice
     public string DeviceId { get; init; } = "";
     public string DisplayName { get; set; } = "";
     public string PublicKeySpkiBase64 { get; init; } = "";
+<<<<<<< HEAD
+=======
+    /// <summary>Enrolled biometric-gated unlock key; empty until the phone enrolls one.</summary>
+    public string UnlockPublicKeySpkiBase64 { get; set; } = "";
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
     public string Fingerprint { get; init; } = "";
     public DeviceTrustState TrustState { get; set; } = DeviceTrustState.Unpaired;
     public DeviceOnlineState OnlineState { get; set; } = DeviceOnlineState.Disconnected;

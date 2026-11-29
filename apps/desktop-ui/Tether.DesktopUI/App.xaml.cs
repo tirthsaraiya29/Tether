@@ -1,7 +1,16 @@
+<<<<<<< HEAD
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
+=======
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -54,6 +63,7 @@ namespace Tether.DesktopUI
                 return;
             }
 
+<<<<<<< HEAD
             if (e.Args.Length > 0 && e.Args[0].Equals("--commit-vault-stdin", StringComparison.OrdinalIgnoreCase))
             {
                 try
@@ -77,6 +87,8 @@ namespace Tether.DesktopUI
                 return;
             }
 
+=======
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             _singleInstanceMutex = new Mutex(true, MutexName, out bool isNewInstance);
 
             if (!isNewInstance)
@@ -112,16 +124,60 @@ namespace Tether.DesktopUI
             catch { }
         }
 
+<<<<<<< HEAD
         private void StartInstancePipeServer()
         {
             _pipeCts = new CancellationTokenSource();
+=======
+        public static PipeSecurity CreateInstancePipeSecurity()
+        {
+            var pipeSecurity = new PipeSecurity();
+            pipeSecurity.AddAccessRule(new PipeAccessRule(
+                new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+                PipeAccessRights.ReadWrite,
+                AccessControlType.Deny));
+            pipeSecurity.AddAccessRule(new PipeAccessRule(
+                new SecurityIdentifier(WellKnownSidType.AnonymousSid, null),
+                PipeAccessRights.ReadWrite,
+                AccessControlType.Deny));
+
+            var currentUser = WindowsIdentity.GetCurrent().User;
+            if (currentUser != null)
+            {
+                pipeSecurity.AddAccessRule(new PipeAccessRule(
+                    currentUser,
+                    PipeAccessRights.ReadWrite,
+                    AccessControlType.Allow));
+            }
+
+            return pipeSecurity;
+        }
+
+        private void StartInstancePipeServer()
+        {
+            _pipeCts = new CancellationTokenSource();
+            var pipeSecurity = CreateInstancePipeSecurity();
+
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
             Task.Run(async () =>
             {
                 while (!_pipeCts.Token.IsCancellationRequested)
                 {
                     try
                     {
+<<<<<<< HEAD
                         using var server = new NamedPipeServerStream(InstancePipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+=======
+                        using var server = NamedPipeServerStreamAcl.Create(
+                            InstancePipeName,
+                            PipeDirection.In,
+                            1,
+                            PipeTransmissionMode.Byte,
+                            PipeOptions.Asynchronous,
+                            0,
+                            0,
+                            pipeSecurity);
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
                         await server.WaitForConnectionAsync(_pipeCts.Token);
 
                         using var ms = new MemoryStream();
@@ -149,6 +205,39 @@ namespace Tether.DesktopUI
             }, _pipeCts.Token);
         }
 
+<<<<<<< HEAD
+=======
+        protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+        {
+            base.OnSessionEnding(e);
+            try
+            {
+                var evt = new Tether.Shared.Events.TetherEvent
+                {
+                    EventType = e.ReasonSessionEnding == ReasonSessionEnding.Logoff
+                        ? Tether.Shared.Events.TetherEventType.POWER_EVENT_DETECTED
+                        : Tether.Shared.Events.TetherEventType.SHUTDOWN_INITIATED,
+                    Source = "DesktopUI.SessionEnding",
+                    PayloadJson = e.ReasonSessionEnding == ReasonSessionEnding.Logoff
+                        ? "{\"eventType\":\"LOGOFF\"}"
+                        : "{\"eventType\":\"SHUTDOWN\"}"
+                };
+                string json = System.Text.Json.JsonSerializer.Serialize(evt);
+                byte[] bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                using var client = new NamedPipeClientStream(
+                    serverName: ".",
+                    pipeName: Tether.Shared.IPC.IpcConstants.PipeName,
+                    direction: PipeDirection.InOut,
+                    options: PipeOptions.Asynchronous,
+                    impersonationLevel: System.Security.Principal.TokenImpersonationLevel.Impersonation);
+                client.Connect(300);
+                client.Write(bytes, 0, bytes.Length);
+                client.Flush();
+            }
+            catch { }
+        }
+
+>>>>>>> 0e0026859da38e360e7ba0933439c0670b95d7a4
         public static void ProcessLaunchArgs(string[] args) => ProcessLaunchArgs(args, out _);
 
         public static bool ProcessLaunchArgs(string[] args, out string? errorMessage)
