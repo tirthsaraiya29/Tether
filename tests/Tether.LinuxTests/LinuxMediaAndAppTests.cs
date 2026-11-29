@@ -48,6 +48,7 @@ public class LinuxMediaAndAppTests
                 {
                     Assert.False(string.IsNullOrWhiteSpace(a.Name));
                     Assert.False(string.IsNullOrWhiteSpace(a.Path));
+                    Assert.True(LinuxApplicationManager.IsValidDesktopEntryId(a.Path), $"Unsafe desktop entry ID returned: {a.Path}");
                 });
             }
         }
