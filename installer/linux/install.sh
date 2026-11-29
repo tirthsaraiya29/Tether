@@ -49,10 +49,16 @@ rollback_install() {
         if [[ -d "${PREVIOUS_DAEMON}" ]]; then
             rm -rf -- "${OPT_DIR}/daemon"
             mv "${PREVIOUS_DAEMON}" "${OPT_DIR}/daemon"
+        else
+            rm -rf -- "${OPT_DIR}/daemon"
+            rm -f -- "${BIN_DIR}/tether-daemon"
         fi
         if [[ -d "${PREVIOUS_CLI}" ]]; then
             rm -rf -- "${OPT_DIR}/cli"
             mv "${PREVIOUS_CLI}" "${OPT_DIR}/cli"
+        else
+            rm -rf -- "${OPT_DIR}/cli"
+            rm -f -- "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether"
         fi
 
         if [[ -f "${BUILD_DIR}/pam_tether.previous.so" ]]; then
@@ -128,24 +134,6 @@ dotnet publish "${REPO_ROOT}/tools/tetherctl/Tether.Cli.csproj" \
 [[ -x "${BUILD_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Daemon publish did not produce an executable apphost."; exit 1; }
 [[ -x "${BUILD_DIR}/cli/tetherctl" ]] || { echo "[ERROR] CLI publish did not produce an executable apphost."; exit 1; }
 
-# Install tether-greeter visual login helper
-if [[ -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" ]]; then
-    cp -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" "${BIN_DIR}/tether-greeter"
-    chmod 0755 "${BIN_DIR}/tether-greeter"
-    mkdir -p /usr/share/applications
-    cat << 'EOF' > /usr/share/applications/tether-greeter.desktop
-[Desktop Entry]
-Name=Tether Greeter
-Comment=Tether Mobile Authentication Helper
-Exec=/usr/local/bin/tether-greeter
-Icon=system-lock-screen
-Terminal=false
-Type=Application
-Categories=Utility;Security;System;
-EOF
-    chmod 0644 /usr/share/applications/tether-greeter.desktop
-    echo "  Installed tether-greeter helper and desktop launcher."
-fi
 
 echo "[4/7] Compiling and configuring native PAM module..."
 make -C "${REPO_ROOT}/services/pam-tether" clean >/dev/null
@@ -268,6 +256,37 @@ EOF
 udevadm control --reload-rules >/dev/null 2>&1 || true
 udevadm trigger --name-match=uinput >/dev/null 2>&1 || true
 
+
+echo "[7/7] Installing systemd service..."
+cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/tether.service" /etc/systemd/system/tether.service
+
+systemctl daemon-reload
+systemctl enable --now tether.service
+
+# The new service is healthy enough to start; keep the previous binaries only until this point.
+INSTALL_SUCCEEDED=1
+rm -rf -- "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
+
+# Install tether-greeter visual login helper
+if [[ -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" ]]; then
+    cp -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" "${BIN_DIR}/tether-greeter"
+    chmod 0755 "${BIN_DIR}/tether-greeter"
+    mkdir -p /usr/share/applications
+    cat << 'EOF' > /usr/share/applications/tether-greeter.desktop
+[Desktop Entry]
+Name=Tether Greeter
+Comment=Tether Mobile Authentication Helper
+Exec=/usr/local/bin/tether-greeter
+Icon=system-lock-screen
+Terminal=false
+Type=Application
+Categories=Utility;Security;System;
+EOF
+    chmod 0644 /usr/share/applications/tether-greeter.desktop
+    echo "  Installed tether-greeter helper and desktop launcher."
+fi
+
+
 echo "[6/7] Configuring firewall..."
 if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
     firewall-cmd --permanent --add-port=37123/tcp >/dev/null 2>&1 || true
@@ -282,15 +301,6 @@ elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; th
     echo "  ufw rules configured."
 fi
 
-echo "[7/7] Installing systemd service..."
-cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/tether.service" /etc/systemd/system/tether.service
-
-systemctl daemon-reload
-systemctl enable --now tether.service
-
-# The new service is healthy enough to start; keep the previous binaries only until this point.
-INSTALL_SUCCEEDED=1
-rm -rf -- "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
 
 echo ""
 echo "=== Tether Linux Successfully Installed and Started! ==="
