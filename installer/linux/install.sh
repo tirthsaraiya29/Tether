@@ -20,12 +20,26 @@ case "$(uname -m)" in
     *) echo "[ERROR] Unsupported Linux architecture: $(uname -m)"; exit 1 ;;
 esac
 
-echo "[1/7] Checking build dependencies..."
-command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK is required to build this source installation."; exit 1; }
-dotnet --list-sdks | grep -Eq '^10\.' || { echo "[ERROR] .NET 10 SDK is required."; exit 1; }
-command -v gcc >/dev/null 2>&1 || { echo "[ERROR] gcc is required for native PAM compilation."; exit 1; }
-command -v make >/dev/null 2>&1 || { echo "[ERROR] make is required for native PAM compilation."; exit 1; }
-[[ -f /usr/include/security/pam_modules.h ]] || { echo "[ERROR] PAM development headers are missing (install libpam0g-dev or pam-devel)."; exit 1; }
+echo "[1/7] Checking installation inputs..."
+PREBUILT_DIR="${TETHER_PREBUILT_DIR:-}"
+if [[ -n "${PREBUILT_DIR}" ]]; then
+    [[ -d "${PREBUILT_DIR}" ]] || { echo "[ERROR] TETHER_PREBUILT_DIR does not exist."; exit 1; }
+    PREBUILT_DIR="$(cd "${PREBUILT_DIR}" && pwd -P)"
+    [[ -f "${PREBUILT_DIR}/RUNTIME_ID" ]] || { echo "[ERROR] Release bundle is missing RUNTIME_ID."; exit 1; }
+    [[ "$(tr -d '\r\n' < "${PREBUILT_DIR}/RUNTIME_ID")" == "${RUNTIME_ID}" ]] || {
+        echo "[ERROR] Release bundle architecture does not match this host (${RUNTIME_ID})."; exit 1;
+    }
+    [[ -x "${PREBUILT_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Release bundle daemon is missing or not executable."; exit 1; }
+    [[ -x "${PREBUILT_DIR}/cli/tetherctl" ]] || { echo "[ERROR] Release bundle CLI is missing or not executable."; exit 1; }
+    [[ -s "${PREBUILT_DIR}/pam_tether.so" ]] || { echo "[ERROR] Release bundle PAM module is missing."; exit 1; }
+else
+    echo "[INFO] No prebuilt bundle supplied; using the developer/source build path."
+    command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK is required for source builds. For release installs, set TETHER_PREBUILT_DIR to a matching release bundle."; exit 1; }
+    dotnet --list-sdks | grep -Eq '^10\.' || { echo "[ERROR] .NET 10 SDK is required for source builds."; exit 1; }
+    command -v gcc >/dev/null 2>&1 || { echo "[ERROR] gcc is required to compile PAM for source builds."; exit 1; }
+    command -v make >/dev/null 2>&1 || { echo "[ERROR] make is required to compile PAM for source builds."; exit 1; }
+    [[ -f /usr/include/security/pam_modules.h ]] || { echo "[ERROR] PAM development headers are missing (install libpam0g-dev, pam-devel, or the distro equivalent)."; exit 1; }
+fi
 command -v systemctl >/dev/null 2>&1 || { echo "[ERROR] systemd is required for this installer."; exit 1; }
 
 # Build everything in a private staging directory before touching the running service.
@@ -101,15 +115,22 @@ trap rollback_install EXIT
 # Target directories
 OPT_DIR="/opt/tether"
 BIN_DIR="/usr/local/bin"
-PAM_DIR="/usr/lib64/security"
-if [[ ! -d "${PAM_DIR}" ]] && [[ -d "/lib/x86_64-linux-gnu/security" ]]; then
-    PAM_DIR="/lib/x86_64-linux-gnu/security"
-elif [[ ! -d "${PAM_DIR}" ]] && [[ -d "/lib/aarch64-linux-gnu/security" ]]; then
-    PAM_DIR="/lib/aarch64-linux-gnu/security"
-elif [[ ! -d "${PAM_DIR}" ]] && [[ -d "/usr/lib/security" ]]; then
-    PAM_DIR="/usr/lib/security"
-elif [[ ! -d "${PAM_DIR}" ]] && [[ -d "/lib/security" ]]; then
-    PAM_DIR="/lib/security"
+PAM_DIR=""
+PAM_MULTIARCH="$(gcc -print-multiarch 2>/dev/null || true)"
+for candidate in \
+    "/usr/lib64/security" \
+    "/usr/lib/${PAM_MULTIARCH}/security" \
+    "/lib/${PAM_MULTIARCH}/security" \
+    "/usr/lib/security" \
+    "/lib/security"; do
+    if [[ -n "${candidate}" && -d "${candidate}" ]]; then
+        PAM_DIR="${candidate}"
+        break
+    fi
+done
+if [[ -z "${PAM_DIR}" ]]; then
+    echo "[ERROR] Could not locate the system PAM module directory. Install the PAM runtime/development package first."
+    exit 1
 fi
 
 DATA_DIR="/var/lib/tether"
@@ -123,24 +144,30 @@ mkdir -p "${DATA_DIR}" "${RUN_DIR}" "${LOG_DIR}"
 chmod 0700 "${DATA_DIR}" "${LOG_DIR}"
 chmod 0755 "${RUN_DIR}"
 
-echo "[3/7] Building Tether Linux Daemon, CLI, and Greeter..."
-dotnet publish "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj" \
-    -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/daemon" --nologo -v q
+echo "[3/7] Preparing Tether Linux Daemon, CLI, and PAM module..."
+if [[ -n "${PREBUILT_DIR}" ]]; then
+    # Release installs consume self-contained, CI-produced artifacts and do not require
+    # the .NET SDK or a native compiler on the target machine.
+    cp -a "${PREBUILT_DIR}/daemon" "${BUILD_DIR}/daemon"
+    cp -a "${PREBUILT_DIR}/cli" "${BUILD_DIR}/cli"
+    install -m 0644 "${PREBUILT_DIR}/pam_tether.so" "${BUILD_DIR}/pam_tether.so"
+else
+    dotnet publish "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj" \
+        -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/daemon" --nologo -v q
+    dotnet publish "${REPO_ROOT}/tools/tetherctl/Tether.Cli.csproj" \
+        -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/cli" --nologo -v q
 
-dotnet publish "${REPO_ROOT}/tools/tetherctl/Tether.Cli.csproj" \
-    -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/cli" --nologo -v q
+    echo "[4/7] Compiling native PAM module..."
+    make -C "${REPO_ROOT}/services/pam-tether" clean >/dev/null
+    make -C "${REPO_ROOT}/services/pam-tether" pam_tether.so >/dev/null
+    [[ -s "${REPO_ROOT}/services/pam-tether/pam_tether.so" ]] || { echo "[ERROR] Native PAM module build did not produce pam_tether.so."; exit 1; }
+    install -m 0644 "${REPO_ROOT}/services/pam-tether/pam_tether.so" "${BUILD_DIR}/pam_tether.so"
+fi
 
-# Verify expected apphosts exist before stopping or replacing the installed service.
+# Verify the release apphosts before stopping or replacing the installed service.
 [[ -x "${BUILD_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Daemon publish did not produce an executable apphost."; exit 1; }
 [[ -x "${BUILD_DIR}/cli/tetherctl" ]] || { echo "[ERROR] CLI publish did not produce an executable apphost."; exit 1; }
-
-
-echo "[4/7] Compiling and configuring native PAM module..."
-make -C "${REPO_ROOT}/services/pam-tether" clean >/dev/null
-make -C "${REPO_ROOT}/services/pam-tether" pam_tether.so >/dev/null
-
-[[ -s "${REPO_ROOT}/services/pam-tether/pam_tether.so" ]] || { echo "[ERROR] Native PAM module build did not produce pam_tether.so."; exit 1; }
-cp -f "${REPO_ROOT}/services/pam-tether/pam_tether.so" "${BUILD_DIR}/pam_tether.so"
+[[ -s "${BUILD_DIR}/pam_tether.so" ]] || { echo "[ERROR] PAM module is missing from the build output."; exit 1; }
 
 # Prepare complete replacement directories on the target filesystem before stopping
 # the service. Replacing directories instead of overlay-copying prevents stale vulnerable DLLs.
