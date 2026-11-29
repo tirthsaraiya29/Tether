@@ -72,6 +72,7 @@ public sealed class PairingManager
     public const int MaxPendingPerPhone = 2;
     public const int MaxPendingGlobal = 32;
     public const int MaxFailuresPerSource = 10;
+    public const int MaxTrackedFailureSources = 1024;
     public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
 
     // Low-risk grants that every newly paired phone receives.
@@ -88,6 +89,7 @@ public sealed class PairingManager
     private readonly DeviceManager _deviceManager;
     private readonly ConcurrentDictionary<string, PendingPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _failureTrackingGate = new();
     private readonly object _pendingCreationGate = new();
     private readonly Dictionary<string, int> _pendingReservationsByPhone = new(StringComparer.OrdinalIgnoreCase);
     private int _pendingCreationReservations;
@@ -637,25 +639,49 @@ public sealed class PairingManager
     {
         if (string.IsNullOrEmpty(source)) return false;
 
-        if (_failuresBySource.TryGetValue(source, out var window) &&
-            DateTime.UtcNow - window.WindowStart <= SourceFailureWindow)
+        lock (_failureTrackingGate)
         {
-            return window.Count >= MaxFailuresPerSource;
+            PurgeExpiredSourceFailuresLocked(DateTime.UtcNow);
+            if (_failuresBySource.TryGetValue(source, out var window))
+            {
+                return window.Count >= MaxFailuresPerSource;
+            }
+
+            // When the bounded source table is full, fail closed for new sources rather than
+            // evicting a live throttle record and allowing an attacker to rotate addresses.
+            return _failuresBySource.Count >= MaxTrackedFailureSources;
         }
-        return false;
     }
 
     internal void RecordSourceFailure(string source)
     {
         if (string.IsNullOrEmpty(source)) return;
 
-        var now = DateTime.UtcNow;
-        _failuresBySource.AddOrUpdate(
-            source,
-            _ => (1, now),
-            (_, existing) => now - existing.WindowStart > SourceFailureWindow
+        lock (_failureTrackingGate)
+        {
+            var now = DateTime.UtcNow;
+            PurgeExpiredSourceFailuresLocked(now);
+
+            if (!_failuresBySource.TryGetValue(source, out var existing))
+            {
+                if (_failuresBySource.Count >= MaxTrackedFailureSources) return;
+                _failuresBySource[source] = (1, now);
+                return;
+            }
+
+            _failuresBySource[source] = now - existing.WindowStart > SourceFailureWindow
                 ? (1, now)
-                : (existing.Count + 1, existing.WindowStart));
+                : (existing.Count + 1, existing.WindowStart);
+        }
+    }
+
+    private void PurgeExpiredSourceFailuresLocked(DateTime now)
+    {
+        foreach (var entry in _failuresBySource)
+        {
+            if (now - entry.Value.WindowStart > SourceFailureWindow)
+                _failuresBySource.TryRemove(entry.Key, out _);
+        }
     }
 
     private static (PendingPairing, HandshakeResponse, byte[]) RejectPairing(
