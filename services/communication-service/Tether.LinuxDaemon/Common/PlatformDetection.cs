@@ -145,7 +145,16 @@ public static class PlatformDetection
     /// </summary>
     public static ProcessStartInfo CreateSessionProcessInfo(string tool, IReadOnlyList<string> args, bool redirectOutput = false)
     {
-        var session = GetActiveSessionInfo();
+        return CreateSessionProcessInfo(tool, args, GetActiveSessionInfo(), redirectOutput);
+    }
+
+    public static ProcessStartInfo CreateSessionProcessInfo(
+        string tool,
+        IReadOnlyList<string> args,
+        LinuxSessionInfo session,
+        bool redirectOutput = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
         var psi = new ProcessStartInfo
         {
             UseShellExecute = false,
