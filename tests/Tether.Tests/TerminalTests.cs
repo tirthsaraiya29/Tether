@@ -21,6 +21,13 @@ public class TerminalTests
             outputReceived.Set();
         });
 
+        if (!TerminalSessionManager.CanCreateLimitedUserTokenForCurrentProcess())
+        {
+            Assert.Throws<System.Security.SecurityException>(() =>
+                mgr.StartSession("powershell", null, null, "test-device-id"));
+            return;
+        }
+
         var session = mgr.StartSession("powershell", null, null, "test-device-id");
         Assert.NotNull(session);
         Assert.NotEmpty(session.Id);
@@ -68,6 +75,13 @@ public class TerminalTests
     public void TerminalSession_CrossDeviceAccess_IsDenied()
     {
         var mgr = new TerminalSessionManager((_, _, _, _) => { });
+        if (!TerminalSessionManager.CanCreateLimitedUserTokenForCurrentProcess())
+        {
+            Assert.Throws<System.Security.SecurityException>(() =>
+                mgr.StartSession("powershell", null, null, "device-owner"));
+            return;
+        }
+
         var session = mgr.StartSession("powershell", null, null, "device-owner");
 
         // Attacker device tries to send input
