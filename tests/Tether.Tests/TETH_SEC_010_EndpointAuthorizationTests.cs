@@ -77,6 +77,19 @@ public class TETH_SEC_010_EndpointAuthorizationTests
     }
 
     [Fact]
+    public async Task UnboundTransferToken_IsRejectedEvenWhenProofMatchesPairedPhone()
+    {
+        using var f = new Fixture("FILES");
+        string token = f.Tokens.GenerateToken(TimeSpan.FromMinutes(5), null, new[] { "FILES" });
+        var (middleware, called, context) = f.Build(token, "/api/fs/list");
+
+        await middleware.InvokeAsync(context);
+
+        Assert.False(called[0]);
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    [Fact]
     public async Task DesktopStream_WithoutInputCapability_IsForbidden()
     {
         using var f = new Fixture("FILES", "APP_MANAGEMENT");

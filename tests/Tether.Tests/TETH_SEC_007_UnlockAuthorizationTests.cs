@@ -35,6 +35,14 @@ public class TETH_SEC_007_UnlockAuthorizationTests
     }
 
     private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    private static string CreateIdentitySpki()
+    {
+        using var identity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        return Convert.ToBase64String(identity.ExportSubjectPublicKeyInfo());
+    }
+
+    private static readonly string IdentitySpki = CreateIdentitySpki();
+
 
     private static string Sign(ECDsa key, string deviceFp, string requestId, string challenge, long timestampMs)
     {
@@ -53,7 +61,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         long ts = NowMs();
 
         bool ok = service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge,
-            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out string reason);
+            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out string reason, identityPublicKeySpkiBase64: IdentitySpki);
 
         Assert.True(ok, reason);
     }
@@ -65,7 +73,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         var (key, spki) = CreatePhoneKey();
         long ts = NowMs();
 
-        bool ok = service.TryAuthorize(SessionId, DeviceFp, RequestId, "", "sig", ts, spki, out _);
+        bool ok = service.TryAuthorize(SessionId, DeviceFp, RequestId, "", "sig", ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
         Assert.False(ok);
     }
 
@@ -79,11 +87,11 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         long ts = NowMs();
 
         bool forged = service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge,
-            Sign(attacker, DeviceFp, RequestId, challenge, ts), ts, spki, out _);
+            Sign(attacker, DeviceFp, RequestId, challenge, ts), ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
         Assert.False(forged);
 
         bool replayAfterFailure = service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge,
-            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _);
+            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
         Assert.False(replayAfterFailure, "A failed attempt must burn the challenge.");
     }
 
@@ -97,7 +105,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         long ts = NowMs();
 
         bool ok = service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge,
-            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _);
+            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
 
         Assert.False(ok);
     }
@@ -112,7 +120,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
             .ToUnixTimeMilliseconds();
 
         bool ok = service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge,
-            Sign(key, DeviceFp, RequestId, challenge, staleTs), staleTs, spki, out _);
+            Sign(key, DeviceFp, RequestId, challenge, staleTs), staleTs, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
 
         Assert.False(ok);
     }
@@ -126,8 +134,8 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         long ts = NowMs();
         string proof = Sign(key, DeviceFp, RequestId, challenge, ts);
 
-        Assert.True(service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, out _));
-        Assert.False(service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, out _));
+        Assert.True(service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki));
+        Assert.False(service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki));
     }
 
     [Fact]
@@ -139,7 +147,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         long ts = NowMs();
 
         bool ok = service.TryAuthorize("session-b", DeviceFp, RequestId, challenge,
-            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _);
+            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
 
         Assert.False(ok);
     }
@@ -153,7 +161,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         long ts = NowMs();
 
         bool ok = service.TryAuthorize(SessionId, "OTHER:DEVICE", RequestId, challenge,
-            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _);
+            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
 
         Assert.False(ok);
     }
@@ -170,7 +178,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         int successes = 0;
         Parallel.For(0, 16, i =>
         {
-            if (service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, out _))
+            if (service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki))
             {
                 System.Threading.Interlocked.Increment(ref successes);
             }
@@ -188,7 +196,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         long ts = NowMs();
 
         bool ok = service.TryAuthorize(SessionId, DeviceFp, "req-other", challenge,
-            Sign(key, DeviceFp, "req-other", challenge, ts), ts, spki, out _);
+            Sign(key, DeviceFp, "req-other", challenge, ts), ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
 
         Assert.False(ok);
     }
@@ -267,4 +275,50 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         identity.Dispose();
         try { Directory.Delete(tempDir, true); } catch { }
     }
+    [Fact]
+    public void OutOfRangeTimestamp_IsRejectedWithoutThrowing()
+    {
+        var service = new UnlockAuthorizationService();
+        var (_, spki) = CreatePhoneKey();
+        string challenge = service.IssueChallenge(SessionId, DeviceFp, RequestId)!;
+
+        bool ok = service.TryAuthorize(
+            SessionId, DeviceFp, RequestId, challenge, "AA==", long.MaxValue, spki, out string reason, identityPublicKeySpkiBase64: IdentitySpki);
+
+        Assert.False(ok);
+        Assert.True(reason.Contains("timestamp", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(0, service.PendingCount);
+    }
+
+    [Fact]
+    public void OversizedProofEncoding_IsRejectedAndConsumesChallenge()
+    {
+        var service = new UnlockAuthorizationService();
+        var (_, spki) = CreatePhoneKey();
+        string challenge = service.IssueChallenge(SessionId, DeviceFp, RequestId)!;
+
+        bool ok = service.TryAuthorize(
+            SessionId, DeviceFp, RequestId, challenge, new string('A', 4096), NowMs(), spki, out string reason, identityPublicKeySpkiBase64: IdentitySpki);
+
+        Assert.False(ok);
+        Assert.True(reason.Contains("protocol limits", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(0, service.PendingCount);
+    }
+
+    [Fact]
+    public void ConcurrentChallengeIssuance_NeverExceedsGlobalCapacity()
+    {
+        var service = new UnlockAuthorizationService();
+        int issued = 0;
+
+        Parallel.For(0, UnlockAuthorizationService.MaxPendingChallenges * 4, i =>
+        {
+            if (service.IssueChallenge(SessionId, DeviceFp, $"req-{i}") != null)
+                Interlocked.Increment(ref issued);
+        });
+
+        Assert.Equal(UnlockAuthorizationService.MaxPendingChallenges, issued);
+        Assert.Equal(UnlockAuthorizationService.MaxPendingChallenges, service.PendingCount);
+    }
+
 }

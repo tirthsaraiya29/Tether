@@ -671,8 +671,10 @@ public sealed class LinuxPacketRouter
                         : doc.RootElement.TryGetProperty("appName", out var alProp) ? (alProp.GetString() ?? "")
                         : (doc.RootElement.TryGetProperty("appPath", out var apProp) ? (apProp.GetString() ?? "") : "");
                     string appLaunchArgs = doc.RootElement.TryGetProperty("args", out var argsProp) ? (argsProp.GetString() ?? "") : "";
-                    if (!string.IsNullOrWhiteSpace(appLaunchArgs)) appLaunchName = $"{appLaunchName} {appLaunchArgs}";
-                    bool lOk = await LinuxApplicationManager.LaunchAppAsync(appLaunchName, _logger);
+                    // Launch requests accept a desktop-entry ID only. Reject arbitrary
+                    // arguments instead of concatenating client-controlled command text.
+                    bool lOk = string.IsNullOrWhiteSpace(appLaunchArgs) &&
+                               await LinuxApplicationManager.LaunchAppAsync(appLaunchName, _logger);
                     await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = lOk }, ct);
                     break;
 

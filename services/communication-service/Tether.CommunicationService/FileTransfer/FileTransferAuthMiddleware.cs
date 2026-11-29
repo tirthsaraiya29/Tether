@@ -187,12 +187,27 @@ public class FileTransferAuthMiddleware
                 return;
             }
 
+            // Remote transfer tokens must be bound to one exact paired-device fingerprint.
+            // Never fall back to trying every trusted phone when the token is unbound or stale:
+            // that turns a bearer token issued for an unknown peer into a cross-device credential.
             string? targetFingerprint = meta.DeviceFingerprint;
-            var allPaired = _trustStore?.All() ?? Array.Empty<TrustedPhone>();
-            var candidatePhones = !string.IsNullOrEmpty(targetFingerprint)
-                ? allPaired.Where(p => string.Equals(p.Fingerprint, targetFingerprint, StringComparison.OrdinalIgnoreCase) ||
-                                       string.Equals(p.DeviceId, targetFingerprint, StringComparison.OrdinalIgnoreCase)).ToList()
-                : allPaired.ToList();
+            if (string.IsNullOrWhiteSpace(targetFingerprint) || _trustStore == null)
+            {
+                _logger?.Warning("FileTransferAuthMiddleware: Refusing an unbound transfer token or unavailable trust store.");
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Transfer token is not bound to a trusted device");
+                return;
+            }
+
+            var candidatePhones = _trustStore.All()
+                .Where(p => string.Equals(p.Fingerprint, targetFingerprint, StringComparison.OrdinalIgnoreCase))
+                .Take(2)
+                .ToList();
+            if (candidatePhones.Count != 1)
+            {
+                _logger?.Warning($"FileTransferAuthMiddleware: Token fingerprint '{targetFingerprint}' does not resolve to exactly one trusted device.");
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Transfer token device binding is invalid");
+                return;
+            }
 
             byte[] proofData = Encoding.UTF8.GetBytes($"{token}:{tsStr}:{winSpki}");
 

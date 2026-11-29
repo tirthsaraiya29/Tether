@@ -34,6 +34,14 @@ public class LinuxMediaAndAppTests
     }
 
     [Fact]
+    public async Task ApplicationManager_RejectsExecutablePathsAndCommandLines()
+    {
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("/bin/sh -c id", _logger));
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("$(touch /tmp/tether-should-not-exist)", _logger));
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("foo;id", _logger));
+    }
+
+    [Fact]
     public void ApplicationManager_DiscoversInstalledApplications()
     {
         var apps = LinuxApplicationManager.GetInstalledApps(_logger);
@@ -48,6 +56,7 @@ public class LinuxMediaAndAppTests
                 {
                     Assert.False(string.IsNullOrWhiteSpace(a.Name));
                     Assert.False(string.IsNullOrWhiteSpace(a.Path));
+                    Assert.True(LinuxApplicationManager.IsValidDesktopEntryId(a.Path), $"Unsafe desktop entry ID returned: {a.Path}");
                 });
             }
         }
@@ -55,6 +64,28 @@ public class LinuxMediaAndAppTests
         {
             Assert.True(apps.Count >= 0);
         }
+    }
+
+    [Theory]
+    [InlineData("org.gnome.Terminal", true)]
+    [InlineData("firefox.desktop", true)]
+    [InlineData("org.kde.konsole", true)]
+    [InlineData("/usr/bin/gnome-calculator", false)]
+    [InlineData("/bin/sh -c id", false)]
+    [InlineData("firefox;touch /tmp/pwned", false)]
+    [InlineData("../applications/evil", false)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    public void ApplicationManager_ValidatesDesktopEntryIds(string value, bool expected)
+    {
+        Assert.Equal(expected, LinuxApplicationManager.IsValidDesktopEntryId(value));
+    }
+
+    [Fact]
+    public async Task ApplicationManager_RejectsExecutableAndShellLaunchStrings()
+    {
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("/bin/sh -c id", _logger));
+        Assert.False(await LinuxApplicationManager.LaunchAppAsync("firefox;touch /tmp/pwned", _logger));
     }
 
     [Fact]

@@ -301,14 +301,18 @@ public sealed class LinuxTerminalManager : IDisposable
             return false;
         }
 
-        // Support Ctrl+C (0x03) signal forwarding to child process group on Linux
+        // Redirected stdin is not a terminal: writing ETX does not generate SIGINT.
+        // Signal the shell directly and avoid racing process exit against a write to its closed pipe.
         if (input == "\u0003" && OperatingSystem.IsLinux())
         {
             try
             {
-                kill(session.Process.Id, 2 /* SIGINT */);
+                return kill(session.Process.Id, 2 /* SIGINT */) == 0;
             }
-            catch { }
+            catch
+            {
+                return false;
+            }
         }
 
         string lower = input.ToLowerInvariant();

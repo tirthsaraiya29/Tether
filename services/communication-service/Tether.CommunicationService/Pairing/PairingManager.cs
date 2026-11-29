@@ -72,15 +72,17 @@ public sealed class PairingManager
     public const int MaxPendingPerPhone = 2;
     public const int MaxPendingGlobal = 32;
     public const int MaxFailuresPerSource = 10;
+    public const int MaxTrackedFailureSources = 1024;
     public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
 
-    // Low-risk grants that every newly paired phone receives.
+    // Only passive/low-impact capabilities are granted by default.
     private static readonly string[] SafeCapabilities =
-        { "FILES", "NOTIFICATIONS", "MEDIA", "APP_LAUNCH" };
+        { "NOTIFICATIONS", "MEDIA" };
 
-    // Sensitive grants require explicit user approval at pairing time.
+    // File access, app execution, input injection, administration and power control
+    // require explicit, interactive approval for each newly paired device.
     private static readonly string[] SensitiveCapabilities =
-        { "TERMINAL", "POWER_ELEVATED", "INPUT", "WINDOWS_ADMIN", "APP_MANAGEMENT", "SYSTEM_UNLOCK", "SYSTEM_CONTROL" };
+        { "FILES", "APP_LAUNCH", "INPUT", "TERMINAL", "POWER_ELEVATED", "WINDOWS_ADMIN", "APP_MANAGEMENT", "SYSTEM_UNLOCK", "SYSTEM_CONTROL" };
 
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
@@ -88,6 +90,10 @@ public sealed class PairingManager
     private readonly DeviceManager _deviceManager;
     private readonly ConcurrentDictionary<string, PendingPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _failureTrackingGate = new();
+    private readonly object _pendingCreationGate = new();
+    private readonly Dictionary<string, int> _pendingReservationsByPhone = new(StringComparer.OrdinalIgnoreCase);
+    private int _pendingCreationReservations;
 
     /// <summary>
     /// Prompts the interactive user for the sensitive capabilities a phone requested and returns
@@ -137,19 +143,32 @@ public sealed class PairingManager
             return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
         }
 
-        int existingFromSamePhone = _pending.Values.Count(p => string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
-        if (existingFromSamePhone >= MaxPendingPerPhone)
+        bool reservationHeld = false;
+        lock (_pendingCreationGate)
         {
-            _logger.Warning($"PairingManager: Client {phoneFingerprint} exceeded max pending pairing requests ({existingFromSamePhone}/{MaxPendingPerPhone}). Rejecting request.");
-            return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
+            int existingFromSamePhone = _pending.Values.Count(p =>
+                string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
+            _pendingReservationsByPhone.TryGetValue(phoneFingerprint, out int phoneReservations);
+
+            if (existingFromSamePhone + phoneReservations >= MaxPendingPerPhone)
+            {
+                _logger.Warning($"PairingManager: Client {phoneFingerprint} exceeded max pending pairing requests ({existingFromSamePhone + phoneReservations}/{MaxPendingPerPhone}). Rejecting request.");
+                return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
+            }
+
+            if (_pending.Count + _pendingCreationReservations >= MaxPendingGlobal)
+            {
+                _logger.Warning($"PairingManager: Max pending pairing requests reached ({_pending.Count + _pendingCreationReservations}/{MaxPendingGlobal}). Rejecting new request from '{phoneDisplayName}'.");
+                return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
+            }
+
+            _pendingCreationReservations++;
+            _pendingReservationsByPhone[phoneFingerprint] = phoneReservations + 1;
+            reservationHeld = true;
         }
 
-        if (_pending.Count >= MaxPendingGlobal)
+        try
         {
-            _logger.Warning($"PairingManager: Max pending pairing requests reached ({_pending.Count}/{MaxPendingGlobal}). Rejecting new request from '{phoneDisplayName}'.");
-            return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
-        }
-
         string requestId = Guid.NewGuid().ToString("N");
 
         string pin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
@@ -216,9 +235,18 @@ public sealed class PairingManager
             ServerRound1 = serverRound1,
         };
 
-        // Stash the granted set on the pending entry via a side table keyed by request id.
-        _grantedCapabilities[requestId] = grantedCapabilities;
-        _pending[requestId] = pending;
+        // Commit the pending entry and release its reservation atomically so concurrent
+        // requests cannot overrun either the per-phone or global admission limit.
+        lock (_pendingCreationGate)
+        {
+            ReleasePendingReservationLocked(phoneFingerprint);
+            reservationHeld = false;
+            if (!_pending.TryAdd(requestId, pending))
+            {
+                return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
+            }
+            _grantedCapabilities[requestId] = grantedCapabilities;
+        }
 
         _logger.Info($"PairingManager: Generated pairing request {requestId} for phone '{phoneDisplayName}' ({phoneFingerprint}); granting [{string.Join(",", grantedCapabilities)}].");
 
@@ -238,6 +266,27 @@ public sealed class PairingManager
         ShowSecurePairingPrompt(phoneDisplayName, pin);
 
         return (pending, respPayload, respBytes);
+        }
+        finally
+        {
+            if (reservationHeld)
+            {
+                lock (_pendingCreationGate)
+                {
+                    ReleasePendingReservationLocked(phoneFingerprint);
+                }
+            }
+        }
+    }
+
+    private void ReleasePendingReservationLocked(string phoneFingerprint)
+    {
+        if (_pendingCreationReservations > 0) _pendingCreationReservations--;
+        if (_pendingReservationsByPhone.TryGetValue(phoneFingerprint, out int count))
+        {
+            if (count <= 1) _pendingReservationsByPhone.Remove(phoneFingerprint);
+            else _pendingReservationsByPhone[phoneFingerprint] = count - 1;
+        }
     }
 
     private readonly ConcurrentDictionary<string, string[]> _grantedCapabilities = new(StringComparer.OrdinalIgnoreCase);
@@ -591,25 +640,49 @@ public sealed class PairingManager
     {
         if (string.IsNullOrEmpty(source)) return false;
 
-        if (_failuresBySource.TryGetValue(source, out var window) &&
-            DateTime.UtcNow - window.WindowStart <= SourceFailureWindow)
+        lock (_failureTrackingGate)
         {
-            return window.Count >= MaxFailuresPerSource;
+            PurgeExpiredSourceFailuresLocked(DateTime.UtcNow);
+            if (_failuresBySource.TryGetValue(source, out var window))
+            {
+                return window.Count >= MaxFailuresPerSource;
+            }
+
+            // When the bounded source table is full, fail closed for new sources rather than
+            // evicting a live throttle record and allowing an attacker to rotate addresses.
+            return _failuresBySource.Count >= MaxTrackedFailureSources;
         }
-        return false;
     }
 
     internal void RecordSourceFailure(string source)
     {
         if (string.IsNullOrEmpty(source)) return;
 
-        var now = DateTime.UtcNow;
-        _failuresBySource.AddOrUpdate(
-            source,
-            _ => (1, now),
-            (_, existing) => now - existing.WindowStart > SourceFailureWindow
+        lock (_failureTrackingGate)
+        {
+            var now = DateTime.UtcNow;
+            PurgeExpiredSourceFailuresLocked(now);
+
+            if (!_failuresBySource.TryGetValue(source, out var existing))
+            {
+                if (_failuresBySource.Count >= MaxTrackedFailureSources) return;
+                _failuresBySource[source] = (1, now);
+                return;
+            }
+
+            _failuresBySource[source] = now - existing.WindowStart > SourceFailureWindow
                 ? (1, now)
-                : (existing.Count + 1, existing.WindowStart));
+                : (existing.Count + 1, existing.WindowStart);
+        }
+    }
+
+    private void PurgeExpiredSourceFailuresLocked(DateTime now)
+    {
+        foreach (var entry in _failuresBySource)
+        {
+            if (now - entry.Value.WindowStart > SourceFailureWindow)
+                _failuresBySource.TryRemove(entry.Key, out _);
+        }
     }
 
     private static (PendingPairing, HandshakeResponse, byte[]) RejectPairing(

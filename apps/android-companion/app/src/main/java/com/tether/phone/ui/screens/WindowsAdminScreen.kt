@@ -308,6 +308,17 @@ fun WindowsAdminScreen(
         }
     }
 
+    // Keep CPU/RAM/network telemetry live while this screen is visible. The Linux daemon
+    // samples CPU deltas, so a single first request is not a useful live resource monitor.
+    LaunchedEffect(service, peerStateKey) {
+        if (service != null && peerStateKey.isNotBlank()) {
+            while (true) {
+                service.requestAdminTelemetry()
+                kotlinx.coroutines.delay(3000)
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
 

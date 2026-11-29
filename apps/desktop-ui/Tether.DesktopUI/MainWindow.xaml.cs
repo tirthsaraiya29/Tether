@@ -441,27 +441,6 @@ namespace Tether.DesktopUI
             }
         }
 
-        /// <summary>Relaunches this exe elevated with the given arg (UAC prompt). Returns false if declined/unavailable.</summary>
-        public static bool RunElevatedSelf(string argument)
-        {
-            string exePath = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = exePath,
-                    Arguments = argument,
-                    UseShellExecute = true,
-                    Verb = "runas"
-                });
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
         private const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
         private const uint WM_SYSCOMMAND = 0x0112;
         private const uint SC_MONITORPOWER = 0xF170;
@@ -1440,7 +1419,7 @@ namespace Tether.DesktopUI
             return File.Exists(local) ? Path.GetFullPath(local) : null;
         }
 
-        private async Task<bool> DispatchServiceBusPipeAsync(TetherEvent evt)
+        private async Task<bool> DispatchServiceBusPipeAsync(TetherEvent evt, bool expectVaultAck = false)
         {
             const int maxAttempts = 3;
             const int retryDelayMs = 300;
@@ -1464,6 +1443,29 @@ namespace Tether.DesktopUI
                     }
                     await client.WriteAsync(bytes, 0, bytes.Length);
                     await client.FlushAsync();
+                    if (expectVaultAck)
+                    {
+                        using var ackCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        using var ackStream = new MemoryStream();
+                        byte[] ackBuffer = new byte[256];
+                        bool ackComplete = false;
+                        while (!ackComplete && ackStream.Length <= 1024)
+                        {
+                            int ackLength = await client.ReadAsync(ackBuffer.AsMemory(), ackCts.Token);
+                            if (ackLength <= 0) return false;
+                            int newline = Array.IndexOf(ackBuffer, (byte)'\n', 0, ackLength);
+                            int bytesToWrite = newline >= 0 ? newline : ackLength;
+                            ackStream.Write(ackBuffer, 0, bytesToWrite);
+                            ackComplete = newline >= 0;
+                        }
+                        if (!ackComplete) return false;
+                        using var ackDoc = JsonDocument.Parse(ackStream.ToArray());
+                        JsonElement ackRoot = ackDoc.RootElement;
+                        return ackRoot.TryGetProperty("type", out var ackType) &&
+                               ackType.GetString() == "VAULT_UPDATE_RESULT" &&
+                               ackRoot.TryGetProperty("success", out var ackSuccess) &&
+                               ackSuccess.ValueKind == JsonValueKind.True;
+                    }
                     return true;
                 }
                 catch (TimeoutException)
@@ -1550,44 +1552,29 @@ namespace Tether.DesktopUI
             {
                 using var rootKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true)
                     ?? Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-
-                if (rootKey == null) return;
+                if (rootKey == null) throw new IOException("Could not open the Tether credential-provider registry root.");
 
                 object? marker = rootKey.GetValue("VaultDaclVersion");
                 int currentVersion = marker is int v ? v : 0;
-
                 if (currentVersion < 2)
-                {
-                    try { rootKey.DeleteValue("EncryptedPassword", false); } catch { }
+                    LogTerminal("Upgrading credential storage protections. Existing credentials must be re-saved.");
 
-                    var rs = new RegistrySecurity();
-                    var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-                    var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-                    var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                var security = new RegistrySecurity();
+                security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                security.AddAccessRule(new RegistryAccessRule(systemSid, RegistryRights.FullControl, AccessControlType.Allow));
+                security.AddAccessRule(new RegistryAccessRule(adminsSid, RegistryRights.FullControl, AccessControlType.Allow));
 
-                    rs.AddAccessRule(new RegistryAccessRule(systemSid, RegistryRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                    rs.AddAccessRule(new RegistryAccessRule(adminsSid, RegistryRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                    rs.AddAccessRule(new RegistryAccessRule(usersSid, RegistryRights.ReadKey, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-
-                    using (var secretsKey = rootKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.Default, rs))
-                    {
-                        var secretsSecurity = secretsKey?.GetAccessControl();
-                        if (secretsSecurity != null)
-                        {
-                            secretsSecurity.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-                            secretsSecurity.AddAccessRule(new RegistryAccessRule(systemSid, RegistryRights.FullControl, AccessControlType.Allow));
-                            secretsSecurity.AddAccessRule(new RegistryAccessRule(adminsSid, RegistryRights.FullControl, AccessControlType.Allow));
-                            secretsKey?.SetAccessControl(secretsSecurity);
-                        }
-                    }
-
-                    rootKey.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
-                    LogTerminal("Password storage upgraded. Please re-enter your Windows password.");
-                }
+                using var secretsKey = rootKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
+                    ?? throw new IOException("Could not create the protected Tether Secrets registry key.");
+                secretsKey.SetAccessControl(security);
+                rootKey.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
             }
             catch (Exception ex)
             {
-                LogTerminal($"Password setup notice: {ex.Message}");
+                LogTerminal($"Password setup notice: secure registry storage could not be verified: {ex.Message}");
+                throw;
             }
         }
 
@@ -1659,17 +1646,13 @@ namespace Tether.DesktopUI
                                     domain = Environment.UserDomainName
                                 })
                             };
-                            saved = await DispatchServiceBusPipeAsync(vaultEvt);
+                            saved = await DispatchServiceBusPipeAsync(vaultEvt, expectVaultAck: true);
 
                             if (!saved)
                             {
-                                // Non-elevated: HKLM is not writable and service unreachable — relaunch self elevated to commit.
-                                if (!RunElevatedSelf($"--commit-vault-payload {hexPayload}"))
-                                {
-                                    LogTerminal("Administrator approval was declined. Password not saved.");
-                                    return;
-                                }
-                                saved = true;
+                                LogTerminal("Tether service is unavailable. Start or restart the Tether service, then retry. The credential was not placed on a command line or saved.");
+                                if (TxtVaultBadge != null) TxtVaultBadge.Text = "FAILED TO SAVE";
+                                return;
                             }
                         }
 
@@ -2106,11 +2089,32 @@ namespace Tether.DesktopUI
             TxtFallbackStrengthFeedback.Text = res.FeedbackMessage;
         }
 
-        private void BtnSaveFallbackAuth_Click(object sender, RoutedEventArgs e)
+        private async void BtnSaveFallbackAuth_Click(object sender, RoutedEventArgs e)
         {
             int mode = CmbFallbackAuthMethod != null ? CmbFallbackAuthMethod.SelectedIndex : 0;
             if (mode == 0) // Disable
             {
+                bool disabled = false;
+                if (IsElevated)
+                {
+                    FallbackCredentialStore.DisableFallbackAuth();
+                    disabled = true;
+                }
+                else
+                {
+                    var disableEvent = new TetherEvent
+                    {
+                        EventType = TetherEventType.VAULT_UPDATE,
+                        Source = "DesktopUI",
+                        PayloadJson = JsonSerializer.Serialize(new { fallbackAuthType = 0 })
+                    };
+                    disabled = await DispatchServiceBusPipeAsync(disableEvent, expectVaultAck: true);
+                }
+                if (!disabled)
+                {
+                    ShowNotification("Error", "Tether service is unavailable. Start or restart the service, then retry. No credential was sent through a command line.", NotificationType.Error);
+                    return;
+                }
                 try
                 {
                     using var hkcu = Registry.CurrentUser.CreateSubKey(@"Software\Tether", true);
@@ -2118,19 +2122,6 @@ namespace Tether.DesktopUI
                     hkcu?.SetValue("MasterAuthType", 0, RegistryValueKind.DWord);
                 }
                 catch { }
-
-                if (IsElevated)
-                {
-                    FallbackCredentialStore.DisableFallbackAuth();
-                }
-                else
-                {
-                    if (!RunElevatedSelf("--commit-fallback-auth 0 none"))
-                    {
-                        ShowNotification("Error", "Administrator approval was declined.", NotificationType.Error);
-                        return;
-                    }
-                }
                 LoadFallbackAuthConfig();
                 ShowNotification("Security", "Fallback authentication disabled.", NotificationType.Info);
                 return;
@@ -2169,6 +2160,31 @@ namespace Tether.DesktopUI
                 byte[] protectedPayload = FallbackCredentialStore.CreatePayload(credential, type);
                 string hex = Convert.ToHexString(protectedPayload);
 
+                bool savedFallback = false;
+                if (IsElevated)
+                {
+                    FallbackCredentialStore.SaveFallbackAuth(protectedPayload, type);
+                    savedFallback = true;
+                }
+                else
+                {
+                    var fallbackEvent = new TetherEvent
+                    {
+                        EventType = TetherEventType.VAULT_UPDATE,
+                        Source = "DesktopUI",
+                        PayloadJson = JsonSerializer.Serialize(new
+                        {
+                            fallbackAuthType = (uint)type,
+                            fallbackAuthPayloadHex = hex
+                        })
+                    };
+                    savedFallback = await DispatchServiceBusPipeAsync(fallbackEvent, expectVaultAck: true);
+                }
+                if (!savedFallback)
+                {
+                    ShowNotification("Error", "Tether service is unavailable. Start or restart the service, then retry. Fallback authentication was not saved.", NotificationType.Error);
+                    return;
+                }
                 try
                 {
                     using var hkcu = Registry.CurrentUser.CreateSubKey(@"Software\Tether", true);
@@ -2176,19 +2192,6 @@ namespace Tether.DesktopUI
                     hkcu?.SetValue("MasterAuthType", (int)type, RegistryValueKind.DWord);
                 }
                 catch { }
-
-                if (IsElevated)
-                {
-                    FallbackCredentialStore.SaveFallbackAuth(protectedPayload, type);
-                }
-                else
-                {
-                    if (!RunElevatedSelf($"--commit-fallback-auth {(uint)type} {hex}"))
-                    {
-                        ShowNotification("Error", "Administrator approval was declined. Fallback authentication not saved.", NotificationType.Error);
-                        return;
-                    }
-                }
 
                 TxtFallbackPassword.Clear();
                 TxtFallbackPasswordConfirm.Clear();

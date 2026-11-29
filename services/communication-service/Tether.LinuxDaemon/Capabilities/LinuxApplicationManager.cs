@@ -59,7 +59,7 @@ public static class LinuxApplicationManager
                     try
                     {
                         var app = ParseDesktopFile(file);
-                        if (app != null && !string.IsNullOrWhiteSpace(app.Name) && !apps.ContainsKey(app.Name))
+                        if (app != null && !string.IsNullOrWhiteSpace(app.Name) && IsValidDesktopEntryId(app.Path) && !apps.ContainsKey(app.Name))
                         {
                             apps[app.Name] = app;
                         }
@@ -125,15 +125,14 @@ public static class LinuxApplicationManager
             return null;
         }
 
-        // Clean exec flags (%u, %f, %U, %F, etc.)
-        string cleanExec = exec != null ? Regex.Replace(exec, @"%[a-zA-Z]", "").Trim() : Path.GetFileNameWithoutExtension(path);
-
         string? iconB64 = ResolveIconBase64(icon);
 
         return new LinuxInstalledApp
         {
             Name = name,
-            Path = cleanExec,
+            // Send a desktop-entry identifier to the phone, never an executable command line.
+            // Launch requests are resolved by the desktop shell and cannot supply arbitrary argv.
+            Path = System.IO.Path.GetFileNameWithoutExtension(path),
             IconB64 = iconB64
         };
     }
@@ -246,43 +245,109 @@ public static class LinuxApplicationManager
         return windows;
     }
 
+    /// <summary>
+    /// Accepts only a desktop-entry ID. Executable paths, shell fragments, and arbitrary
+    /// arguments are intentionally rejected; the desktop shell resolves the trusted entry.
+    /// </summary>
+    public static bool IsValidDesktopEntryId(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        string id = value.Trim();
+        if (id.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase))
+            id = id[..^8];
+
+        return id.Length is > 0 and <= 255 &&
+            !id.Contains("..", StringComparison.Ordinal) &&
+            Regex.IsMatch(id, @"^[A-Za-z0-9][A-Za-z0-9_.-]*$", RegexOptions.CultureInvariant);
+    }
+
+    private static string? ResolveDesktopEntryFile(string desktopId)
+    {
+        var searchDirs = new List<string>
+        {
+            "/usr/share/applications",
+            "/usr/local/share/applications"
+        };
+
+        var session = PlatformDetection.GetActiveSessionInfo();
+        if (!string.IsNullOrWhiteSpace(session.UserName))
+        {
+            string? home = PlatformDetection.GetUserHomeDirectory(session.UserName);
+            if (!string.IsNullOrWhiteSpace(home))
+                searchDirs.Add(Path.Combine(home, ".local", "share", "applications"));
+        }
+
+        foreach (string directory in searchDirs)
+        {
+            string candidate = Path.Combine(directory, desktopId + ".desktop");
+            try
+            {
+                if (File.Exists(candidate) && !Directory.Exists(candidate))
+                    return candidate;
+            }
+            catch { }
+        }
+
+        return null;
+    }
+
+    private static async Task<bool> TryLaunchDesktopToolAsync(
+        string tool,
+        IReadOnlyList<string> args,
+        ITetherLogger logger)
+    {
+        using var process = Process.Start(PlatformDetection.CreateSessionProcessInfo(tool, args));
+        if (process == null) return false;
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+            logger.Warning($"LinuxApplicationManager: '{tool}' timed out while launching a desktop entry.");
+            return false;
+        }
+
+        return process.ExitCode == 0;
+    }
+
     public static async Task<bool> LaunchAppAsync(string appNameOrExec, ITetherLogger logger)
     {
-        if (string.IsNullOrWhiteSpace(appNameOrExec)) return false;
+        if (!IsValidDesktopEntryId(appNameOrExec))
+        {
+            logger.Warning("LinuxApplicationManager: rejected application launch without a valid desktop-entry ID.");
+            return false;
+        }
+
+        string desktopId = appNameOrExec.Trim();
+        if (desktopId.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase))
+            desktopId = desktopId[..^8];
 
         try
         {
-            // If desktop file id, try gtk-launch
-            string clean = appNameOrExec.Trim();
-            if (clean.EndsWith(".desktop", StringComparison.OrdinalIgnoreCase))
+            // gtk-launch resolves the desktop-entry ID without interpreting client-provided
+            // executable paths or arguments.
+            try
             {
-                clean = clean.Substring(0, clean.Length - 8);
+                if (await TryLaunchDesktopToolAsync("gtk-launch", new[] { desktopId }, logger))
+                    return true;
             }
+            catch (FileNotFoundException) { }
+            catch (System.ComponentModel.Win32Exception) { }
 
-            var psi = PlatformDetection.CreateSessionProcessInfo("gtk-launch", new[] { clean });
-            using (var p = Process.Start(psi))
-            {
-                if (p != null)
-                {
-                    await p.WaitForExitAsync();
-                    if (p.ExitCode == 0) return true;
-                }
-            }
-
-            // Fallback: spawn the binary directly, still as the desktop user.
-            string exe = clean.Split(' ')[0];
-            if (string.IsNullOrWhiteSpace(exe)) return false;
-            var directArgs = clean.Length > exe.Length
-                ? clean.Substring(exe.Length).Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                : Array.Empty<string>();
-
-            var psiDirect = PlatformDetection.CreateSessionProcessInfo(exe, directArgs);
-            using var pDirect = Process.Start(psiDirect);
-            return pDirect != null;
+            // KDE/minimal desktops may not ship gtk-launch. Fall back to gio launch, but only
+            // with an exact desktop file found in trusted system or active-user application dirs.
+            string? desktopFile = ResolveDesktopEntryFile(desktopId);
+            if (desktopFile == null) return false;
+            return await TryLaunchDesktopToolAsync("gio", new[] { "launch", desktopFile }, logger);
         }
         catch (Exception ex)
         {
-            logger.Warning($"LinuxApplicationManager: LaunchAppAsync '{appNameOrExec}' error: {ex.Message}");
+            logger.Warning($"LinuxApplicationManager: desktop-entry launch '{desktopId}' failed: {ex.Message}");
             return false;
         }
     }

@@ -4,25 +4,49 @@ on:
   push:
     branches: [main]
     paths:
-      - "services/communication-service/Tether.LinuxDaemon/**"
+      - "services/communication-service/**"
       - "apps/android-companion/**"
       - "shared/**"
       - "services/event-bus/**"
       - "services/trust-engine/**"
       - "services/recovery-engine/**"
       - "services/enforcement-engine/**"
+      - "services/panic-engine/**"
+      - "installer/windows/**"
+      - "tests/**"
+      - ".github/workflows/**"
       - "tests/Tether.LinuxTests/**"
+      - "tests/Tether.Tests/**"
+      - "tests/Tether.NativeTests/**"
+      - "apps/desktop-ui/**"
+      - "TetherCredentialProvider/**"
+      - "services/pam-tether/**"
+      - "tools/tetherctl/**"
+      - "installer/linux/**"
+      - "scripts/install-linux.sh"
       - ".github/workflows/cross-platform-ci.yml"
   pull_request:
     paths:
-      - "services/communication-service/Tether.LinuxDaemon/**"
+      - "services/communication-service/**"
       - "apps/android-companion/**"
       - "shared/**"
       - "services/event-bus/**"
       - "services/trust-engine/**"
       - "services/recovery-engine/**"
       - "services/enforcement-engine/**"
+      - "services/panic-engine/**"
+      - "installer/windows/**"
+      - "tests/**"
+      - ".github/workflows/**"
       - "tests/Tether.LinuxTests/**"
+      - "tests/Tether.Tests/**"
+      - "tests/Tether.NativeTests/**"
+      - "apps/desktop-ui/**"
+      - "TetherCredentialProvider/**"
+      - "services/pam-tether/**"
+      - "tools/tetherctl/**"
+      - "installer/linux/**"
+      - "scripts/install-linux.sh"
       - ".github/workflows/cross-platform-ci.yml"
   workflow_dispatch:
 
@@ -30,7 +54,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-ci-${{ github.ref }}
+  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}
+  # Cancel stale PR runs when a newer commit supersedes the tested tree.
   cancel-in-progress: true
 
 jobs:
@@ -46,6 +71,24 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Install PAM development headers and native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libpam0g-dev
+
+      - name: Validate installer scripts
+        run: |
+          bash -n installer/linux/install.sh
+          bash -n installer/linux/uninstall.sh
+          bash -n installer/linux/test_installer_lifecycle.sh
+          bash installer/linux/test_installer_lifecycle.sh
+
+      - name: Build and test native PAM module
+        run: |
+          make -C services/pam-tether clean
+          make -C services/pam-tether test
+          make -C services/pam-tether pam_tether.so
+
       - name: Restore Linux test project
         run: dotnet restore tests/Tether.LinuxTests/Tether.LinuxTests.csproj
 
@@ -55,12 +98,131 @@ jobs:
       - name: Run Linux tests
         run: dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj --configuration Release --no-restore --logger "trx;LogFileName=linux-tests.trx"
 
+      - name: Publish self-contained Linux release binaries (glibc x64 and arm64)
+        run: |
+          for RID in linux-x64 linux-arm64; do
+            dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/daemon" --nologo
+            dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/cli" --nologo
+            test -x "$RUNNER_TEMP/tether-$RID/daemon/Tether.LinuxDaemon"
+            test -x "$RUNNER_TEMP/tether-$RID/cli/tetherctl"
+          done
+
+      - name: Package self-contained Linux x64 release bundle
+        run: |
+          BUNDLE="$RUNNER_TEMP/tether-linux-x64"
+          mkdir -p "$BUNDLE"
+          install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
+          printf '%s\n' "linux-x64" > "$BUNDLE/RUNTIME_ID"
+          (cd "$BUNDLE" && find daemon cli -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum pam_tether.so RUNTIME_ID >> SHA256SUMS)
+          tar -czf "$RUNNER_TEMP/tether-linux-x64.tar.gz" -C "$BUNDLE" .
+          sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
+
+      - name: Upload Linux x64 release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: tether-linux-x64-release
+          path: |
+            ${{ runner.temp }}/tether-linux-x64.tar.gz
+            ${{ runner.temp }}/tether-linux-x64.tar.gz.sha256
+          if-no-files-found: error
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: linux-test-results
           path: "**/linux-tests.trx"
+          if-no-files-found: ignore
+
+
+  linux-arm64-release:
+    name: Linux ARM64 self-contained release bundle
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install native PAM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libpam0g-dev
+
+      - name: Build and test native PAM module
+        run: |
+          make -C services/pam-tether clean
+          make -C services/pam-tether test
+          make -C services/pam-tether pam_tether.so
+
+      - name: Publish and package ARM64 release bundle
+        run: |
+          BUNDLE="$RUNNER_TEMP/tether-linux-arm64"
+          mkdir -p "$BUNDLE"
+          dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/daemon" --nologo
+          dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/cli" --nologo
+          test -x "$BUNDLE/daemon/Tether.LinuxDaemon"
+          test -x "$BUNDLE/cli/tetherctl"
+          install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
+          printf '%s\n' "linux-arm64" > "$BUNDLE/RUNTIME_ID"
+          (cd "$BUNDLE" && find daemon cli -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum pam_tether.so RUNTIME_ID >> SHA256SUMS)
+          tar -czf "$RUNNER_TEMP/tether-linux-arm64.tar.gz" -C "$BUNDLE" .
+          sha256sum "$RUNNER_TEMP/tether-linux-arm64.tar.gz" > "$RUNNER_TEMP/tether-linux-arm64.tar.gz.sha256"
+
+      - name: Upload Linux ARM64 release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: tether-linux-arm64-release
+          path: |
+            ${{ runner.temp }}/tether-linux-arm64.tar.gz
+            ${{ runner.temp }}/tether-linux-arm64.tar.gz.sha256
+          if-no-files-found: error
+
+
+  windows:
+    name: Windows service, desktop, Credential Provider, and tests
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # windows-2025 runners do not guarantee MSBuild is on PATH for PowerShell.
+      # Resolve the installed Visual Studio Build Tools explicitly before native builds.
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore and test Windows managed projects
+        shell: pwsh
+        run: |
+          dotnet restore tests/Tether.Tests/Tether.Tests.csproj
+          dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release --no-restore
+          dotnet build apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj --configuration Release
+          dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release --no-restore --logger "trx;LogFileName=windows-tests.trx"
+
+      - name: Build Windows Credential Provider and native regression harness
+        shell: pwsh
+        run: |
+          msbuild TetherCredentialProvider/TetherCredentialProvider.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          msbuild tests/Tether.NativeTests/Tether.NativeTests.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          $nativeTest = "tests/Tether.NativeTests/x64/Release/Tether.NativeTests.exe"
+          if (!(Test-Path $nativeTest)) { throw "Native regression test executable was not produced: $nativeTest" }
+          & $nativeTest
+          if ($LASTEXITCODE -ne 0) { throw "Native regression tests failed with exit code $LASTEXITCODE" }
+
+      - name: Upload Windows test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: "**/windows-tests.trx"
           if-no-files-found: ignore
 
   android:
@@ -98,4 +260,4 @@ jobs:
         working-directory: apps/android-companion
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+          ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest

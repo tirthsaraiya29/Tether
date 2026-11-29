@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -68,6 +69,55 @@ public class LinuxPairingAndSessionTests : IDisposable
     }
 
     [Fact]
+    public void LinuxPairing_DefaultGrantsExcludeSensitiveCapabilities()
+    {
+        var requested = LinuxPairingManager.ParseRequestedSensitiveCapabilities(
+            "FILES,APP_LAUNCH,INPUT,TERMINAL,APP_MANAGEMENT,POWER_ELEVATED,LINUX_ADMIN,MEDIA");
+        var granted = LinuxPairingManager.ResolveGrantedCapabilities(requested, Array.Empty<string>());
+
+        Assert.Contains("MEDIA", granted);
+        Assert.Contains("NOTIFICATIONS", granted);
+        Assert.Contains("LOCK", granted);
+        Assert.DoesNotContain("FILES", granted);
+        Assert.DoesNotContain("APP_LAUNCH", granted);
+        Assert.DoesNotContain("INPUT", granted);
+        Assert.DoesNotContain("TERMINAL", granted);
+        Assert.DoesNotContain("APP_MANAGEMENT", granted);
+        Assert.DoesNotContain("POWER_ELEVATED", granted);
+        Assert.DoesNotContain("LINUX_ADMIN", granted);
+    }
+
+    [Fact]
+    public void LinuxPairing_GrantsOnlyRequestedAndExplicitlyApprovedSensitiveCapabilities()
+    {
+        var requested = LinuxPairingManager.ParseRequestedSensitiveCapabilities(
+            "FILES,APP_LAUNCH,TERMINAL,LINUX_ADMIN");
+        var granted = LinuxPairingManager.ResolveGrantedCapabilities(
+            requested,
+            new[] { "FILES", "LINUX_ADMIN", "WINDOWS_ADMIN" });
+
+        Assert.Contains("FILES", granted);
+        Assert.Contains("LINUX_ADMIN", granted);
+        Assert.DoesNotContain("APP_LAUNCH", granted);
+        Assert.DoesNotContain("TERMINAL", granted);
+        Assert.DoesNotContain("WINDOWS_ADMIN", granted);
+    }
+
+    [Fact]
+    public void LegacyTrustRecord_DoesNotGainLinuxAdministratorCapability()
+    {
+        var (phoneSpki, _) = GeneratePhoneKey();
+        string fingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpki)!;
+        _trustStore.AddOrUpdate(fingerprint, "Legacy Phone", phoneSpki, new[] { "LOCK" }, "2.0");
+        _deviceManager.ReloadFromTrustStore();
+
+        var device = _deviceManager.GetDevice(fingerprint);
+        Assert.NotNull(device);
+        Assert.Contains("LOCK", device!.Capabilities);
+        Assert.DoesNotContain("LINUX_ADMIN", device.Capabilities);
+    }
+
+    [Fact]
     public void PairingManager_CreatesPairingResponse_With6DigitPinAndJpake()
     {
         var (phoneSpki, _) = GeneratePhoneKey();
@@ -91,6 +141,54 @@ public class LinuxPairingAndSessionTests : IDisposable
         Assert.Equal(6, pending.Pin.Length);
         Assert.True(int.TryParse(pending.Pin, out _));
         Assert.True(responseBytes.Length > 0);
+    }
+
+    [Fact]
+    public void PairingManager_LimitsPendingRequestsPerRemoteSource()
+    {
+        var (phone1, key1) = GeneratePhoneKey();
+        var (phone2, key2) = GeneratePhoneKey();
+        var (phone3, key3) = GeneratePhoneKey();
+        using (key1)
+        using (key2)
+        using (key3)
+        {
+            var first = _pairingManager.CreatePairingResponse(
+                _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
+                "MEDIA,LOCK", phone1, "Phone 1", "init-1"u8.ToArray(),
+                PakeProtocol.Version, source: "192.0.2.80");
+            var second = _pairingManager.CreatePairingResponse(
+                _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
+                "MEDIA,LOCK", phone2, "Phone 2", "init-2"u8.ToArray(),
+                PakeProtocol.Version, source: "::ffff:192.0.2.80");
+            var third = _pairingManager.CreatePairingResponse(
+                _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
+                "MEDIA,LOCK", phone3, "Phone 3", "init-3"u8.ToArray(),
+                PakeProtocol.Version, source: "192.0.2.80");
+
+            Assert.Equal(HandshakeStatus.PairingPending, first.response.Status);
+            Assert.Equal(HandshakeStatus.PairingPending, second.response.Status);
+            Assert.Equal(HandshakeStatus.PairingDenied, third.response.Status);
+        }
+    }
+
+    [Fact]
+    public void PairingManager_ThrottlesRepeatedFailuresAndNormalizesMappedIpv4()
+    {
+        const string ipv4 = "192.0.2.81";
+        for (int i = 0; i < LinuxPairingManager.MaxFailuresPerSource; i++)
+            _pairingManager.RecordSourceFailure("::ffff:192.0.2.81");
+
+        Assert.True(_pairingManager.IsSourceThrottled(ipv4));
+    }
+
+    [Fact]
+    public void PairingManager_FailureTrackingIsBoundedAndFailsClosedForNewSources()
+    {
+        for (int i = 0; i < LinuxPairingManager.MaxTrackedFailureSources; i++)
+            _pairingManager.RecordSourceFailure($"198.51.{i / 256}.{i % 256}");
+
+        Assert.True(_pairingManager.IsSourceThrottled("203.0.113.250"));
     }
 
     [Fact]
@@ -152,7 +250,15 @@ public class LinuxPairingAndSessionTests : IDisposable
         Assert.True(completion.Success, completion.Reason);
         Assert.False(string.IsNullOrWhiteSpace(completion.HostProofBase64));
         Assert.NotNull(completion.ServerRound3);
-        Assert.NotNull(_trustStore.FindByFingerprint(phoneFingerprint));
+        var trustedPhone = _trustStore.FindByFingerprint(phoneFingerprint);
+        Assert.NotNull(trustedPhone);
+        Assert.Contains("MEDIA", trustedPhone!.Capabilities);
+        Assert.Contains("NOTIFICATIONS", trustedPhone.Capabilities);
+        Assert.Contains("LOCK", trustedPhone.Capabilities);
+        Assert.DoesNotContain("FILES", trustedPhone.Capabilities);
+        Assert.DoesNotContain("TERMINAL", trustedPhone.Capabilities);
+        Assert.DoesNotContain("POWER_ELEVATED", trustedPhone.Capabilities);
+        Assert.DoesNotContain("LINUX_ADMIN", trustedPhone.Capabilities);
     }
 
     [Fact]

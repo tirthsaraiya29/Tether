@@ -152,13 +152,23 @@ public sealed class PacketRouter
                         ? parsedEnrollTs
                         : 0;
 
+                    bool enrollTimestampFresh = false;
+                    try
+                    {
+                        if (enrollTs > 0)
+                        {
+                            enrollTimestampFresh =
+                                Math.Abs((DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(enrollTs)).TotalSeconds)
+                                <= UnlockAuthorizationService.ProofMaxAge.TotalSeconds;
+                        }
+                    }
+                    catch (ArgumentOutOfRangeException) { }
+
                     if (!UnlockAuthorizationService.IsValidUnlockPublicKey(unlockSpki, device.PublicKeySpkiBase64))
                     {
                         enrollReason = "Unlock key must be a distinct, well-formed P-256 public key";
                     }
-                    else if (enrollTs <= 0 ||
-                             Math.Abs((DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(enrollTs)).TotalSeconds)
-                                 > UnlockAuthorizationService.ProofMaxAge.TotalSeconds)
+                    else if (!enrollTimestampFresh)
                     {
                         enrollReason = "Unlock key enrollment timestamp outside freshness window";
                     }

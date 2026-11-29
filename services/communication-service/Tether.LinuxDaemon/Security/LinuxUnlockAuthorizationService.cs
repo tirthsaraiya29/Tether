@@ -24,6 +24,7 @@ public sealed class LinuxUnlockAuthorizationService
         DateTimeOffset ExpiresUtc);
 
     private readonly ConcurrentDictionary<string, PendingChallenge> _pending = new(StringComparer.Ordinal);
+    private readonly object _challengeCreationGate = new();
     private static string Key(string sessionId, string requestId) => sessionId + "\n" + requestId;
 
     public string? IssueChallenge(string sessionId, string deviceFingerprint, string requestId, DateTimeOffset? nowUtc = null)
@@ -33,16 +34,23 @@ public sealed class LinuxUnlockAuthorizationService
             return null;
 
         var now = nowUtc ?? DateTimeOffset.UtcNow;
-        foreach (var item in _pending.Where(kv => kv.Value.ExpiresUtc <= now).ToArray())
-            _pending.TryRemove(item.Key, out _);
+        lock (_challengeCreationGate)
+        {
+            foreach (var item in _pending.Where(kv => kv.Value.ExpiresUtc <= now).ToArray())
+                _pending.TryRemove(item.Key, out _);
 
-        if (_pending.Count >= MaxPendingChallenges) return null;
+            if (_pending.Count >= MaxPendingChallenges) return null;
 
-        byte[] nonce = RandomNumberGenerator.GetBytes(32);
-        return _pending.TryAdd(Key(sessionId, requestId),
-            new PendingChallenge(deviceFingerprint, nonce, now.Add(ChallengeLifetime)))
-            ? Convert.ToBase64String(nonce)
-            : null;
+            byte[] nonce = RandomNumberGenerator.GetBytes(32);
+            if (!_pending.TryAdd(Key(sessionId, requestId),
+                new PendingChallenge(new string(deviceFingerprint), nonce, now.Add(ChallengeLifetime))))
+            {
+                CryptographicOperations.ZeroMemory(nonce);
+                return null;
+            }
+
+            return Convert.ToBase64String(nonce);
+        }
     }
 
     public bool TryAuthorize(
@@ -98,7 +106,7 @@ public sealed class LinuxUnlockAuthorizationService
         byte[] signature;
         try
         {
-            if (challengeBase64.Length > 256 || proofBase64.Length > 4096)
+            if (challengeBase64.Length != 44 || proofBase64.Length > 1024)
                 throw new FormatException("Unlock proof material is oversized");
             presentedChallenge = Convert.FromBase64String(challengeBase64);
             signature = Convert.FromBase64String(proofBase64);
@@ -129,19 +137,33 @@ public sealed class LinuxUnlockAuthorizationService
         return true;
     }
 
+    public int PendingCount => _pending.Count;
+
     public static bool IsValidUnlockPublicKey(string spkiBase64, string? identitySpkiBase64)
     {
         if (string.IsNullOrWhiteSpace(spkiBase64) || spkiBase64.Length > 4096 ||
-            (!string.IsNullOrWhiteSpace(identitySpkiBase64) &&
-             string.Equals(spkiBase64, identitySpkiBase64, StringComparison.Ordinal)))
+            string.IsNullOrWhiteSpace(identitySpkiBase64) || identitySpkiBase64.Length > 4096)
             return false;
 
         try
         {
-            byte[] spki = Convert.FromBase64String(spkiBase64);
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
-            return ecdsa.KeySize == 256;
+            using var unlockKey = ECDsa.Create();
+            unlockKey.ImportSubjectPublicKeyInfo(Convert.FromBase64String(spkiBase64), out _);
+            var unlockParameters = unlockKey.ExportParameters(includePrivateParameters: false);
+            if (unlockKey.KeySize != 256 ||
+                !string.Equals(unlockParameters.Curve.Oid.Value, "1.2.840.10045.3.1.7", StringComparison.Ordinal))
+                return false;
+
+            using var identityKey = ECDsa.Create();
+            identityKey.ImportSubjectPublicKeyInfo(Convert.FromBase64String(identitySpkiBase64), out _);
+            var identityParameters = identityKey.ExportParameters(includePrivateParameters: false);
+            if (identityKey.KeySize != 256 ||
+                !string.Equals(identityParameters.Curve.Oid.Value, "1.2.840.10045.3.1.7", StringComparison.Ordinal))
+                return false;
+
+            bool sameX = CryptographicOperations.FixedTimeEquals(unlockParameters.Q.X!, identityParameters.Q.X!);
+            bool sameY = CryptographicOperations.FixedTimeEquals(unlockParameters.Q.Y!, identityParameters.Q.Y!);
+            return !(sameX && sameY);
         }
         catch { return false; }
     }

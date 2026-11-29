@@ -40,7 +40,7 @@ public class TETH_SEC_016_PakePairingTests
             Identity = new WindowsIdentity(logger);
             Manager = new PairingManager(new InMemoryEventBus(logger), logger, Identity, Devices)
             {
-                CapabilityApprover = _ => Array.Empty<string>(),
+                CapabilityApprover = requested => requested.Contains("FILES", StringComparer.OrdinalIgnoreCase) ? new[] { "FILES" } : Array.Empty<string>(),
             };
 
             PhoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -134,6 +134,32 @@ public class TETH_SEC_016_PakePairingTests
         ms.Write(Convert.FromBase64String(fixture.Identity.GetPublicKeySpkiBase64()));
         ms.Write(Convert.FromBase64String(fixture.PhoneSpki));
         return mac.ComputeHash(ms.ToArray());
+    }
+
+    [Fact]
+    public void DefaultPairingGrants_DoNotIncludeFileOrApplicationExecution()
+    {
+        var granted = PairingManager.ResolveGrantedCapabilities(
+            "FILES,APP_LAUNCH,MEDIA,NOTIFICATIONS",
+            Array.Empty<string>());
+
+        Assert.Contains("MEDIA", granted);
+        Assert.Contains("NOTIFICATIONS", granted);
+        Assert.DoesNotContain("FILES", granted);
+        Assert.DoesNotContain("APP_LAUNCH", granted);
+    }
+
+    [Fact]
+    public void SensitivePairingGrants_AreLimitedToExplicitlyRequestedAndApproved()
+    {
+        var granted = PairingManager.ResolveGrantedCapabilities(
+            "FILES,APP_LAUNCH,TERMINAL",
+            new[] { "FILES", "WINDOWS_ADMIN" });
+
+        Assert.Contains("FILES", granted);
+        Assert.DoesNotContain("APP_LAUNCH", granted);
+        Assert.DoesNotContain("TERMINAL", granted);
+        Assert.DoesNotContain("WINDOWS_ADMIN", granted);
     }
 
     [Fact]

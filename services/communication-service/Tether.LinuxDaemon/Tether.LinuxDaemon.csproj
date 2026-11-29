@@ -33,4 +33,8 @@
     <ProjectReference Include="..\..\enforcement-engine\Tether.EnforcementEngine\Tether.EnforcementEngine.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Tether.LinuxTests" />
+  </ItemGroup>
+
 </Project>

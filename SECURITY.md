@@ -80,7 +80,7 @@ Tether enforces defense-in-depth across the Android companion app, Windows servi
 
 ### 1. Cryptographic Authentication & Proof of Possession
 * **Handshake & Reconnect:** Every session reconnection requires mutual cryptographic proof of possession. The daemon issues a fresh 32-byte cryptographically secure random `serverNonce`. The client signs a deterministic transcript (`serverNonce || clientNonce || serverSpki || clientSpki`) using its hardware-backed ECDSA P-256 identity key, returning an RFC 3279 DER sequence signature. Public keys or fingerprints alone are never accepted as proof of identity.
-* **Pairing Protocol:** First-time pairing uses high-entropy 6-digit PINs displayed strictly on the active console screen. Cleartext PINs are never logged, never broadcast over IPC, and zeroized from memory immediately after HMAC-SHA256 key derivation (`TETHER-PAIRING-v2`). Failed attempts are strictly limited to 3 tries before request eviction. Raw PIN fallbacks are permanently disabled.
+* **Pairing Protocol:** First-time pairing uses a six-digit, cryptographically generated PIN shown through the local interactive desktop pairing prompt. Windows and Linux require the versioned J-PAKE exchange (`JPAKE-v1`) and mutual key confirmation before a device can be trusted. The PIN is not transmitted as a verifier or included in the pairing transcript; it remains only in short-lived in-memory pending-pairing state and is discarded when the request completes, is cancelled, reaches its three-failure limit, or expires. Pairing requests expire after 120 seconds, and failed attempts are limited to three. Legacy PIN-proof and downgrade paths are rejected.
 
 ### 2. Privilege Dropping & Session Isolation
 * **Windows Remote Shells:** When the interactive helper runs elevated for input injection across UIPI boundaries, remote terminal sessions (`powershell.exe`, `cmd.exe`) explicitly drop privileges using `CreateProcessWithTokenW` to run under the interactive user's medium-integrity token.
@@ -94,7 +94,7 @@ Tether enforces defense-in-depth across the Android companion app, Windows servi
 * JSON strings (such as usernames) are strictly escaped with `json_escape_string`.
 
 ### 4. File Transfer Boundary & Token Binding
-* File transfer tokens are bound to device fingerprints, enforce single-use / maximum-use counts, and expire in 15 minutes with explicit revocation support.
+* File transfer tokens are bound to device fingerprints, expire after a bounded lifetime (15 minutes on Linux; the Windows service currently issues 60-minute tokens), and support explicit revocation. Remote requests also require a timestamp-bound identity signature, with bounded replay protection.
 * Path boundary validation uses native libc `realpath` and .NET link target resolution, verifying that both target files and parent directories reside strictly within authorized roots.
 * Direct uploads use atomic promotion from unprivileged temporary sidecars (`0600`) to prevent symlink and TOCTOU races.
 

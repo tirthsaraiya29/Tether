@@ -22,10 +22,16 @@ public sealed record TrustedPhoneRecord
     [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
     [JsonPropertyName("capabilities")] public List<string> Capabilities { get; init; } = new();
     [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "2.0";
+    [JsonPropertyName("capabilityConsentVersion")] public int CapabilityConsentVersion { get; init; }
 }
 
 public sealed class LinuxTrustStore
 {
+    public const int CurrentCapabilityConsentVersion = 1;
+    private static readonly HashSet<string> LegacySafeCapabilities = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "MEDIA", "NOTIFICATIONS", "LOCK"
+    };
     private static readonly byte[] LegacyKeyDerivationSalt = "Tether_Linux_TrustStore_Salt_v1"u8.ToArray();
     private static readonly byte[] Magic = "TLTS"u8.ToArray(); // Tether Linux Trust Store
     private const string KeyPurposeInfo = "Tether_Linux_TrustStore_v2";
@@ -88,7 +94,8 @@ public sealed class LinuxTrustStore
             PairedAtUtc = DateTime.UtcNow,
             LastSeenUtc = DateTime.UtcNow,
             Capabilities = capabilities.ToList(),
-            ProtocolVersion = protocolVersion
+            ProtocolVersion = protocolVersion,
+            CapabilityConsentVersion = CurrentCapabilityConsentVersion
         };
 
         lock (_gate)
@@ -120,7 +127,10 @@ public sealed class LinuxTrustStore
             byte[] spki = Convert.FromBase64String(unlockPublicKeySpkiBase64);
             using var ecdsa = ECDsa.Create();
             ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
-            if (ecdsa.KeySize != 256) return false;
+            var parameters = ecdsa.ExportParameters(includePrivateParameters: false);
+            if (ecdsa.KeySize != 256 ||
+                !string.Equals(parameters.Curve.Oid.Value, "1.2.840.10045.3.1.7", StringComparison.Ordinal))
+                return false;
         }
         catch { return false; }
 
@@ -345,8 +355,10 @@ public sealed class LinuxTrustStore
                     var list = JsonSerializer.Deserialize<List<TrustedPhoneRecord>>(json);
                     if (list != null)
                     {
-                        foreach (var record in list)
+                        foreach (var loadedRecord in list)
                         {
+                            if (loadedRecord == null) continue;
+                            var record = loadedRecord;
                             if (string.IsNullOrEmpty(record.PublicKeySpkiBase64)) continue;
 
                             string? verifiedFp = ComputeFingerprintOrNull(record.PublicKeySpkiBase64);
@@ -356,10 +368,20 @@ public sealed class LinuxTrustStore
                                 continue;
                             }
 
-                            if (record.Capabilities.Contains("LOCK", StringComparer.OrdinalIgnoreCase) &&
-                                !record.Capabilities.Contains("POWER_ELEVATED", StringComparer.OrdinalIgnoreCase))
+                            if (record.CapabilityConsentVersion < CurrentCapabilityConsentVersion)
                             {
-                                record.Capabilities.Add("POWER_ELEVATED");
+                                // Older Linux pairings silently granted terminal, file, input,
+                                // power and administrator access. Preserve only passive media,
+                                // notifications and the narrow LOCK capability until the user
+                                // explicitly approves additional permissions during re-pairing.
+                                record = record with
+                                {
+                                    Capabilities = (record.Capabilities ?? new List<string>())
+                                        .Where(LegacySafeCapabilities.Contains)
+                                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                                        .ToList(),
+                                    CapabilityConsentVersion = CurrentCapabilityConsentVersion
+                                };
                                 needsMigration = true;
                             }
 

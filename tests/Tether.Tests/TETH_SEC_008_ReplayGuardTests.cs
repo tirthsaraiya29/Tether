@@ -101,6 +101,24 @@ public class TETH_SEC_008_ReplayGuardTests
     }
 
     [Fact]
+    public void RequestIdCaseVariant_IsRejectedAsDuplicate()
+    {
+        var guard = new ReplayGuard();
+        long ts = NowMs();
+        Assert.True(guard.TryAccept("Request-ABC", ts, requireTimestamp: true, out _));
+        Assert.False(guard.TryAccept("request-abc", ts, requireTimestamp: true, out string reason));
+        Assert.Contains("Duplicate", reason);
+    }
+
+    [Fact]
+    public void OutOfRangeTimestamp_IsRejectedWithoutThrowing()
+    {
+        var guard = new ReplayGuard();
+        Assert.False(guard.TryAccept("req-range", long.MaxValue, requireTimestamp: true, out string reason));
+        Assert.Contains("supported range", reason);
+    }
+
+    [Fact]
     public void LenientMode_AllowsMissingTimestampButStillDeduplicates()
     {
         var guard = new ReplayGuard();
