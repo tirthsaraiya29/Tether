@@ -27,6 +27,7 @@ public sealed record TrustedPhone
     [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
     [JsonPropertyName("capabilities")] public List<string> Capabilities { get; init; } = new();
     [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "2.0";
+    [JsonPropertyName("capabilityConsentVersion")] public int CapabilityConsentVersion { get; init; }
 }
 
 public sealed class TrustStore
