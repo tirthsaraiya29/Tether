@@ -34,6 +34,7 @@ public sealed class LinuxSession : IDisposable
     private readonly LinuxPairingManager _pairingManager;
     private readonly LinuxTrustStore _trustStore;
     private readonly Func<ReadOnlyMemory<byte>, LinuxSession, CancellationToken, Task> _rawFrameRouter;
+    public string RemoteAddress { get; }
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private SslStream? _tls;
@@ -53,7 +54,8 @@ public sealed class LinuxSession : IDisposable
         LinuxSessionManager sessionManager,
         LinuxPairingManager pairingManager,
         LinuxTrustStore trustStore,
-        Func<ReadOnlyMemory<byte>, LinuxSession, CancellationToken, Task> rawFrameRouter)
+        Func<ReadOnlyMemory<byte>, LinuxSession, CancellationToken, Task> rawFrameRouter,
+        string? remoteAddress = null)
     {
         _eventBus = eventBus;
         _logger = logger;
@@ -63,6 +65,7 @@ public sealed class LinuxSession : IDisposable
         _pairingManager = pairingManager;
         _trustStore = trustStore;
         _rawFrameRouter = rawFrameRouter;
+        RemoteAddress = remoteAddress ?? string.Empty;
         _lastFrameReceivedTicks = DateTime.UtcNow.Ticks;
     }
 
@@ -74,7 +77,8 @@ public sealed class LinuxSession : IDisposable
         LinuxSessionManager sessionManager,
         LinuxPairingManager pairingManager,
         LinuxTrustStore trustStore,
-        Func<JsonDocument, LinuxSession, LinuxDevice, Stream, CancellationToken, Task> legacyRouter)
+        Func<JsonDocument, LinuxSession, LinuxDevice, Stream, CancellationToken, Task> legacyRouter,
+        string? remoteAddress = null)
         : this(eventBus, logger, identity, deviceManager, sessionManager, pairingManager, trustStore,
             async (memory, sess, ct) =>
             {
@@ -87,7 +91,7 @@ public sealed class LinuxSession : IDisposable
                         await legacyRouter(doc, sess, sess.Device, st, ct);
                     }
                 }
-            })
+            }, remoteAddress)
     {
     }
 
@@ -341,7 +345,8 @@ public sealed class LinuxSession : IDisposable
             init.DeviceName,
             initFrameBytes,
             init.Pake,
-            phoneCapabilities: init.Capabilities);
+            phoneCapabilities: init.Capabilities,
+            source: RemoteAddress);
 
         if (pairResp.Status == HandshakeStatus.PairingDenied)
         {
