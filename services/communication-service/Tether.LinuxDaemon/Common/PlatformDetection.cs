@@ -152,7 +152,12 @@ public static class PlatformDetection
             psi.FileName = tool;
         }
 
-        psi.ArgumentList.Add(tool);
+        // The executable is already selected as FileName for direct invocation.
+        // Prepend it to argv only when runuser is the actual executable.
+        if (dropPrivileges)
+        {
+            psi.ArgumentList.Add(tool);
+        }
         foreach (var a in args) psi.ArgumentList.Add(a);
         ApplySessionEnvironment(psi, session);
         return psi;
