@@ -1949,7 +1949,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         // MANAGE_EXTERNAL_STORAGE just to receive a file.
                         val safeDisplayName = safeFileName
                             .replace('/', '_')
-                            .replace('\\\\', '_')
+                            .replace('\\', '_')
                             .filterNot { it.isISOControl() }
                             .ifBlank { "tether_received_${System.currentTimeMillis()}" }
                         val values = ContentValues().apply {
