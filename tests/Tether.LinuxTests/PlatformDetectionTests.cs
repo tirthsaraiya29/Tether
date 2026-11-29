@@ -28,6 +28,28 @@ public class PlatformDetectionTests
         }
     }
 
+    [Theory]
+    [InlineData(1000u, "alice", true, false, DisplayServer.X11, true)]
+    [InlineData(1000u, "alice", true, false, DisplayServer.Wayland, true)]
+    [InlineData(0u, "root", true, false, DisplayServer.X11, false)]
+    [InlineData(1000u, "alice", false, false, DisplayServer.X11, false)]
+    [InlineData(1000u, "alice", true, true, DisplayServer.X11, false)]
+    [InlineData(1000u, "alice", true, false, DisplayServer.Headless, false)]
+    public void IsSafeNonRootDesktopSession_RequiresActiveLocalGraphicalUser(
+        uint uid, string user, bool active, bool remote, DisplayServer display, bool expected)
+    {
+        var session = new LinuxSessionInfo
+        {
+            Uid = uid,
+            UserName = user,
+            IsActive = active,
+            IsRemote = remote,
+            DisplayServer = display
+        };
+
+        Assert.Equal(expected, PlatformDetection.IsSafeNonRootDesktopSession(session));
+    }
+
     [Fact]
     public void GetActiveSessionInfo_ReturnsPopulatedSession()
     {
