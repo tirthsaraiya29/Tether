@@ -535,21 +535,34 @@ public sealed class LinuxDesktopManager
         if (session.DisplayServer == DisplayServer.Wayland)
             return await CaptureWaylandJpegFrameAsync(session, ffmpeg, quality, windowId, ct);
 
+        string? tmpFile = null;
         try
         {
-            string tmpFile = Path.Combine(Path.GetTempPath(), $"tether_cap_{Guid.NewGuid():N}.jpg");
-            int qscale = Math.Clamp(31 - (quality * 30 / 100), 2, 31); // ffmpeg mjpeg q:v 2 (best) to 31 (lowest)
+            // Require one verified active local graphical session. An unprivileged daemon
+            // must already run as that same user; a root daemon drops to that user via runuser.
+            if (!PlatformDetection.IsSafeNonRootDesktopSession(session) ||
+                (!PlatformDetection.IsRoot &&
+                 (geteuid() != session.Uid ||
+                  !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal))))
+            {
+                _logger.Warning("LinuxDesktopManager: Refusing X11 capture without a verified session identity.");
+                return Array.Empty<byte>();
+            }
 
+            // Create a private session-owned inode and read it back as that same user.
+            // Never perform a privileged path-based read of a desktop-user-writable file.
+            tmpFile = CreateSessionTempFile(session.Uid, ".jpg");
+            int qscale = Math.Clamp(31 - (quality * 30 / 100), 2, 31);
             var args = new List<string>();
 
-            // X11 Screen or Window Capture
             if (session.DisplayServer == DisplayServer.X11)
             {
                 if (string.IsNullOrWhiteSpace(display))
                 {
-                    _logger.Warning("LinuxDesktopManager: X11/XWayland capture has no DISPLAY value in the active session; refusing to guess :0.");
+                    _logger.Warning("LinuxDesktopManager: X11 capture has no DISPLAY value; refusing to guess :0.");
                     return Array.Empty<byte>();
                 }
+
                 args.Add("-f");
                 args.Add("x11grab");
 
@@ -571,7 +584,6 @@ public sealed class LinuxDesktopManager
                     input = $"{display}.0";
                 }
 
-                // Without a reliable size, let x11grab probe the display itself.
                 if (frameW > 0 && frameH > 0)
                 {
                     args.Add("-video_size");
@@ -589,92 +601,35 @@ public sealed class LinuxDesktopManager
             args.Add("-frames:v");
             args.Add("1");
             args.Add("-q:v");
-            args.Add(qscale.ToString());
+            args.Add(qscale.ToString(System.Globalization.CultureInfo.InvariantCulture));
             args.Add("-y");
             args.Add(tmpFile);
 
-            var psi = new ProcessStartInfo
-            {
-                FileName = ffmpeg,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            PlatformDetection.ApplySessionEnvironment(psi, session);
+            if (!await RunSessionToolAsync(ffmpeg, args, session, TimeSpan.FromSeconds(10), ct))
+                return Array.Empty<byte>();
 
-            // The daemon runs as root; ffmpeg only needs the user's X session. Drop privileges so a
-            // capture failure can never become a root file-write primitive.
-            bool isRoot = OperatingSystem.IsLinux() && geteuid() == 0;
-            if (isRoot)
+            byte[]? bytes = await ReadSessionFileAsync(tmpFile, session, 16 * 1024 * 1024, ct);
+            if (bytes == null || bytes.Length < 4 ||
+                bytes[0] != 0xFF || bytes[1] != 0xD8 ||
+                bytes[^2] != 0xFF || bytes[^1] != 0xD9)
             {
-                string? sessionUser = !string.IsNullOrEmpty(session.UserName) && session.UserName != "root" ? session.UserName : null;
-                if (sessionUser == null)
-                {
-                    _logger.Warning("LinuxDesktopManager: Refusing screen capture as root without an active non-root session user.");
-                    return Array.Empty<byte>();
-                }
-                var runPsi = new ProcessStartInfo
-                {
-                    FileName = "/usr/sbin/runuser",
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-                if (!File.Exists(runPsi.FileName)) runPsi.FileName = "/sbin/runuser";
-                foreach (System.Collections.DictionaryEntry kv in psi.EnvironmentVariables) runPsi.EnvironmentVariables[(string)kv.Key] = (string?)kv.Value;
-                runPsi.ArgumentList.Add("-u");
-                runPsi.ArgumentList.Add(sessionUser);
-                runPsi.ArgumentList.Add("--");
-                runPsi.ArgumentList.Add(ffmpeg);
-                foreach (var a in args) runPsi.ArgumentList.Add(a);
-                psi = runPsi;
-            }
-            else
-            {
-                foreach (var a in args) psi.ArgumentList.Add(a);
+                _logger.Warning("LinuxDesktopManager: X11 capture output was missing, oversized, or not a valid JPEG.");
+                return Array.Empty<byte>();
             }
 
-            using var p = Process.Start(psi);
-            if (p != null)
-            {
-                // Drain both redirected pipes concurrently so ffmpeg cannot block on a full
-                // pipe while the capture timeout is waiting for process exit.
-                var stdoutTask = p.StandardOutput.ReadToEndAsync();
-                var stderrTask = p.StandardError.ReadToEndAsync();
-                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
-                try
-                {
-                    await p.WaitForExitAsync(timeoutCts.Token);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    try { p.Kill(true); } catch { }
-                    try { await p.WaitForExitAsync(CancellationToken.None); } catch { }
-                    try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
-                    _logger.Warning("LinuxDesktopManager: ffmpeg capture timed out.");
-                    try { if (File.Exists(tmpFile)) File.Delete(tmpFile); } catch { }
-                    return Array.Empty<byte>();
-                }
-
-                await Task.WhenAll(stdoutTask, stderrTask);
-                if (p.ExitCode == 0 && File.Exists(tmpFile))
-                {
-                    byte[] bytes = await File.ReadAllBytesAsync(tmpFile, ct);
-                    try { File.Delete(tmpFile); } catch { }
-                    if (bytes.Length > 0)
-                    {
-                        return bytes;
-                    }
-                }
-            }
-            try { if (File.Exists(tmpFile)) File.Delete(tmpFile); } catch { }
+            return bytes;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             _logger.Warning($"LinuxDesktopManager capture error: {ex.Message}");
+        }
+        finally
+        {
+            if (tmpFile != null) { try { File.Delete(tmpFile); } catch { } }
         }
 
         // Return empty on failure. Never disguise failure with synthetic output.
