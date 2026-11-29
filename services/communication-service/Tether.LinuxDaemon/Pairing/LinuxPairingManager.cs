@@ -372,7 +372,7 @@ public sealed class LinuxPairingManager
             // Only then is the interactive desktop user asked to approve requested sensitive grants.
             IReadOnlyList<string> approvedSensitive =
                 PromptForSensitiveCapabilities(pending.DisplayName, pending.RequestedCapabilities);
-            string[] capabilities = ResolveGrantedCapabilities(pending.RequestedCapabilities, approvedSensitive);
+            string[] capabilities = ResolveGrantedCapabilities(pending.RequestedCapabilities, approvedSensitive).ToArray();
 
             _trustStore.AddOrUpdate(
                 deviceId: pending.PhoneFingerprint,
