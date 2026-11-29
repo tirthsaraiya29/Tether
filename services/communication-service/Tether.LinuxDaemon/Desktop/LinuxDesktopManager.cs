@@ -241,6 +241,9 @@ public sealed class LinuxDesktopManager
     [DllImport("libc", SetLastError = true)]
     private static extern uint geteuid();
 
+    [DllImport("libc", SetLastError = true, EntryPoint = "chown")]
+    private static extern int Chown(string pathname, uint owner, uint group);
+
     /// <summary>
     /// Only distro-owned, non-symlinked, non-group/other-writable ffmpeg binaries are executed.
     /// /usr/local and /snap are deliberately excluded because a non-root user can write there.
@@ -263,6 +266,193 @@ public sealed class LinuxDesktopManager
         return null;
     }
 
+    private static bool IsTrustedSystemBinary(string path)
+    {
+        try
+        {
+            if (!path.StartsWith("/usr/bin/", StringComparison.Ordinal) &&
+                !path.StartsWith("/bin/", StringComparison.Ordinal))
+                return false;
+
+            var info = new FileInfo(path);
+            if (!info.Exists || info.LinkTarget != null) return false;
+            return (info.UnixFileMode & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) == 0;
+        }
+        catch { return false; }
+    }
+
+    private static string CreateSessionTempFile(uint sessionUid, string extension)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"tether-wayland-{Guid.NewGuid():N}{extension}");
+        using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            if (PlatformDetection.IsRoot && Chown(path, sessionUid, uint.MaxValue) != 0)
+                throw new IOException("Could not assign the capture file to the active desktop user.");
+            return path;
+        }
+        catch
+        {
+            try { File.Delete(path); } catch { }
+            throw;
+        }
+    }
+
+    private static async Task<bool> RunSessionToolAsync(
+        string tool,
+        IReadOnlyList<string> args,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        using var process = Process.Start(PlatformDetection.CreateSessionProcessInfo(tool, args, redirectOutput: true));
+        if (process == null) return false;
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+            try { await Task.WhenAll(stdoutTask, stderrTask); } catch { }
+            ct.ThrowIfCancellationRequested();
+            return false;
+        }
+
+        await Task.WhenAll(stdoutTask, stderrTask);
+        return process.ExitCode == 0;
+    }
+
+    /// <summary>
+    /// Capture through the active desktop user's compositor-facing tool. This avoids
+    /// XWayland-only frames and never attempts privileged KMS/root framebuffer capture.
+    /// The paired phone's explicit remote-desktop action initiates this operation.
+    /// </summary>
+    private async Task<byte[]> CaptureWaylandJpegFrameAsync(
+        LinuxSessionInfo session,
+        string ffmpeg,
+        int quality,
+        long windowId,
+        CancellationToken ct)
+    {
+        if (windowId > 0)
+        {
+            _logger.Warning("LinuxDesktopManager: Per-window capture is unavailable on Wayland; request the full desktop.");
+            return Array.Empty<byte>();
+        }
+
+        if (!PlatformDetection.IsSafeNonRootDesktopSession(session))
+        {
+            _logger.Warning("LinuxDesktopManager: Refusing Wayland capture without a verified active non-root local session.");
+            return Array.Empty<byte>();
+        }
+
+        string? pngPath = null;
+        string? jpgPath = null;
+        try
+        {
+            pngPath = CreateSessionTempFile(session.Uid, ".png");
+            jpgPath = CreateSessionTempFile(session.Uid, ".jpg");
+
+            var candidates = session.DesktopEnvironment switch
+            {
+                DesktopEnvironment.Gnome => new[]
+                {
+                    ("/usr/bin/gnome-screenshot", new[] { "--file", pngPath }),
+                    ("/bin/gnome-screenshot", new[] { "--file", pngPath }),
+                    ("/usr/bin/spectacle", new[] { "--background", "--nonotify", "--output", pngPath }),
+                    ("/usr/bin/grim", new[] { pngPath })
+                },
+                DesktopEnvironment.Kde => new[]
+                {
+                    ("/usr/bin/spectacle", new[] { "--background", "--nonotify", "--output", pngPath }),
+                    ("/bin/spectacle", new[] { "--background", "--nonotify", "--output", pngPath }),
+                    ("/usr/bin/gnome-screenshot", new[] { "--file", pngPath }),
+                    ("/usr/bin/grim", new[] { pngPath })
+                },
+                _ => new[]
+                {
+                    ("/usr/bin/grim", new[] { pngPath }),
+                    ("/bin/grim", new[] { pngPath }),
+                    ("/usr/bin/gnome-screenshot", new[] { "--file", pngPath }),
+                    ("/usr/bin/spectacle", new[] { "--background", "--nonotify", "--output", pngPath })
+                }
+            };
+
+            bool captured = false;
+            foreach (var candidate in candidates)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!IsTrustedSystemBinary(candidate.Item1)) continue;
+                try
+                {
+                    if (await RunSessionToolAsync(candidate.Item1, candidate.Item2, TimeSpan.FromSeconds(5), ct) &&
+                        File.Exists(pngPath) && new FileInfo(pngPath).Length is > 8 and <= 32 * 1024 * 1024)
+                    {
+                        captured = true;
+                        break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug($"LinuxDesktopManager: Wayland capture tool '{candidate.Item1}' unavailable: {ex.Message}");
+                }
+            }
+
+            if (!captured)
+            {
+                _logger.Warning($"LinuxDesktopManager: No supported Wayland capture utility succeeded for {session.DesktopEnvironment}.");
+                return Array.Empty<byte>();
+            }
+
+            int qscale = Math.Clamp(31 - (quality * 30 / 100), 2, 31);
+            string[] ffmpegArgs =
+            {
+                "-hide_banner", "-loglevel", "error",
+                "-i", pngPath,
+                "-frames:v", "1",
+                "-q:v", qscale.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "-y", jpgPath
+            };
+
+            if (!await RunSessionToolAsync(ffmpeg, ffmpegArgs, TimeSpan.FromSeconds(8), ct))
+                return Array.Empty<byte>();
+
+            if (!File.Exists(jpgPath)) return Array.Empty<byte>();
+            var jpgInfo = new FileInfo(jpgPath);
+            if (jpgInfo.Length is < 4 or > 16 * 1024 * 1024) return Array.Empty<byte>();
+
+            byte[] frame = await File.ReadAllBytesAsync(jpgPath, ct);
+            if (frame.Length < 4 || frame[0] != 0xFF || frame[1] != 0xD8 ||
+                frame[^2] != 0xFF || frame[^1] != 0xD9)
+                return Array.Empty<byte>();
+
+            return frame;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"LinuxDesktopManager: Wayland capture failed: {ex.Message}");
+            return Array.Empty<byte>();
+        }
+        finally
+        {
+            if (pngPath != null) { try { File.Delete(pngPath); } catch { } }
+            if (jpgPath != null) { try { File.Delete(jpgPath); } catch { } }
+        }
+    }
+
     public async Task<byte[]> CaptureJpegFrameAsync(int quality, long windowId, CancellationToken ct)
     {
         var session = PlatformDetection.GetActiveSessionInfo();
@@ -275,6 +465,9 @@ public sealed class LinuxDesktopManager
             return Array.Empty<byte>();
         }
 
+        if (session.DisplayServer == DisplayServer.Wayland)
+            return await CaptureWaylandJpegFrameAsync(session, ffmpeg, quality, windowId, ct);
+
         try
         {
             string tmpFile = Path.Combine(Path.GetTempPath(), $"tether_cap_{Guid.NewGuid():N}.jpg");
@@ -283,7 +476,7 @@ public sealed class LinuxDesktopManager
             var args = new List<string>();
 
             // X11 Screen or Window Capture
-            if (session.DisplayServer == DisplayServer.X11 || !string.IsNullOrEmpty(session.DisplayName))
+            if (session.DisplayServer == DisplayServer.X11)
             {
                 if (string.IsNullOrWhiteSpace(display))
                 {
@@ -322,13 +515,7 @@ public sealed class LinuxDesktopManager
             }
             else
             {
-                // Native Wayland compositors only expose screen content through the XDG Desktop
-                // Portal (ScreenCast). Until that portal client exists, refuse rather than
-                // bypassing the compositor's security model with a root KMS/kmsgrab capture.
-                if (session.DisplayServer == DisplayServer.Wayland)
-                {
-                    _logger.Warning("LinuxDesktopManager: Pure Wayland session without XWayland; screen capture requires an XDG Desktop Portal ScreenCast grant, which is not implemented. Refusing.");
-                }
+                _logger.Warning($"LinuxDesktopManager: unsupported display server '{session.DisplayServer}'.");
                 return Array.Empty<byte>();
             }
 
