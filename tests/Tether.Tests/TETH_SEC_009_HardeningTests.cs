@@ -174,10 +174,13 @@ public class TETH_SEC_009_HardeningTests
     // ---- F05: least-privilege session tokens ----
 
     [Fact]
-    public void ElevatedLinkedToken_IsOnlyUsedWhenExplicitlyAuthorized()
+    public void DesktopHelperTokens_MustBeMediumIntegrityOrLower()
     {
-        Assert.False(HardwareExecutor.ShouldUseElevatedToken(false));
-        Assert.True(HardwareExecutor.ShouldUseElevatedToken(true));
+        Assert.True(HardwareExecutor.IsIntegrityLevelAtMostMedium(0x1000)); // Low
+        Assert.True(HardwareExecutor.IsIntegrityLevelAtMostMedium(0x2000)); // Medium
+        Assert.False(HardwareExecutor.IsIntegrityLevelAtMostMedium(0x2100)); // Medium+
+        Assert.False(HardwareExecutor.IsIntegrityLevelAtMostMedium(0x3000)); // High
+        Assert.False(HardwareExecutor.IsIntegrityLevelAtMostMedium(0x4000)); // System
     }
 
     // ---- F02: service pipe ACL ----
