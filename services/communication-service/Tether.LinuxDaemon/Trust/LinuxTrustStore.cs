@@ -355,8 +355,10 @@ public sealed class LinuxTrustStore
                     var list = JsonSerializer.Deserialize<List<TrustedPhoneRecord>>(json);
                     if (list != null)
                     {
-                        foreach (var record in list)
+                        foreach (var loadedRecord in list)
                         {
+                            if (loadedRecord == null) continue;
+                            var record = loadedRecord;
                             if (string.IsNullOrEmpty(record.PublicKeySpkiBase64)) continue;
 
                             string? verifiedFp = ComputeFingerprintOrNull(record.PublicKeySpkiBase64);
