@@ -48,6 +48,7 @@ chmod 0700 "${BUILD_DIR}"
 DEPLOYMENT_STARTED=0
 INSTALL_SUCCEEDED=0
 SERVICE_WAS_ACTIVE=0
+SERVICE_WAS_ENABLED=0
 PREVIOUS_DAEMON="${OPT_DIR:-/opt/tether}/daemon.previous"
 PREVIOUS_CLI="${OPT_DIR:-/opt/tether}/cli.previous"
 PAM_STACK_BACKUP="${BUILD_DIR}/pam-stack-backup"
@@ -103,6 +104,11 @@ rollback_install() {
 
         systemctl daemon-reload >/dev/null 2>&1 || true
         udevadm control --reload-rules >/dev/null 2>&1 || true
+        if [[ "${SERVICE_WAS_ENABLED}" -eq 1 ]]; then
+            systemctl enable tether.service >/dev/null 2>&1 || true
+        else
+            systemctl disable tether.service >/dev/null 2>&1 || true
+        fi
         if [[ "${SERVICE_WAS_ACTIVE}" -eq 1 ]]; then
             systemctl start tether.service >/dev/null 2>&1 || true
         fi
@@ -197,6 +203,11 @@ if [[ -f /etc/udev/rules.d/99-tether-uinput.rules ]]; then
     cp -a /etc/udev/rules.d/99-tether-uinput.rules "${BUILD_DIR}/udev.previous"
 else
     touch "${BUILD_DIR}/udev.was-absent"
+fi
+
+# Preserve the prior enabled/active state for transactional rollback.
+if systemctl is-enabled --quiet tether.service; then
+    SERVICE_WAS_ENABLED=1
 fi
 
 # Stop only after every build and snapshot has succeeded.
@@ -304,10 +315,6 @@ systemctl is-active --quiet tether.service || {
     exit 1
 }
 
-# The new service is healthy enough to start; keep the previous binaries only until this point.
-INSTALL_SUCCEEDED=1
-rm -rf -- "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
-
 # Install tether-greeter visual login helper
 if [[ -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" ]]; then
     cp -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" "${BIN_DIR}/tether-greeter"
@@ -342,6 +349,9 @@ elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; th
     echo "  ufw rules configured."
 fi
 
+# Commit the installation only after all required post-start configuration is complete.
+INSTALL_SUCCEEDED=1
+rm -rf -- "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
 
 echo ""
 echo "=== Tether Linux Successfully Installed and Started! ==="
