@@ -190,6 +190,10 @@ public sealed class LinuxDesktopManager
         CancellationToken ct)
     {
         int targetFps = Math.Clamp(fps, 1, 30);
+        // Screenshot-based Wayland backends spawn a compositor tool per frame. Keep
+        // the capture cadence bounded so remote sharing cannot starve the desktop.
+        if (PlatformDetection.GetActiveSessionInfo().DisplayServer == DisplayServer.Wayland)
+            targetFps = Math.Min(targetFps, 5);
         int targetQual = Math.Clamp(quality, 10, 95);
         int intervalMs = Math.Max(33, 1000 / targetFps);
 
@@ -362,6 +366,7 @@ public sealed class LinuxDesktopManager
                 {
                     try { process.Kill(entireProcessTree: true); } catch { }
                     try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+                    try { await stderrTask; } catch { }
                     return null;
                 }
                 await output.WriteAsync(buffer.AsMemory(0, read), timeoutCts.Token);
