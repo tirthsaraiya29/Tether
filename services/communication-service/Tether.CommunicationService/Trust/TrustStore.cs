@@ -32,10 +32,9 @@ public sealed record TrustedPhone
 public sealed class TrustStore
 {
     public const int CurrentCapabilityConsentVersion = 1;
-    private static readonly HashSet<string> LegacySensitiveCapabilities = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> LegacySafeCapabilities = new(StringComparer.OrdinalIgnoreCase)
     {
-        "FILES", "APP_LAUNCH", "INPUT", "TERMINAL", "POWER_ELEVATED",
-        "WINDOWS_ADMIN", "APP_MANAGEMENT", "SYSTEM_UNLOCK", "SYSTEM_CONTROL"
+        "MEDIA", "NOTIFICATIONS", "LOCK"
     };
     private static readonly string DefaultDataDir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
@@ -274,7 +273,7 @@ public sealed class TrustStore
                         entry = entry with
                         {
                             Capabilities = entry.Capabilities
-                                .Where(capability => !LegacySensitiveCapabilities.Contains(capability))
+                                .Where(LegacySafeCapabilities.Contains)
                                 .Distinct(StringComparer.OrdinalIgnoreCase)
                                 .ToList(),
                             CapabilityConsentVersion = CurrentCapabilityConsentVersion
