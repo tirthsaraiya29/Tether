@@ -72,6 +72,48 @@ public class TETH_POT_001_TrustStoreSecurityTests
     }
 
     [Fact]
+    public void Load_LegacyPairingGrantsAreRevokedWithoutConsent()
+    {
+        var logger = new TestLogger();
+        string dataFile = Path.Combine(_testDir, "trust.json");
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string spki = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo());
+        string fingerprint = TrustStore.ComputeFingerprintOrNull(spki)!;
+
+        File.WriteAllText(dataFile, JsonSerializer.Serialize(new[]
+        {
+            new TrustedPhone
+            {
+                DeviceId = "legacy-phone",
+                DisplayName = "Legacy Phone",
+                PublicKeySpkiBase64 = spki,
+                Fingerprint = fingerprint,
+                Capabilities = new List<string>
+                {
+                    "MEDIA", "NOTIFICATIONS", "FILES", "APP_LAUNCH", "INPUT",
+                    "TERMINAL", "POWER_ELEVATED", "WINDOWS_ADMIN", "APP_MANAGEMENT", "*"
+                }
+            }
+        }));
+
+        var store = new TrustStore(logger, _testDir);
+        var migrated = store.FindBySpkiBase64(spki);
+
+        Assert.NotNull(migrated);
+        Assert.Equal(TrustStore.CurrentCapabilityConsentVersion, migrated!.CapabilityConsentVersion);
+        Assert.Contains("MEDIA", migrated.Capabilities);
+        Assert.Contains("NOTIFICATIONS", migrated.Capabilities);
+        Assert.DoesNotContain("FILES", migrated.Capabilities);
+        Assert.DoesNotContain("APP_LAUNCH", migrated.Capabilities);
+        Assert.DoesNotContain("INPUT", migrated.Capabilities);
+        Assert.DoesNotContain("TERMINAL", migrated.Capabilities);
+        Assert.DoesNotContain("POWER_ELEVATED", migrated.Capabilities);
+        Assert.DoesNotContain("WINDOWS_ADMIN", migrated.Capabilities);
+        Assert.DoesNotContain("APP_MANAGEMENT", migrated.Capabilities);
+        Assert.DoesNotContain("*", migrated.Capabilities);
+    }
+
+    [Fact]
     public void Load_ValidPlaintextEntry_AcceptedAndMigrated()
     {
         var logger = new TestLogger();
