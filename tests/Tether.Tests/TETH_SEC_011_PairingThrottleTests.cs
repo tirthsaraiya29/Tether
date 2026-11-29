@@ -93,6 +93,28 @@ public class TETH_SEC_011_PairingThrottleTests
     }
 
     [Fact]
+    public void SourceFailureTracking_IsBoundedAndFailsClosedWhenFull()
+    {
+        var (manager, _, dir, identity) = Create();
+        try
+        {
+            for (int i = 0; i < PairingManager.MaxTrackedFailureSources; i++)
+                manager.RecordSourceFailure($"198.51.{i / 256}.{i % 256}");
+
+            Assert.True(manager.IsSourceThrottled("203.0.113.250"));
+            Assert.False(manager.IsSourceThrottled("198.51.0.1"));
+            for (int i = 0; i < PairingManager.MaxFailuresPerSource - 1; i++)
+                manager.RecordSourceFailure("198.51.0.1");
+            Assert.True(manager.IsSourceThrottled("198.51.0.1"));
+        }
+        finally
+        {
+            identity.Dispose();
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void PairingLimits_AreBounded()
     {
         Assert.True(PairingManager.MaxPendingGlobal <= 64);
