@@ -255,7 +255,12 @@ public static class LinuxHardwareExecutor
             psi.FileName = tool;
         }
 
-        psi.ArgumentList.Add(tool);
+        // FileName already supplies argv[0] for direct execution. Only runuser
+        // needs the target tool inserted as its command argument.
+        if (PlatformDetection.IsRoot)
+        {
+            psi.ArgumentList.Add(tool);
+        }
         foreach (var a in args) psi.ArgumentList.Add(a);
 
         string runtimeDir = !string.IsNullOrEmpty(session.XdgRuntimeDir)
