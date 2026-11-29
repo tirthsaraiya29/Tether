@@ -131,6 +131,16 @@ public static class PlatformDetection
     public static ProcessStartInfo CreateSessionProcessInfo(string tool, IReadOnlyList<string> args, bool redirectOutput = false)
     {
         var session = GetActiveSessionInfo();
+        // This helper is exclusively for desktop-session clients (wmctrl, gtk-launch,
+        // etc.). A root daemon must never execute those clients as root when logind
+        // cannot identify a non-root graphical user.
+        if (IsRoot && (string.IsNullOrWhiteSpace(session.UserName) ||
+                       string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException(
+                "Refusing to launch a desktop-session process without an active non-root user.");
+        }
+
         var psi = new ProcessStartInfo
         {
             UseShellExecute = false,
