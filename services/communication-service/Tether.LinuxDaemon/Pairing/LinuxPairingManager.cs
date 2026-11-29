@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -27,6 +28,7 @@ public sealed class PendingLinuxPairing
     public string PhoneFingerprint { get; init; } = "";
     public string PhoneSpkiBase64 { get; init; } = "";
     public string[] RequestedCapabilities { get; init; } = Array.Empty<string>();
+    public string Source { get; init; } = "";
     public byte[] PhoneSpkiDer { get; init; } = Array.Empty<byte>();
     public string DisplayName { get; init; } = "";
     public string Pin { get; init; } = "";
@@ -56,7 +58,11 @@ public sealed class LinuxPairingManager
     public const int MaxFailedAttempts = 3;
     public const int ExpirationSeconds = 120;
     public const int MaxPendingPerPhone = 2;
+    public const int MaxPendingPerSource = 2;
     public const int MaxPendingGlobal = 32;
+    public const int MaxFailuresPerSource = 10;
+    public const int MaxTrackedFailureSources = 1024;
+    public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
 
     private static readonly string[] SafeCapabilities = { "MEDIA", "NOTIFICATIONS", "LOCK" };
     private static readonly string[] SensitiveCapabilities =
@@ -72,6 +78,8 @@ public sealed class LinuxPairingManager
     private readonly LinuxTrustStore _trustStore;
     private readonly ConcurrentDictionary<string, PendingLinuxPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _pendingCreationGate = new();
+    private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _failureTrackingGate = new();
 
     public LinuxPairingManager(
         IEventBus eventBus,
@@ -96,9 +104,18 @@ public sealed class LinuxPairingManager
         string phoneDisplayName,
         byte[] initBytes,
         string pakeVersion,
-        string phoneCapabilities = "")
+        string phoneCapabilities = "",
+        string source = "")
     {
         // Capacity checks and insertion must be atomic across concurrent handshake requests.
+        string sourceKey = NormalizeSource(source);
+        if (IsSourceThrottled(sourceKey))
+        {
+            _logger.Warning($"LinuxPairingManager: Pairing source '{sourceKey}' is temporarily throttled.");
+            return DeniedResponse(hostDeviceId, hostDeviceName, hostSpkiBase64, hostCapabilities,
+                "Too many failed pairing attempts. Try again later.");
+        }
+
         lock (_pendingCreationGate)
         {
         CleanupExpired();
@@ -126,21 +143,15 @@ public sealed class LinuxPairingManager
 
         int existingFromSamePhone = _pending.Values.Count(p =>
             string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
-        if (existingFromSamePhone >= MaxPendingPerPhone || _pending.Count >= MaxPendingGlobal)
+        int existingFromSource = string.IsNullOrEmpty(sourceKey) ? 0 : _pending.Values.Count(p =>
+            string.Equals(p.Source, sourceKey, StringComparison.OrdinalIgnoreCase));
+        if (existingFromSamePhone >= MaxPendingPerPhone ||
+            (!string.IsNullOrEmpty(sourceKey) && existingFromSource >= MaxPendingPerSource) ||
+            _pending.Count >= MaxPendingGlobal)
         {
             _logger.Warning($"LinuxPairingManager: Pending pairing limit reached; rejecting '{phoneDisplayName}'.");
-            var denied = new HandshakeResponse
-            {
-                DeviceId = hostDeviceId,
-                DeviceName = hostDeviceName,
-                PublicKey = hostSpkiBase64,
-                Status = HandshakeStatus.PairingDenied,
-                Capabilities = hostCapabilities,
-                Pqc = false,
-                Os = "linux",
-                Reason = "Too many pending pairing requests. Try again shortly."
-            };
-            return (new PendingLinuxPairing(), denied, JsonSerializer.SerializeToUtf8Bytes(denied));
+            return DeniedResponse(hostDeviceId, hostDeviceName, hostSpkiBase64, hostCapabilities,
+                "Too many pending pairing requests. Try again shortly.");
         }
 
         string requestId = Guid.NewGuid().ToString("N");
@@ -182,6 +193,7 @@ public sealed class LinuxPairingManager
             RequestId = requestId,
             PhoneFingerprint = phoneFingerprint,
             PhoneSpkiBase64 = phoneSpkiBase64,
+            Source = sourceKey,
             RequestedCapabilities = ParseRequestedSensitiveCapabilities(phoneCapabilities).ToArray(),
             PhoneSpkiDer = phoneSpkiDer,
             DisplayName = phoneDisplayName,
@@ -195,7 +207,9 @@ public sealed class LinuxPairingManager
             ServerRound1 = serverRound1
         };
 
-        _pending[requestId] = pending;
+        if (!_pending.TryAdd(requestId, pending))
+            return DeniedResponse(hostDeviceId, hostDeviceName, hostSpkiBase64, hostCapabilities,
+                "Unable to reserve a pairing request. Try again.");
         _logger.Info($"LinuxPairingManager: Generated secure {PakeProtocol.Version} pairing request {requestId} for '{phoneDisplayName}' ({phoneFingerprint}).");
 
         _eventBus.Publish(new TetherEvent
@@ -461,6 +475,78 @@ public sealed class LinuxPairingManager
         if (string.IsNullOrWhiteSpace(requestId)) return;
         if (_pending.TryRemove(requestId, out var pending))
             _logger.Info($"LinuxPairingManager: Cancelled pairing request '{requestId}' for '{pending.DisplayName}'.");
+    }
+
+    internal bool IsSourceThrottled(string source)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return false;
+        string key = NormalizeSource(source);
+        lock (_failureTrackingGate)
+        {
+            PurgeExpiredSourceFailuresLocked(DateTime.UtcNow);
+            if (_failuresBySource.TryGetValue(key, out var entry))
+                return entry.Count >= MaxFailuresPerSource;
+            return _failuresBySource.Count >= MaxTrackedFailureSources;
+        }
+    }
+
+    internal void RecordSourceFailure(string source)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return;
+        string key = NormalizeSource(source);
+        lock (_failureTrackingGate)
+        {
+            var now = DateTime.UtcNow;
+            PurgeExpiredSourceFailuresLocked(now);
+            if (!_failuresBySource.TryGetValue(key, out var entry))
+            {
+                if (_failuresBySource.Count < MaxTrackedFailureSources)
+                    _failuresBySource[key] = (1, now);
+                return;
+            }
+
+            _failuresBySource[key] = now - entry.WindowStart > SourceFailureWindow
+                ? (1, now)
+                : (entry.Count + 1, entry.WindowStart);
+        }
+    }
+
+    private void PurgeExpiredSourceFailuresLocked(DateTime now)
+    {
+        foreach (var entry in _failuresBySource)
+        {
+            if (now - entry.Value.WindowStart > SourceFailureWindow)
+                _failuresBySource.TryRemove(entry.Key, out _);
+        }
+    }
+
+    private static string NormalizeSource(string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return string.Empty;
+        string trimmed = source.Trim();
+        if (IPAddress.TryParse(trimmed, out var address))
+        {
+            if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+            return address.ToString();
+        }
+        return trimmed;
+    }
+
+    private static (PendingLinuxPairing pending, HandshakeResponse response, byte[] responseBytes) DeniedResponse(
+        string hostDeviceId, string hostDeviceName, string hostSpkiBase64, string hostCapabilities, string reason)
+    {
+        var denied = new HandshakeResponse
+        {
+            DeviceId = hostDeviceId,
+            DeviceName = hostDeviceName,
+            PublicKey = hostSpkiBase64,
+            Status = HandshakeStatus.PairingDenied,
+            Capabilities = hostCapabilities,
+            Pqc = false,
+            Os = "linux",
+            Reason = reason
+        };
+        return (new PendingLinuxPairing(), denied, JsonSerializer.SerializeToUtf8Bytes(denied));
     }
 
     internal static IReadOnlyList<string> ParseRequestedSensitiveCapabilities(string? advertisedCapabilities)
