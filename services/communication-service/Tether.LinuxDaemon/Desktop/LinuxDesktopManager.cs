@@ -365,6 +365,7 @@ public sealed class LinuxDesktopManager
             pngPath = CreateSessionTempFile(session.Uid, ".png");
             jpgPath = CreateSessionTempFile(session.Uid, ".jpg");
 
+            string initialPngPath = pngPath;
             var candidates = session.DesktopEnvironment switch
             {
                 DesktopEnvironment.Gnome => new[]
@@ -399,7 +400,10 @@ public sealed class LinuxDesktopManager
                 {
                     if (File.Exists(pngPath)) File.Delete(pngPath);
                     pngPath = CreateSessionTempFile(session.Uid, ".png");
-                    if (await RunSessionToolAsync(candidate.Item1, candidate.Item2, TimeSpan.FromSeconds(5), ct) &&
+                    string[] candidateArgs = candidate.Item2
+                        .Select(arg => string.Equals(arg, initialPngPath, StringComparison.Ordinal) ? pngPath : arg)
+                        .ToArray();
+                    if (await RunSessionToolAsync(candidate.Item1, candidateArgs, TimeSpan.FromSeconds(5), ct) &&
                         File.Exists(pngPath) && new FileInfo(pngPath).Length is > 8 and <= 32 * 1024 * 1024)
                     {
                         captured = true;
