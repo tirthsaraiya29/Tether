@@ -60,6 +60,13 @@ public class TerminalTests
             output.Append(data);
         });
 
+        if (!TerminalSessionManager.CanCreateLimitedUserTokenForCurrentProcess())
+        {
+            Assert.Throws<System.Security.SecurityException>(() =>
+                mgr.StartSession("powershell", null, null, "test-device-id"));
+            return;
+        }
+
         var session = mgr.StartSession("powershell", null, null, "test-device-id");
         Assert.NotNull(session);
 
