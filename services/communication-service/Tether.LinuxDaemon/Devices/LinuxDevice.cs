@@ -22,7 +22,7 @@ public sealed class LinuxDevice
         // Preserve only capabilities explicitly stored in the trust record. Never infer
         // LINUX_ADMIN from a missing/legacy capability field: that silently escalates every
         // historical paired device to administrator access. LOCK remains a narrow permission. 
-        var caps = new List<string>(r.Capabilities);
+        var caps = new List<string>(r.Capabilities ?? new List<string>());
 
         return new()
         {
