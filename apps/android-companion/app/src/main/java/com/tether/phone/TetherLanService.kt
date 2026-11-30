@@ -1268,8 +1268,32 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 activeTransport?.disconnect("Replaced by new connection")
             } catch (_: Exception) {}
             activeTransport = null
-            val expectedFingerprint = resolveExpectedFingerprint(hostAddress)
             val isPairingReq = isExplicitPairingRequested || (trustState == TrustState.PAIRING_REQUESTED) || (trustState == TrustState.REPAIRING) || (trustState == TrustState.UNPAIRED)
+            var expectedFingerprint = resolveExpectedFingerprint(hostAddress)
+
+            // First-contact TLS must be bound to the identity advertised by LAN discovery.
+            // A direct-IP action can race the UDP/mDNS response, so allow discovery a short
+            // bounded window rather than weakening certificate validation or failing early.
+            if (expectedFingerprint.isNullOrBlank() && isPairingReq) {
+                if (!discoveryManager.isSearching) {
+                    try { discoveryManager.startDiscovery() } catch (_: Exception) {}
+                }
+                val discoveryDeadline = System.currentTimeMillis() + 5000L
+                while (expectedFingerprint.isNullOrBlank() && isActive &&
+                    System.currentTimeMillis() < discoveryDeadline) {
+                    delay(100)
+                    expectedFingerprint = resolveExpectedFingerprint(hostAddress)
+                }
+            }
+
+            if (expectedFingerprint.isNullOrBlank()) {
+                Log.w(TAG, "Refusing first-contact TLS connection: no matching LAN-discovered identity fingerprint is available.")
+                isExplicitPairingRequested = false
+                currentState = TransportState.DISCOVERING
+                notifyStateToInterface()
+                return@launch
+            }
+
             val transport = TetherTlsTransport(
                 appContext = this@TetherLanService,
                 securityEngine = securityEngine,
