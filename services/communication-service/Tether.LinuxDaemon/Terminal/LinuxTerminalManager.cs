@@ -77,6 +77,12 @@ public sealed class LinuxTerminalManager : IDisposable
     [DllImport("libc", SetLastError = true)]
     private static extern uint geteuid();
 
+    [DllImport("libc", EntryPoint = "getpwuid")]
+    private static extern IntPtr getpwuid(uint uid);
+
+    [DllImport("libc", EntryPoint = "getpwnam")]
+    private static extern IntPtr getpwnam(string name);
+
     [DllImport("libc", SetLastError = true)]
     private static extern int kill(int pid, int sig);
 
@@ -442,17 +448,20 @@ public sealed class LinuxTerminalManager : IDisposable
             return sessionInfo.UserName;
         }
 
-        if (OperatingSystem.IsLinux() && File.Exists("/etc/passwd"))
+        if (OperatingSystem.IsLinux())
         {
             try
             {
-                foreach (var line in File.ReadLines("/etc/passwd"))
+                for (uint uid = 1000; uid < 1010; uid++)
                 {
-                    var parts = line.Split(':');
-                    if (parts.Length >= 6 && uint.TryParse(parts[2], out uint uid) && uid >= 1000 && uid < 60000)
+                    IntPtr ptr = getpwuid(uid);
+                    if (ptr != IntPtr.Zero)
                     {
-                        string user = parts[0];
-                        if (user != "nobody" && Directory.Exists(parts[5]))
+                        IntPtr namePtr = Marshal.ReadIntPtr(ptr, 0);
+                        IntPtr dirPtr = Marshal.ReadIntPtr(ptr, 4 * IntPtr.Size);
+                        string? user = namePtr != IntPtr.Zero ? Marshal.PtrToStringUTF8(namePtr) : null;
+                        string? home = dirPtr != IntPtr.Zero ? Marshal.PtrToStringUTF8(dirPtr) : null;
+                        if (!string.IsNullOrEmpty(user) && user != "nobody" && !string.IsNullOrEmpty(home) && Directory.Exists(home))
                         {
                             return user;
                         }
@@ -472,50 +481,34 @@ public sealed class LinuxTerminalManager : IDisposable
         "bash", "zsh", "sh", "fish", "pwsh", "dash", "ksh"
     };
 
-    /// <summary>Login shell from /etc/passwd for the interactive user; null when unknown.</summary>
+    /// <summary>Login shell for the interactive user; null when unknown.</summary>
     public static string? GetUserLoginShell(string? user)
     {
         if (string.IsNullOrEmpty(user) || !OperatingSystem.IsLinux()) return null;
-        string? entry = ReadPasswdEntry(user);
-        if (entry == null) return null;
-
-        var fields = entry.Split(':');
-        if (fields.Length < 7) return null;
-
-        string shell = fields[6].Trim();
-        if (shell.Length == 0 || !shell.StartsWith('/') || shell.Contains(' ') || !File.Exists(shell)) return null;
-        return AllowedShellNames.Contains(Path.GetFileName(shell)) ? shell : null;
-    }
-
-    public static string? GetUserHomeDirectory(string? user)
-    {
-        if (string.IsNullOrEmpty(user) || !OperatingSystem.IsLinux()) return null;
-        string? entry = ReadPasswdEntry(user);
-        if (entry == null) return null;
-
-        var fields = entry.Split(':');
-        if (fields.Length < 6) return null;
-
-        string home = fields[5].Trim();
-        return home.StartsWith('/') && !home.Contains(' ') ? home : null;
-    }
-
-    private static string? ReadPasswdEntry(string user)
-    {
         try
         {
-            if (!File.Exists("/etc/passwd")) return null;
-            foreach (var line in File.ReadLines("/etc/passwd"))
+            IntPtr ptr = getpwnam(user);
+            if (ptr != IntPtr.Zero)
             {
-                int idx = line.IndexOf(':');
-                if (idx > 0 && string.Equals(line.Substring(0, idx), user, StringComparison.Ordinal))
+                IntPtr shellPtr = Marshal.ReadIntPtr(ptr, 5 * IntPtr.Size);
+                if (shellPtr != IntPtr.Zero)
                 {
-                    return line;
+                    string? shell = Marshal.PtrToStringUTF8(shellPtr)?.Trim();
+                    if (!string.IsNullOrEmpty(shell) && shell.StartsWith('/') && !shell.Contains(' ') && File.Exists(shell))
+                    {
+                        return AllowedShellNames.Contains(Path.GetFileName(shell)) ? shell : null;
+                    }
                 }
             }
         }
         catch { }
         return null;
+    }
+
+    public static string? GetUserHomeDirectory(string? user)
+    {
+        if (string.IsNullOrEmpty(user) || !OperatingSystem.IsLinux()) return null;
+        return PlatformDetection.GetUserHomeDirectory(user);
     }
 
     private static string? ExistingShell(string name)

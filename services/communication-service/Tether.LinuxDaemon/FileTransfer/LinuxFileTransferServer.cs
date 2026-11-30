@@ -813,20 +813,8 @@ public sealed class LinuxFileTransferServer : IHostedService
         var session = PlatformDetection.GetActiveSessionInfo();
         if (!string.IsNullOrEmpty(session.UserName) && session.UserName != "root")
         {
-            // Prefer the account's real home from /etc/passwd (handles /var/home etc.).
-            try
-            {
-                foreach (var line in File.ReadLines("/etc/passwd"))
-                {
-                    var parts = line.Split(':');
-                    if (parts.Length >= 7 && parts[0] == session.UserName &&
-                        !string.IsNullOrEmpty(parts[5]) && Directory.Exists(parts[5]))
-                    {
-                        return parts[5];
-                    }
-                }
-            }
-            catch { }
+            string? home = PlatformDetection.GetUserHomeDirectory(session.UserName);
+            if (!string.IsNullOrEmpty(home) && Directory.Exists(home)) return home;
 
             foreach (var candidate in new[] { $"/home/{session.UserName}", $"/var/home/{session.UserName}" })
             {

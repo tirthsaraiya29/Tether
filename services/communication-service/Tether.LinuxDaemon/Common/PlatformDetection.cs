@@ -49,6 +49,12 @@ public static class PlatformDetection
     [DllImport("libc", SetLastError = true)]
     private static extern uint geteuid();
 
+    [DllImport("libc", EntryPoint = "getpwuid")]
+    private static extern IntPtr getpwuid(uint uid);
+
+    [DllImport("libc", EntryPoint = "getpwnam")]
+    private static extern IntPtr getpwnam(string name);
+
     public static bool IsLinux => RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
 
     public static bool IsRoot => IsLinux && geteuid() == 0;
@@ -79,18 +85,26 @@ public static class PlatformDetection
     {
         if (string.IsNullOrEmpty(userName)) return null;
 
-        try
+        if (IsLinux)
         {
-            foreach (var line in File.ReadLines("/etc/passwd"))
+            try
             {
-                var parts = line.Split(':');
-                if (parts.Length >= 7 && parts[0] == userName && !string.IsNullOrEmpty(parts[5]))
+                IntPtr ptr = getpwnam(userName);
+                if (ptr != IntPtr.Zero)
                 {
-                    return parts[5];
+                    IntPtr dirPtr = Marshal.ReadIntPtr(ptr, 4 * IntPtr.Size);
+                    if (dirPtr != IntPtr.Zero)
+                    {
+                        string? dir = Marshal.PtrToStringUTF8(dirPtr);
+                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                        {
+                            return dir;
+                        }
+                    }
                 }
             }
+            catch { }
         }
-        catch { }
 
         foreach (var candidate in new[] { $"/home/{userName}", $"/var/home/{userName}" })
         {
@@ -389,13 +403,18 @@ public static class PlatformDetection
 
     private static string? GetUserNameForUid(uint uid)
     {
+        if (!IsLinux) return null;
         try
         {
-            foreach (string line in File.ReadLines("/etc/passwd"))
+            IntPtr ptr = getpwuid(uid);
+            if (ptr != IntPtr.Zero)
             {
-                string[] parts = line.Split(':');
-                if (parts.Length >= 7 && uint.TryParse(parts[2], out uint candidate) && candidate == uid)
-                    return parts[0];
+                IntPtr namePtr = Marshal.ReadIntPtr(ptr, 0);
+                if (namePtr != IntPtr.Zero)
+                {
+                    string? name = Marshal.PtrToStringUTF8(namePtr);
+                    if (!string.IsNullOrEmpty(name)) return name;
+                }
             }
         }
         catch { }
