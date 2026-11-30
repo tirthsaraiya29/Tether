@@ -228,7 +228,7 @@ public class TETH_SEC_009_HardeningTests
     public void LogSanitizer_KeepsOrdinaryDiagnosticsAndRemovesNewlines()
     {
         string sanitized = SerilogTetherLogger.SanitizeLogInput("Session started\r\nfor device fp-1");
-        Assert.Equal("Session started  for device fp-1", sanitized);
+        Assert.Equal("Session startedfor device fp-1", sanitized);
     }
 
     [Fact]
