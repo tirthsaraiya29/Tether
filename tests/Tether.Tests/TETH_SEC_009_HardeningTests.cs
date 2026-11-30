@@ -250,6 +250,19 @@ public class TETH_SEC_009_HardeningTests
     }
 
     [Fact]
+    public void LogSanitizer_RedactsQuotedJsonKeysAndSecretsSplitByFormatControls()
+    {
+        string message = "{\"password\":\"json-secret\",\"api_key\":\"json-api-key\"} " +
+                         "pa\\u200Bssword=hidden-by-zero-width";
+        string sanitized = SerilogTetherLogger.SanitizeLogInput(message);
+
+        Assert.DoesNotContain("json-secret", sanitized);
+        Assert.DoesNotContain("json-api-key", sanitized);
+        Assert.DoesNotContain("hidden-by-zero-width", sanitized);
+        Assert.DoesNotContain('\\u200B', sanitized);
+    }
+
+    [Fact]
     public void LogSanitizer_BoundsLineLength()
     {
         string sanitized = SerilogTetherLogger.SanitizeLogInput(new string('x', 10_000));
