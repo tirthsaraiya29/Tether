@@ -376,7 +376,33 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return Results.NotFound(new { error = "File not found or access restricted" });
             }
 
-            return Results.File(targetFile, "application/octet-stream", enableRangeProcessing: true, fileDownloadName: Path.GetFileName(targetFile));
+            // Keep the Linux daemon's download contract identical to Windows:
+            // Android verifies both the exact byte count and this SHA-512 header before
+            // it writes anything to the user-selected destination.
+            try
+            {
+                var stream = new FileStream(targetFile, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                byte[] digest = await SHA512.HashDataAsync(stream, ctx.RequestAborted);
+                string hashHex = Convert.ToHexString(digest).ToLowerInvariant();
+                stream.Position = 0;
+
+                ctx.Response.Headers["X-Tether-File-SHA512"] = hashHex;
+                ctx.Response.ContentLength = stream.Length;
+                return Results.Stream(
+                    stream,
+                    "application/octet-stream",
+                    fileDownloadName: Path.GetFileName(targetFile),
+                    enableRangeProcessing: true);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"LinuxFileTransferServer: download failed for '{targetFile}': {ex.Message}");
+                return Results.Problem("File download failed");
+            }
         });
 
         // 3. Raw-body file upload (headers X-Tether-File-Name / X-Tether-File-SHA512).
@@ -429,6 +455,17 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return Results.BadRequest(new { error = "Access denied: destination is outside the allowed directory" });
             }
 
+            // Match Windows' 4 GiB per-transfer ceiling and fail closed on
+            // collisions; never silently replace an existing user file.
+            if (File.Exists(destPath))
+            {
+                return Results.StatusCode(StatusCodes.Status409Conflict);
+            }
+            if (ctx.Request.ContentLength is > 4L * 1024L * 1024L * 1024L)
+            {
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            }
+
             string tempPath = Path.Combine(destDir, $".tether_upload_{Guid.NewGuid():N}.tmp");
             try
             {
@@ -437,10 +474,22 @@ public sealed class LinuxFileTransferServer : IHostedService
                 {
                     var buffer = new byte[81920];
                     int read;
+                    long totalBytes = 0;
                     while ((read = await ctx.Request.Body.ReadAsync(buffer, ctx.RequestAborted)) > 0)
                     {
+                        totalBytes += read;
+                        if (totalBytes > 4L * 1024L * 1024L * 1024L)
+                        {
+                            try { File.Delete(tempPath); } catch { }
+                            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                        }
                         hasher.TransformBlock(buffer, 0, read, null, 0);
                         await stream.WriteAsync(buffer.AsMemory(0, read), ctx.RequestAborted);
+                    }
+                    if (ctx.Request.ContentLength.HasValue && totalBytes != ctx.Request.ContentLength.Value)
+                    {
+                        try { File.Delete(tempPath); } catch { }
+                        return Results.BadRequest(new { error = "Uploaded content length does not match Content-Length" });
                     }
                     hasher.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
                     await stream.FlushAsync(ctx.RequestAborted);
@@ -459,7 +508,9 @@ public sealed class LinuxFileTransferServer : IHostedService
                     try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
                 }
 
-                File.Move(tempPath, destPath, overwrite: true);
+                // A concurrent local process may have created the destination
+                // after the preflight check. overwrite:false preserves its contents.
+                File.Move(tempPath, destPath, overwrite: false);
                 return Results.Ok(new { success = true, fileName = safeName, path = destPath });
             }
             catch (OperationCanceledException)
