@@ -31,7 +31,7 @@ namespace Tether.Shared.Logging
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex SensitiveAssignmentPattern = new(
-            @"(?i)(?<key>[A-Za-z0-9_-]*(?:password|passwd|pwd|pin|otp|secret|token|authorization|api[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|spki|proof|signature|challenge|hexpayload|payload|credential|cookie|session[_-]?id|pairing[_-]?code|jwt)[A-Za-z0-9_-]*)\s*[:=]\s*(?:""[^""]*""|'[^']*'|[^\s,;}\]]+)",
+            @"(?i)(?<quote>[""']?)(?<key>[A-Za-z0-9_-]*(?:password|passwd|pwd|pin|otp|secret|token|authorization|api[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|spki|proof|signature|challenge|hexpayload|payload|credential|cookie|session[_-]?id|pairing[_-]?code|jwt)[A-Za-z0-9_-]*)\k<quote>\s*[:=]\s*(?:""[^""]*""|'[^']*'|[^\s,;}\]]+)",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex LongHexPattern = new(
@@ -56,7 +56,7 @@ namespace Tether.Shared.Logging
             sanitized = BearerPattern.Replace(sanitized, "$1<redacted>");
             sanitized = SensitiveAssignmentPattern.Replace(
                 sanitized,
-                match => match.Groups["key"].Value + "=<redacted>");
+                match => match.Groups["quote"].Value + match.Groups["key"].Value + match.Groups["quote"].Value + "=<redacted>");
             sanitized = LongHexPattern.Replace(sanitized, "<redacted-hex>");
             sanitized = LongBase64Pattern.Replace(sanitized, "<redacted-b64>");
 
