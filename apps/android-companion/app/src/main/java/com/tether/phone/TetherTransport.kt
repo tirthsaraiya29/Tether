@@ -176,7 +176,6 @@ class TetherTlsTransport(
     private val securityEngine: ProductionSecurityEngine,
     private val expectedPeerFingerprint: String? = null,
     private val expectedPeerPublicKey: ByteArray? = null,
-    private val allowFirstContactPairing: Boolean = false,
 ) : TetherTransport {
 
     companion object {
