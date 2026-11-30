@@ -141,15 +141,10 @@ class TetherTransportTrustManager(
 
         // 5 & 6. When a pinned key exists, require exact constant-time comparison and reject mismatches
         if (pinnedBytes != null && pinnedBytes.isNotEmpty()) {
+            // A persisted identity is authoritative. Pairing/repair mode must never
+            // weaken an existing pin: the user must explicitly forget the old trust
+            // record before establishing a new first-contact identity.
             if (!MessageDigest.isEqual(pinnedBytes, leafKeyBytes)) {
-                if (allowFirstContactPairing) {
-                    Log.i(
-                        "TetherTransportTrustManager",
-                        "Accepting unpinned self-signed certificate at TLS layer during explicit pairing/repairing. TLS acceptance does NOT authenticate peer; application-level pairing protocol must subsequently validate SPKI and complete interactive PIN + mutual proof before persisting trusted identity."
-                    )
-                    lastVerifiedCert = leaf
-                    return
-                }
                 throw CertificateException("Certificate pinning verification failed: public key mismatch")
             }
             lastVerifiedCert = leaf

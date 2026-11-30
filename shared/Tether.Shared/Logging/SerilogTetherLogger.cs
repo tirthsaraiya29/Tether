@@ -26,24 +26,39 @@ namespace Tether.Shared.Logging
                 .CreateLogger();
         }
 
-        private static readonly Regex[] SensitivePatterns =
-        {
-            new(@"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}", RegexOptions.Compiled),
-            new(@"(?i)\b(password|passwd|pwd|pin|secret|token|proof|signature|authorization|privatekey|private_key|spki|challenge|hexpayload|encryptedpassword)\b\s*[:=]\s*[""']?[^""'\s,;}\]]{4,}", RegexOptions.Compiled),
-            new(@"(?i)\b[0-9a-f]{64,}\b", RegexOptions.Compiled),
-            new(@"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/])", RegexOptions.Compiled),
-        };
+        private static readonly Regex BearerPattern = new(
+            @"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex SensitiveAssignmentPattern = new(
+            @"(?i)(?<key>[A-Za-z0-9_-]*(?:password|passwd|pwd|pin|otp|secret|token|authorization|api[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|spki|proof|signature|challenge|hexpayload|payload|credential|cookie|session[_-]?id|pairing[_-]?code|jwt)[A-Za-z0-9_-]*)\s*[:=]\s*(?:""[^""]*""|'[^']*'|[^\s,;}\]]+)",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex LongHexPattern = new(
+            @"(?i)\b[0-9a-f]{64,}\b",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex LongBase64Pattern = new(
+            @"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/])",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static readonly Regex ControlCharacterPattern = new(
+            @"[\p{Cc}\u061C\u200B\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         public static string SanitizeLogInput(string? message)
         {
             if (string.IsNullOrEmpty(message)) return string.Empty;
 
-            string sanitized = message.Replace('\r', ' ').Replace('\n', ' ');
-
-            sanitized = SensitivePatterns[0].Replace(sanitized, "$1<redacted>");
-            sanitized = SensitivePatterns[1].Replace(sanitized, "$1=<redacted>");
-            sanitized = SensitivePatterns[2].Replace(sanitized, "<redacted-hex>");
-            sanitized = SensitivePatterns[3].Replace(sanitized, "<redacted-b64>");
+            // Normalize all control/format characters first so untrusted input cannot
+            // forge additional log records or hide text with bidi control characters.
+            string sanitized = ControlCharacterPattern.Replace(message, " ");
+            sanitized = BearerPattern.Replace(sanitized, "$1<redacted>");
+            sanitized = SensitiveAssignmentPattern.Replace(
+                sanitized,
+                match => match.Groups["key"].Value + "=<redacted>");
+            sanitized = LongHexPattern.Replace(sanitized, "<redacted-hex>");
+            sanitized = LongBase64Pattern.Replace(sanitized, "<redacted-b64>");
 
             // Bound stored log line length so attacker-controlled payloads cannot bloat disk.
             return sanitized.Length <= 4096 ? sanitized : sanitized[..4096] + "…";

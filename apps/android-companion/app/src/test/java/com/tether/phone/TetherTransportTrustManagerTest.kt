@@ -147,6 +147,36 @@ class TetherTransportTrustManagerTest {
     }
 
     @Test
+    fun testPairingModeNeverOverridesAnExistingPinnedIdentity() {
+        val cert = TestX509Certificate(keyPair1.public)
+        val tm = TetherTransportTrustManager(
+            context = null,
+            securityEngine = ProductionSecurityEngine(),
+            expectedPeerPublicKey = keyPair2.public.encoded,
+            allowFirstContactPairing = true
+        )
+
+        assertThrows(CertificateException::class.java) {
+            tm.verifyCertificate(arrayOf(cert))
+        }
+    }
+
+    @Test
+    fun testFirstContactPairingAllowsUnpinnedPeerOnlyWhenNoPinExists() {
+        val cert = TestX509Certificate(keyPair1.public)
+        val tm = TetherTransportTrustManager(
+            context = null,
+            securityEngine = ProductionSecurityEngine(),
+            expectedPeerFingerprint = null,
+            expectedPeerPublicKey = null,
+            allowFirstContactPairing = true
+        )
+
+        tm.verifyCertificate(arrayOf(cert))
+        assertEquals(cert, tm.acceptedIssuers.firstOrNull())
+    }
+
+    @Test
     fun testValidateAgainstDiscoveredFingerprint_SuccessAndMismatch() {
         val cert = TestX509Certificate(keyPair1.public)
         val engine = ProductionSecurityEngine()
