@@ -43,7 +43,7 @@ namespace Tether.Shared.Logging
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex ControlCharacterPattern = new(
-            @"[\p{Cc}\u061C\u200B\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]",
+            @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         public static string SanitizeLogInput(string? message)
@@ -52,7 +52,7 @@ namespace Tether.Shared.Logging
 
             // Normalize all control/format characters first so untrusted input cannot
             // forge additional log records or hide text with bidi control characters.
-            string sanitized = ControlCharacterPattern.Replace(message, " ");
+            string sanitized = ControlCharacterPattern.Replace(message, string.Empty);
             sanitized = BearerPattern.Replace(sanitized, "$1<redacted>");
             sanitized = SensitiveAssignmentPattern.Replace(
                 sanitized,
@@ -69,7 +69,7 @@ namespace Tether.Shared.Logging
         public void Error(string message, Exception? ex = null)
         {
             var sanitized = SanitizeLogInput(message);
-            if (ex != null) _logger.Error("{Message} {Exception}", sanitized, SanitizeLogInput(ex.ToString()));
+            if (ex != null) _logger.Error("{Message} ({ExceptionType})", sanitized, ex.GetType().Name);
             else _logger.Error("{Message}", sanitized);
         }
         public void Debug(string message) => _logger.Debug("{Message}", SanitizeLogInput(message));
