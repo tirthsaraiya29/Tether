@@ -152,8 +152,7 @@ class TetherTransportTrustManagerTest {
         val tm = TetherTransportTrustManager(
             context = null,
             securityEngine = ProductionSecurityEngine(),
-            expectedPeerPublicKey = keyPair2.public.encoded,
-            allowFirstContactPairing = true
+            expectedPeerPublicKey = keyPair2.public.encoded
         )
 
         assertThrows(CertificateException::class.java) {
@@ -162,18 +161,19 @@ class TetherTransportTrustManagerTest {
     }
 
     @Test
-    fun testFirstContactPairingAllowsUnpinnedPeerOnlyWhenNoPinExists() {
+    fun testFirstContactPairingRejectsUnpinnedPeerWithoutDiscoveredFingerprint() {
         val cert = TestX509Certificate(keyPair1.public)
         val tm = TetherTransportTrustManager(
             context = null,
             securityEngine = ProductionSecurityEngine(),
             expectedPeerFingerprint = null,
-            expectedPeerPublicKey = null,
-            allowFirstContactPairing = true
+            expectedPeerPublicKey = null
         )
 
-        tm.verifyCertificate(arrayOf(cert))
-        assertEquals(cert, tm.acceptedIssuers.firstOrNull())
+        val ex = assertThrows(CertificateException::class.java) {
+            tm.verifyCertificate(arrayOf(cert))
+        }
+        assertTrue(ex.message!!.contains("no expected discovered fingerprint"))
     }
 
     @Test
