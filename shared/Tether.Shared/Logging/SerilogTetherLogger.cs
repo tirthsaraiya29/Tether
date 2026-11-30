@@ -27,15 +27,15 @@ namespace Tether.Shared.Logging
         }
 
         private static readonly Regex BearerPattern = new(
-            @"(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{8,}",
+            @"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex SensitiveAssignmentPattern = new(
-            @"(?i)(?<key>[A-Za-z0-9_-]*(?:password|passwd|pwd|pin|secret|token|authorization|private[_-]?key|spki|proof|signature|challenge|hexpayload|payload|credential)[A-Za-z0-9_-]*)\\s*[:=]\\s*(?:""[^""]*""|'[^']*'|[^\\s,;}\\]]+)",
+            @"(?i)(?<key>[A-Za-z0-9_-]*(?:password|passwd|pwd|pin|secret|token|authorization|private[_-]?key|spki|proof|signature|challenge|hexpayload|payload|credential)[A-Za-z0-9_-]*)\s*[:=]\s*(?:""[^""]*""|'[^']*'|[^\s,;}\]]+)",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex LongHexPattern = new(
-            @"(?i)\\b[0-9a-f]{64,}\\b",
+            @"(?i)\b[0-9a-f]{64,}\b",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex LongBase64Pattern = new(
@@ -43,7 +43,7 @@ namespace Tether.Shared.Logging
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex ControlCharacterPattern = new(
-            @"[\\p{Cc}\\p{Cf}\\u2028\\u2029]",
+            @"[\p{Cc}\p{Cf}\u2028\u2029]",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         public static string SanitizeLogInput(string? message)
