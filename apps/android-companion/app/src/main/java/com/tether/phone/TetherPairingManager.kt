@@ -81,7 +81,13 @@ class TetherPairingManager(
                 .replace("\r", "\\r")
                 .replace("\n", "\\n")
                 .replace("\t", "\\t")
-                .filter { (it.code in 0x20..0x7E) || (it.code > 0x7F) }
+                .filter { character ->
+                    val type = Character.getType(character)
+                    !Character.isISOControl(character) &&
+                        type != Character.FORMAT.toInt() &&
+                        type != Character.LINE_SEPARATOR.toInt() &&
+                        type != Character.PARAGRAPH_SEPARATOR.toInt()
+                }
                 .take(256)
         }
 
@@ -276,7 +282,7 @@ class TetherPairingManager(
                     val protocol = respJson.optString("pairingProtocol", "")
                     val pakeRound1 = respJson.optJSONObject("pakeRound1")
                     if (protocol != JPAKE_PROTOCOL_VERSION || pakeRound1 == null) {
-                        Log.e(TAG, "SECURITY ALERT: Host did not offer the required $JPAKE_PROTOCOL_VERSION PAKE protocol. Refusing insecure downgrade.")
+                        Log.e(TAG, "SECURITY ALERT: Host did not offer the required PAKE protocol. Refusing insecure downgrade.")
                         return PairingResult.Error(
                             "This host does not support secure PAKE pairing. Update the Tether app on your PC and try again."
                         )
@@ -308,8 +314,8 @@ class TetherPairingManager(
             }
 
         } catch (e: Exception) {
-            Log.e(TAG, "Handshake execution error: ${e.message}", e)
-            return PairingResult.Error("Handshake error: ${e.message}")
+            Log.e(TAG, "Handshake execution failed; sensitive details omitted.")
+            return PairingResult.Error("Secure handshake failed. Check that both devices are updated and try again.")
         }
     }
 
@@ -528,8 +534,8 @@ class TetherPairingManager(
                 )
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error during finalizePairing: ${sanitizeLog(e.message)}", e)
-            return PairingResult.Error("Failed finalizing pairing: ${e.message}")
+            Log.e(TAG, "Pairing finalization failed; sensitive details omitted.")
+            return PairingResult.Error("Secure pairing finalization failed. Please retry pairing.")
         } finally {
             pinChars?.fill('\u0000')
         }
