@@ -366,7 +366,7 @@ public sealed class LinuxFileTransferServer : IHostedService
         });
 
         // 2. File download.
-        _app.MapGet("/api/fs/download", (HttpContext ctx, string path) =>
+        _app.MapGet("/api/fs/download", async (HttpContext ctx, string path) =>
         {
             if (string.IsNullOrWhiteSpace(path)) return Results.BadRequest(new { error = "Missing file path" });
 
