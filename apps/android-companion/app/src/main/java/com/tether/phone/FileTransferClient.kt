@@ -479,7 +479,8 @@ object FileTransferClient {
         try {
             client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("Failed to download file: ${response.code} ${response.message}")
+                    val detail = response.body?.string()?.take(512)?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
+                    throw IOException("Failed to download file: HTTP ${response.code} ${response.message}$detail")
                 }
                 val body = response.body ?: throw IOException("Empty response body")
                 val totalBytes = body.contentLength()
