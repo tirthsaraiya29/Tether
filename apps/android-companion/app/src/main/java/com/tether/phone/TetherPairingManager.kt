@@ -276,7 +276,7 @@ class TetherPairingManager(
                     val protocol = respJson.optString("pairingProtocol", "")
                     val pakeRound1 = respJson.optJSONObject("pakeRound1")
                     if (protocol != JPAKE_PROTOCOL_VERSION || pakeRound1 == null) {
-                        Log.e(TAG, "SECURITY ALERT: Host did not offer $JPAKE_PROTOCOL_VERSION PAKE (got '$protocol'). Refusing insecure downgrade.")
+                        Log.e(TAG, "SECURITY ALERT: Host did not offer the required $JPAKE_PROTOCOL_VERSION PAKE protocol. Refusing insecure downgrade.")
                         return PairingResult.Error(
                             "This host does not support secure PAKE pairing. Update the Tether app on your PC and try again."
                         )
