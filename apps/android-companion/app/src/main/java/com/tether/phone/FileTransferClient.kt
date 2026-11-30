@@ -590,10 +590,14 @@ object FileTransferClient {
             .build()
         val resolvedFileName = queryDisplayName(context, sourceUri)
         val transferId = UUID.randomUUID().hashCode() and Int.MAX_VALUE
-        val effectiveDestPath = if (destPath.isBlank() || destPath.endsWith("\\") || destPath.endsWith("/")) {
-            (destPath.trimEnd('\\', '/') + "\\" + resolvedFileName).trimStart('\\')
-        } else {
-            destPath
+        // An empty destination means "use the host's default Downloads folder".
+        // Do not turn it into a relative filename: Windows path validation correctly
+        // rejects relative destinations, which previously surfaced as HTTP 400.
+        val effectiveDestPath = when {
+            destPath.isBlank() -> ""
+            destPath.endsWith("\\") || destPath.endsWith("/") ->
+                destPath.trimEnd('\\', '/') + "\\" + resolvedFileName
+            else -> destPath
         }
 
         val url = HttpUrl.Builder()
