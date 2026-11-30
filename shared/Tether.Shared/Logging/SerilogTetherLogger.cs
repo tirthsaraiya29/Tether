@@ -31,7 +31,7 @@ namespace Tether.Shared.Logging
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex SensitiveAssignmentPattern = new(
-            @"(?i)(?<key>[A-Za-z0-9_-]*(?:password|passwd|pwd|pin|secret|token|authorization|private[_-]?key|spki|proof|signature|challenge|hexpayload|payload|credential)[A-Za-z0-9_-]*)\s*[:=]\s*(?:""[^""]*""|'[^']*'|[^\s,;}\]]+)",
+            @"(?i)(?<key>[A-Za-z0-9_-]*(?:password|passwd|pwd|pin|otp|secret|token|authorization|api[_-]?key|private[_-]?key|encryption[_-]?key|signing[_-]?key|spki|proof|signature|challenge|hexpayload|payload|credential|cookie|session[_-]?id|pairing[_-]?code|jwt)[A-Za-z0-9_-]*)\s*[:=]\s*(?:""[^""]*""|'[^']*'|[^\s,;}\]]+)",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static readonly Regex LongHexPattern = new(
