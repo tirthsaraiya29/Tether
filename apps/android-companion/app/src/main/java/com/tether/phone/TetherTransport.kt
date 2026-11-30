@@ -37,6 +37,19 @@ interface TetherTransport {
     fun getPeerIdentityFingerprint(): String?
 }
 
+internal fun resolveAuthoritativePinnedKey(
+    storedPinResult: PinnedKeyResult,
+    expectedPeerPublicKey: ByteArray?,
+): ByteArray? = when (storedPinResult) {
+    is PinnedKeyResult.Present -> storedPinResult.keyBytes.copyOf()
+    is PinnedKeyResult.Corrupted -> throw CertificateException(
+        "Refusing connection: stored pinning material is corrupted or inaccessible",
+        storedPinResult.exception,
+    )
+    is PinnedKeyResult.Unprovisioned ->
+        expectedPeerPublicKey?.takeIf { it.isNotEmpty() }?.copyOf()
+}
+
 @SuppressLint("CustomX509TrustManager")
 class TetherTransportTrustManager(
     private val context: Context? = null,
@@ -120,23 +133,14 @@ class TetherTransportTrustManager(
         }
 
         // Resolve pinned key state from explicit override or storage
-        val pinnedBytes: ByteArray? = when {
-            expectedPeerPublicKey != null && expectedPeerPublicKey.isNotEmpty() -> expectedPeerPublicKey
-            context != null -> {
-                when (val pinResult = securityEngine.getPinnedKeyResult(context)) {
-                    is PinnedKeyResult.Present -> pinResult.keyBytes
-                    is PinnedKeyResult.Corrupted -> {
-                        // 11. Fail closed if stored pin cannot be retrieved due to storage/decryption error
-                        throw CertificateException(
-                            "Refusing connection: stored pinning material is corrupted or inaccessible",
-                            pinResult.exception
-                        )
-                    }
-                    is PinnedKeyResult.Unprovisioned -> null
-                }
-            }
-            else -> null
+        val storedPinResult = if (context != null) {
+            securityEngine.getPinnedKeyResult(context)
+        } else {
+            PinnedKeyResult.Unprovisioned
         }
+        // A persisted pin is authoritative. An explicit expected key is only a
+        // first-contact candidate and must never replace an existing stored identity.
+        val pinnedBytes = resolveAuthoritativePinnedKey(storedPinResult, expectedPeerPublicKey)
 
         // 5 & 6. When a pinned key exists, require exact constant-time comparison and reject mismatches
         if (pinnedBytes != null && pinnedBytes.isNotEmpty()) {
