@@ -232,6 +232,20 @@ public class TETH_SEC_009_HardeningTests
     }
 
     [Fact]
+    public void LogSanitizer_RedactsPrefixedAndQuotedSecretsAndFormatControls()
+    {
+        string sanitized = SerilogTetherLogger.SanitizeLogInput(
+            "access_token=abc123 client_secret=\"secret value with spaces\" safe=visible\u202Ehidden");
+
+        Assert.DoesNotContain("abc123", sanitized);
+        Assert.DoesNotContain("secret value with spaces", sanitized);
+        Assert.DoesNotContain('\u202E', sanitized);
+        Assert.Contains("access_token=<redacted>", sanitized);
+        Assert.Contains("client_secret=<redacted>", sanitized);
+        Assert.Contains("safe=visible", sanitized);
+    }
+
+    [Fact]
     public void LogSanitizer_BoundsLineLength()
     {
         string sanitized = SerilogTetherLogger.SanitizeLogInput(new string('x', 10_000));
