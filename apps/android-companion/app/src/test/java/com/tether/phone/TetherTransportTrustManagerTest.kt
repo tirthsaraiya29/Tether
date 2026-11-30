@@ -1,6 +1,7 @@
 package com.tether.phone
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -122,6 +123,39 @@ class TetherTransportTrustManagerTest {
             tm.verifyCertificate(arrayOf(rsaCert))
         }
         assertTrue(ex.message!!.contains("expected EC or ECDSA"))
+    }
+
+    @Test
+    fun testPersistedPinIsAuthoritativeOverExplicitExpectedKey() {
+        val storedKey = keyPair1.public.encoded
+        val callerOverride = keyPair2.public.encoded
+
+        val resolved = resolveAuthoritativePinnedKey(
+            PinnedKeyResult.Present(storedKey),
+            callerOverride,
+        )
+
+        assertArrayEquals(storedKey, resolved)
+    }
+
+    @Test
+    fun testExplicitExpectedKeyIsAllowedOnlyWhenNoStoredPinExists() {
+        val expectedKey = keyPair1.public.encoded
+        val resolved = resolveAuthoritativePinnedKey(
+            PinnedKeyResult.Unprovisioned,
+            expectedKey,
+        )
+        assertArrayEquals(expectedKey, resolved)
+    }
+
+    @Test
+    fun testCorruptedStoredPinFailsClosedInsteadOfUsingCallerOverride() {
+        assertThrows(CertificateException::class.java) {
+            resolveAuthoritativePinnedKey(
+                PinnedKeyResult.Corrupted(IllegalStateException("keystore unavailable")),
+                keyPair2.public.encoded,
+            )
+        }
     }
 
     @Test
