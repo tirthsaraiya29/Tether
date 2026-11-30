@@ -245,6 +245,18 @@ class TetherTransportTrustManagerTest {
     }
 
     @Test
+    fun testPairingLogSanitizerRemovesUnicodeFormatAndLineControls() {
+        val sanitized = TetherPairingManager.sanitizeLog(
+            "status=PAIRING_PENDING\u202E\u2066\\nforged-log"
+        )
+        assertTrue(!sanitized.contains('\u202E'))
+        assertTrue(!sanitized.contains('\u2066'))
+        assertTrue(!sanitized.contains('\n'))
+        assertTrue(sanitized.contains("status=PAIRING_PENDING"))
+        assertTrue(sanitized.contains("forged-log"))
+    }
+
+    @Test
     fun testEndpointIdentificationAlgorithmHttpsSupport() {
         val cert = TestX509Certificate(keyPair1.public)
         val tmMatch = TetherTransportTrustManager(
