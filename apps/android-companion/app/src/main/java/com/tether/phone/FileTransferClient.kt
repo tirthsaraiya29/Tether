@@ -579,8 +579,9 @@ object FileTransferClient {
         customPinnedKey: ByteArray? = null,
         onProgress: ((bytesTransferred: Long, totalBytes: Long, speedBps: Long, etaSec: Long) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
-        // A streamed POST is not safe to replay after an ambiguous disconnect: the
-        // receiver may already have committed it. Let the caller decide whether to retry.
+        // Snapshot the provider URI exactly once. Some document/cloud providers do not
+        // guarantee that two independently opened streams return identical bytes.
+        // Hashing one stream and uploading a second can otherwise produce HTTP 400.
         val client = getPinnedClient(context, customPinnedKey, hostIp)
             .newBuilder()
             .retryOnConnectionFailure(false)
@@ -589,7 +590,6 @@ object FileTransferClient {
             .build()
         val resolvedFileName = queryDisplayName(context, sourceUri)
         val transferId = UUID.randomUUID().hashCode() and Int.MAX_VALUE
-
         val effectiveDestPath = if (destPath.isBlank() || destPath.endsWith("\\") || destPath.endsWith("/")) {
             (destPath.trimEnd('\\', '/') + "\\" + resolvedFileName).trimStart('\\')
         } else {
@@ -608,86 +608,91 @@ object FileTransferClient {
 
         val contentResolver = context.contentResolver
         val mimeType = contentResolver.getType(sourceUri) ?: "application/octet-stream"
-        val fileSize = try {
+        val expectedSourceSize = try {
             contentResolver.openFileDescriptor(sourceUri, "r")?.use { it.statSize } ?: -1L
         } catch (_: Exception) { -1L }
 
-        val startTime = System.currentTimeMillis()
-        var lastProgressTime = 0L
-        var totalBytesRead = 0L
-
-        val requestBody = object : RequestBody() {
-            override fun contentType(): MediaType? = mimeType.toMediaTypeOrNull()
-
-            override fun contentLength(): Long = fileSize
-
-            override fun writeTo(sink: BufferedSink) {
-                contentResolver.openInputStream(sourceUri)?.use { inputStream ->
-                    val buffer = ByteArray(81920)
+        val stagedFile = java.io.File.createTempFile("tether-upload-", ".part", context.cacheDir)
+        try {
+            val digest = MessageDigest.getInstance("SHA-512")
+            var stagedBytes = 0L
+            contentResolver.openInputStream(sourceUri)?.use { input ->
+                FileOutputStream(stagedFile).use { output ->
+                    val buffer = ByteArray(128 * 1024)
                     var read: Int
-                    while (inputStream.read(buffer).also { read = it } != -1) {
-                        sink.write(buffer, 0, read)
-                         totalBytesRead += read
+                    while (input.read(buffer).also { read = it } != -1) {
+                        stagedBytes += read
+                        if (stagedBytes > 4L * 1024L * 1024L * 1024L) {
+                            throw IOException("File exceeds the 4 GiB transfer limit")
+                        }
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
+                    }
+                    output.fd.sync()
+                }
+            } ?: throw IOException("Could not open shared file URI for reading")
 
-                        val now = System.currentTimeMillis()
-                        if (now - lastProgressTime >= 250 || (fileSize > 0 && totalBytesRead >= fileSize)) {
-                            lastProgressTime = now
-                            val elapsedSec = (now - startTime).coerceAtLeast(1) / 1000.0
-                            val speedBps = (totalBytesRead / elapsedSec).toLong()
-                            val etaSec = if (speedBps > 0 && fileSize > totalBytesRead) (fileSize - totalBytesRead) / speedBps else 0L
+            if (expectedSourceSize >= 0L && stagedBytes != expectedSourceSize) {
+                throw IOException("Shared file changed or could not be read completely (expected $expectedSourceSize bytes, read $stagedBytes)")
+            }
+            val fileHashHex = digest.digest().joinToString("") { "%02x".format(it) }
+            val startTime = System.currentTimeMillis()
+            var lastProgressTime = 0L
+            var totalBytesSent = 0L
 
-                            onProgress?.invoke(totalBytesRead, fileSize, speedBps, etaSec)
-                            FileTransferNotificationManager.showProgress(
-                                context, transferId, resolvedFileName, true, totalBytesRead, fileSize, speedBps, etaSec
-                            )
+            val requestBody = object : RequestBody() {
+                override fun contentType(): MediaType? = mimeType.toMediaTypeOrNull()
+                override fun contentLength(): Long = stagedFile.length()
+
+                override fun writeTo(sink: BufferedSink) {
+                    FileInputStream(stagedFile).use { input ->
+                        val buffer = ByteArray(128 * 1024)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            sink.write(buffer, 0, read)
+                            totalBytesSent += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastProgressTime >= 250 || totalBytesSent >= stagedBytes) {
+                                lastProgressTime = now
+                                val elapsedSec = (now - startTime).coerceAtLeast(1) / 1000.0
+                                val speedBps = (totalBytesSent / elapsedSec).toLong()
+                                val etaSec = if (speedBps > 0 && stagedBytes > totalBytesSent) (stagedBytes - totalBytesSent) / speedBps else 0L
+                                onProgress?.invoke(totalBytesSent, stagedBytes, speedBps, etaSec)
+                                FileTransferNotificationManager.showProgress(
+                                    context, transferId, resolvedFileName, true, totalBytesSent, stagedBytes, speedBps, etaSec
+                                )
+                            }
                         }
                     }
-                } ?: throw IOException("Could not open source URI for reading")
-            }
-        }
-
-        // The server requires the SHA-512 of the exact request body. Never swallow
-        // source-open/read failures here: an empty digest guarantees HTTP 400 after
-        // the entire file has already been transmitted.
-        val uploadDigest = MessageDigest.getInstance("SHA-512")
-        var hashedBytes = 0L
-        contentResolver.openInputStream(sourceUri)?.use { stream ->
-            val buf = ByteArray(81920)
-            var read: Int
-            while (stream.read(buf).also { read = it } != -1) {
-                uploadDigest.update(buf, 0, read)
-                hashedBytes += read
-            }
-        } ?: throw IOException("Could not open shared file URI for checksum calculation")
-
-        if (fileSize >= 0L && hashedBytes != fileSize) {
-            throw IOException("Shared file changed or could not be read completely (expected $fileSize bytes, read $hashedBytes)")
-        }
-        val fileHashHex = uploadDigest.digest().joinToString("") { "%02x".format(it) }
-
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .post(requestBody)
-            .header("X-Tether-File-SHA512", fileHashHex)
-            .header("X-Tether-File-Name", resolvedFileName)
-
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        try {
-            client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
-                if (!response.isSuccessful) {
-                    val detail = response.body?.string()?.take(512)?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
-                    throw Exception("File upload rejected (HTTP ${response.code} ${response.message})$detail")
                 }
-                FileTransferNotificationManager.showComplete(
-                    context, transferId, resolvedFileName, true, null, effectiveDestPath
-                )
             }
-        } catch (e: Exception) {
-            FileTransferNotificationManager.showError(
-                context, transferId, resolvedFileName, true, e.message ?: "Upload failed"
-            )
-            throw e
+
+            val requestBuilder = Request.Builder()
+                .url(url)
+                .post(requestBody)
+                .header("X-Tether-File-SHA512", fileHashHex)
+                .header("X-Tether-File-Name", resolvedFileName)
+            addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
+
+            try {
+                client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
+                    if (!response.isSuccessful) {
+                        val detail = response.body?.string()?.take(512)?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
+                        throw IOException("File upload rejected (HTTP ${response.code} ${response.message})$detail")
+                    }
+                    FileTransferNotificationManager.showComplete(
+                        context, transferId, resolvedFileName, true, null, effectiveDestPath
+                    )
+                }
+            } catch (e: Exception) {
+                FileTransferNotificationManager.showError(
+                    context, transferId, resolvedFileName, true, e.message ?: "Upload failed"
+                )
+                throw e
+            }
+        } finally {
+            try { stagedFile.delete() } catch (_: Exception) { }
         }
     }
 
