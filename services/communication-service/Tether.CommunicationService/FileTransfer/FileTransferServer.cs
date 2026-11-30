@@ -202,6 +202,7 @@ public class FileTransferServer : IHostedService
     private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400;
     private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
     private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+    private const uint FILE_FLAG_OVERLAPPED = 0x40000000;
     private const uint FILE_NAME_NORMALIZED = 0x0;
 
     public static string? GetFinalResolvedPath(SafeFileHandle handle)
@@ -1123,7 +1124,7 @@ public class FileTransferServer : IHostedService
                     FILE_SHARE_READ,
                     IntPtr.Zero,
                     OPEN_EXISTING,
-                    FILE_FLAG_BACKUP_SEMANTICS,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
                     IntPtr.Zero);
 
                 if (handle.IsInvalid)
@@ -1188,7 +1189,7 @@ public class FileTransferServer : IHostedService
                                     TotalBytes = totalBytes,
                                     SpeedBps = speedBps,
                                     EtaSec = etaSec,
-                                    IsUpload = true
+                                    IsUpload = false
                                 })
                             });
                         }
@@ -1204,7 +1205,7 @@ public class FileTransferServer : IHostedService
                         FileName = fileName,
                         SavedPath = fullPath,
                         TotalBytes = totalSent,
-                        IsUpload = true
+                        IsUpload = false
                     })
                 });
 
@@ -1232,7 +1233,7 @@ public class FileTransferServer : IHostedService
                     {
                         FileName = Path.GetFileName(path),
                         Error = ex.Message,
-                        IsUpload = true
+                        IsUpload = false
                     })
                 });
                 if (!context.Response.HasStarted)
