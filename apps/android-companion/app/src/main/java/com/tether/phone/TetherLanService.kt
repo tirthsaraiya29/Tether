@@ -1270,13 +1270,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             activeTransport = null
             val expectedFingerprint = resolveExpectedFingerprint(hostAddress)
             val isPairingReq = isExplicitPairingRequested || (trustState == TrustState.PAIRING_REQUESTED) || (trustState == TrustState.REPAIRING) || (trustState == TrustState.UNPAIRED)
-            val allowPairingTls = isPairingReq
-
             val transport = TetherTlsTransport(
                 appContext = this@TetherLanService,
                 securityEngine = securityEngine,
                 expectedPeerFingerprint = expectedFingerprint,
-                allowFirstContactPairing = allowPairingTls,
             )
             synchronized(connectLock) {
                 connectingTransport = transport
