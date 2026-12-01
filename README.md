@@ -110,8 +110,10 @@ This automated installation:
 - **Security-Conscious Users:** Users interested in device-based authentication, cryptographic identity, and workstation security.
 - **Developers and Security Researchers:** People exploring Windows Credential Providers, secure inter-process communication (IPC), Android Keystore cryptography, and cross-platform authentication.
 
-> [!IMPORTANT]
-> Tether is an early-stage project. Its authentication workflows, security properties, and failure-recovery behavior should be independently verified before it is used to protect sensitive systems.
+> [!NOTE]
+> **Active Development · Security-Reviewed**
+>
+> Tether is actively developed and has undergone repeated security reviews, including AI-assisted audits. Findings identified during these reviews have been investigated and addressed. Automated analysis, regression testing, and continued security hardening remain part of the development process.
 
 ## Use Cases and Value Proposition
 
