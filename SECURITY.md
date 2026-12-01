@@ -7,7 +7,6 @@ Tether is currently under active development. Security fixes are prioritized for
 | Version / Branch | Supported |
 | --- | --- |
 | Latest development version (`main`) | ✅ |
-| Development branch (`beta`) | ✅ |
 | Older releases and unsupported builds | ❌ |
 
 Security fixes are prioritized for the latest development version. Feature availability and platform coverage are documented in the corresponding release notes.
