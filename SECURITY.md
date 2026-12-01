@@ -10,7 +10,11 @@ Tether is currently under active development. Security fixes are prioritized for
 | Development branch (`beta`) | ✅ |
 | Older releases and unsupported builds | ❌ |
 
-Support for a particular branch does not guarantee that every feature is production-ready or that every known security issue has been resolved.
+Security fixes are prioritized for the latest development version. Feature availability and platform coverage are documented in the corresponding release notes.
+
+## Security Review Status
+
+Tether has undergone repeated security reviews, including AI-assisted security audits and ongoing automated analysis. Findings identified during these reviews have been investigated and addressed through code changes, hardening, and regression coverage. Security review is continuous: new changes are evaluated as the codebase evolves.
 
 ## Reporting a Vulnerability
 
