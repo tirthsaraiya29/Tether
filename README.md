@@ -10,10 +10,10 @@
 - **Status:** Active Development
 - **Transport:** Local Wi-Fi/LAN — TLS 1.3 over direct TCP
 
-> [!WARNING]
-> **BETA DEVELOPMENT STATUS**
+> [!NOTE]
+> **ACTIVE DEVELOPMENT · SECURITY-REVIEWED**
 >
-> Tether is under active development. Do not rely on it for mission-critical production security without an independent security review. Review the [Security Model](#security-model) and the release notes before use.
+> Tether is actively developed and has undergone repeated security reviews, including AI-assisted security audits. Findings identified during these reviews have been investigated and addressed, with automated analysis and regression testing forming part of ongoing engineering. Review the [Security Model](#security-model) and release notes for implementation details and platform-specific availability.
 
 ## Table of Contents
 
@@ -81,7 +81,7 @@ This automated installation:
 ### 3. Windows Account Preparation
 
 > [!WARNING]
-> Do not disable your default sign-in methods or remove PIN/password options. Maintain a secondary administrator account during beta testing.
+> Do not disable your default sign-in methods or remove PIN/password options. Maintain a secondary administrator account while validating configuration and recovery workflows.
 
 ### 4. Install on Windows
 
@@ -316,7 +316,7 @@ node_event_bus -.->|"signals lockdown"| node_enforcement
 node_phone_service -.->|"shows pairing prompt"| node_user
 node_workstation -.->|"local Wi-Fi"| node_phone
 
-click node_android_ui "[https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/MainActivity.kt](https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/MainActivity.kt)"
+click node_android_ui "[https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/MainActivity.kt](https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/MainActivity.kt)"
 click node_identity "[https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/ProductionSecurityEngine.kt](https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/ProductionSecurityEngine.kt)"
 click node_discovery "[https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/TetherDiscoveryManager.kt](https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/TetherDiscoveryManager.kt)"
 click node_phone_service "[https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/TetherLanService.kt](https://github.com/tirthsaraiya29/tether/blob/beta/apps/android-companion/app/src/main/java/com/tether/phone/TetherLanService.kt)"
