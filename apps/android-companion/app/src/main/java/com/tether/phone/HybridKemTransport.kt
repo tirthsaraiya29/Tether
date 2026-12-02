@@ -133,19 +133,22 @@ class HybridSessionCipher(sendKey: ByteArray, recvKey: ByteArray) {
     private val recvKeyBytes = recvKey.copyOf()
     private val sendLock = Any()
     private val recvLock = Any()
-    private var sendSeq: Long = 0
-    private var recvSeq: Long = 0
+    private var sendSeq: ULong = 0u
+    private var recvSeq: ULong = 0u
 
     @Volatile
     private var closed = false
 
     fun encryptFrame(plaintext: ByteArray): ByteArray {
-        check(!closed) { "HybridSessionCipher is closed" }
         synchronized(sendLock) {
-            val seq = sendSeq++
+            check(!closed) { "HybridSessionCipher is closed" }
+            // Never wrap a nonce counter while the same AES-GCM key is active.
+            check(sendSeq != ULong.MAX_VALUE) { "Hybrid send sequence exhausted; establish a new session." }
+            val seq = sendSeq
+            val seqBits = seq.toLong()
             val nonce = ByteArray(NONCE_SIZE)
-            ByteBuffer.wrap(nonce).putInt(0, 0).putLong(4, seq)
-            val aad = ByteBuffer.allocate(8).putLong(seq).array()
+            ByteBuffer.wrap(nonce).putInt(0, 0).putLong(4, seqBits)
+            val aad = ByteBuffer.allocate(8).putLong(seqBits).array()
 
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(sendKeyBytes, "AES"), GCMParameterSpec(TAG_BITS, nonce))
@@ -155,33 +158,43 @@ class HybridSessionCipher(sendKey: ByteArray, recvKey: ByteArray) {
             val output = ByteArray(NONCE_SIZE + cipherAndTag.size)
             System.arraycopy(nonce, 0, output, 0, NONCE_SIZE)
             System.arraycopy(cipherAndTag, 0, output, NONCE_SIZE, cipherAndTag.size)
+            sendSeq = seq + 1u
             return output
         }
     }
 
     fun decryptFrame(encrypted: ByteArray): ByteArray {
-        check(!closed) { "HybridSessionCipher is closed" }
         require(encrypted.size >= NONCE_SIZE + TAG_BYTES) { "Encrypted frame too short" }
         synchronized(recvLock) {
-            val expectedSeq = recvSeq++
+            check(!closed) { "HybridSessionCipher is closed" }
+            check(recvSeq != ULong.MAX_VALUE) { "Hybrid receive sequence exhausted; establish a new session." }
+            val expectedSeq = recvSeq
+            val expectedBits = expectedSeq.toLong()
             val nonce = encrypted.copyOfRange(0, NONCE_SIZE)
-            val wireSeq = ByteBuffer.wrap(nonce, 4, 8).long
+            val wireSeq = ByteBuffer.wrap(nonce, 4, 8).long.toULong()
             if (wireSeq != expectedSeq) {
                 throw SecurityException("Hybrid frame sequence mismatch (expected=$expectedSeq, got=$wireSeq)")
             }
-            val aad = ByteBuffer.allocate(8).putLong(expectedSeq).array()
+            val aad = ByteBuffer.allocate(8).putLong(expectedBits).array()
 
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(recvKeyBytes, "AES"), GCMParameterSpec(TAG_BITS, nonce))
             cipher.updateAAD(aad)
-            return cipher.doFinal(encrypted, NONCE_SIZE, encrypted.size - NONCE_SIZE)
+            val plaintext = cipher.doFinal(encrypted, NONCE_SIZE, encrypted.size - NONCE_SIZE)
+            // Consume the sequence only after AES-GCM authentication succeeds.
+            recvSeq = expectedSeq + 1u
+            return plaintext
         }
     }
 
     fun close() {
-        if (closed) return
-        closed = true
-        Arrays.fill(sendKeyBytes, 0.toByte())
-        Arrays.fill(recvKeyBytes, 0.toByte())
+        synchronized(sendLock) {
+            synchronized(recvLock) {
+                if (closed) return
+                closed = true
+                Arrays.fill(sendKeyBytes, 0.toByte())
+                Arrays.fill(recvKeyBytes, 0.toByte())
+            }
+        }
     }
 }

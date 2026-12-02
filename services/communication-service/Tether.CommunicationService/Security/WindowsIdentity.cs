@@ -129,15 +129,22 @@ public sealed class WindowsIdentity : IDisposable
         sanBuilder.AddDnsName(Environment.MachineName);
         try { sanBuilder.AddDnsName($"{Environment.MachineName.ToLowerInvariant()}.local"); } catch { }
         sanBuilder.AddDnsName("localhost");
-        foreach (var netIf in NetworkInterface.GetAllNetworkInterfaces()
-            .Where(n => n.OperationalStatus == OperationalStatus.Up))
+        try
         {
-            foreach (var address in netIf.GetIPProperties().UnicastAddresses)
+            foreach (var netIf in NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up))
             {
-                if (address.Address.AddressFamily is System.Net.Sockets.AddressFamily.InterNetwork
-                    or System.Net.Sockets.AddressFamily.InterNetworkV6)
-                    sanBuilder.AddIpAddress(address.Address);
+                foreach (var address in netIf.GetIPProperties().UnicastAddresses)
+                {
+                    if (address.Address.AddressFamily is System.Net.Sockets.AddressFamily.InterNetwork
+                        or System.Net.Sockets.AddressFamily.InterNetworkV6)
+                        sanBuilder.AddIpAddress(address.Address);
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"Could not enumerate network interfaces for cert SAN: {ex.Message}");
         }
         req.CertificateExtensions.Add(sanBuilder.Build());
 
