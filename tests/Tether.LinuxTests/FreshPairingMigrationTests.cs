@@ -26,34 +26,52 @@ public sealed class FreshPairingMigrationTests : IDisposable
     }
 
     [Fact]
-    public void FreshPairingMigration_PurgesOldIdentityTrustAndWrappingFiles_AndPreservesOtherData()
+    public void FreshPairingMigration_RevokesTrustOnce_AndPreservesHybridIdentityAndWrappingKeys()
     {
-        string[] staleFiles =
-        {
-            "identity.pfx", "identity.key", "identity.pfx.tmp", "identity.key.tmp",
-            "trust.json", "trust.json.bak", "trust.key", "trust.key.tmp",
-            "secret-sealing.key", "secret-sealing.key.tmp", "paired_devices_cache.json"
-        };
-        foreach (string name in staleFiles)
-            File.WriteAllText(Path.Combine(_config.DataDir, name), "old-secret-or-trust");
+        var trust = new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config);
+        using var identityKey = System.Security.Cryptography.ECDsa.Create(
+            System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        string spki = Convert.ToBase64String(identityKey.ExportSubjectPublicKeyInfo());
+        trust.AddOrUpdate("phone-1", "Phone", spki, new[] { "MEDIA" }, "2.0");
 
+        string trustKeyPath = Path.Combine(_config.DataDir, "trust.key");
+        string sealingKeyPath = Path.Combine(_config.DataDir, "secret-sealing.key");
+        byte[] trustKeyBefore = File.ReadAllBytes(trustKeyPath);
+        byte[] sealingKeyBefore = File.ReadAllBytes(sealingKeyPath);
+        File.WriteAllText(Path.Combine(_config.DataDir, "identity.pfx"), "hybrid-identity");
+        File.WriteAllText(Path.Combine(_config.DataDir, "identity.key"), "hybrid-identity-key");
         File.WriteAllText(Path.Combine(_config.DataDir, "user-settings.json"), "{\"theme\":\"dark\"}");
-        File.WriteAllText(Path.Combine(_config.DataDir, "trust_old.tmp"), "temporary trust data");
 
         FreshPairingMigration.Apply(_config, _logger);
 
-        foreach (string name in staleFiles)
-            Assert.False(File.Exists(Path.Combine(_config.DataDir, name)), $"Expected {name} to be purged.");
-        Assert.False(File.Exists(Path.Combine(_config.DataDir, "trust_old.tmp")));
+        Assert.True(new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config).IsEmpty);
+        Assert.Equal(trustKeyBefore, File.ReadAllBytes(trustKeyPath));
+        Assert.Equal(sealingKeyBefore, File.ReadAllBytes(sealingKeyPath));
+        Assert.Equal("hybrid-identity", File.ReadAllText(Path.Combine(_config.DataDir, "identity.pfx")));
+        Assert.Equal("hybrid-identity-key", File.ReadAllText(Path.Combine(_config.DataDir, "identity.key")));
         Assert.Equal("{\"theme\":\"dark\"}", File.ReadAllText(Path.Combine(_config.DataDir, "user-settings.json")));
         Assert.Equal("1", File.ReadAllText(Path.Combine(_config.DataDir, "security-migration.version")));
 
-        // The migration is versioned and idempotent; it must not erase newly-created identity
-        // material on every subsequent daemon start.
-        string newIdentity = Path.Combine(_config.DataDir, "identity.pfx");
-        File.WriteAllText(newIdentity, "new-identity");
+        var afterMigration = new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config);
+        afterMigration.AddOrUpdate("phone-2", "New Phone", spki, new[] { "MEDIA" }, "2.0");
+        File.WriteAllText(Path.Combine(_config.DataDir, "identity.pfx"), "new-identity");
         FreshPairingMigration.Apply(_config, _logger);
-        Assert.Equal("new-identity", File.ReadAllText(newIdentity));
+        Assert.Single(new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config).All());
+        Assert.Equal("new-identity", File.ReadAllText(Path.Combine(_config.DataDir, "identity.pfx")));
+    }
+
+    [Fact]
+    public void FreshPairingMigration_RemovesLegacyPlaintextTrustButPreservesIdentityAndSealingKey()
+    {
+        File.WriteAllText(Path.Combine(_config.DataDir, "trust.json"), "[]");
+        File.WriteAllText(Path.Combine(_config.DataDir, "identity.pfx"), "current-identity");
+        File.WriteAllText(Path.Combine(_config.DataDir, "secret-sealing.key"), "current-sealing-key");
+
+        FreshPairingMigration.Apply(_config, _logger);
+
+        Assert.False(File.Exists(Path.Combine(_config.DataDir, "trust.json")));
+        Assert.Equal("current-identity", File.ReadAllText(Path.Combine(_config.DataDir, "identity.pfx")));
+        Assert.Equal("current-sealing-key", File.ReadAllText(Path.Combine(_config.DataDir, "secret-sealing.key")));
     }
 
     public void Dispose()
