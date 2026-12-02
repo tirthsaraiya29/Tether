@@ -6,8 +6,8 @@ using Tether.Shared.Logging;
 namespace Tether.LinuxDaemon.Security;
 
 /// <summary>
-/// One-time v1.2.5 migration that invalidates all persisted Linux pairing identities and trust.
-/// It runs before LinuxIdentity or LinuxTrustStore is created.
+/// One-time v1.2.5 migration that revokes old device trust while preserving current
+/// Linux identity and key material used by hybrid-era encrypted stores.
 /// </summary>
 internal static class FreshPairingMigration
 {
@@ -30,38 +30,43 @@ internal static class FreshPairingMigration
                 return;
             }
 
-            string[] staleFiles =
+            string trustFile = Path.Combine(config.DataDir, "trust.json");
+            if (File.Exists(trustFile))
             {
-                "identity.pfx",
-                "identity.key",
-                "identity.pfx.tmp",
-                "identity.key.tmp",
-                "trust.json",
-                "trust.json.bak",
-                "trust.key",
-                "trust.key.tmp",
-                "secret-sealing.key",
-                "secret-sealing.key.tmp",
-                "paired_devices_cache.json"
-            };
+                byte[] header = new byte[4];
+                using (var stream = File.OpenRead(trustFile))
+                {
+                    int read = stream.Read(header, 0, header.Length);
+                    if (read == 4 && header.AsSpan().SequenceEqual("TLTS"u8))
+                    {
+                        var trustStore = new LinuxTrustStore(logger, config);
+                        trustStore.ClearPreservingWrappingKey();
+                        if (!trustStore.IsEmpty)
+                            throw new IOException("Could not revoke existing Linux device trust.");
+                    }
+                    else
+                    {
+                        // Remove only legacy/unprotected trust material. Keep the current
+                        // host identity and shared key-sealing infrastructure untouched.
+                        File.Delete(trustFile);
+                        string legacyTrustKey = Path.Combine(config.DataDir, "trust.key");
+                        if (File.Exists(legacyTrustKey))
+                            File.Delete(legacyTrustKey);
+                    }
+                }
+            }
 
-            foreach (string name in staleFiles)
+            foreach (string name in new[] { "trust.json.bak", "paired_devices_cache.json", "trust.key.tmp" })
             {
                 string path = Path.Combine(config.DataDir, name);
                 if (File.Exists(path))
                     File.Delete(path);
             }
 
-            foreach (string pattern in new[] { "trust_*.tmp", "trust.json.*.tmp", "identity.*.tmp" })
+            foreach (string pattern in new[] { "trust_*.tmp", "trust.json.*.tmp" })
             {
                 foreach (string path in Directory.EnumerateFiles(config.DataDir, pattern))
                     File.Delete(path);
-            }
-
-            foreach (string name in staleFiles)
-            {
-                if (File.Exists(Path.Combine(config.DataDir, name)))
-                    throw new IOException($"Fresh-pairing migration could not purge '{name}'.");
             }
 
             string tempMarker = marker + ".tmp";
@@ -72,7 +77,7 @@ internal static class FreshPairingMigration
             if (OperatingSystem.IsLinux())
                 File.SetUnixFileMode(marker, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
-            logger.Info("Security storage updated. Previous Linux host identity, paired devices, trust backups, and wrapping keys were purged; fresh pairing is required.");
+            logger.Info("Security storage updated. Previous device trust was revoked; current Linux identity and hybrid-era wrapping/sealing keys were preserved.");
         }
     }
 }
