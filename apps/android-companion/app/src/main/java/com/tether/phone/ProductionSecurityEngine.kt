@@ -71,9 +71,9 @@ class ProductionSecurityEngine {
     }
 
     /**
-     * One-time v1.2.5 migration. Removes only explicitly obsolete v1 identity/unlock
-     * aliases, the encrypted PC pin, and cached state for the previous PC. Current v2
-     * identity/storage keys and unknown Tether aliases are preserved.
+     * One-time v1.2.5 migration. Removes only the explicitly obsolete v1 host identity
+     * alias, the encrypted PC pin, and cached state for the previous PC. Current v2
+     * identity/storage keys and the active biometric unlock key are preserved.
      */
     fun applyFreshPairingMigration(context: Context): Boolean = synchronized(keyCacheLock) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -82,12 +82,9 @@ class ProductionSecurityEngine {
         }
 
         keyStore.load(null)
-        val legacyAliases = listOf(LEGACY_EC_IDENTITY_ALIAS, UNLOCK_KEY_ALIAS)
-        val hadLegacyKeys = legacyAliases.any { keyStore.containsAlias(it) }
-        val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || hadLegacyKeys
-        legacyAliases.forEach { alias ->
-            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
-        }
+        val hadLegacyIdentity = keyStore.containsAlias(LEGACY_EC_IDENTITY_ALIAS)
+        val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || hadLegacyIdentity
+        if (hadLegacyIdentity) keyStore.deleteEntry(LEGACY_EC_IDENTITY_ALIAS)
 
         cachedPublicKeyBytes?.fill(0)
         cachedPinnedKeyBytes?.fill(0)
