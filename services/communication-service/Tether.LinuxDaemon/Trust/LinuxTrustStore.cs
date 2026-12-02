@@ -174,7 +174,29 @@ public sealed class LinuxTrustStore
 
     public void Clear()
     {
-        ClearPreservingWrappingKey();
+        lock (_gate) _byFingerprint.Clear();
+
+        // An explicit user-requested trust reset rotates the trust master key so
+        // previously captured trust ciphertext cannot be restored with the old key.
+        foreach (string file in new[] { _dataFile, _dataFile + ".bak", _keyFile, _keyFile + ".tmp" })
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+
+        foreach (string tempFile in Directory.EnumerateFiles(
+            _config.DataDir,
+            Path.GetFileName(_dataFile) + ".*.tmp"))
+        {
+            File.Delete(tempFile);
+        }
+
+        Save();
+
+        if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
+            throw new IOException("Linux trust store reset could not be persisted completely.");
+
+        _logger.Info("Linux trust store: explicitly cleared and rotated its trust master key.");
     }
 
     /// <summary>
