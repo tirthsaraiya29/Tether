@@ -62,6 +62,13 @@ internal static class FreshPairingMigration
             if (!File.Exists(trustPath) || !WindowsTpmCng.IsTpmWrapped(File.ReadAllBytes(trustPath)))
                 throw new IOException("Could not persist the empty TPM-protected Windows trust store.");
 
+            // TrustStore.Save currently logs rather than propagating write failures.
+            // Reopen from disk and verify that no previous device records remain before
+            // committing the migration marker.
+            var persistedTrustStore = new TrustStore(new SerilogTetherLogger(), dataDir);
+            if (!persistedTrustStore.IsEmpty)
+                throw new IOException("Previous Windows device trust is still present after migration.");
+
             // Remove saved vault/fallback PIN/password payloads while preserving lockout
             // counters and unrelated settings under SOFTWARE\Tether.
             FallbackCredentialStore.PurgeStoredSecrets();
