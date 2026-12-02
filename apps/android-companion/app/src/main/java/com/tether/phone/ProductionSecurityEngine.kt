@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import android.util.Log
@@ -68,6 +69,32 @@ class ProductionSecurityEngine {
 
     private val keyStore: KeyStore by lazy {
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    }
+
+    /**
+     * Prefer StrongBox when available, but do not make it a launch requirement. Some
+     * AndroidKeyStore implementations cannot provide StrongBox or cannot satisfy a
+     * particular key configuration. Only the explicit platform unavailable exception
+     * triggers fallback; unrelated key-generation errors remain fatal.
+     */
+    private fun <T> generateWithStrongBoxFallback(generate: (useStrongBox: Boolean) -> T): T {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return generate(false)
+        return try {
+            generate(true)
+        } catch (error: Exception) {
+            var cause: Throwable? = error
+            var unavailable = false
+            while (cause != null) {
+                if (cause is StrongBoxUnavailableException) {
+                    unavailable = true
+                    break
+                }
+                cause = cause.cause
+            }
+            if (!unavailable) throw error
+            Log.w(TAG, "StrongBox unavailable for this key configuration; retrying with the default AndroidKeyStore provider.", error)
+            generate(false)
+        }
     }
 
     /**
@@ -212,12 +239,11 @@ class ProductionSecurityEngine {
                 return builder.build()
             }
 
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-                throw SecurityException("StrongBox hardware keystore requires Android P (API 28+)")
+            generateWithStrongBoxFallback { useStrongBox ->
+                kpg.initialize(createSpec(useStrongBox = useStrongBox))
+                kpg.generateKeyPair()
             }
-            kpg.initialize(createSpec(useStrongBox = true))
-            kpg.generateKeyPair()
-            Log.i(TAG, "EC identity key pair created in StrongBox hardware keystore.")
+            Log.i(TAG, "EC identity key pair created in AndroidKeyStore (StrongBox preferred when available).")
             cachedPublicKeyBytes = null
         }
     }
@@ -247,12 +273,11 @@ class ProductionSecurityEngine {
                 return builder.build()
             }
 
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-                throw SecurityException("StrongBox hardware keystore requires Android P (API 28+)")
+            generateWithStrongBoxFallback { useStrongBox ->
+                keyGenerator.init(createStorageSpec(useStrongBox = useStrongBox))
+                keyGenerator.generateKey()
             }
-            keyGenerator.init(createStorageSpec(useStrongBox = true))
-            keyGenerator.generateKey()
-            Log.i(TAG, "AES-256 storage key created in StrongBox hardware keystore.")
+            Log.i(TAG, "AES-256 storage key created in AndroidKeyStore (StrongBox preferred when available).")
         }
     }
 
@@ -317,11 +342,10 @@ class ProductionSecurityEngine {
             return builder.build()
         }
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            throw SecurityException("StrongBox hardware keystore requires Android P (API 28+)")
+        generateWithStrongBoxFallback { useStrongBox ->
+            kpg.initialize(createSpec(useStrongBox = useStrongBox))
+            kpg.generateKeyPair()
         }
-        kpg.initialize(createSpec(useStrongBox = true))
-        kpg.generateKeyPair()
     }
 
     fun getUnlockPublicKeyBytes(): ByteArray {
