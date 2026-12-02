@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import android.util.Log
+import java.io.File
 import androidx.biometric.BiometricPrompt
 import java.security.KeyStore
 import java.security.MessageDigest
