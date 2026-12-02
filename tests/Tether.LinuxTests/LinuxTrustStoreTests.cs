@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 using Xunit;
 
 namespace Tether.LinuxTests;
@@ -65,7 +66,6 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.False(store1.IsEmpty);
         Assert.Single(store1.All());
 
-        // Verify the file on disk is encrypted (starts with TLTS magic)
         string trustFile = Path.Combine(_config.DataDir, "trust.json");
         Assert.True(File.Exists(trustFile));
         byte[] rawBytes = File.ReadAllBytes(trustFile);
@@ -75,7 +75,6 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.Equal((byte)'T', rawBytes[2]);
         Assert.Equal((byte)'S', rawBytes[3]);
 
-        // Load in a fresh store instance from disk
         var store2 = new LinuxTrustStore(_logger, _config);
         Assert.False(store2.IsEmpty);
         var reloaded = store2.FindByFingerprint(expectedFingerprint);
@@ -130,7 +129,6 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.DoesNotContain("ADMIN", migrated.Capabilities);
         Assert.DoesNotContain("*", migrated.Capabilities);
 
-        // Migration is persisted, not merely an in-memory filter.
         var reloaded = new LinuxTrustStore(_logger, _config).FindByFingerprint(fingerprint);
         Assert.NotNull(reloaded);
         Assert.DoesNotContain("LINUX_ADMIN", reloaded!.Capabilities);
@@ -150,7 +148,6 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.True(removed);
         Assert.True(store.IsEmpty);
 
-        // Reload
         var storeReload = new LinuxTrustStore(_logger, _config);
         Assert.True(storeReload.IsEmpty);
     }
@@ -164,7 +161,6 @@ public class LinuxTrustStoreTests : IDisposable
         var store = new LinuxTrustStore(_logger, _config);
         store.AddOrUpdate("dev-1", "Phone", fakeSpki, new[] { "MEDIA" }, "2.0");
 
-        // Manually overwrite trust.json with a record having a forged/tampered fingerprint
         string trustFile = Path.Combine(_config.DataDir, "trust.json");
         var forgedList = new[]
         {
@@ -179,13 +175,9 @@ public class LinuxTrustStoreTests : IDisposable
                 Capabilities = new System.Collections.Generic.List<string> { "FILES" }
             }
         };
-
-        // Write plaintext json to force re-verification
         File.WriteAllText(trustFile, System.Text.Json.JsonSerializer.Serialize(forgedList));
 
-        // Reload store
         var storeTampered = new LinuxTrustStore(_logger, _config);
-        // The tampered record must be rejected because calculated fingerprint doesn't match forged fingerprint!
         Assert.True(storeTampered.IsEmpty);
     }
 
@@ -198,10 +190,22 @@ public class LinuxTrustStoreTests : IDisposable
 
         string keyFile = Path.Combine(_config.DataDir, "trust.key");
         Assert.True(File.Exists(keyFile));
-        byte[] keyBytes = File.ReadAllBytes(keyFile);
-        Assert.Equal(32, keyBytes.Length);
+        byte[] sealedKey = File.ReadAllBytes(keyFile);
+        Assert.True(sealedKey.Length > 32);
+        Assert.True(
+            sealedKey.AsSpan(0, 4).SequenceEqual("T2LN"u8) ||
+            sealedKey.AsSpan(0, 4).SequenceEqual("S2LN"u8));
 
-        // Update to trigger backup
+        byte[] unsealedKey = Tpm2LinuxSealer.UnsealSecret(sealedKey, "tether-linux-trust");
+        try
+        {
+            Assert.Equal(32, unsealedKey.Length);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(unsealedKey);
+        }
+
         store.AddOrUpdate("dev-1", "Phone Renamed", fakeSpki, new[] { "MEDIA", "FILES" }, "2.0");
         string backupFile = Path.Combine(_config.DataDir, "trust.json.bak");
         Assert.True(File.Exists(backupFile));
