@@ -82,6 +82,10 @@ class MainActivity : FragmentActivity() {
 
     private var isEnvironmentRestricted = mutableStateOf(value = false)
     private var currentIntegrityScore = mutableIntStateOf(value = 100)
+    private var currentIntegrityReport = mutableStateOf<IntegrityReport?>(null)
+    private var isIntegrityBypassed = mutableStateOf(value = false)
+    private var integrityBypassReason = mutableStateOf("")
+    private var showIntegrityBypassWarning = mutableStateOf(false)
     private var isLoading = mutableStateOf(value = true)
 
     private var trustState = mutableStateOf(TrustState.UNPAIRED)
@@ -370,6 +374,9 @@ class MainActivity : FragmentActivity() {
             prefs.edit().remove("fresh_pairing_required").commit()
         }
         isPanicActive.value = prefs.getBoolean(panicStateKey, false)
+        val integrityRegistry = DeviceIntegrityRegistry(this)
+        isIntegrityBypassed.value = integrityRegistry.isDeveloperBypassEnabled()
+        integrityBypassReason.value = integrityRegistry.getDeveloperBypassReason()
 
         val persistedCmd = prefs.getString("last_power_command", null)
         val persistedCmdAtMs = prefs.getLong("last_power_command_at_ms", 0L)
@@ -443,6 +450,15 @@ class MainActivity : FragmentActivity() {
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         DeepSpaceCanvasVisualizer()
+                        if (showIntegrityBypassWarning.value) {
+                            IntegrityBypassWarningDialog(
+                                onCancel = { showIntegrityBypassWarning.value = false },
+                                onContinue = {
+                                    showIntegrityBypassWarning.value = false
+                                    beginIntegrityBypassAuthentication()
+                                },
+                            )
+                        }
                         if (isLoading.value) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = LiquidCyan, strokeWidth = 1.dp)
@@ -454,7 +470,10 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                         } else if (isEnvironmentRestricted.value) {
-                            CompromisedEnvironmentOverlay(score = currentIntegrityScore.intValue)
+                            CompromisedEnvironmentOverlay(
+                                score = currentIntegrityScore.intValue,
+                                onDeveloperBypassClick = { showIntegrityBypassWarning.value = true },
+                            )
                         } else if (isAppLocked.value) {
                             FuturisticLockOverlay {
                                 authenticateForAppUnlock()
@@ -532,6 +551,8 @@ class MainActivity : FragmentActivity() {
                                 onCheckForUpdates = {
                                     updateViewModel.checkForUpdate(BuildConfig.VERSION_NAME, this@MainActivity, force = true)
                                 },
+                                integrityBypassEnabled = isIntegrityBypassed.value,
+                                integrityBypassReason = integrityBypassReason.value,
                             )
 
                             pendingPowerAction.value?.let { action: PowerAction ->
@@ -910,10 +931,16 @@ class MainActivity : FragmentActivity() {
                     isAppLocked.value = false
 
                     lifecycleScope.launch(Dispatchers.IO) {
-                        val report = DeviceIntegrityRegistry(this@MainActivity).getCachedOrFastReport()
+                        val registry = DeviceIntegrityRegistry(this@MainActivity)
+                        val report = registry.getCachedOrFastReport()
+                        val bypassEnabled = registry.isDeveloperBypassEnabled()
+                        val bypassReason = registry.getDeveloperBypassReason()
                         withContext(Dispatchers.Main) {
+                            currentIntegrityReport.value = report
                             currentIntegrityScore.intValue = report.score
-                            if (report.score < 70) {
+                            isIntegrityBypassed.value = bypassEnabled
+                            integrityBypassReason.value = bypassReason
+                            if (report.score < 70 && !bypassEnabled) {
                                 isEnvironmentRestricted.value = true
                                 stopService(Intent(this@MainActivity, TetherLanService::class.java))
                             } else {
@@ -924,10 +951,11 @@ class MainActivity : FragmentActivity() {
                                     requestPermissions()
                                 }
                                 handleVoiceIntent(intent)
-                                
-                                // Background evaluation of slow integrity checks
+
+                                // Continue evaluating real device integrity even while a
+                                // previously acknowledged developer override is active.
                                 lifecycleScope.launch(Dispatchers.IO) {
-                                    DeviceIntegrityRegistry(this@MainActivity).runAttestationPipelineAsync()
+                                    registry.runAttestationPipelineAsync()
                                 }
                             }
                         }
@@ -936,6 +964,85 @@ class MainActivity : FragmentActivity() {
             } else {
                 runOnUiThread {
                     Log.w("TetherActivity", "App unlock failed: Unauthorized")
+                }
+            }
+        }
+    }
+
+    /**
+     * Starts the same two-stage system identity ceremony used by panic-lock restoration:
+     * first the device credential (PIN/password/pattern), then a strong biometric.
+     * The override is persisted only after both stages succeed.
+     */
+    private fun beginIntegrityBypassAuthentication() {
+        val biometricManager = BiometricManager.from(this)
+        val credentialStatus = biometricManager.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        if (credentialStatus != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(this, "A secure screen PIN, password, or pattern is required before the developer bypass can be enabled.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        authenticateViaSystem(
+            title = getString(R.string.auth_trust_restoration),
+            subtitle = getString(R.string.auth_confirm_master_code),
+            allowedAuthenticators = BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+        ) { credentialVerified ->
+            if (!credentialVerified) {
+                Toast.makeText(this, "Device-credential verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+            } else {
+                val biometricStatus = BiometricManager.from(this)
+                    .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                if (biometricStatus != BiometricManager.BIOMETRIC_SUCCESS) {
+                    Toast.makeText(this, "A registered strong fingerprint or face biometric is required. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                } else {
+                    authenticateViaSystem(
+                        title = getString(R.string.auth_biometric_validation),
+                        subtitle = getString(R.string.auth_scan_fingerprint),
+                        allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
+                    ) { biometricVerified ->
+                        if (!biometricVerified) {
+                            Toast.makeText(this, "Biometric verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                        } else {
+                            lifecycleScope.launch {
+                                val registry = DeviceIntegrityRegistry(this@MainActivity)
+                                // Re-run the full attestation after both proofs rather than
+                                // granting against a potentially stale cached trust score.
+                                val report = withContext(Dispatchers.IO) {
+                                    registry.runAttestationPipelineAsync()
+                                }
+                                currentIntegrityReport.value = report
+                                currentIntegrityScore.intValue = report.score
+
+                                if (report.score >= 70) {
+                                    isEnvironmentRestricted.value = false
+                                    isIntegrityBypassed.value = false
+                                    integrityBypassReason.value = ""
+                                    if (checkPermissions()) {
+                                        startLanService()
+                                    } else {
+                                        requestPermissions()
+                                    }
+                                    handleVoiceIntent(intent)
+                                    Toast.makeText(this@MainActivity, "The current integrity assessment meets the access threshold. No bypass was enabled.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    withContext(Dispatchers.IO) {
+                                        registry.recordDeveloperBypass(report)
+                                    }
+                                    isIntegrityBypassed.value = true
+                                    integrityBypassReason.value = registry.getDeveloperBypassReason()
+                                    isEnvironmentRestricted.value = false
+
+                                    if (checkPermissions()) {
+                                        startLanService()
+                                    } else {
+                                        requestPermissions()
+                                    }
+                                    handleVoiceIntent(intent)
+                                    Toast.makeText(this@MainActivity, "Developer integrity override enabled. Actual integrity failures remain recorded.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
