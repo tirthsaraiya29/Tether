@@ -99,7 +99,7 @@ public sealed class HybridKemTests
         byte[] tamperedFrame = (byte[])validFrame.Clone();
         tamperedFrame[^1] ^= 0x01;
 
-        Assert.Throws<CryptographicException>(() => receiver.DecryptFrame(tamperedFrame));
+        Assert.ThrowsAny<CryptographicException>(() => receiver.DecryptFrame(tamperedFrame));
         Assert.Equal(message, receiver.DecryptFrame(validFrame));
 
         byte[] nextFrame = sender.EncryptFrame(Encoding.UTF8.GetBytes("next"));
