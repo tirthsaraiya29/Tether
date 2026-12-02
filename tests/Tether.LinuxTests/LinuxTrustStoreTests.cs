@@ -196,7 +196,7 @@ public class LinuxTrustStoreTests : IDisposable
             sealedKey.AsSpan(0, 4).SequenceEqual("T2LN"u8) ||
             sealedKey.AsSpan(0, 4).SequenceEqual("S2LN"u8));
 
-        byte[] unsealedKey = Tpm2LinuxSealer.UnsealSecret(sealedKey, "tether-linux-trust");
+        byte[] unsealedKey = Tpm2LinuxSealer.UnsealSecret(sealedKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
         try
         {
             Assert.Equal(32, unsealedKey.Length);

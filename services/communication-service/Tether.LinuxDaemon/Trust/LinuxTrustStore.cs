@@ -185,7 +185,9 @@ public sealed class LinuxTrustStore
             _dataFile,
             _dataFile + ".bak",
             _keyFile,
-            _keyFile + ".tmp"
+            _keyFile + ".tmp",
+            Path.Combine(_config.DataDir, "secret-sealing.key"),
+            Path.Combine(_config.DataDir, "secret-sealing.key.tmp")
         };
 
         foreach (string file in staleFiles)
@@ -230,7 +232,7 @@ public sealed class LinuxTrustStore
                 byte[] existingKey;
                 try
                 {
-                    existingKey = Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust");
+                    existingKey = Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
                 }
                 finally
                 {
@@ -255,7 +257,7 @@ public sealed class LinuxTrustStore
         try
         {
             string tmpKeyFile = _keyFile + ".tmp";
-            byte[] sealedKey = Tpm2LinuxSealer.SealSecret(freshKey, "tether-linux-trust");
+            byte[] sealedKey = Tpm2LinuxSealer.SealSecret(freshKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
             File.WriteAllBytes(tmpKeyFile, sealedKey);
 
             if (OperatingSystem.IsLinux())

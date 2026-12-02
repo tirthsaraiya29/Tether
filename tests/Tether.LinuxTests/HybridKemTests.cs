@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Org.BouncyCastle.Crypto.Agreement;
@@ -77,12 +78,29 @@ public sealed class HybridKemTests
     [Fact]
     public void Tpm2LinuxSealer_RoundTrip_PreservesSecret()
     {
+        string testDir = Path.Combine(Path.GetTempPath(), "tether_sealer_test_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(testDir);
+        string keyPath = Path.Combine(testDir, "secret-sealing.key");
         byte[] secret = RandomNumberGenerator.GetBytes(32);
-        byte[] sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-test");
-        byte[] unsealed = Tpm2LinuxSealer.UnsealSecret(sealedBlob, "tether-test");
-        Assert.Equal(secret, unsealed);
-        CryptographicOperations.ZeroMemory(secret);
-        CryptographicOperations.ZeroMemory(unsealed);
+        byte[]? sealedBlob = null;
+        byte[]? unsealed = null;
+        try
+        {
+            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-test", keyPath);
+            unsealed = Tpm2LinuxSealer.UnsealSecret(sealedBlob, "tether-test", keyPath);
+            Assert.Equal(secret, unsealed);
+            Assert.True(File.Exists(keyPath));
+            Assert.Equal(32, new FileInfo(keyPath).Length);
+            if (OperatingSystem.IsLinux())
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyPath));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+            if (sealedBlob != null) CryptographicOperations.ZeroMemory(sealedBlob);
+            if (unsealed != null) CryptographicOperations.ZeroMemory(unsealed);
+            try { Directory.Delete(testDir, true); } catch { }
+        }
     }
 
     [Fact]

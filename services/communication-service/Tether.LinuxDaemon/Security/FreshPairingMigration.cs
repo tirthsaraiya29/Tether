@@ -40,6 +40,8 @@ internal static class FreshPairingMigration
                 "trust.json.bak",
                 "trust.key",
                 "trust.key.tmp",
+                "secret-sealing.key",
+                "secret-sealing.key.tmp",
                 "paired_devices_cache.json"
             };
 

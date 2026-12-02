@@ -2,31 +2,37 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
-using System.Text;
+using System.Threading.Tasks;
 
 namespace Tether.Shared.Security;
 
 /// <summary>
-/// Wraps secrets on Linux using TPM 2.0 via systemd-creds when /dev/tpmrm0 is accessible,
-/// falling back to a machine-bound AES-256-GCM envelope with strict memory zeroing.
+/// Wraps Linux secrets with systemd-creds TPM2 when available. On systems without a usable
+/// TPM2 sealing path, uses a random 256-bit host key stored in a private 0600 file inside the
+/// daemon's 0700 data directory. This fallback is not hardware-backed and is not described as
+/// TPM protection; unlike the previous machine-id derivation, its wrapping key is secret.
 /// </summary>
 public static class Tpm2LinuxSealer
 {
     private static readonly byte[] TpmMagic = "T2LN"u8.ToArray();
-    private static readonly byte[] SwMagic = "S2LN"u8.ToArray();
-    private static readonly byte[] FallbackPurpose = Encoding.UTF8.GetBytes("Tether-Linux-Secret-Seal-v1");
+    private static readonly byte[] HostFileMagic = "S2LN"u8.ToArray();
+    private static readonly object KeyFileGate = new();
 
-    public static byte[] SealSecret(byte[] plaintext, string label)
+    public static byte[] SealSecret(byte[] plaintext, string label, string? fallbackKeyPath = null)
     {
+        ArgumentNullException.ThrowIfNull(plaintext);
+        ValidateLabel(label);
+
         if (TrySealWithSystemdTpm2(plaintext, label, out byte[]? tpmBlob) && tpmBlob != null)
         {
             byte[] result = new byte[TpmMagic.Length + tpmBlob.Length];
             Buffer.BlockCopy(TpmMagic, 0, result, 0, TpmMagic.Length);
             Buffer.BlockCopy(tpmBlob, 0, result, TpmMagic.Length, tpmBlob.Length);
+            CryptographicOperations.ZeroMemory(tpmBlob);
             return result;
         }
 
-        byte[] key = DeriveMachineKey(label);
+        byte[] key = LoadOrCreateFallbackKey(fallbackKeyPath);
         byte[] nonce = RandomNumberGenerator.GetBytes(12);
         byte[] tag = new byte[16];
         byte[] cipher = new byte[plaintext.Length];
@@ -35,35 +41,47 @@ public static class Tpm2LinuxSealer
             using var aes = new AesGcm(key, 16);
             aes.Encrypt(nonce, plaintext, cipher, tag);
 
-            byte[] result = new byte[SwMagic.Length + 12 + 16 + cipher.Length];
-            Buffer.BlockCopy(SwMagic, 0, result, 0, SwMagic.Length);
-            Buffer.BlockCopy(nonce, 0, result, SwMagic.Length, 12);
-            Buffer.BlockCopy(tag, 0, result, SwMagic.Length + 12, 16);
-            Buffer.BlockCopy(cipher, 0, result, SwMagic.Length + 28, cipher.Length);
+            byte[] result = new byte[HostFileMagic.Length + 12 + 16 + cipher.Length];
+            Buffer.BlockCopy(HostFileMagic, 0, result, 0, HostFileMagic.Length);
+            Buffer.BlockCopy(nonce, 0, result, HostFileMagic.Length, 12);
+            Buffer.BlockCopy(tag, 0, result, HostFileMagic.Length + 12, 16);
+            Buffer.BlockCopy(cipher, 0, result, HostFileMagic.Length + 28, cipher.Length);
             return result;
         }
         finally
         {
             CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(cipher);
         }
     }
 
-    public static byte[] UnsealSecret(byte[] sealedBlob, string label)
+    public static byte[] UnsealSecret(byte[] sealedBlob, string label, string? fallbackKeyPath = null)
     {
+        ArgumentNullException.ThrowIfNull(sealedBlob);
+        ValidateLabel(label);
+
         if (sealedBlob.Length > TpmMagic.Length && sealedBlob.AsSpan(0, TpmMagic.Length).SequenceEqual(TpmMagic))
         {
             byte[] credBytes = sealedBlob.AsSpan(TpmMagic.Length).ToArray();
-            if (TryUnsealWithSystemdTpm2(credBytes, label, out byte[]? plain) && plain != null)
-                return plain;
-            throw new CryptographicException("Failed to unseal TPM2-protected secret.");
+            try
+            {
+                if (TryUnsealWithSystemdTpm2(credBytes, label, out byte[]? plain) && plain != null)
+                    return plain;
+                throw new CryptographicException("Failed to unseal TPM2-protected secret.");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(credBytes);
+            }
         }
 
-        if (sealedBlob.Length > SwMagic.Length + 28 && sealedBlob.AsSpan(0, SwMagic.Length).SequenceEqual(SwMagic))
+        if (sealedBlob.Length > HostFileMagic.Length + 28 &&
+            sealedBlob.AsSpan(0, HostFileMagic.Length).SequenceEqual(HostFileMagic))
         {
-            byte[] key = DeriveMachineKey(label);
-            var nonce = sealedBlob.AsSpan(SwMagic.Length, 12);
-            var tag = sealedBlob.AsSpan(SwMagic.Length + 12, 16);
-            var cipher = sealedBlob.AsSpan(SwMagic.Length + 28);
+            byte[] key = LoadOrCreateFallbackKey(fallbackKeyPath);
+            var nonce = sealedBlob.AsSpan(HostFileMagic.Length, 12);
+            var tag = sealedBlob.AsSpan(HostFileMagic.Length + 12, 16);
+            var cipher = sealedBlob.AsSpan(HostFileMagic.Length + 28);
             byte[] plain = new byte[cipher.Length];
             try
             {
@@ -71,83 +89,168 @@ public static class Tpm2LinuxSealer
                 aes.Decrypt(nonce, cipher, tag, plain);
                 return plain;
             }
+            catch
+            {
+                CryptographicOperations.ZeroMemory(plain);
+                throw;
+            }
             finally
             {
                 CryptographicOperations.ZeroMemory(key);
             }
         }
 
-        throw new CryptographicException("Unrecognized sealed secret format.");
+        // Legacy S2LN blobs derived from public machine-id values are intentionally rejected.
+        // The v1.2.5 fresh-pairing migration removes the old trust and identity files first.
+        throw new CryptographicException("Unrecognized or legacy-insecure sealed secret format.");
+    }
+
+    private static byte[] LoadOrCreateFallbackKey(string? keyPath)
+    {
+        string path = keyPath ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "tether",
+            "secret-sealing.key");
+        string? directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory))
+            throw new CryptographicException("Secret sealing key path has no parent directory.");
+
+        lock (KeyFileGate)
+        {
+            Directory.CreateDirectory(directory);
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+            if (File.Exists(path))
+                return ReadFallbackKey(path);
+
+            byte[] freshKey = RandomNumberGenerator.GetBytes(32);
+            try
+            {
+                var options = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None
+                };
+                if (OperatingSystem.IsLinux())
+                    options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+                try
+                {
+                    using var stream = new FileStream(path, options);
+                    stream.Write(freshKey);
+                    stream.Flush(flushToDisk: true);
+                    return (byte[])freshKey.Clone();
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    return ReadFallbackKey(path);
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(freshKey);
+            }
+        }
+    }
+
+    private static byte[] ReadFallbackKey(string path)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new CryptographicException("Secret sealing key must not be a symbolic link.");
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        byte[] key = File.ReadAllBytes(path);
+        if (key.Length != 32)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw new CryptographicException("Host secret sealing key has an invalid length.");
+        }
+        return key;
     }
 
     private static bool TrySealWithSystemdTpm2(byte[] plaintext, string label, out byte[]? sealedBytes)
     {
         sealedBytes = null;
         if (!OperatingSystem.IsLinux() || !File.Exists("/dev/tpmrm0")) return false;
-        try
-        {
-            var psi = new ProcessStartInfo("systemd-creds", $"encrypt --with-key=tpm2 --name={label} - -")
-            {
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            };
-            using var proc = Process.Start(psi);
-            if (proc == null) return false;
-            proc.StandardInput.BaseStream.Write(plaintext, 0, plaintext.Length);
-            proc.StandardInput.Close();
-            using var ms = new MemoryStream();
-            proc.StandardOutput.BaseStream.CopyTo(ms);
-            proc.WaitForExit(3000);
-            if (proc.ExitCode != 0 || ms.Length == 0) return false;
-            sealedBytes = ms.ToArray();
-            return true;
-        }
-        catch { return false; }
+        return TryRunSystemdCreds("encrypt", "tpm2", label, plaintext, out sealedBytes);
     }
 
     private static bool TryUnsealWithSystemdTpm2(byte[] credBytes, string label, out byte[]? plaintext)
     {
         plaintext = null;
         if (!OperatingSystem.IsLinux()) return false;
+        return TryRunSystemdCreds("decrypt", null, label, credBytes, out plaintext);
+    }
+
+    private static bool TryRunSystemdCreds(
+        string command,
+        string? keyType,
+        string label,
+        byte[] input,
+        out byte[]? output)
+    {
+        output = null;
         try
         {
-            var psi = new ProcessStartInfo("systemd-creds", $"decrypt --name={label} - -")
+            var psi = new ProcessStartInfo("systemd-creds")
             {
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                UseShellExecute = false
+                UseShellExecute = false,
+                CreateNoWindow = true
             };
-            using var proc = Process.Start(psi);
-            if (proc == null) return false;
-            proc.StandardInput.BaseStream.Write(credBytes, 0, credBytes.Length);
-            proc.StandardInput.Close();
-            using var ms = new MemoryStream();
-            proc.StandardOutput.BaseStream.CopyTo(ms);
-            proc.WaitForExit(3000);
-            if (proc.ExitCode != 0) return false;
-            plaintext = ms.ToArray();
+            psi.ArgumentList.Add(command);
+            if (!string.IsNullOrEmpty(keyType))
+                psi.ArgumentList.Add($"--with-key={keyType}");
+            psi.ArgumentList.Add($"--name={label}");
+            psi.ArgumentList.Add("-");
+            psi.ArgumentList.Add("-");
+
+            using var process = Process.Start(psi);
+            if (process == null) return false;
+
+            using var outputStream = new MemoryStream();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            Task stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(outputStream);
+            Task waitTask = process.WaitForExitAsync();
+
+            process.StandardInput.BaseStream.Write(input, 0, input.Length);
+            process.StandardInput.Close();
+
+            if (!Task.WhenAll(stderrTask, stdoutTask, waitTask).Wait(TimeSpan.FromSeconds(5)))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                try { process.WaitForExit(1000); } catch { }
+                return false;
+            }
+
+            if (process.ExitCode != 0 || outputStream.Length == 0)
+                return false;
+
+            output = outputStream.ToArray();
             return true;
         }
-        catch { return false; }
+        catch
+        {
+            output = null;
+            return false;
+        }
     }
 
-    private static byte[] DeriveMachineKey(string label)
+    private static void ValidateLabel(string label)
     {
-        string machineId = File.Exists("/etc/machine-id")
-            ? File.ReadAllText("/etc/machine-id").Trim()
-            : (File.Exists("/var/lib/dbus/machine-id") ? File.ReadAllText("/var/lib/dbus/machine-id").Trim() : Environment.MachineName);
-        byte[] ikm = Encoding.UTF8.GetBytes(machineId);
-        byte[] salt = Encoding.UTF8.GetBytes(label);
-        try
+        if (string.IsNullOrWhiteSpace(label) || label.Length > 128)
+            throw new ArgumentException("Secret label is invalid.", nameof(label));
+        foreach (char c in label)
         {
-            return HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, 32, salt, FallbackPurpose);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(ikm);
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+                throw new ArgumentException("Secret label contains unsupported characters.", nameof(label));
         }
     }
 }
