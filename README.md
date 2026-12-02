@@ -53,7 +53,7 @@ Download prebuilt binaries directly from the official releases:
 
 ### 1. Download Artifacts
 
-- Linux Installer: `install-linux.sh` (or build from source)
+- Linux installer: `installer/linux/install.sh` (source build or verified prebuilt bundle)
 - Windows Installer: `Tether-Setup-*.exe`
 - Android Companion: `Tether-*.apk`
 
@@ -62,7 +62,7 @@ Download prebuilt binaries directly from the official releases:
 Run the automated one-line installer with root privileges:
 
 ```bash
-sudo ./scripts/install-linux.sh
+sudo ./installer/linux/install.sh
 ```
 
 Or run the installer directly:
@@ -76,7 +76,7 @@ This automated installation:
 3. Configures `/etc/udev/rules.d/99-tether-uinput.rules` for virtual mouse/keyboard input injection without root.
 4. Hardens firewall rules via `firewalld` or `ufw` for ports `37123/tcp`, `37124/udp`, `37124/tcp`, and `5353/udp`.
 5. Deploys and activates the hardened systemd unit `/etc/systemd/system/tether.service`.
-6. Installs the `tetherctl` CLI management utility to `/usr/local/bin/tether`.
+6. Installs the `tetherctl` CLI management utility and the `tether` compatibility command under `/usr/local/bin`.
 
 ### 3. Windows Account Preparation
 
@@ -100,7 +100,7 @@ This automated installation:
 2. Open Tether Desktop UI and the Android companion app.
 3. Initiate pairing from Android and enter the pairing code displayed on the desktop UI.
 4. Verify the generated cryptographic fingerprint.
-5. On Windows, the Tether Credential Provider now offers a single sign-in path: unlock with the phone app. There is no longer a manual password box, a TPM-stored password option, or a phone-screen-unlock option on the logon tile.
+5. On Windows, the Tether Credential Provider now offers a single sign-in path: unlock with the phone app. The Credential Provider's available scenarios and fallback behavior are implementation-specific; retain and test a native Windows sign-in/recovery method. Do not assume a TPM-backed password vault or a particular tile layout unless verified against the installed build.
 
 ---
 
@@ -129,7 +129,7 @@ This automated installation:
 ### Android Trust Anchor and Pairing
 
 - **Android Keystore Integration:** Uses Android Keystore for cryptographic key management, with hardware-backed storage or StrongBox where supported and configured.
-- **ECDSA P-256 Key Material:** Uses hardware-backed ECDSA P-256 (`TetherIdentityKey_v1`) in AndroidKeyStore for signing identity nonces with `SHA256withECDSA`.
+- **ECDSA P-256 Key Material:** Uses hardware-backed ECDSA P-256 (`TetherIdentityKey_v2`) in AndroidKeyStore for signing identity nonces with `SHA256withECDSA`.
 - **Local Device Discovery:** Supports mDNS discovery using `_tether._tcp.` (port 5353) and UDP broadcast discovery on port `37124`.
 - **Device Integrity Checks:** Evaluates selected security signals, including root status, developer settings, and biometric availability.
 - **Persistent Device Identity:** Binds paired devices to cryptographic identities for subsequent connections.
@@ -174,7 +174,7 @@ This automated installation:
 Tether provides eight integrated remote capability domains accessible from the Android companion app:
 
 1. **Remote Desktop Streaming:**
-   - Real-time low-latency screen streaming (multipart MJPEG on Port 37124).
+   - Real-time screen streaming (multipart MJPEG through the Linux desktop endpoints where supported; the transfer/desktop data plane is separate from the 37123 control listener).
    - High-resolution screenshot capture.
    - Targeting of the full desktop or specific open application windows.
    - Touch-to-pointer input mapping for direct workstation navigation.
@@ -231,7 +231,7 @@ Tether provides eight integrated remote capability domains accessible from the A
 
 ## Architecture and System Design
 
-Tether connects an Android companion application to a Windows workstation through a modular, local-network communication architecture.
+Tether connects an Android companion application to Windows and Linux hosts through platform-specific local-network services and a shared Android client. Windows uses a Communication Service plus an interactive Session Helper and native Credential Provider; Linux uses a separate .NET daemon, native PAM module and Linux session integrations.
 
 ### Component Interaction Diagram
 

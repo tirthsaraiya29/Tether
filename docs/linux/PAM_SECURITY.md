@@ -2,9 +2,9 @@
 
 ## Design Principles
 1. **Fail-Closed by Default:** Any socket communication error, timeout, malformed message, or credential mismatch immediately terminates authentication with `PAM_AUTHINFO_UNAVAIL` or `PAM_AUTH_ERR`.
-2. **Service Whitelisting:** Grants issued by a mobile unlock gesture can ONLY be consumed by authorized display manager services (`gdm-password`, `sddm`, `lightdm`, `login`, `gdm`, `tether-greeter`, `tetherctl-unlock`). They CANNOT be hijacked by `sudo`, `su`, or `sshd`.
+2. **Service Whitelisting:** Grants issued by a mobile unlock gesture can ONLY be consumed by authorized display manager services (the daemon's current explicit allowlist (including GDM, SDDM, LightDM and supported screen-locker service names; check `LinuxPamAuthServer.PermittedPamServices` for the exact list)). They CANNOT be hijacked by `sudo`, `su`, or `sshd`.
 3. **Kernel-Enforced Peer Verification:** Socket peer identity is verified using the Linux kernel `SO_PEERCRED` socket option.
-4. **Zero Lingering State:** Unlock grants are strictly single-use and expire automatically after 30 seconds.
+4. **Zero Lingering State:** Unlock grants are single-use and expire automatically; the daemon's current default is 20 seconds (the API permits a bounded configured lifetime).
 5. **Seamless Fallback:** When no mobile unlock is active, the PAM module returns `PAM_AUTHINFO_UNAVAIL` rather than `PAM_AUTH_ERR`, allowing the PAM stack to fall through to `pam_unix.so` without incrementing failure counters.
 
 ---
@@ -23,7 +23,7 @@ sequenceDiagram
     User->>App: Tap "Unlock Laptop"
     App->>Daemon: Encrypted TLS Frame {"command": "unlock"}
     Daemon->>Daemon: Verify POWER_ELEVATED capability
-    Daemon->>Daemon: Arm Grant for active user (30s TTL)
+    Daemon->>Daemon: Arm Grant for active user (20s default TTL)
     Daemon-->>App: {"success": true, "reason": "OK"}
 
     Note over DM,Unix: User interacts with Login Screen
@@ -69,7 +69,7 @@ sequenceDiagram
        return PAM_AUTHINFO_UNAVAIL;
    }
    ```
-3. If caller UID is not root (`0`) and does not match caller UID, the connection is aborted immediately.
+3. The daemon independently evaluates the peer credentials and request context. Do not interpret this illustrative check as a complete description of the current authorization policy.
 
 ---
 

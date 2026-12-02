@@ -8,7 +8,7 @@ Tether Linux is verified through a multi-tiered testing strategy comprising nati
 ## Test Suites & Execution
 
 ### 1. Native C PAM Module Tests
-Located at [`services/pam-tether/test_pam_tether.c`](file:///home/tether/Tether/services/pam-tether/test_pam_tether.c), this suite tests PAM module invariants directly against a mock socket server without requiring GDM or root privileges.
+Located at [`services/pam-tether/test_pam_tether.c`](../../services/pam-tether/test_pam_tether.c), this suite tests PAM module invariants directly against a mock socket server without requiring GDM or root privileges.
 
 **To Run:**
 ```bash
@@ -17,7 +17,7 @@ make -C services/pam-tether test
 
 **Coverage:**
 - `PAM_SUCCESS` for authorized user with active grant.
-- `PAM_AUTH_ERR` for unauthorized user without grant.
+- `PAM_AUTHINFO_UNAVAIL` for unavailable/no-grant fallback and explicit authorization failures according to the module contract.
 - `PAM_AUTHINFO_UNAVAIL` when socket is missing (fail-closed).
 - Socket communication timeouts.
 - Strict parser rejecting substring collisions (e.g. `DENIED` with embedded "SUCCESS").
@@ -26,7 +26,7 @@ make -C services/pam-tether test
 - `pam_sm_setcred` and `pam_sm_acct_mgmt` lifecycle stubs.
 
 ### 2. .NET 10 Linux Integration & Authorization Tests
-Located at [`tests/Tether.LinuxTests/`](file:///home/tether/Tether/tests/Tether.LinuxTests/), this suite comprises 107 test cases (99 executed unit/integration tests and 8 live-daemon network tests).
+Located at [`tests/Tether.LinuxTests/`](../../tests/Tether.LinuxTests/), this suite contains unit/integration coverage and live-daemon network tests; the exact case count changes as the suite evolves.
 
 **To Run:**
 ```bash
@@ -34,7 +34,7 @@ dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj
 ```
 
 **Test Suites:**
-- [`LinuxPamAuthServerTests.cs`](file:///home/tether/Tether/tests/Tether.LinuxTests/LinuxPamAuthServerTests.cs): Service whitelisting (`gdm-password`, `sddm`, `lightdm`), rejection of unauthorized services (`sudo`, `sshd`), single-use grant consumption, 30s TTL expiry, symlink rejection on socket path.
+- [`LinuxPamAuthServerTests.cs`](../../tests/Tether.LinuxTests/LinuxPamAuthServerTests.cs): Service whitelisting (`gdm-password`, `sddm`, `lightdm`), rejection of unauthorized services (`sudo`, `sshd`), single-use grant consumption, 30s TTL expiry, symlink rejection on socket path.
 - [`FileTransferTests.cs`](file:///home/tether/Tether/tests/Tether.LinuxTests/FileTransferTests.cs): Client proof validation (`X-Tether-Client-Proof`), timestamp skew validation, reject unauthorized streaming/screenshot requests, desktop streaming route registration.
 - [`LinuxPacketRouterAuthorizationTests.cs`](file:///home/tether/Tether/tests/Tether.LinuxTests/LinuxPacketRouterAuthorizationTests.cs): Capability enforcement (`MEDIA`, `TERMINAL`, `POWER_ELEVATED`, `ADMIN`, `APP_LAUNCH`), audio device enumeration, microphone controls, request deduplication.
 - [`LinuxHardwareExecutorTests.cs`](file:///home/tether/Tether/tests/Tether.LinuxTests/LinuxHardwareExecutorTests.cs): PipeWire / `wpctl` volume level parsing, brightness control, laptop state collection.
