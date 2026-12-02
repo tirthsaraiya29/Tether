@@ -989,50 +989,60 @@ class MainActivity : FragmentActivity() {
         ) { credentialVerified ->
             if (!credentialVerified) {
                 Toast.makeText(this, "Device-credential verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
-                return@authenticateViaSystem
-            }
+            } else {
+                val biometricStatus = BiometricManager.from(this)
+                    .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                if (biometricStatus != BiometricManager.BIOMETRIC_SUCCESS) {
+                    Toast.makeText(this, "A registered strong fingerprint or face biometric is required. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                } else {
+                    authenticateViaSystem(
+                        title = getString(R.string.auth_biometric_validation),
+                        subtitle = getString(R.string.auth_scan_fingerprint),
+                        allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
+                    ) { biometricVerified ->
+                        if (!biometricVerified) {
+                            Toast.makeText(this, "Biometric verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                        } else {
+                            lifecycleScope.launch {
+                                val registry = DeviceIntegrityRegistry(this@MainActivity)
+                                // Re-run the full attestation after both proofs rather than
+                                // granting against a potentially stale cached trust score.
+                                val report = withContext(Dispatchers.IO) {
+                                    registry.runAttestationPipelineAsync()
+                                }
+                                currentIntegrityReport.value = report
+                                currentIntegrityScore.intValue = report.score
 
-            val biometricStatus = BiometricManager.from(this)
-                .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            if (biometricStatus != BiometricManager.BIOMETRIC_SUCCESS) {
-                Toast.makeText(this, "A registered strong fingerprint or face biometric is required. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
-                return@authenticateViaSystem
-            }
+                                if (report.score >= 70) {
+                                    isEnvironmentRestricted.value = false
+                                    isIntegrityBypassed.value = false
+                                    integrityBypassReason.value = ""
+                                    if (checkPermissions()) {
+                                        startLanService()
+                                    } else {
+                                        requestPermissions()
+                                    }
+                                    handleVoiceIntent(intent)
+                                    Toast.makeText(this@MainActivity, "The current integrity assessment meets the access threshold. No bypass was enabled.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    withContext(Dispatchers.IO) {
+                                        registry.recordDeveloperBypass(report)
+                                    }
+                                    isIntegrityBypassed.value = true
+                                    integrityBypassReason.value = registry.getDeveloperBypassReason()
+                                    isEnvironmentRestricted.value = false
 
-            authenticateViaSystem(
-                title = getString(R.string.auth_biometric_validation),
-                subtitle = getString(R.string.auth_scan_fingerprint),
-                allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
-            ) { biometricVerified ->
-                if (!biometricVerified) {
-                    Toast.makeText(this, "Biometric verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
-                    return@authenticateViaSystem
-                }
-
-                lifecycleScope.launch {
-                    val registry = DeviceIntegrityRegistry(this@MainActivity)
-                    val report = withContext(Dispatchers.IO) {
-                        registry.getCachedOrFastReport()
+                                    if (checkPermissions()) {
+                                        startLanService()
+                                    } else {
+                                        requestPermissions()
+                                    }
+                                    handleVoiceIntent(intent)
+                                    Toast.makeText(this@MainActivity, "Developer integrity override enabled. Actual integrity failures remain recorded.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
                     }
-                    withContext(Dispatchers.IO) {
-                        registry.recordDeveloperBypass(report)
-                    }
-                    currentIntegrityReport.value = report
-                    currentIntegrityScore.intValue = report.score
-                    isIntegrityBypassed.value = true
-                    integrityBypassReason.value = registry.getDeveloperBypassReason()
-                    isEnvironmentRestricted.value = false
-
-                    if (checkPermissions()) {
-                        startLanService()
-                    } else {
-                        requestPermissions()
-                    }
-                    handleVoiceIntent(intent)
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        registry.runAttestationPipelineAsync()
-                    }
-                    Toast.makeText(this@MainActivity, "Developer integrity override enabled. Actual integrity failures remain recorded.", Toast.LENGTH_LONG).show()
                 }
             }
         }
