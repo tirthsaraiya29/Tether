@@ -176,10 +176,8 @@ public sealed class LinuxTrustStore
     {
         lock (_gate) _byFingerprint.Clear();
 
-        // A normal Save() backs up the previous trust file. That is useful for routine
-        // updates, but it would preserve revoked device records during an explicit purge.
         // Remove the old ciphertext and wrapping key first, then create a fresh empty store
-        // with a newly generated master key.
+        // with a newly generated master key. No trust-state backup is retained.
         string[] staleFiles =
         {
             _dataFile,
@@ -459,12 +457,8 @@ public sealed class LinuxTrustStore
                     catch { }
                 }
 
-                // If existing trust.json exists, backup to trust.json.bak
-                if (File.Exists(_dataFile))
-                {
-                    try { File.Copy(_dataFile, _dataFile + ".bak", overwrite: true); } catch { }
-                }
-
+                // Trust snapshots are security state, not recoverable user data. Do not
+                // retain an older copy that could restore a revoked device identity.
                 File.Move(tmpFile, _dataFile, overwrite: true);
                 tmpFile = null;
             }

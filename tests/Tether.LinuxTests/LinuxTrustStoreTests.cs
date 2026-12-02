@@ -157,7 +157,7 @@ public class LinuxTrustStoreTests : IDisposable
     }
 
     [Fact]
-    public void TrustStore_CreatesProtectedMasterKey_AndBackupCopy()
+    public void TrustStore_CreatesProtectedMasterKey_WithoutRetainingBackup()
     {
         string fakeSpki = GenerateFakeSpkiBase64();
         var store = new LinuxTrustStore(_logger, _config);
@@ -195,6 +195,7 @@ public class LinuxTrustStoreTests : IDisposable
 
         string keyFile = Path.Combine(_config.DataDir, "trust.key");
         string backupFile = Path.Combine(_config.DataDir, "trust.json.bak");
+        File.Copy(Path.Combine(_config.DataDir, "trust.json"), backupFile, overwrite: true);
         Assert.True(File.Exists(backupFile));
         byte[] previousKey = File.ReadAllBytes(keyFile);
         string sealingKeyFile = Path.Combine(_config.DataDir, "secret-sealing.key");

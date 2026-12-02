@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using System.Linq;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32;
@@ -75,6 +76,16 @@ internal static class FreshPairingMigration
 
                 foreach (var certificate in oldCertificates)
                     store.Remove(certificate);
+            }
+
+            // Remove both user-scoped and machine-scoped copies of the old TPM CNG key.
+            // The new identity will be generated only after this migration completes.
+            foreach (CngKeyOpenOptions options in new[] { CngKeyOpenOptions.None, CngKeyOpenOptions.MachineKey })
+            {
+                if (!CngKey.Exists("TetherWindowsIdentity_TPM", CngProvider.MicrosoftPlatformCryptoProvider, options))
+                    continue;
+                using var oldKey = CngKey.Open("TetherWindowsIdentity_TPM", CngProvider.MicrosoftPlatformCryptoProvider, options);
+                oldKey.Delete();
             }
 
             migrationKey.SetValue("FreshPairingMigrationVersion", CurrentVersion, RegistryValueKind.DWord);
