@@ -174,19 +174,18 @@ public sealed class LinuxTrustStore
 
     public void Clear()
     {
+        ClearPreservingWrappingKey();
+    }
+
+    /// <summary>
+    /// Revokes all paired devices while retaining the protected trust master key and
+    /// shared secret-sealing key. Used by the one-time fresh-pairing migration.
+    /// </summary>
+    public void ClearPreservingWrappingKey()
+    {
         lock (_gate) _byFingerprint.Clear();
 
-        // Remove the old ciphertext and wrapping key first, then create a fresh empty store
-        // with a newly generated master key. No trust-state backup is retained.
-        string[] staleFiles =
-        {
-            _dataFile,
-            _dataFile + ".bak",
-            _keyFile,
-            _keyFile + ".tmp"
-        };
-
-        foreach (string file in staleFiles)
+        foreach (string file in new[] { _dataFile + ".bak", _keyFile + ".tmp" })
         {
             if (File.Exists(file))
                 File.Delete(file);
@@ -204,7 +203,7 @@ public sealed class LinuxTrustStore
         if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
             throw new IOException("Linux trust store purge could not be persisted completely.");
 
-        _logger.Info("Linux trust store: purged all paired devices, trust snapshots, and the previous trust master key.");
+        _logger.Info("Linux trust store: paired-device trust revoked; existing protected wrapping keys preserved.");
     }
 
     public static string? ComputeFingerprintOrNull(string spkiBase64)
