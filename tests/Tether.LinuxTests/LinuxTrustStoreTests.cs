@@ -210,4 +210,26 @@ public class LinuxTrustStoreTests : IDisposable
         string backupFile = Path.Combine(_config.DataDir, "trust.json.bak");
         Assert.True(File.Exists(backupFile));
     }
+    [Fact]
+    public void TrustStore_ClearPurgesBackupAndRotatesMasterKey()
+    {
+        string spki = GenerateFakeSpkiBase64();
+        var store = new LinuxTrustStore(_logger, _config);
+        store.AddOrUpdate("dev-1", "Phone", spki, new[] { "MEDIA" }, "2.0");
+        store.AddOrUpdate("dev-1", "Renamed Phone", spki, new[] { "MEDIA" }, "2.0");
+
+        string keyFile = Path.Combine(_config.DataDir, "trust.key");
+        string backupFile = Path.Combine(_config.DataDir, "trust.json.bak");
+        Assert.True(File.Exists(backupFile));
+        byte[] previousKey = File.ReadAllBytes(keyFile);
+
+        store.Clear();
+
+        Assert.True(store.IsEmpty);
+        Assert.False(File.Exists(backupFile));
+        Assert.True(File.Exists(keyFile));
+        Assert.NotEqual(Convert.ToBase64String(previousKey), Convert.ToBase64String(File.ReadAllBytes(keyFile)));
+        Assert.True(new LinuxTrustStore(_logger, _config).IsEmpty);
+    }
+
 }

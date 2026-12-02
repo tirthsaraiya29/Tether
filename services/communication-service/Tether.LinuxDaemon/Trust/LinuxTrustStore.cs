@@ -175,8 +175,38 @@ public sealed class LinuxTrustStore
     public void Clear()
     {
         lock (_gate) _byFingerprint.Clear();
+
+        // A normal Save() backs up the previous trust file. That is useful for routine
+        // updates, but it would preserve revoked device records during an explicit purge.
+        // Remove the old ciphertext and wrapping key first, then create a fresh empty store
+        // with a newly generated master key.
+        string[] staleFiles =
+        {
+            _dataFile,
+            _dataFile + ".bak",
+            _keyFile,
+            _keyFile + ".tmp"
+        };
+
+        foreach (string file in staleFiles)
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+
+        foreach (string tempFile in Directory.EnumerateFiles(
+            _config.DataDir,
+            Path.GetFileName(_dataFile) + ".*.tmp"))
+        {
+            File.Delete(tempFile);
+        }
+
         Save();
-        _logger.Info("Linux trust store: cleared all paired devices.");
+
+        if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
+            throw new IOException("Linux trust store purge could not be persisted completely.");
+
+        _logger.Info("Linux trust store: purged all paired devices and prior wrapping material.");
     }
 
     public static string? ComputeFingerprintOrNull(string spkiBase64)
