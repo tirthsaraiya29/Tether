@@ -37,7 +37,7 @@ public class TETH_SEC_016_PakePairingTests
             Directory.CreateDirectory(Dir);
             Trust = new TrustStore(logger, Dir);
             Devices = new DeviceManager(logger, Trust);
-            Identity = new WindowsIdentity(logger);
+            Identity = WindowsIdentity.CreateForTesting(logger);
             Manager = new PairingManager(new InMemoryEventBus(logger), logger, Identity, Devices)
             {
                 CapabilityApprover = requested => requested.Contains("FILES", StringComparer.OrdinalIgnoreCase) ? new[] { "FILES" } : Array.Empty<string>(),

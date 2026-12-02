@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import android.util.Log
+import java.io.File
 import androidx.biometric.BiometricPrompt
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -46,6 +47,9 @@ class ProductionSecurityEngine {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val PREFS_NAME = "tether_secure_prefs"
         private const val PINNED_WINDOWS_KEY_PREF = "pinned_windows_public_key_enc"
+        private const val SECURITY_MIGRATION_VERSION_KEY = "security_migration_version"
+        private const val FRESH_PAIRING_REQUIRED_KEY = "fresh_pairing_required"
+        private const val CURRENT_SECURITY_MIGRATION_VERSION = 1
 
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
@@ -64,6 +68,63 @@ class ProductionSecurityEngine {
 
     private val keyStore: KeyStore by lazy {
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    }
+
+    /**
+     * One-time v1.2.5 migration. Removes only the explicitly obsolete v1 host identity
+     * alias, the encrypted PC pin, and cached state for the previous PC. Current v2
+     * identity/storage keys and the active biometric unlock key are preserved.
+     */
+    fun applyFreshPairingMigration(context: Context): Boolean = synchronized(keyCacheLock) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getInt(SECURITY_MIGRATION_VERSION_KEY, 0) >= CURRENT_SECURITY_MIGRATION_VERSION) {
+            return@synchronized false
+        }
+
+        keyStore.load(null)
+        val hadLegacyIdentity = keyStore.containsAlias(LEGACY_EC_IDENTITY_ALIAS)
+        val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || hadLegacyIdentity
+        if (hadLegacyIdentity) keyStore.deleteEntry(LEGACY_EC_IDENTITY_ALIAS)
+
+        cachedPublicKeyBytes?.fill(0)
+        cachedPinnedKeyBytes?.fill(0)
+        (cachedPinnedKeyResult as? PinnedKeyResult.Present)?.keyBytes?.fill(0)
+        cachedPublicKeyBytes = null
+        cachedPinnedKeyBytes = null
+        cachedPinnedKeyResult = PinnedKeyResult.Unprovisioned
+        pinnedKeyLoaded = false
+
+        FileTransferClient.clearCache()
+        if (!LaptopStateCache.clearAll(context)) {
+            throw IllegalStateException("Could not clear cached data belonging to the previous paired PC.")
+        }
+        for (name in listOf("laptop_wallpaper.jpg", "laptop_wallpaper.png", "laptop_wallpaper.jpg.tmp")) {
+            val cachedFile = File(context.filesDir, name)
+            if (cachedFile.exists() && !cachedFile.delete()) {
+                throw IllegalStateException("Could not remove cached data belonging to the previous paired PC.")
+            }
+        }
+
+        val committed = prefs.edit()
+            .remove(PINNED_WINDOWS_KEY_PREF)
+            .remove("saved_host_ip")
+            .remove("laptop_power_state")
+            .remove("last_power_command")
+            .remove("last_power_command_at_ms")
+            .remove("last_power_event_type")
+            .remove("last_power_event_timestamp_ms")
+            .remove("last_answered_power_event_type")
+            .remove("last_answered_power_event_timestamp_ms")
+            .remove("is_unlock_prompt_dismissed")
+            .putInt(SECURITY_MIGRATION_VERSION_KEY, CURRENT_SECURITY_MIGRATION_VERSION)
+            .putBoolean(FRESH_PAIRING_REQUIRED_KEY, hadPreviousTrust)
+            .commit()
+        if (!committed) {
+            throw IllegalStateException("Could not persist the fresh-pairing security migration.")
+        }
+
+        Log.i(TAG, "Tether security storage migration completed; fresh pairing is required when prior trust existed.")
+        hadPreviousTrust
     }
 
     @Synchronized

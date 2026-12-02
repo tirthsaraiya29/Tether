@@ -11,7 +11,7 @@ using Org.BouncyCastle.Security;
 namespace Tether.Shared.Security;
 
 /// <summary>
-/// Quantum-ready hybrid key encapsulation (X25519 + ML-KEM-768) and AES-256-GCM frame cipher.
+/// Hybrid X25519 + ML-KEM-768 key establishment and AES-256-GCM frame protection.
 /// </summary>
 public static class HybridKemExchange
 {
@@ -120,10 +120,15 @@ public sealed class HybridSessionCipher : IDisposable
 
     public byte[] EncryptFrame(byte[] plaintext)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(plaintext);
         lock (_sendLock)
         {
-            ulong seq = _sendSeq++;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            // Never wrap the sequence counter: the nonce is derived from this value and
+            // reusing a nonce with an AES-GCM key would be catastrophic.
+            if (_sendSeq == ulong.MaxValue)
+                throw new CryptographicException("Hybrid send sequence exhausted; establish a new session.");
+            ulong seq = _sendSeq;
             Span<byte> nonce = stackalloc byte[NonceSize];
             nonce.Clear();
             BinaryPrimitives.WriteUInt64BigEndian(nonce.Slice(4), seq);
@@ -141,19 +146,23 @@ public sealed class HybridSessionCipher : IDisposable
                 output.AsSpan(NonceSize, plaintext.Length),
                 output.AsSpan(NonceSize + plaintext.Length, TagSize),
                 aad);
+            _sendSeq = seq + 1;
             return output;
         }
     }
 
     public byte[] DecryptFrame(byte[] encrypted)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(encrypted);
         if (encrypted.Length < NonceSize + TagSize)
             throw new CryptographicException("Encrypted frame is too short.");
 
         lock (_recvLock)
         {
-            ulong expectedSeq = _recvSeq++;
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_recvSeq == ulong.MaxValue)
+                throw new CryptographicException("Hybrid receive sequence exhausted; establish a new session.");
+            ulong expectedSeq = _recvSeq;
             var nonce = encrypted.AsSpan(0, NonceSize);
             ulong wireSeq = BinaryPrimitives.ReadUInt64BigEndian(nonce.Slice(4));
             if (wireSeq != expectedSeq)
@@ -164,23 +173,36 @@ public sealed class HybridSessionCipher : IDisposable
 
             int cipherLen = encrypted.Length - NonceSize - TagSize;
             byte[] plaintext = new byte[cipherLen];
-
-            using var aes = new AesGcm(_recvKey, TagSize);
-            aes.Decrypt(
-                nonce,
-                encrypted.AsSpan(NonceSize, cipherLen),
-                encrypted.AsSpan(NonceSize + cipherLen, TagSize),
-                plaintext,
-                aad);
-            return plaintext;
+            try
+            {
+                using var aes = new AesGcm(_recvKey, TagSize);
+                aes.Decrypt(
+                    nonce,
+                    encrypted.AsSpan(NonceSize, cipherLen),
+                    encrypted.AsSpan(NonceSize + cipherLen, TagSize),
+                    plaintext,
+                    aad);
+                // Authentication succeeded. Only now consume the sequence number.
+                _recvSeq = expectedSeq + 1;
+                return plaintext;
+            }
+            catch
+            {
+                CryptographicOperations.ZeroMemory(plaintext);
+                throw;
+            }
         }
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        CryptographicOperations.ZeroMemory(_sendKey);
-        CryptographicOperations.ZeroMemory(_recvKey);
+        lock (_sendLock)
+        lock (_recvLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            CryptographicOperations.ZeroMemory(_sendKey);
+            CryptographicOperations.ZeroMemory(_recvKey);
+        }
     }
 }

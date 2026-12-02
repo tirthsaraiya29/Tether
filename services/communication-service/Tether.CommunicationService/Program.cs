@@ -22,6 +22,10 @@ using Tether.Shared.Logging;
 using Tether.TrustEngine;
 using Tether.PanicEngine;
 
+// Purge legacy pairing identities and saved credentials before any trust/identity
+// singletons are constructed. A failed purge prevents the service from starting.
+FreshPairingMigration.Apply();
+
 var builder = Host.CreateDefaultBuilder(args);
 
 bool runningAsService = WindowsServiceHelpers.IsWindowsService();

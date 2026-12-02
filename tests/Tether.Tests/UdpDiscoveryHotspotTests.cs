@@ -23,7 +23,7 @@ public class UdpDiscoveryHotspotTests
 
     private static UdpDiscovery CreateDiscoveryInstance()
     {
-        var identity = new WindowsIdentity(new NoOpLogger());
+        var identity = WindowsIdentity.CreateForTesting(new NoOpLogger());
         return new UdpDiscovery(new NoOpLogger(), identity);
     }
 

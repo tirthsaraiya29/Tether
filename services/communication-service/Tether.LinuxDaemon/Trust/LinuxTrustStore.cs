@@ -175,8 +175,57 @@ public sealed class LinuxTrustStore
     public void Clear()
     {
         lock (_gate) _byFingerprint.Clear();
+
+        // An explicit user-requested trust reset rotates the trust master key so
+        // previously captured trust ciphertext cannot be restored with the old key.
+        foreach (string file in new[] { _dataFile, _dataFile + ".bak", _keyFile, _keyFile + ".tmp" })
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+
+        foreach (string tempFile in Directory.EnumerateFiles(
+            _config.DataDir,
+            Path.GetFileName(_dataFile) + ".*.tmp"))
+        {
+            File.Delete(tempFile);
+        }
+
         Save();
-        _logger.Info("Linux trust store: cleared all paired devices.");
+
+        if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
+            throw new IOException("Linux trust store reset could not be persisted completely.");
+
+        _logger.Info("Linux trust store: explicitly cleared and rotated its trust master key.");
+    }
+
+    /// <summary>
+    /// Revokes all paired devices while retaining the protected trust master key and
+    /// shared secret-sealing key. Used by the one-time fresh-pairing migration.
+    /// </summary>
+    public void ClearPreservingWrappingKey()
+    {
+        lock (_gate) _byFingerprint.Clear();
+
+        foreach (string file in new[] { _dataFile + ".bak", _keyFile + ".tmp" })
+        {
+            if (File.Exists(file))
+                File.Delete(file);
+        }
+
+        foreach (string tempFile in Directory.EnumerateFiles(
+            _config.DataDir,
+            Path.GetFileName(_dataFile) + ".*.tmp"))
+        {
+            File.Delete(tempFile);
+        }
+
+        Save();
+
+        if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
+            throw new IOException("Linux trust store purge could not be persisted completely.");
+
+        _logger.Info("Linux trust store: paired-device trust revoked; existing protected wrapping keys preserved.");
     }
 
     public static string? ComputeFingerprintOrNull(string spkiBase64)
@@ -197,14 +246,21 @@ public sealed class LinuxTrustStore
             try
             {
                 byte[] rawBlob = File.ReadAllBytes(_keyFile);
-                byte[] existingKey = rawBlob.Length == 32
-                    ? rawBlob
-                    : Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust");
-                if (existingKey.Length == 32)
+                byte[] existingKey;
+                try
                 {
-                    return existingKey;
+                    existingKey = Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
                 }
-                throw new CryptographicException($"Existing master key file at {_keyFile} has invalid size ({existingKey.Length} bytes, expected 32).");
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(rawBlob);
+                }
+
+                if (existingKey.Length == 32)
+                    return existingKey;
+
+                CryptographicOperations.ZeroMemory(existingKey);
+                throw new CryptographicException($"Existing master key file at {_keyFile} has invalid size (expected 32 bytes after unsealing).");
             }
             catch (Exception ex)
             {
@@ -218,7 +274,7 @@ public sealed class LinuxTrustStore
         try
         {
             string tmpKeyFile = _keyFile + ".tmp";
-            byte[] sealedKey = Tpm2LinuxSealer.SealSecret(freshKey, "tether-linux-trust");
+            byte[] sealedKey = Tpm2LinuxSealer.SealSecret(freshKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
             File.WriteAllBytes(tmpKeyFile, sealedKey);
 
             if (OperatingSystem.IsLinux())
@@ -243,7 +299,9 @@ public sealed class LinuxTrustStore
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Could not persist trust.key with restricted permissions: {ex.Message}");
+            CryptographicOperations.ZeroMemory(freshKey);
+            _logger.Error($"Could not persist the protected trust master key: {ex.Message}");
+            throw new CryptographicException("Could not persist the protected Linux trust master key; refusing to use an ephemeral key.", ex);
         }
 
         return freshKey;
@@ -279,14 +337,6 @@ public sealed class LinuxTrustStore
         }
     }
 
-    private static byte[] GetLegacyV1EncryptionKey()
-    {
-        string machineId = GetMachineId();
-        byte[] pwdBytes = Encoding.UTF8.GetBytes(machineId);
-        byte[] key = Rfc2898DeriveBytes.Pbkdf2(pwdBytes, LegacyKeyDerivationSalt, 100_000, HashAlgorithmName.SHA256, 32);
-        CryptographicOperations.ZeroMemory(pwdBytes);
-        return key;
-    }
 
     private void Load()
     {
@@ -303,56 +353,24 @@ public sealed class LinuxTrustStore
                 string? json = null;
                 bool needsMigration = false;
 
-                if (raw.Length > 4 + 12 + 16 && raw.AsSpan(0, 4).SequenceEqual(Magic))
+                if (raw.Length <= 4 + 12 + 16 || !raw.AsSpan(0, 4).SequenceEqual(Magic))
+                    throw new CryptographicException("Legacy or unprotected Linux trust-store formats are rejected after the fresh-pairing migration.");
+
+                var nonce = raw.AsSpan(4, 12);
+                var tag = raw.AsSpan(16, 16);
+                var cipher = raw.AsSpan(32);
+                var plain = new byte[cipher.Length];
+                byte[] v2Key = GetV2EncryptionKey();
+                try
                 {
-                    var nonce = raw.AsSpan(4, 12);
-                    var tag = raw.AsSpan(16, 16);
-                    var cipher = raw.AsSpan(32);
-                    var plain = new byte[cipher.Length];
-
-                    // 1. Try V2 Master-Key decryption
-                    byte[] v2Key = GetV2EncryptionKey();
-                    bool decrypted = false;
-                    try
-                    {
-                        using var aes = new AesGcm(v2Key, 16);
-                        aes.Decrypt(nonce, cipher, tag, plain);
-                        json = Encoding.UTF8.GetString(plain);
-                        decrypted = true;
-                    }
-                    catch
-                    {
-                        // V2 failed: attempt legacy V1 decryption for migration
-                    }
-                    finally
-                    {
-                        CryptographicOperations.ZeroMemory(v2Key);
-                    }
-
-                    if (!decrypted)
-                    {
-                        byte[] v1Key = GetLegacyV1EncryptionKey();
-                        try
-                        {
-                            using var aes = new AesGcm(v1Key, 16);
-                            aes.Decrypt(nonce, cipher, tag, plain);
-                            json = Encoding.UTF8.GetString(plain);
-                            needsMigration = true;
-                            _logger.Info("Linux trust store: successfully migrated legacy v1 machine-id keystore to v2 protected master key.");
-                        }
-                        finally
-                        {
-                            CryptographicOperations.ZeroMemory(v1Key);
-                        }
-                    }
-
-                    CryptographicOperations.ZeroMemory(plain);
+                    using var aes = new AesGcm(v2Key, 16);
+                    aes.Decrypt(nonce, cipher, tag, plain);
+                    json = Encoding.UTF8.GetString(plain);
                 }
-                else
+                finally
                 {
-                    // Plaintext fallback (e.g. initial import)
-                    json = Encoding.UTF8.GetString(raw);
-                    needsMigration = true;
+                    CryptographicOperations.ZeroMemory(v2Key);
+                    CryptographicOperations.ZeroMemory(plain);
                 }
 
                 if (!string.IsNullOrEmpty(json))
@@ -460,18 +478,15 @@ public sealed class LinuxTrustStore
                     catch { }
                 }
 
-                // If existing trust.json exists, backup to trust.json.bak
-                if (File.Exists(_dataFile))
-                {
-                    try { File.Copy(_dataFile, _dataFile + ".bak", overwrite: true); } catch { }
-                }
-
+                // Trust snapshots are security state, not recoverable user data. Do not
+                // retain an older copy that could restore a revoked device identity.
                 File.Move(tmpFile, _dataFile, overwrite: true);
                 tmpFile = null;
             }
             catch (Exception ex)
             {
                 _logger.Error($"Linux trust store save failed: {ex.Message}");
+                throw new IOException("Linux trust store could not be persisted; refusing to report the trust change as successful.", ex);
             }
             finally
             {

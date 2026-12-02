@@ -93,4 +93,45 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
             try { Registry.CurrentUser.DeleteSubKeyTree(rootPath, false); } catch { }
         }
     }
+    [Fact]
+    public void PurgeStoredSecrets_RemovesVaultPasswordAndFallbackCredentials()
+    {
+        string rootPath = @"Software\TetherVaultAclTests\" + Guid.NewGuid().ToString("N");
+        using var root = Registry.CurrentUser.CreateSubKey(rootPath, true);
+        Assert.NotNull(root);
+
+        byte[] payload = FallbackCredentialStore.CreatePayload("Test-Fallback-Password-91!", FallbackAuthType.Password);
+        try
+        {
+            FallbackCredentialStore.SaveFallbackAuth(payload, FallbackAuthType.Password, root);
+            using (var secrets = root!.OpenSubKey(FallbackCredentialStore.SecretSubKey, writable: true))
+            {
+                Assert.NotNull(secrets);
+                secrets!.SetValue("EncryptedPassword", new byte[] { 1, 2, 3, 4 }, RegistryValueKind.Binary);
+                secrets.SetValue("FallbackAuthFailedAttempts", 3, RegistryValueKind.DWord);
+                secrets.SetValue("FallbackAuthLockoutUntil", 123456L, RegistryValueKind.QWord);
+                secrets.SetValue("TargetUserSid", "S-1-5-21-1001", RegistryValueKind.String);
+                secrets.SetValue("TargetUsername", "test-user", RegistryValueKind.String);
+            }
+
+            FallbackCredentialStore.PurgeStoredSecrets(root);
+
+            var loaded = FallbackCredentialStore.LoadFallbackAuth(root);
+            Assert.Equal(FallbackAuthType.None, loaded.Type);
+            Assert.Null(loaded.Payload);
+            using var purgedSecrets = root!.OpenSubKey(FallbackCredentialStore.SecretSubKey, writable: false);
+            Assert.NotNull(purgedSecrets);
+            Assert.Null(purgedSecrets!.GetValue("EncryptedPassword"));
+            Assert.Null(purgedSecrets.GetValue("TargetUserSid"));
+            Assert.Null(purgedSecrets.GetValue("TargetUsername"));
+            Assert.Null(purgedSecrets.GetValue("FallbackAuthPayload"));
+            Assert.True(purgedSecrets.GetAccessControl().AreAccessRulesProtected);
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(payload);
+            try { Registry.CurrentUser.DeleteSubKeyTree(rootPath, false); } catch { }
+        }
+    }
+
 }

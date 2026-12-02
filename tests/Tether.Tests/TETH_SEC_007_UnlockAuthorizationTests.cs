@@ -213,7 +213,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         var trustStore = new TrustStore(logger, tempDir);
         var deviceManager = new DeviceManager(logger, trustStore);
         var sessionManager = new SessionManager(deviceManager, logger);
-        var identity = new WindowsIdentity(logger);
+        var identity = WindowsIdentity.CreateForTesting(logger);
         var pairingManager = new PairingManager(eventBus, logger, identity, deviceManager);
 
         int unlockEvents = 0;

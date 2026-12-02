@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 using Xunit;
 
 namespace Tether.LinuxTests;
@@ -65,7 +66,6 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.False(store1.IsEmpty);
         Assert.Single(store1.All());
 
-        // Verify the file on disk is encrypted (starts with TLTS magic)
         string trustFile = Path.Combine(_config.DataDir, "trust.json");
         Assert.True(File.Exists(trustFile));
         byte[] rawBytes = File.ReadAllBytes(trustFile);
@@ -75,7 +75,6 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.Equal((byte)'T', rawBytes[2]);
         Assert.Equal((byte)'S', rawBytes[3]);
 
-        // Load in a fresh store instance from disk
         var store2 = new LinuxTrustStore(_logger, _config);
         Assert.False(store2.IsEmpty);
         var reloaded = store2.FindByFingerprint(expectedFingerprint);
@@ -87,7 +86,7 @@ public class LinuxTrustStoreTests : IDisposable
     }
 
     [Fact]
-    public void TrustStore_MigratesLegacyBroadGrantsToLeastPrivilege()
+    public void TrustStore_RejectsLegacyPlaintextStore()
     {
         string spki = GenerateFakeSpkiBase64();
         string fingerprint = LinuxTrustStore.ComputeFingerprintOrNull(spki)!;
@@ -102,38 +101,12 @@ public class LinuxTrustStoreTests : IDisposable
                 DisplayName = "Legacy Phone",
                 PublicKeySpkiBase64 = spki,
                 Fingerprint = fingerprint,
-                Capabilities = new System.Collections.Generic.List<string>
-                {
-                    "MEDIA", "NOTIFICATIONS", "LOCK", "FILES", "APP_LAUNCH",
-                    "INPUT", "TERMINAL", "APP_MANAGEMENT", "POWER_ELEVATED",
-                    "LINUX_ADMIN", "ADMIN", "*"
-                }
+                Capabilities = new System.Collections.Generic.List<string> { "MEDIA", "FILES", "ADMIN" }
             }
         };
         File.WriteAllText(trustFile, System.Text.Json.JsonSerializer.Serialize(legacy));
 
-        var migratedStore = new LinuxTrustStore(_logger, _config);
-        var migrated = migratedStore.FindByFingerprint(fingerprint);
-
-        Assert.NotNull(migrated);
-        Assert.Equal(LinuxTrustStore.CurrentCapabilityConsentVersion, migrated!.CapabilityConsentVersion);
-        Assert.Contains("MEDIA", migrated.Capabilities);
-        Assert.Contains("NOTIFICATIONS", migrated.Capabilities);
-        Assert.Contains("LOCK", migrated.Capabilities);
-        Assert.DoesNotContain("FILES", migrated.Capabilities);
-        Assert.DoesNotContain("APP_LAUNCH", migrated.Capabilities);
-        Assert.DoesNotContain("INPUT", migrated.Capabilities);
-        Assert.DoesNotContain("TERMINAL", migrated.Capabilities);
-        Assert.DoesNotContain("APP_MANAGEMENT", migrated.Capabilities);
-        Assert.DoesNotContain("POWER_ELEVATED", migrated.Capabilities);
-        Assert.DoesNotContain("LINUX_ADMIN", migrated.Capabilities);
-        Assert.DoesNotContain("ADMIN", migrated.Capabilities);
-        Assert.DoesNotContain("*", migrated.Capabilities);
-
-        // Migration is persisted, not merely an in-memory filter.
-        var reloaded = new LinuxTrustStore(_logger, _config).FindByFingerprint(fingerprint);
-        Assert.NotNull(reloaded);
-        Assert.DoesNotContain("LINUX_ADMIN", reloaded!.Capabilities);
+        Assert.Throws<CryptographicException>(() => new LinuxTrustStore(_logger, _config));
     }
 
     [Fact]
@@ -150,47 +123,28 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.True(removed);
         Assert.True(store.IsEmpty);
 
-        // Reload
         var storeReload = new LinuxTrustStore(_logger, _config);
         Assert.True(storeReload.IsEmpty);
     }
 
     [Fact]
-    public void TrustStore_RejectsTamperedOrCorruptedFingerprint()
+    public void TrustStore_RejectsTamperedEncryptedStore()
     {
         string fakeSpki = GenerateFakeSpkiBase64();
-        string realFp = LinuxTrustStore.ComputeFingerprintOrNull(fakeSpki)!;
-
         var store = new LinuxTrustStore(_logger, _config);
         store.AddOrUpdate("dev-1", "Phone", fakeSpki, new[] { "MEDIA" }, "2.0");
 
-        // Manually overwrite trust.json with a record having a forged/tampered fingerprint
         string trustFile = Path.Combine(_config.DataDir, "trust.json");
-        var forgedList = new[]
-        {
-            new TrustedPhoneRecord
-            {
-                DeviceId = "forged-id",
-                DisplayName = "Forged Phone",
-                PublicKeySpkiBase64 = fakeSpki,
-                Fingerprint = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
-                PairedAtUtc = DateTime.UtcNow,
-                LastSeenUtc = DateTime.UtcNow,
-                Capabilities = new System.Collections.Generic.List<string> { "FILES" }
-            }
-        };
+        byte[] encryptedStore = File.ReadAllBytes(trustFile);
+        encryptedStore[^1] ^= 0x01;
+        File.WriteAllBytes(trustFile, encryptedStore);
+        CryptographicOperations.ZeroMemory(encryptedStore);
 
-        // Write plaintext json to force re-verification
-        File.WriteAllText(trustFile, System.Text.Json.JsonSerializer.Serialize(forgedList));
-
-        // Reload store
-        var storeTampered = new LinuxTrustStore(_logger, _config);
-        // The tampered record must be rejected because calculated fingerprint doesn't match forged fingerprint!
-        Assert.True(storeTampered.IsEmpty);
+        Assert.ThrowsAny<CryptographicException>(() => new LinuxTrustStore(_logger, _config));
     }
 
     [Fact]
-    public void TrustStore_CreatesProtectedMasterKey_AndBackupCopy()
+    public void TrustStore_CreatesProtectedMasterKey_WithoutRetainingBackup()
     {
         string fakeSpki = GenerateFakeSpkiBase64();
         var store = new LinuxTrustStore(_logger, _config);
@@ -198,12 +152,51 @@ public class LinuxTrustStoreTests : IDisposable
 
         string keyFile = Path.Combine(_config.DataDir, "trust.key");
         Assert.True(File.Exists(keyFile));
-        byte[] keyBytes = File.ReadAllBytes(keyFile);
-        Assert.Equal(32, keyBytes.Length);
+        byte[] sealedKey = File.ReadAllBytes(keyFile);
+        Assert.True(sealedKey.Length > 32);
+        Assert.True(
+            sealedKey.AsSpan(0, 4).SequenceEqual("T2LN"u8) ||
+            sealedKey.AsSpan(0, 4).SequenceEqual("S3LN"u8));
 
-        // Update to trigger backup
+        byte[] unsealedKey = Tpm2LinuxSealer.UnsealSecret(sealedKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
+        try
+        {
+            Assert.Equal(32, unsealedKey.Length);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(unsealedKey);
+        }
+
         store.AddOrUpdate("dev-1", "Phone Renamed", fakeSpki, new[] { "MEDIA", "FILES" }, "2.0");
         string backupFile = Path.Combine(_config.DataDir, "trust.json.bak");
-        Assert.True(File.Exists(backupFile));
+        Assert.False(File.Exists(backupFile));
     }
+    [Fact]
+    public void TrustStore_ClearPurgesBackupAndRotatesMasterKey()
+    {
+        string spki = GenerateFakeSpkiBase64();
+        var store = new LinuxTrustStore(_logger, _config);
+        store.AddOrUpdate("dev-1", "Phone", spki, new[] { "MEDIA" }, "2.0");
+        store.AddOrUpdate("dev-1", "Renamed Phone", spki, new[] { "MEDIA" }, "2.0");
+
+        string keyFile = Path.Combine(_config.DataDir, "trust.key");
+        string backupFile = Path.Combine(_config.DataDir, "trust.json.bak");
+        File.Copy(Path.Combine(_config.DataDir, "trust.json"), backupFile, overwrite: true);
+        Assert.True(File.Exists(backupFile));
+        byte[] previousKey = File.ReadAllBytes(keyFile);
+        string sealingKeyFile = Path.Combine(_config.DataDir, "secret-sealing.key");
+        byte[] previousSealingKey = File.ReadAllBytes(sealingKeyFile);
+
+        store.Clear();
+
+        Assert.True(store.IsEmpty);
+        Assert.False(File.Exists(backupFile));
+        Assert.True(File.Exists(keyFile));
+        Assert.NotEqual(Convert.ToBase64String(previousKey), Convert.ToBase64String(File.ReadAllBytes(keyFile)));
+        Assert.True(File.Exists(sealingKeyFile));
+        Assert.Equal(Convert.ToBase64String(previousSealingKey), Convert.ToBase64String(File.ReadAllBytes(sealingKeyFile)));
+        Assert.True(new LinuxTrustStore(_logger, _config).IsEmpty);
+    }
+
 }

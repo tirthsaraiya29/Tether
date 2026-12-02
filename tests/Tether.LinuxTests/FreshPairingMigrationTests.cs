@@ -1,0 +1,81 @@
+using System;
+using System.IO;
+using Tether.LinuxDaemon.Config;
+using Tether.LinuxDaemon.Security;
+using Tether.Shared.Logging;
+using Xunit;
+
+namespace Tether.LinuxTests;
+
+public sealed class FreshPairingMigrationTests : IDisposable
+{
+    private readonly string _testDir;
+    private readonly LinuxDaemonConfig _config;
+    private readonly ITetherLogger _logger = new SerilogTetherLogger();
+
+    public FreshPairingMigrationTests()
+    {
+        _testDir = Path.Combine(Path.GetTempPath(), "tether_migration_test_" + Guid.NewGuid().ToString("N"));
+        _config = new LinuxDaemonConfig
+        {
+            DataDir = _testDir,
+            RunDir = Path.Combine(_testDir, "run"),
+            LogDir = Path.Combine(_testDir, "log")
+        };
+        _config.EnsureDirectories();
+    }
+
+    [Fact]
+    public void FreshPairingMigration_RevokesTrustOnce_AndPreservesHybridIdentityAndWrappingKeys()
+    {
+        var trust = new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config);
+        using var identityKey = System.Security.Cryptography.ECDsa.Create(
+            System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        string spki = Convert.ToBase64String(identityKey.ExportSubjectPublicKeyInfo());
+        trust.AddOrUpdate("phone-1", "Phone", spki, new[] { "MEDIA" }, "2.0");
+
+        string trustKeyPath = Path.Combine(_config.DataDir, "trust.key");
+        string sealingKeyPath = Path.Combine(_config.DataDir, "secret-sealing.key");
+        byte[] trustKeyBefore = File.ReadAllBytes(trustKeyPath);
+        byte[] sealingKeyBefore = File.ReadAllBytes(sealingKeyPath);
+        File.WriteAllText(Path.Combine(_config.DataDir, "identity.pfx"), "hybrid-identity");
+        File.WriteAllText(Path.Combine(_config.DataDir, "identity.key"), "hybrid-identity-key");
+        File.WriteAllText(Path.Combine(_config.DataDir, "user-settings.json"), "{\"theme\":\"dark\"}");
+
+        FreshPairingMigration.Apply(_config, _logger);
+
+        Assert.True(new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config).IsEmpty);
+        Assert.Equal(trustKeyBefore, File.ReadAllBytes(trustKeyPath));
+        Assert.Equal(sealingKeyBefore, File.ReadAllBytes(sealingKeyPath));
+        Assert.Equal("hybrid-identity", File.ReadAllText(Path.Combine(_config.DataDir, "identity.pfx")));
+        Assert.Equal("hybrid-identity-key", File.ReadAllText(Path.Combine(_config.DataDir, "identity.key")));
+        Assert.Equal("{\"theme\":\"dark\"}", File.ReadAllText(Path.Combine(_config.DataDir, "user-settings.json")));
+        Assert.Equal("1", File.ReadAllText(Path.Combine(_config.DataDir, "security-migration.version")));
+
+        var afterMigration = new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config);
+        afterMigration.AddOrUpdate("phone-2", "New Phone", spki, new[] { "MEDIA" }, "2.0");
+        File.WriteAllText(Path.Combine(_config.DataDir, "identity.pfx"), "new-identity");
+        FreshPairingMigration.Apply(_config, _logger);
+        Assert.Single(new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config).All());
+        Assert.Equal("new-identity", File.ReadAllText(Path.Combine(_config.DataDir, "identity.pfx")));
+    }
+
+    [Fact]
+    public void FreshPairingMigration_RemovesLegacyPlaintextTrustButPreservesIdentityAndSealingKey()
+    {
+        File.WriteAllText(Path.Combine(_config.DataDir, "trust.json"), "[]");
+        File.WriteAllText(Path.Combine(_config.DataDir, "identity.pfx"), "current-identity");
+        File.WriteAllText(Path.Combine(_config.DataDir, "secret-sealing.key"), "current-sealing-key");
+
+        FreshPairingMigration.Apply(_config, _logger);
+
+        Assert.False(File.Exists(Path.Combine(_config.DataDir, "trust.json")));
+        Assert.Equal("current-identity", File.ReadAllText(Path.Combine(_config.DataDir, "identity.pfx")));
+        Assert.Equal("current-sealing-key", File.ReadAllText(Path.Combine(_config.DataDir, "secret-sealing.key")));
+    }
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_testDir)) Directory.Delete(_testDir, recursive: true); } catch { }
+    }
+}

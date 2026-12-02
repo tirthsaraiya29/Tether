@@ -355,7 +355,20 @@ class MainActivity : FragmentActivity() {
         uiStatusText.value = getString(R.string.status_scanning)
         uiConnectionStatusText.value = getString(R.string.status_initializing_stack)
 
+        val migrationApplied = try {
+            ProductionSecurityEngine().applyFreshPairingMigration(this)
+        } catch (e: Exception) {
+            Log.e("TetherActivity", "Security storage migration failed; old pairing state will not be used.", e)
+            Toast.makeText(this, R.string.security_reset_failed, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+
         val prefs = getSharedPreferences(preferenceName, MODE_PRIVATE)
+        if (migrationApplied || prefs.getBoolean("fresh_pairing_required", false)) {
+            Toast.makeText(this, R.string.security_fresh_pairing_notice, Toast.LENGTH_LONG).show()
+            prefs.edit().remove("fresh_pairing_required").commit()
+        }
         isPanicActive.value = prefs.getBoolean(panicStateKey, false)
 
         val persistedCmd = prefs.getString("last_power_command", null)

@@ -40,6 +40,18 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
     private static string SignUnlock(ECDsa key, string deviceFp, string requestId, string challenge, long ts) =>
         Sign(key, $"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{ts}");
 
+    private static byte[] TestWrap(byte[] plaintext)
+    {
+        byte[] envelope = new byte[4 + plaintext.Length];
+        "TEST"u8.CopyTo(envelope);
+        plaintext.CopyTo(envelope, 4);
+        return envelope;
+    }
+
+    private static byte[] TestUnwrap(byte[] envelope) => envelope.AsSpan(4).ToArray();
+    private static bool IsTestWrapped(byte[] envelope) =>
+        envelope.Length >= 4 && envelope.AsSpan(0, 4).SequenceEqual("TEST"u8);
+
     [Fact]
     public void Authorization_RequiresAValidEnrolledKeyDistinctFromIdentity()
     {
@@ -106,7 +118,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         var (_, unlockSpki) = CreateKey();
         try
         {
-            var trust = new TrustStore(logger, dir);
+            var trust = new TrustStore(logger, dir, TestWrap, TestUnwrap, IsTestWrapped);
             string fp = TrustStore.ComputeFingerprintOrNull(identitySpki)!;
             trust.AddOrUpdate(fp, "Phone", identitySpki, new[] { "POWER_ELEVATED" }, "2.0");
 
@@ -118,7 +130,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             trust.AddOrUpdate(fp, "Phone renamed", identitySpki, new[] { "MEDIA" }, "2.0");
             Assert.Equal(unlockSpki, trust.All().Single().UnlockPublicKeySpkiBase64);
 
-            var reloaded = new TrustStore(logger, dir);
+            var reloaded = new TrustStore(logger, dir, TestWrap, TestUnwrap, IsTestWrapped);
             Assert.Equal(unlockSpki, reloaded.All().Single().UnlockPublicKeySpkiBase64);
 
             var devices = new DeviceManager(logger, reloaded);
@@ -292,7 +304,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             var tokenStore = new TokenStore(dir);
             var inputForwarder = new InputForwarder(logger);
             var sessionManager = new SessionManager(deviceManager, logger);
-            var windowsIdentity = new WindowsIdentity(logger);
+            var windowsIdentity = WindowsIdentity.CreateForTesting(logger);
             var pairingManager = new PairingManager(eventBus, logger, windowsIdentity, deviceManager);
             var router = new PacketRouter(logger, capManager, eventBus, tokenStore, inputForwarder,
                 adminManager: null!, sessionManager, deviceManager: deviceManager);
