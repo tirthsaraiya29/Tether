@@ -130,7 +130,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             trust.AddOrUpdate(fp, "Phone renamed", identitySpki, new[] { "MEDIA" }, "2.0");
             Assert.Equal(unlockSpki, trust.All().Single().UnlockPublicKeySpkiBase64);
 
-            var reloaded = new TrustStore(logger, dir);
+            var reloaded = new TrustStore(logger, dir, TestWrap, TestUnwrap, IsTestWrapped);
             Assert.Equal(unlockSpki, reloaded.All().Single().UnlockPublicKeySpkiBase64);
 
             var devices = new DeviceManager(logger, reloaded);
