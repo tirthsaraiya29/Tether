@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Tether — Your Android phone and Windows PC, connected locally</title>
-  <meta name="description" content="Tether connects your Android phone and Windows PC over your local Wi-Fi. Unlock, control, and lock your PC from your phone — no cloud account needed.">
+  <title>Tether — Android, Windows and Linux connected locally</title>
+  <meta name="description" content="Tether connects an Android phone with Windows and Linux hosts over a local network. Pair trusted devices, use supported workstation controls and platform-specific sign-in integrations — no cloud relay required for local control.">
   <meta name="author" content="Tirth Saraiya">
   <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
   <meta name="color-scheme" content="dark">
@@ -26,7 +26,7 @@
 
   <!-- Open Graph / Facebook / LinkedIn / Discord -->
   <meta property="og:title" content="Tether — Your phone and PC, connected locally">
-  <meta property="og:description" content="Use your Android phone to unlock and control your Windows PC over your local Wi-Fi. No cloud account needed.">
+  <meta property="og:description" content="Connect Android with Windows or Linux over your local network. No cloud account or relay is required for local control.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://tether-control.vercel.app/">
   <meta property="og:site_name" content="Tether">
@@ -2057,7 +2057,7 @@
               <p class="feature-text">The controls live on your phone.</p>
             </div>
             <div class="feature">
-              <h3 class="feature-title">Windows companion</h3>
+              <h3 class="feature-title">Windows service / Linux daemon</h3>
               <p class="feature-text">A background service helps your PC respond.</p>
             </div>
             <div class="feature">
@@ -2100,7 +2100,7 @@
           </div>
           <div class="feature reveal" style="--reveal-delay: 0.25s;">
             <h3 class="feature-title">Send files locally</h3>
-            <p class="feature-text">File transfer is being developed, with the goal of keeping transfers on your local network.</p>
+            <p class="feature-text">File transfer is implemented through a separate host-side data plane with authorization and transfer limits. Availability and feature parity depend on the host platform and release.</p>
             <div class="feature-meta"><span class="chip">In development</span></div>
           </div>
           <div class="feature reveal" style="--reveal-delay: 0.3s;">
@@ -2195,7 +2195,7 @@
         <div class="faq reveal" style="--reveal-delay: 0.1s;">
           <details class="faq-item">
             <summary>What is Tether?</summary>
-            <div class="faq-body"><p>Tether connects an Android phone to a Windows PC so you can use your phone for a handful of useful PC controls.</p></div>
+            <div class="faq-body"><p>Tether connects an Android phone to supported Windows and Linux hosts for local device-assisted workstation controls. Platform-specific features are not necessarily at parity.</p></div>
           </details>
           <details class="faq-item">
             <summary>Does Tether use the cloud?</summary>
@@ -2215,7 +2215,7 @@
           </details>
           <details class="faq-item">
             <summary>Which devices are supported?</summary>
-            <div class="faq-body"><p>The current companion app is for Android 12 or newer and Windows 10/11 PCs. A native Linux release is in development and going through testing.</p></div>
+            <div class="faq-body"><p>The Android companion's current build configuration declares minSdk 27. Windows host support targets Windows 10/11; Linux host support is limited to the configurations documented in the repository. Linux host support is present in the repository as a separate daemon/PAM implementation. Distribution, architecture, display-manager and desktop-session support is limited; consult the Linux installation and compatibility guides before relying on it.</p></div>
           </details>
           <details class="faq-item">
             <summary>Is Tether free and open source?</summary>
@@ -2339,9 +2339,9 @@
           <img src="docs/assets/branding/tether-logo-64.png" alt="Tether" width="28" height="28" style="border-radius: 7px;" />
           <p style="font-weight: 600; color: var(--silver); font-size: 1.1rem; margin: 0;">Tether</p>
         </div>
-        <p>Your Android phone and Windows PC, connected directly over your local Wi-Fi. No cloud account needed.</p>
+        <p>Your Android phone and supported Windows/Linux host, connected over a local network. No cloud account needed.</p>
         <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px;">
-          <span class="chip">Windows 10 / 11</span>
+          <span class="chip">Windows 10 / 11 · Linux (supported configurations)</span>
           <span class="chip">Android 12+</span>
           <span class="chip">.NET and Kotlin</span>
         </div>
