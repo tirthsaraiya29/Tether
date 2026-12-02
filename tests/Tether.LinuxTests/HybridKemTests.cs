@@ -166,4 +166,28 @@ public sealed class HybridKemTests
         CryptographicOperations.ZeroMemory(frame);
     }
 
+    [Fact]
+    public void Tpm2LinuxSealer_DoesNotCreateReplacementKeyWhenUnsealing()
+    {
+        string testDir = Path.Combine(Path.GetTempPath(), "tether_sealer_missing_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(testDir);
+        string keyPath = Path.Combine(testDir, "secret-sealing.key");
+        byte[] secret = RandomNumberGenerator.GetBytes(32);
+        byte[]? sealedBlob = null;
+        try
+        {
+            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-missing-key", keyPath);
+            File.Delete(keyPath);
+            Assert.Throws<CryptographicException>(() =>
+                Tpm2LinuxSealer.UnsealSecret(sealedBlob!, "tether-missing-key", keyPath));
+            Assert.False(File.Exists(keyPath));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+            if (sealedBlob != null) CryptographicOperations.ZeroMemory(sealedBlob);
+            try { Directory.Delete(testDir, true); } catch { }
+        }
+    }
+
 }

@@ -81,7 +81,7 @@ public static class Tpm2LinuxSealer
         if (sealedBlob.Length > HostFileMagic.Length + 28 &&
             sealedBlob.AsSpan(0, HostFileMagic.Length).SequenceEqual(HostFileMagic))
         {
-            byte[] key = LoadOrCreateFallbackKey(fallbackKeyPath);
+            byte[] key = ReadExistingFallbackKey(fallbackKeyPath);
             var nonce = sealedBlob.AsSpan(HostFileMagic.Length, 12);
             var tag = sealedBlob.AsSpan(HostFileMagic.Length + 12, 16);
             var cipher = sealedBlob.AsSpan(HostFileMagic.Length + 28);
@@ -158,6 +158,17 @@ public static class Tpm2LinuxSealer
                 CryptographicOperations.ZeroMemory(freshKey);
             }
         }
+    }
+
+    private static byte[] ReadExistingFallbackKey(string? keyPath)
+    {
+        string path = keyPath ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "tether",
+            "secret-sealing.key");
+        if (!File.Exists(path))
+            throw new CryptographicException("Host secret sealing key is missing; refusing to create a replacement while unsealing.");
+        return ReadFallbackKey(path);
     }
 
     private static byte[] ReadFallbackKey(string path)

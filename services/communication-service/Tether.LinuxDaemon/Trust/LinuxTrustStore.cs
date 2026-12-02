@@ -204,7 +204,7 @@ public sealed class LinuxTrustStore
         if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
             throw new IOException("Linux trust store purge could not be persisted completely.");
 
-        _logger.Info("Linux trust store: purged all paired devices and prior wrapping material.");
+        _logger.Info("Linux trust store: purged all paired devices, trust snapshots, and the previous trust master key.");
     }
 
     public static string? ComputeFingerprintOrNull(string spkiBase64)
