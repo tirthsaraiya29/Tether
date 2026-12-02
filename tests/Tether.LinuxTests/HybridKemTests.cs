@@ -84,4 +84,28 @@ public sealed class HybridKemTests
         CryptographicOperations.ZeroMemory(secret);
         CryptographicOperations.ZeroMemory(unsealed);
     }
+
+    [Fact]
+    public void HybridSessionCipher_InvalidAuthenticationDoesNotConsumeSequence()
+    {
+        byte[] sendKey = RandomNumberGenerator.GetBytes(32);
+        byte[] recvKey = RandomNumberGenerator.GetBytes(32);
+        byte[] message = Encoding.UTF8.GetBytes("authenticated frame");
+
+        using var sender = new HybridSessionCipher(sendKey, recvKey);
+        using var receiver = new HybridSessionCipher(recvKey, sendKey);
+
+        byte[] validFrame = sender.EncryptFrame(message);
+        byte[] tamperedFrame = (byte[])validFrame.Clone();
+        tamperedFrame[^1] ^= 0x01;
+
+        Assert.Throws<CryptographicException>(() => receiver.DecryptFrame(tamperedFrame));
+        Assert.Equal(message, receiver.DecryptFrame(validFrame));
+
+        byte[] nextFrame = sender.EncryptFrame(Encoding.UTF8.GetBytes("next"));
+        Assert.Equal(Encoding.UTF8.GetBytes("next"), receiver.DecryptFrame(nextFrame));
+
+        CryptographicOperations.ZeroMemory(sendKey);
+        CryptographicOperations.ZeroMemory(recvKey);
+    }
 }
