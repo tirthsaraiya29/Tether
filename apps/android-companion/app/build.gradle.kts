@@ -11,8 +11,8 @@ android {
         applicationId = "com.tether.phone"
         minSdk = 27
         targetSdk = 37
-        versionCode = 16
-        versionName = "1.2.4"
+        versionCode = 17
+        versionName = "1.2.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
