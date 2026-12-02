@@ -15,8 +15,7 @@ namespace Tether.CommunicationService.Security;
 internal static class FreshPairingMigration
 {
     private const int CurrentVersion = 1;
-    private const string MigrationKeyPath = @"SOFTWARE\Tether\Security";
-    private const string IdentitySubject = "CN=Tether Windows Identity";
+    private const string MigrationKeyPath = @"SOFTWARE\TetherMigration\Security";
     private static readonly object Gate = new();
 
     public static void Apply()
