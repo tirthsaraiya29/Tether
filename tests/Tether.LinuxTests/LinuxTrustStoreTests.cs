@@ -140,7 +140,7 @@ public class LinuxTrustStoreTests : IDisposable
         File.WriteAllBytes(trustFile, encryptedStore);
         CryptographicOperations.ZeroMemory(encryptedStore);
 
-        Assert.Throws<CryptographicException>(() => new LinuxTrustStore(_logger, _config));
+        Assert.ThrowsAny<CryptographicException>(() => new LinuxTrustStore(_logger, _config));
     }
 
     [Fact]
