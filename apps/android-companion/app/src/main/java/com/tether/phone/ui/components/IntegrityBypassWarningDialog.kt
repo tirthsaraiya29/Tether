@@ -14,10 +14,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tether.phone.ui.theme.*
@@ -140,7 +142,7 @@ fun IntegrityBypassWarningDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = LiquidCyan,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.4f,
+                    letterSpacing = 1.4.sp,
                 )
 
                 Column(
@@ -189,7 +191,7 @@ fun IntegrityBypassWarningDialog(
                         style = MaterialTheme.typography.labelSmall,
                         color = AlertRed,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1f,
+                        letterSpacing = 1.1.sp,
                     )
                 }
 
