@@ -96,7 +96,7 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
     [Fact]
     public void PurgeStoredSecrets_RemovesVaultPasswordAndFallbackCredentials()
     {
-        string rootPath = @"Software\\TetherVaultAclTests\\" + Guid.NewGuid().ToString("N");
+        string rootPath = @"Software\TetherVaultAclTests\" + Guid.NewGuid().ToString("N");
         using var root = Registry.CurrentUser.CreateSubKey(rootPath, true);
         Assert.NotNull(root);
 
