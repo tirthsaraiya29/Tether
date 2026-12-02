@@ -45,14 +45,31 @@ public sealed class TrustStore
     private static readonly byte[] DpapiEntropy = "Tether_TrustStore_DPAPI_Entropy_v1"u8.ToArray();
     private static readonly object _fileLock = new();
     private readonly ITetherLogger _logger;
+    private readonly Func<byte[], byte[]> _wrapSecret;
+    private readonly Func<byte[], byte[]> _unwrapSecret;
+    private readonly Func<byte[], bool> _isTpmWrapped;
     private readonly object _gate = new();
     private readonly Dictionary<string, TrustedPhone> _byFingerprint = new(StringComparer.OrdinalIgnoreCase);
 
     public TrustStore(ITetherLogger logger, string? customDataDir = null)
+        : this(logger, customDataDir,
+            bytes => WindowsTpmCng.WrapSecret(bytes),
+            bytes => WindowsTpmCng.UnwrapSecret(bytes),
+            WindowsTpmCng.IsTpmWrapped)
+    {
+    }
+
+    // Internal test seam; production construction always selects TPM-backed wrapping.
+    internal TrustStore(ITetherLogger logger, string? customDataDir,
+        Func<byte[], byte[]> wrapSecret, Func<byte[], byte[]> unwrapSecret,
+        Func<byte[], bool> isTpmWrapped)
     {
         _logger = logger;
         _dataDir = customDataDir ?? DefaultDataDir;
         _dataFile = Path.Combine(_dataDir, "trust.json");
+        _wrapSecret = wrapSecret ?? throw new ArgumentNullException(nameof(wrapSecret));
+        _unwrapSecret = unwrapSecret ?? throw new ArgumentNullException(nameof(unwrapSecret));
+        _isTpmWrapped = isTpmWrapped ?? throw new ArgumentNullException(nameof(isTpmWrapped));
         Load();
     }
 
@@ -253,9 +270,9 @@ public sealed class TrustStore
                 json = Encoding.UTF8.GetString(rawBytes);
                 wasPlaintext = true;
             }
-            else if (Security.WindowsTpmCng.IsTpmWrapped(rawBytes))
+            else if (_isTpmWrapped(rawBytes))
             {
-                byte[] plainBytes = Security.WindowsTpmCng.UnwrapSecret(rawBytes);
+                byte[] plainBytes = _unwrapSecret(rawBytes);
                 try { json = Encoding.UTF8.GetString(plainBytes); }
                 finally { CryptographicOperations.ZeroMemory(plainBytes); }
             }
@@ -336,7 +353,7 @@ public sealed class TrustStore
                 var json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
                 byte[] plainBytes = Encoding.UTF8.GetBytes(json);
                 byte[] cipherBytes;
-                try { cipherBytes = Security.WindowsTpmCng.WrapSecret(plainBytes); }
+                try { cipherBytes = _wrapSecret(plainBytes); }
                 finally { CryptographicOperations.ZeroMemory(plainBytes); }
 
                 string tempFile = Path.Combine(_dataDir, $"trust_{Guid.NewGuid():N}.tmp");
