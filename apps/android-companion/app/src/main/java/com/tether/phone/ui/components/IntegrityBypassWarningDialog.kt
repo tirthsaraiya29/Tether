@@ -67,14 +67,16 @@ fun IntegrityBypassWarningDialog(
                 val now = SystemClock.elapsedRealtime()
                 val stepDp = with(density) { consumed.y.toDp().value }
                 val previous = lastUserScrollAt.longValue
-                val elapsed = if (previous == 0L) 100L else (now - previous).coerceAtLeast(1L)
+                val gap = if (previous == 0L) Long.MAX_VALUE else now - previous
+                val newGesture = gap > 250L
+                val elapsed = if (newGesture) 100L else gap.coerceAtLeast(1L)
                 val speedDpPerSecond = abs(stepDp) * 1000f / elapsed.toFloat()
                 lastUserScrollAt.longValue = now
 
                 // Track net position, not cumulative movement, so repeatedly moving
-                // over the same paragraph cannot fake a complete read. Reject fast
-                // swipes and large single-frame jumps in either direction.
-                val tooFast = if (previous == 0L) {
+                // over the same paragraph cannot fake a complete read. Treat the
+                // first movement after a pause as a new gesture and reject fast swipes.
+                val tooFast = if (newGesture) {
                     abs(stepDp) > 8f
                 } else {
                     abs(stepDp) > 28f || speedDpPerSecond > 450f
