@@ -58,7 +58,7 @@ graph TD
 - **Packet Router:** Dispatches binary input frames (type 0x05) directly to `LinuxUinputInjector` and JSON command/telemetry frames to `LinuxPacketRouter`.
 
 ### 2. Authentication & PAM Integration
-- **Socket:** Domain socket at `/run/tether/auth.sock` with permissions and ownership established by the daemon's socket setup routine; inspect `LinuxPamAuthServer` for the current runtime values (do not assume a world-writable socket).
+- **Socket:** Domain socket at `/run/tether/auth.sock` with directory mode `0755` and socket mode `0666` in the current implementation. The socket is therefore filesystem-accessible to local users; the daemon must enforce authorization using kernel `SO_PEERCRED` and request/service validation. Do not treat the socket mode itself as an access-control boundary.
 - **Peer Verification:** Kernel-enforced `SO_PEERCRED` checks verify the caller process UID.
 - **Service Whitelist:** Enforces that only authorized display manager services (`gdm-password`, `sddm`, `lightdm`, `login`, `tether-greeter`, `tetherctl-unlock`) can consume mobile unlock grants.
 - **Native Password Fallback:** When no mobile unlock grant is armed, `pam_tether.so` immediately returns `PAM_AUTHINFO_UNAVAIL`, smoothly handing execution to the native password module (`pam_unix.so`).
