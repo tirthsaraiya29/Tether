@@ -9,6 +9,7 @@ using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Tether.Shared.Logging;
+using Tether.CommunicationService.Security;
 
 namespace Tether.CommunicationService.Trust;
 
