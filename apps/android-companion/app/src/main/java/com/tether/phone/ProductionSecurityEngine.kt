@@ -72,10 +72,12 @@ class ProductionSecurityEngine {
     }
 
     /**
-     * Prefer StrongBox when available, but do not make it a launch requirement. Some
-     * AndroidKeyStore implementations cannot provide StrongBox or cannot satisfy a
-     * particular key configuration. Only the explicit platform unavailable exception
-     * triggers fallback; unrelated key-generation errors remain fatal.
+     * Prefer StrongBox when available, but do not make it a launch requirement. StrongBox
+     * implementations support a smaller set of key authorizations than the regular
+     * AndroidKeyStore provider. In particular, some reject raw ECDSA (DIGEST_NONE), which
+     * TLS 1.3 needs for CertificateVerify. Retry the same key policy in the default
+     * AndroidKeyStore security level only for an explicit StrongBox-unavailable condition
+     * or a provider-reported unsupported-digest failure. All other failures remain fatal.
      */
     private fun <T> generateWithStrongBoxFallback(generate: (useStrongBox: Boolean) -> T): T {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return generate(false)
@@ -83,16 +85,23 @@ class ProductionSecurityEngine {
             generate(true)
         } catch (error: Exception) {
             var cause: Throwable? = error
-            var unavailable = false
+            var strongBoxUnavailable = false
+            var providerFailure = false
+            var unsupportedDigest = false
             while (cause != null) {
-                if (cause is StrongBoxUnavailableException) {
-                    unavailable = true
-                    break
+                if (cause is StrongBoxUnavailableException) strongBoxUnavailable = true
+                if (cause is java.security.ProviderException) providerFailure = true
+                if (cause.message?.contains("Unsupported digest", ignoreCase = true) == true) {
+                    unsupportedDigest = true
                 }
                 cause = cause.cause
             }
-            if (!unavailable) throw error
-            Log.w(TAG, "StrongBox unavailable for this key configuration; retrying with the default AndroidKeyStore provider.", error)
+            if (!strongBoxUnavailable && !(providerFailure && unsupportedDigest)) throw error
+            Log.w(
+                TAG,
+                "StrongBox cannot satisfy this key configuration; retrying the unchanged policy with the default AndroidKeyStore security level.",
+                error,
+            )
             generate(false)
         }
     }
@@ -224,7 +233,7 @@ class ProductionSecurityEngine {
                     KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
                 )
                     .setCertificateSubject(X500Principal("CN=TetherAndroidDevice, O=Tether, OU=Mobile"))
-                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA512)
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)
                     .setKeySize(256)
 
                 // This is a device identity key used for transport and pairing proofs, not a
