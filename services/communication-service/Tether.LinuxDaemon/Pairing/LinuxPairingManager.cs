@@ -105,7 +105,10 @@ public sealed class LinuxPairingManager
         byte[] initBytes,
         string pakeVersion,
         string phoneCapabilities = "",
-        string source = "")
+        string source = "",
+        bool pqc = false,
+        string? hybridX25519Pub = null,
+        string? hybridMlKem768Ct = null)
     {
         // Capacity checks and insertion must be atomic across concurrent handshake requests.
         string sourceKey = NormalizeSource(source);
@@ -170,11 +173,13 @@ public sealed class LinuxPairingManager
             PublicKey = hostSpkiBase64,
             Status = HandshakeStatus.PairingPending,
             Capabilities = hostCapabilities,
-            Pqc = false,
             Os = "linux",
             RequestId = requestId,
             Commitment = "",
             PairingProtocol = PakeProtocol.Version,
+            Pqc = pqc,
+            HybridX25519Pub = hybridX25519Pub,
+            HybridMlKem768Ct = hybridMlKem768Ct,
             PakeRound1 = PakeProtocol.ToWire(serverRound1)
         };
 

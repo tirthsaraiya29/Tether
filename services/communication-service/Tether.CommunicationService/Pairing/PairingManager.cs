@@ -120,7 +120,10 @@ public sealed class PairingManager
         byte[] initBytes,
         string phoneCapabilities = "",
         string source = "",
-        string pakeVersion = "")
+        string pakeVersion = "",
+        bool pqc = false,
+        string? hybridX25519Pub = null,
+        string? hybridMlKem768Ct = null)
     {
         CleanupExpired();
 
@@ -187,10 +190,12 @@ public sealed class PairingManager
             PublicKey = winSpkiBase64,
             Status = HandshakeStatus.PairingPending,
             Capabilities = winCapabilities,
-            Pqc = false,
             RequestId = requestId,
             Commitment = "",
             PairingProtocol = PakeProtocol.Version,
+            Pqc = pqc,
+            HybridX25519Pub = hybridX25519Pub,
+            HybridMlKem768Ct = hybridMlKem768Ct,
             PakeRound1 = PakeProtocol.ToWire(serverRound1),
         };
 

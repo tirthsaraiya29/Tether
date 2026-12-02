@@ -22,6 +22,8 @@ public sealed record HandshakeInit
     [JsonPropertyName("isPairingRequested")] public bool IsPairingRequested { get; init; }
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
     [JsonPropertyName("pake")] public string Pake { get; init; } = "";
+    [JsonPropertyName("hybridX25519Pub")] public string HybridX25519Pub { get; init; } = "";
+    [JsonPropertyName("hybridMlKem768Pub")] public string HybridMlKem768Pub { get; init; } = "";
 }
 
 public sealed record HandshakeResponse
@@ -34,6 +36,8 @@ public sealed record HandshakeResponse
     [JsonPropertyName("status")] public string Status { get; init; } = HandshakeStatus.Unpaired;
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
     [JsonPropertyName("pqc")] public bool Pqc { get; init; }
+    [JsonPropertyName("hybridX25519Pub")] public string? HybridX25519Pub { get; init; }
+    [JsonPropertyName("hybridMlKem768Ct")] public string? HybridMlKem768Ct { get; init; }
     [JsonPropertyName("os")] public string Os { get; init; } = "linux";
     [JsonPropertyName("requestId")] public string? RequestId { get; init; }
     [JsonPropertyName("commitment")] public string? Commitment { get; init; }

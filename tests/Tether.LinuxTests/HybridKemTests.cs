@@ -1,0 +1,87 @@
+using System;
+using System.Security.Cryptography;
+using System.Text;
+using Org.BouncyCastle.Crypto.Agreement;
+using Org.BouncyCastle.Crypto.Generators;
+using Org.BouncyCastle.Crypto.Kems;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Security;
+using Tether.Shared.Security;
+using Xunit;
+
+namespace Tether.LinuxTests;
+
+public sealed class HybridKemTests
+{
+    [Fact]
+    public void HybridKem_RoundTrip_EncryptsAndDecryptsFrames()
+    {
+        var rng = new SecureRandom();
+        var xGen = new X25519KeyPairGenerator();
+        xGen.Init(new X25519KeyGenerationParameters(rng));
+        var clientXPair = xGen.GenerateKeyPair();
+        var clientXPriv = (X25519PrivateKeyParameters)clientXPair.Private;
+        var clientXPub = (X25519PublicKeyParameters)clientXPair.Public;
+
+        var kGen = new MLKemKeyPairGenerator();
+        kGen.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_768));
+        var clientKPair = kGen.GenerateKeyPair();
+        var clientKPriv = (MLKemPrivateKeyParameters)clientKPair.Private;
+        var clientKPub = (MLKemPublicKeyParameters)clientKPair.Public;
+
+        byte[] hostSpki = RandomNumberGenerator.GetBytes(91);
+        byte[] phoneSpki = RandomNumberGenerator.GetBytes(91);
+
+        var (serverXPubB64, mlKemCtB64, serverCipher) = HybridKemExchange.ServerEncapsulate(
+            Convert.ToBase64String(clientXPub.GetEncoded()),
+            Convert.ToBase64String(clientKPub.GetEncoded()),
+            hostSpki,
+            phoneSpki);
+
+        byte[] xShared = new byte[32];
+        var agreement = new X25519Agreement();
+        agreement.Init(clientXPriv);
+        agreement.CalculateAgreement(new X25519PublicKeyParameters(Convert.FromBase64String(serverXPubB64), 0), xShared, 0);
+
+        var decap = new MLKemDecapsulator(MLKemParameters.ml_kem_768);
+        decap.Init(clientKPriv);
+        byte[] ct = Convert.FromBase64String(mlKemCtB64);
+        byte[] kShared = new byte[32];
+        decap.Decapsulate(ct, 0, ct.Length, kShared, 0, kShared.Length);
+
+        byte[] ikm = new byte[64];
+        Buffer.BlockCopy(xShared, 0, ikm, 0, 32);
+        Buffer.BlockCopy(kShared, 0, ikm, 32, 32);
+
+        byte[] salt = SHA256.HashData([.. "Tether-Hybrid-X25519-MLKEM768-v1"u8, .. hostSpki, .. phoneSpki]);
+        byte[] okm = HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, 64, salt, "Tether-Hybrid-Session-Keys-v1"u8.ToArray());
+
+        using var clientCipher = new HybridSessionCipher(sendKey: okm[..32], recvKey: okm[32..64]);
+        using (serverCipher)
+        {
+            byte[] msg1 = Encoding.UTF8.GetBytes("{\"type\":\"PING\"}");
+            byte[] enc1 = clientCipher.EncryptFrame(msg1);
+            Assert.Equal(msg1, serverCipher.DecryptFrame(enc1));
+
+            byte[] msg2 = Encoding.UTF8.GetBytes("{\"type\":\"PONG\"}");
+            byte[] enc2 = serverCipher.EncryptFrame(msg2);
+            Assert.Equal(msg2, clientCipher.DecryptFrame(enc2));
+        }
+
+        CryptographicOperations.ZeroMemory(xShared);
+        CryptographicOperations.ZeroMemory(kShared);
+        CryptographicOperations.ZeroMemory(ikm);
+        CryptographicOperations.ZeroMemory(okm);
+    }
+
+    [Fact]
+    public void Tpm2LinuxSealer_RoundTrip_PreservesSecret()
+    {
+        byte[] secret = RandomNumberGenerator.GetBytes(32);
+        byte[] sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-test");
+        byte[] unsealed = Tpm2LinuxSealer.UnsealSecret(sealedBlob, "tether-test");
+        Assert.Equal(secret, unsealed);
+        CryptographicOperations.ZeroMemory(secret);
+        CryptographicOperations.ZeroMemory(unsealed);
+    }
+}

@@ -151,16 +151,12 @@ class ProductionSecurityEngine {
                 return builder.build()
             }
 
-            try {
-                kpg.initialize(createSpec(useStrongBox = true))
-                kpg.generateKeyPair()
-                Log.i(TAG, "EC identity key pair successfully created in hardware enclave (StrongBox preference).")
-            } catch (e: Exception) {
-                Log.w(TAG, "StrongBox unavailable for identity key (${e.message}); using standard AndroidKeyStore TEE...")
-                kpg.initialize(createSpec(useStrongBox = false))
-                kpg.generateKeyPair()
-                Log.i(TAG, "EC identity key pair successfully created in AndroidKeyStore.")
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                throw SecurityException("StrongBox hardware keystore requires Android P (API 28+)")
             }
+            kpg.initialize(createSpec(useStrongBox = true))
+            kpg.generateKeyPair()
+            Log.i(TAG, "EC identity key pair created in StrongBox hardware keystore.")
             cachedPublicKeyBytes = null
         }
     }
@@ -190,15 +186,12 @@ class ProductionSecurityEngine {
                 return builder.build()
             }
 
-            try {
-                keyGenerator.init(createStorageSpec(useStrongBox = true))
-                keyGenerator.generateKey()
-                Log.i(TAG, "AES-256 storage key successfully created with StrongBox preference.")
-            } catch (e: Exception) {
-                Log.w(TAG, "StrongBox unavailable for storage key (${e.message}); using standard AndroidKeyStore TEE...")
-                keyGenerator.init(createStorageSpec(useStrongBox = false))
-                keyGenerator.generateKey()
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                throw SecurityException("StrongBox hardware keystore requires Android P (API 28+)")
             }
+            keyGenerator.init(createStorageSpec(useStrongBox = true))
+            keyGenerator.generateKey()
+            Log.i(TAG, "AES-256 storage key created in StrongBox hardware keystore.")
         }
     }
 
@@ -263,14 +256,11 @@ class ProductionSecurityEngine {
             return builder.build()
         }
 
-        try {
-            kpg.initialize(createSpec(useStrongBox = true))
-            kpg.generateKeyPair()
-        } catch (e: Exception) {
-            Log.w(TAG, "StrongBox unavailable for unlock key (${e.message}); using standard AndroidKeyStore TEE...")
-            kpg.initialize(createSpec(useStrongBox = false))
-            kpg.generateKeyPair()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            throw SecurityException("StrongBox hardware keystore requires Android P (API 28+)")
         }
+        kpg.initialize(createSpec(useStrongBox = true))
+        kpg.generateKeyPair()
     }
 
     fun getUnlockPublicKeyBytes(): ByteArray {

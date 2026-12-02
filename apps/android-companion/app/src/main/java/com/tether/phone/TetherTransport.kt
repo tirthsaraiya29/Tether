@@ -35,6 +35,7 @@ interface TetherTransport {
     fun readFrame(maxSizeBytes: Int = 1024 * 1024): ByteArray?
     fun getPeerCertificate(): X509Certificate?
     fun getPeerIdentityFingerprint(): String?
+    fun enableHybridSessionCipher(cipher: HybridSessionCipher) {}
 }
 
 internal fun resolveAuthoritativePinnedKey(
@@ -338,12 +339,22 @@ class TetherTlsTransport(
         return sslContext
     }
 
+    @Volatile
+    private var hybridCipher: HybridSessionCipher? = null
+
+    override fun enableHybridSessionCipher(cipher: HybridSessionCipher) {
+        hybridCipher?.close()
+        hybridCipher = cipher
+    }
+
     @Synchronized
     override fun disconnect(reason: String) {
         if (!connected && (sslSocket == null) && (rawSocket == null)) return
         val safeReason = sanitizeLog(reason)
         Log.i(TAG, "Disconnecting TLS transport (gen=$generationId): $safeReason")
         connected = false
+        try { hybridCipher?.close() } catch (_: Exception) {}
+        hybridCipher = null
         try { dataInputStream?.close() } catch (_: Exception) {}
         try { dataOutputStream?.close() } catch (_: Exception) {}
         try { sslSocket?.close() } catch (_: Exception) {}
@@ -360,11 +371,12 @@ class TetherTlsTransport(
 
     override fun sendFrame(data: ByteArray) {
         if (!isConnected()) throw IllegalStateException("Transport disconnected")
-        if (data.size > MAX_FRAME_SIZE) throw IllegalArgumentException("Frame size ${data.size} exceeds maximum limit of $MAX_FRAME_SIZE bytes")
+        val payload = hybridCipher?.encryptFrame(data) ?: data
+        if (payload.size > MAX_FRAME_SIZE) throw IllegalArgumentException("Frame size ${payload.size} exceeds maximum limit of $MAX_FRAME_SIZE bytes")
         val dos = dataOutputStream ?: throw IllegalStateException("OutputStream null")
         synchronized(dos) {
-            dos.writeInt(data.size)
-            dos.write(data)
+            dos.writeInt(payload.size)
+            dos.write(payload)
             dos.flush()
         }
     }
@@ -410,7 +422,7 @@ class TetherTlsTransport(
             return null
         }
 
-        return buffer
+        return hybridCipher?.decryptFrame(buffer) ?: buffer
     }
 
     override fun getPeerCertificate(): X509Certificate? = peerCertificate

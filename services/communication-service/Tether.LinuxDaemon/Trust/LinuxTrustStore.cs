@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Tether.LinuxDaemon.Config;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.Trust;
 
@@ -195,7 +196,10 @@ public sealed class LinuxTrustStore
         {
             try
             {
-                byte[] existingKey = File.ReadAllBytes(_keyFile);
+                byte[] rawBlob = File.ReadAllBytes(_keyFile);
+                byte[] existingKey = rawBlob.Length == 32
+                    ? rawBlob
+                    : Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust");
                 if (existingKey.Length == 32)
                 {
                     return existingKey;
@@ -214,7 +218,8 @@ public sealed class LinuxTrustStore
         try
         {
             string tmpKeyFile = _keyFile + ".tmp";
-            File.WriteAllBytes(tmpKeyFile, freshKey);
+            byte[] sealedKey = Tpm2LinuxSealer.SealSecret(freshKey, "tether-linux-trust");
+            File.WriteAllBytes(tmpKeyFile, sealedKey);
 
             if (OperatingSystem.IsLinux())
             {

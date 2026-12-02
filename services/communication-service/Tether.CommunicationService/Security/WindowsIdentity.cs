@@ -73,15 +73,23 @@ public sealed class WindowsIdentity : IDisposable
             }
         }
 
-        // 2. No valid identity found in any store. Generate a new one in the preferred store location.
+        // 2. No valid identity found in any store. Generate a new TPM 2.0 CNG-backed key.
         var targetStoreLocation = IsAdministrator() ? StoreLocation.LocalMachine : StoreLocation.CurrentUser;
-        var targetKeyFlags = targetStoreLocation == StoreLocation.LocalMachine
-            ? X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet
-            : X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet;
+        var cngOptions = targetStoreLocation == StoreLocation.LocalMachine
+            ? CngKeyCreationOptions.MachineKey | CngKeyCreationOptions.OverwriteExistingKey
+            : CngKeyCreationOptions.OverwriteExistingKey;
 
-        _logger.Warning($"Generating new Tether identity certificate (ECDSA P-256, self-signed, 10y, Store={targetStoreLocation}).");
+        _logger.Warning($"Generating new Tether identity certificate (TPM 2.0 CNG ECDSA P-256, self-signed, 10y, Store={targetStoreLocation}).");
 
-        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var cngParams = new CngKeyCreationParameters
+        {
+            Provider = CngProvider.MicrosoftPlatformCryptoProvider,
+            ExportPolicy = CngExportPolicies.None,
+            KeyUsage = CngKeyUsages.Signing,
+            KeyCreationOptions = cngOptions
+        };
+        using var cngKey = CngKey.Create(CngAlgorithm.ECDsaP256, "TetherWindowsIdentity_TPM", cngParams);
+        using var ecdsa = new ECDsaCng(cngKey);
         var req = new CertificateRequest(new X500DistinguishedName(SubjectDn), ecdsa, HashAlgorithmName.SHA256);
 
         req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
@@ -120,13 +128,8 @@ public sealed class WindowsIdentity : IDisposable
         var notBefore = DateTimeOffset.UtcNow.AddDays(-1);
         var notAfter = DateTimeOffset.UtcNow.AddYears(10);
 
-        string ephemeralPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        using var ephemeral = req.CreateSelfSigned(notBefore, notAfter);
-        var pfx = ephemeral.Export(X509ContentType.Pfx, ephemeralPassword);
-
-#pragma warning disable SYSLIB0057
-        var persisted = new X509Certificate2(pfx, ephemeralPassword, targetKeyFlags);
-#pragma warning restore SYSLIB0057
+        // Private key remains non-exportable inside the TPM 2.0; never export PFX to memory or disk.
+        var persisted = req.CreateSelfSigned(notBefore, notAfter);
 
         try { persisted.FriendlyName = FriendlyName; } catch { }
         try

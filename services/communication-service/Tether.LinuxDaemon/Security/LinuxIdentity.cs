@@ -50,7 +50,25 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         {
             try
             {
-                string pwd = File.Exists(keyFile) ? File.ReadAllText(keyFile).Trim() : "";
+                byte[]? pwdBytes = null;
+                string pwd = "";
+                if (File.Exists(keyFile))
+                {
+                    byte[] rawKey = File.ReadAllBytes(keyFile);
+                    try
+                    {
+                        pwdBytes = Tpm2LinuxSealer.UnsealSecret(rawKey, "tether-linux-identity");
+                        pwd = System.Text.Encoding.UTF8.GetString(pwdBytes);
+                    }
+                    catch
+                    {
+                        pwd = System.Text.Encoding.UTF8.GetString(rawKey).Trim();
+                    }
+                    finally
+                    {
+                        if (pwdBytes != null) CryptographicOperations.ZeroMemory(pwdBytes);
+                    }
+                }
                 var cert = X509CertificateLoader.LoadPkcs12FromFile(certPath, pwd, X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
                 if (cert.HasPrivateKey && cert.NotAfter > DateTime.UtcNow.AddDays(30) && CanSign(cert))
                 {
@@ -109,6 +127,10 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         var generatedCert = req.CreateSelfSigned(notBefore, notAfter);
         byte[] rawPassword = RandomNumberGenerator.GetBytes(32);
         string certPassword = Convert.ToBase64String(rawPassword);
+        byte[] certPwdBytes = System.Text.Encoding.UTF8.GetBytes(certPassword);
+        byte[] sealedPwd = Tpm2LinuxSealer.SealSecret(certPwdBytes, "tether-linux-identity");
+        CryptographicOperations.ZeroMemory(rawPassword);
+        CryptographicOperations.ZeroMemory(certPwdBytes);
 
         byte[] pfxBytes = generatedCert.Export(X509ContentType.Pfx, certPassword);
 
@@ -116,7 +138,8 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         string tmpKey = keyFile + ".tmp";
 
         File.WriteAllBytes(tmpCert, pfxBytes);
-        File.WriteAllText(tmpKey, certPassword);
+        CryptographicOperations.ZeroMemory(pfxBytes);
+        File.WriteAllBytes(tmpKey, sealedPwd);
 
         if (OperatingSystem.IsLinux())
         {

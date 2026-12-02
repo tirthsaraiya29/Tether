@@ -101,6 +101,8 @@ public sealed class LinuxSession : IDisposable
     public void RecordPongReceived()
         => Interlocked.Exchange(ref _lastFrameReceivedTicks, DateTime.UtcNow.Ticks);
 
+    private HybridSessionCipher? _hybridCipher;
+
     public async Task WriteJsonFrameSafeAsync<T>(T payload, CancellationToken ct)
     {
         var stream = (Stream?)_tls ?? _testStream;
@@ -108,7 +110,17 @@ public sealed class LinuxSession : IDisposable
         await _writeLock.WaitAsync(ct);
         try
         {
-            await FrameCodec.WriteJsonFrameAsync(stream, payload, ct);
+            if (_hybridCipher != null)
+            {
+                var plain = JsonSerializer.SerializeToUtf8Bytes(payload, FrameCodec.JsonOptions);
+                var enc = _hybridCipher.EncryptFrame(plain);
+                CryptographicOperations.ZeroMemory(plain);
+                await FrameCodec.WriteFrameAsync(stream, enc, ct);
+            }
+            else
+            {
+                await FrameCodec.WriteJsonFrameAsync(stream, payload, ct);
+            }
         }
         finally
         {
@@ -123,7 +135,8 @@ public sealed class LinuxSession : IDisposable
         await _writeLock.WaitAsync(ct);
         try
         {
-            await FrameCodec.WriteFrameAsync(stream, payload, ct);
+            var toSend = _hybridCipher != null ? _hybridCipher.EncryptFrame(payload) : payload;
+            await FrameCodec.WriteFrameAsync(stream, toSend, ct);
         }
         finally
         {
@@ -259,6 +272,26 @@ public sealed class LinuxSession : IDisposable
             return false;
         }
 
+        string? serverX25519Pub = null;
+        string? mlKemCt = null;
+        HybridSessionCipher? pendingHybridCipher = null;
+        if (!string.IsNullOrEmpty(init.HybridX25519Pub) && !string.IsNullOrEmpty(init.HybridMlKem768Pub))
+        {
+            try
+            {
+                (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
+                    init.HybridX25519Pub, init.HybridMlKem768Pub,
+                    _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"LinuxSession [{SessionId}]: Hybrid X25519+ML-KEM-768 encapsulation failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        try
+        {
         var trusted = _trustStore.FindByFingerprint(phoneFp);
         bool isAlreadyPaired = trusted != null;
 
@@ -295,7 +328,9 @@ public sealed class LinuxSession : IDisposable
                 PublicKey = _identity.GetPublicKeySpkiBase64(),
                 Status = HandshakeStatus.Paired,
                 Capabilities = ServerCapabilities,
-                Pqc = false,
+                Pqc = pendingHybridCipher != null,
+                HybridX25519Pub = serverX25519Pub,
+                HybridMlKem768Ct = mlKemCt,
                 Os = "linux",
                 ServerNonce = serverNonceB64
             };
@@ -325,7 +360,10 @@ public sealed class LinuxSession : IDisposable
                 return false;
             }
 
+            CryptographicOperations.ZeroMemory(serverNonce);
             await WriteJsonFrameSafeAsync(new { type = "HANDSHAKE_VERIFIED", status = "OK" }, proofCts.Token);
+            _hybridCipher = pendingHybridCipher;
+            pendingHybridCipher = null;
             Device = _deviceManager.GetDevice(phoneFp) ?? LinuxDevice.FromRecord(trusted);
             _logger.Info($"LinuxSession [{SessionId}]: Proof verified for '{Device.DisplayName}'. Reconnect successful!");
             return true;
@@ -346,7 +384,10 @@ public sealed class LinuxSession : IDisposable
             initFrameBytes,
             init.Pake,
             phoneCapabilities: init.Capabilities,
-            source: RemoteAddress);
+            source: RemoteAddress,
+            pqc: pendingHybridCipher != null,
+            hybridX25519Pub: serverX25519Pub,
+            hybridMlKem768Ct: mlKemCt);
 
         if (pairResp.Status == HandshakeStatus.PairingDenied)
         {
@@ -523,6 +564,8 @@ public sealed class LinuxSession : IDisposable
                         os = "linux"
                     }, pairingCts.Token);
 
+                    _hybridCipher = pendingHybridCipher;
+                    pendingHybridCipher = null;
                     Device = _deviceManager.GetDevice(phoneFp) ??
                              LinuxDevice.FromRecord(_trustStore.FindByFingerprint(phoneFp)!);
                     _logger.Info($"LinuxSession [{SessionId}]: PAKE pairing successfully finalized for '{phoneFp}'.");
@@ -540,6 +583,11 @@ public sealed class LinuxSession : IDisposable
         }
 
         return false;
+            }
+        finally
+        {
+            pendingHybridCipher?.Dispose();
+        }
     }
 
     private bool TryVerifyReconnectProof(
@@ -693,6 +741,7 @@ public sealed class LinuxSession : IDisposable
             try
             {
                 frame = await FrameCodec.ReadFrameAsync(stream, frameCts.Token);
+                if (frame != null && _hybridCipher != null) frame = _hybridCipher.DecryptFrame(frame);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -718,6 +767,8 @@ public sealed class LinuxSession : IDisposable
 
     public void Dispose()
     {
+        _hybridCipher?.Dispose();
+        _hybridCipher = null;
         _writeLock.Dispose();
         _tls?.Dispose();
     }

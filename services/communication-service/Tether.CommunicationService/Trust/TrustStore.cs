@@ -253,10 +253,18 @@ public sealed class TrustStore
                 json = Encoding.UTF8.GetString(rawBytes);
                 wasPlaintext = true;
             }
+            else if (Security.WindowsTpmCng.IsTpmWrapped(rawBytes))
+            {
+                byte[] plainBytes = Security.WindowsTpmCng.UnwrapSecret(rawBytes);
+                try { json = Encoding.UTF8.GetString(plainBytes); }
+                finally { CryptographicOperations.ZeroMemory(plainBytes); }
+            }
             else
             {
                 byte[] plainBytes = ProtectedData.Unprotect(rawBytes, DpapiEntropy, DataProtectionScope.LocalMachine);
-                json = Encoding.UTF8.GetString(plainBytes);
+                try { json = Encoding.UTF8.GetString(plainBytes); }
+                finally { CryptographicOperations.ZeroMemory(plainBytes); }
+                wasPlaintext = true;
             }
 
             var list = JsonSerializer.Deserialize<List<TrustedPhone>>(json) ?? new();
@@ -327,7 +335,9 @@ public sealed class TrustStore
                 var snapshot = All();
                 var json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
                 byte[] plainBytes = Encoding.UTF8.GetBytes(json);
-                byte[] cipherBytes = ProtectedData.Protect(plainBytes, DpapiEntropy, DataProtectionScope.LocalMachine);
+                byte[] cipherBytes;
+                try { cipherBytes = Security.WindowsTpmCng.WrapSecret(plainBytes); }
+                finally { CryptographicOperations.ZeroMemory(plainBytes); }
 
                 string tempFile = Path.Combine(_dataDir, $"trust_{Guid.NewGuid():N}.tmp");
                 File.WriteAllBytes(tempFile, cipherBytes);

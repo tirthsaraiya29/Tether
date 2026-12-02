@@ -68,6 +68,9 @@ class TetherPairingManager(
     private val context: Context,
     private val securityEngine: ProductionSecurityEngine,
 ) {
+    @Volatile
+    private var pendingHybridCipher: HybridSessionCipher? = null
+
 
     companion object {
         private const val TAG = "TetherPairingManager"
@@ -149,6 +152,9 @@ class TetherPairingManager(
             val isAlreadyPinned = ((pinnedKeyBytes != null) && pinnedKeyBytes.isNotEmpty())
 
             val clientNonce = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            val hybridKem = HybridKemClient()
+            pendingHybridCipher?.close()
+            pendingHybridCipher = null
 
             val initJson = JSONObject().apply {
                 put("type", "HANDSHAKE_INIT")
@@ -160,6 +166,8 @@ class TetherPairingManager(
                 put("isPairingRequested", isUserInitiatedPairing || !isAlreadyPinned)
                 put("capabilities", "FILES,NOTIFICATIONS,MEDIA,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
                 put("pake", JPAKE_PROTOCOL_VERSION)
+                put("hybridX25519Pub", hybridKem.x25519PublicKeyBase64)
+                put("hybridMlKem768Pub", hybridKem.mlKem768PublicKeyBase64)
             }
 
             val initJsonStr = initJson.toString()
@@ -208,6 +216,21 @@ class TetherPairingManager(
             val safeFp = sanitizeLog(winFingerprint)
             val safeStatus = sanitizeLog(pairingStatus)
             Log.i(TAG, "Received HANDSHAKE_RESPONSE from $safeName ($safeDevId), FP=$safeFp, status=$safeStatus")
+
+            var localHybridCipher: HybridSessionCipher? = null
+            if (respJson.optBoolean("pqc", false)) {
+                val serverXPub = respJson.optString("hybridX25519Pub", "")
+                val mlKemCt = respJson.optString("hybridMlKem768Ct", "")
+                if (serverXPub.isBlank() || mlKemCt.isBlank()) {
+                    hybridKem.zeroize()
+                    return PairingResult.Error("Host advertised PQC but omitted hybrid KEM parameters")
+                }
+                localHybridCipher = hybridKem.decapsulateAndDerive(
+                    serverXPub, mlKemCt, winPubKeyBytes, phonePubKeyBytes
+                )
+            } else {
+                hybridKem.zeroize()
+            }
 
             val transcriptHash = computeSha512(
                 initJsonStr.toByteArray(StandardCharsets.UTF_8),
@@ -264,6 +287,12 @@ class TetherPairingManager(
                         return PairingResult.Error("Windows host rejected HANDSHAKE_PROOF")
                     }
 
+                    localHybridCipher?.let {
+                        transport.enableHybridSessionCipher(it)
+                        localHybridCipher = null
+                    }
+                    java.util.Arrays.fill(clientNonce, 0.toByte())
+                    java.util.Arrays.fill(serverNonce, 0.toByte())
                     Log.i(TAG, "Cryptographic proof-of-possession verified against pinned Windows key!")
                     return PairingResult.Authenticated(
                         peerDeviceId = winDeviceId,
@@ -288,6 +317,9 @@ class TetherPairingManager(
                         )
                     }
 
+                    pendingHybridCipher = localHybridCipher
+                    localHybridCipher = null
+                    java.util.Arrays.fill(clientNonce, 0.toByte())
                     Log.i(TAG, "Windows host returned PAIRING_PENDING/$JPAKE_PROTOCOL_VERSION (reqId=$safeReqId). PIN entry required.")
                     return PairingResult.PairingPending(
                         requestId = reqId,
@@ -519,6 +551,10 @@ class TetherPairingManager(
                     return PairingResult.Error("Failed to store trusted Windows identity key securely on device")
                 }
 
+                pendingHybridCipher?.let {
+                    transport.enableHybridSessionCipher(it)
+                    pendingHybridCipher = null
+                }
                 Log.i(TAG, "Successfully pinned Windows public key after $JPAKE_PROTOCOL_VERSION confirmation!")
 
                 val winFp = securityEngine.computePublicKeyFingerprint(winEcPubKeyBytes)

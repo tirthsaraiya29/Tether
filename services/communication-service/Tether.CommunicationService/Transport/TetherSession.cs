@@ -21,6 +21,7 @@ using Tether.CommunicationService.Trust;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.Transport;
 
@@ -83,6 +84,8 @@ public sealed class TetherSession : IDisposable
     public bool TryAcceptRequest(string? requestId, long timestampMs, bool requireTimestamp, out string reason)
         => _replayGuard.TryAccept(requestId, timestampMs, requireTimestamp, out reason);
 
+    private HybridSessionCipher? _hybridCipher;
+
     public async Task WriteJsonFrameSafeAsync<T>(T payload, CancellationToken ct)
     {
         var stream = (Stream?)_tls ?? _testStream;
@@ -90,7 +93,17 @@ public sealed class TetherSession : IDisposable
         await _writeLock.WaitAsync(ct);
         try
         {
-            await FrameCodec.WriteJsonFrameAsync(stream, payload, ct);
+            if (_hybridCipher != null)
+            {
+                var plain = JsonSerializer.SerializeToUtf8Bytes(payload, FrameCodec.JsonOptions);
+                var enc = _hybridCipher.EncryptFrame(plain);
+                CryptographicOperations.ZeroMemory(plain);
+                await FrameCodec.WriteFrameAsync(stream, enc, ct);
+            }
+            else
+            {
+                await FrameCodec.WriteJsonFrameAsync(stream, payload, ct);
+            }
         }
         finally
         {
@@ -105,7 +118,8 @@ public sealed class TetherSession : IDisposable
         await _writeLock.WaitAsync(ct);
         try
         {
-            await FrameCodec.WriteFrameAsync(stream, payload, ct);
+            var toSend = _hybridCipher != null ? _hybridCipher.EncryptFrame(payload) : payload;
+            await FrameCodec.WriteFrameAsync(stream, toSend, ct);
         }
         finally
         {
@@ -335,6 +349,26 @@ public sealed class TetherSession : IDisposable
             return false;
         }
 
+        string? serverX25519Pub = null;
+        string? mlKemCt = null;
+        HybridSessionCipher? pendingHybridCipher = null;
+        if (!string.IsNullOrEmpty(init.HybridX25519Pub) && !string.IsNullOrEmpty(init.HybridMlKem768Pub))
+        {
+            try
+            {
+                (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
+                    init.HybridX25519Pub, init.HybridMlKem768Pub,
+                    _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"TetherSession [{SessionId}]: Hybrid X25519+ML-KEM-768 encapsulation failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        try
+        {
         var knownDevice = _deviceManager.GetByFingerprint(phoneFingerprint);
         bool isAlreadyPaired = knownDevice != null && knownDevice.TrustState == DeviceTrustState.Paired;
 
@@ -376,7 +410,9 @@ public sealed class TetherSession : IDisposable
                 PublicKey = _identity.GetPublicKeySpkiBase64(),
                 Status = HandshakeStatus.Paired,
                 Capabilities = ServerCaps,
-                Pqc = false,
+                Pqc = pendingHybridCipher != null,
+                HybridX25519Pub = serverX25519Pub,
+                HybridMlKem768Ct = mlKemCt,
                 ServerNonce = serverNonceB64
             };
             await WriteJsonFrameSafeAsync(resp, proofCts.Token);
@@ -404,7 +440,10 @@ public sealed class TetherSession : IDisposable
                 return false;
             }
 
+            CryptographicOperations.ZeroMemory(serverNonce);
             await WriteJsonFrameSafeAsync(new { type = "HANDSHAKE_VERIFIED", status = "OK" }, proofCts.Token);
+            _hybridCipher = pendingHybridCipher;
+            pendingHybridCipher = null;
             _logger.Info($"TetherSession [{SessionId}]: Proof verified for {knownDevice.DisplayName}. Auto-connect successful!");
             Device = knownDevice;
             return true;
@@ -427,7 +466,10 @@ public sealed class TetherSession : IDisposable
                 initFrameBytes,
                 init.Capabilities,
                 IpAddress,
-                init.Pake);
+                init.Pake,
+                pqc: pendingHybridCipher != null,
+                hybridX25519Pub: serverX25519Pub,
+                hybridMlKem768Ct: mlKemCt);
 
             if (respPayload.Status == HandshakeStatus.PairingDenied)
             {
@@ -600,6 +642,8 @@ public sealed class TetherSession : IDisposable
                             capabilities = ServerCaps
                         }, pairingCts.Token);
 
+                        _hybridCipher = pendingHybridCipher;
+                        pendingHybridCipher = null;
                         Device = _deviceManager.GetByFingerprint(phoneFingerprint);
                         _logger.Info($"TetherSession [{SessionId}]: Pairing successfully finalized for '{phoneFingerprint}'.");
                         return true;
@@ -632,6 +676,11 @@ public sealed class TetherSession : IDisposable
         }, initCts.Token);
 
         return false;
+            }
+        finally
+        {
+            pendingHybridCipher?.Dispose();
+        }
     }
 
     /// <summary>
@@ -824,6 +873,7 @@ public sealed class TetherSession : IDisposable
             try
             {
                 var frameBytes = await FrameCodec.ReadFrameAsync(stream, combinedCt);
+                if (frameBytes != null && _hybridCipher != null) frameBytes = _hybridCipher.DecryptFrame(frameBytes);
                 if (frameBytes is null)
                 {
                     _logger.Info($"TetherSession [{SessionId}]: Socket EOF received. Closing session.");
@@ -875,6 +925,8 @@ public sealed class TetherSession : IDisposable
     public void Close(string reason)
     {
         _logger.Info($"TetherSession [{SessionId}]: Closing session. Reason: {reason}");
+        try { _hybridCipher?.Dispose(); } catch { }
+        _hybridCipher = null;
         try { _tls?.Dispose(); } catch { }
         _tls = null;
     }
