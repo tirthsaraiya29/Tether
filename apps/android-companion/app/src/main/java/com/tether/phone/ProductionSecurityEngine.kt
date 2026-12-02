@@ -71,9 +71,9 @@ class ProductionSecurityEngine {
     }
 
     /**
-     * One-time v1.2.5 migration. Removes Tether-owned Android Keystore identities,
-     * biometric-unlock keys, the encrypted PC pin, and cached state for the previous PC,
-     * while preserving unrelated application preferences.
+     * One-time v1.2.5 migration. Removes only explicitly obsolete v1 identity/unlock
+     * aliases, the encrypted PC pin, and cached state for the previous PC. Current v2
+     * identity/storage keys and unknown Tether aliases are preserved.
      */
     fun applyFreshPairingMigration(context: Context): Boolean = synchronized(keyCacheLock) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -82,14 +82,12 @@ class ProductionSecurityEngine {
         }
 
         keyStore.load(null)
-        val aliases = keyStore.aliases()
-        val tetherAliases = mutableListOf<String>()
-        while (aliases.hasMoreElements()) {
-            val alias = aliases.nextElement()
-            if (alias.startsWith("Tether", ignoreCase = true)) tetherAliases.add(alias)
+        val legacyAliases = listOf(LEGACY_EC_IDENTITY_ALIAS, UNLOCK_KEY_ALIAS)
+        val hadLegacyKeys = legacyAliases.any { keyStore.containsAlias(it) }
+        val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || hadLegacyKeys
+        legacyAliases.forEach { alias ->
+            if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
         }
-        val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || tetherAliases.isNotEmpty()
-        tetherAliases.forEach { alias -> keyStore.deleteEntry(alias) }
 
         cachedPublicKeyBytes?.fill(0)
         cachedPinnedKeyBytes?.fill(0)
