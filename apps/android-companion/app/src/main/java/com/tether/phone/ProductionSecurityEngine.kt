@@ -46,6 +46,9 @@ class ProductionSecurityEngine {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val PREFS_NAME = "tether_secure_prefs"
         private const val PINNED_WINDOWS_KEY_PREF = "pinned_windows_public_key_enc"
+        private const val SECURITY_MIGRATION_VERSION_KEY = "security_migration_version"
+        private const val FRESH_PAIRING_REQUIRED_KEY = "fresh_pairing_required"
+        private const val CURRENT_SECURITY_MIGRATION_VERSION = 1
 
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
@@ -64,6 +67,53 @@ class ProductionSecurityEngine {
 
     private val keyStore: KeyStore by lazy {
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    }
+
+    /**
+     * One-time v1.2.5 migration. Removes Tether-owned Android Keystore identities,
+     * biometric-unlock keys, the encrypted PC pin, and cached state for the previous PC,
+     * while preserving unrelated application preferences.
+     */
+    fun applyFreshPairingMigration(context: Context): Boolean = synchronized(keyCacheLock) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getInt(SECURITY_MIGRATION_VERSION_KEY, 0) >= CURRENT_SECURITY_MIGRATION_VERSION) {
+            return@synchronized false
+        }
+
+        keyStore.load(null)
+        val aliases = keyStore.aliases()
+        val tetherAliases = mutableListOf<String>()
+        while (aliases.hasMoreElements()) {
+            val alias = aliases.nextElement()
+            if (alias.startsWith("Tether", ignoreCase = true)) tetherAliases.add(alias)
+        }
+        val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || tetherAliases.isNotEmpty()
+        tetherAliases.forEach { alias -> keyStore.deleteEntry(alias) }
+
+        cachedPublicKeyBytes?.fill(0)
+        cachedPinnedKeyBytes?.fill(0)
+        (cachedPinnedKeyResult as? PinnedKeyResult.Present)?.keyBytes?.fill(0)
+        cachedPublicKeyBytes = null
+        cachedPinnedKeyBytes = null
+        cachedPinnedKeyResult = PinnedKeyResult.Unprovisioned
+        pinnedKeyLoaded = false
+
+        FileTransferClient.clearCache()
+        if (!LaptopStateCache.clearAll(context)) {
+            throw IllegalStateException("Could not clear cached data belonging to the previous paired PC.")
+        }
+
+        val committed = prefs.edit()
+            .remove(PINNED_WINDOWS_KEY_PREF)
+            .putInt(SECURITY_MIGRATION_VERSION_KEY, CURRENT_SECURITY_MIGRATION_VERSION)
+            .putBoolean(FRESH_PAIRING_REQUIRED_KEY, hadPreviousTrust)
+            .commit()
+        if (!committed) {
+            throw IllegalStateException("Could not persist the fresh-pairing security migration.")
+        }
+
+        Log.i(TAG, "Tether security storage migration completed; fresh pairing is required when prior trust existed.")
+        hadPreviousTrust
     }
 
     @Synchronized

@@ -689,7 +689,7 @@ object LaptopStateCache {
         }
     }
 
-    fun clearAll(context: Context) {
-        prefs(context).edit { clear() }
+    fun clearAll(context: Context): Boolean {
+        return prefs(context).edit().clear().commit()
     }
 }

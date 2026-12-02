@@ -126,4 +126,44 @@ public sealed class HybridKemTests
         CryptographicOperations.ZeroMemory(sendKey);
         CryptographicOperations.ZeroMemory(recvKey);
     }
+    [Fact]
+    public void Tpm2LinuxSealer_BindsEnvelopeToPurposeAndAuthenticatesCiphertext()
+    {
+        string testDir = Path.Combine(Path.GetTempPath(), "tether_sealer_integrity_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(testDir);
+        string keyPath = Path.Combine(testDir, "secret-sealing.key");
+        byte[] secret = RandomNumberGenerator.GetBytes(32);
+        byte[]? sealedBlob = null;
+        try
+        {
+            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-purpose-a", keyPath);
+            Assert.ThrowsAny<CryptographicException>(() => Tpm2LinuxSealer.UnsealSecret(sealedBlob!, "tether-purpose-b", keyPath));
+            byte[] tampered = (byte[])sealedBlob.Clone();
+            tampered[^1] ^= 0x01;
+            Assert.ThrowsAny<CryptographicException>(() => Tpm2LinuxSealer.UnsealSecret(tampered, "tether-purpose-a", keyPath));
+            CryptographicOperations.ZeroMemory(tampered);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+            if (sealedBlob != null) CryptographicOperations.ZeroMemory(sealedBlob);
+            try { Directory.Delete(testDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void HybridSessionCipher_RefusesSequenceCounterWraparound()
+    {
+        byte[] key = RandomNumberGenerator.GetBytes(32);
+        using var sender = new HybridSessionCipher(key, key);
+        using var receiver = new HybridSessionCipher(key, key);
+        byte[] frame = sender.EncryptFrame(Encoding.UTF8.GetBytes("frame"));
+        typeof(HybridSessionCipher).GetField("_sendSeq", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(sender, ulong.MaxValue);
+        Assert.Throws<CryptographicException>(() => sender.EncryptFrame(Array.Empty<byte>()));
+        typeof(HybridSessionCipher).GetField("_recvSeq", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(receiver, ulong.MaxValue);
+        Assert.Throws<CryptographicException>(() => receiver.DecryptFrame(frame));
+        CryptographicOperations.ZeroMemory(key);
+        CryptographicOperations.ZeroMemory(frame);
+    }
+
 }
