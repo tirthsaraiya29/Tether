@@ -3,7 +3,9 @@ package com.tether.phone
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
-iimport android.security.keystore.StrongBoxUnavailableExceptionmimport android.security.keystore.UserNotAuthenticatedException
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import android.util.Log
 import java.io.File
@@ -65,7 +67,11 @@ class ProductionSecurityEngine {
         private var pinnedKeyLoaded = false
     }
 
-      /**
+    private val keyStore: KeyStore by lazy {
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    }
+
+    /**
      * Prefer StrongBox when available, but do not make it a launch requirement. Some
      * AndroidKeyStore implementations cannot provide StrongBox or cannot satisfy a
      * particular key configuration. Only the explicit platform unavailable exception
@@ -90,7 +96,7 @@ class ProductionSecurityEngine {
             generate(false)
         }
     }
-     /**
+    /**
      * One-time v1.2.5 migration. Removes only the explicitly obsolete v1 host identity
      * alias, the encrypted PC pin, and cached state for the previous PC. Current v2
      * identity/storage keys and the active biometric unlock key are preserved.
