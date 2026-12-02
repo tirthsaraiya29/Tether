@@ -204,9 +204,11 @@ fun IntegrityBypassWarningDialog(
                     fontWeight = FontWeight.Bold,
                 )
                 LinearProgressIndicator(
-                    progress = if (scrollState.maxValue > 0) {
-                        (manuallyReadPixels.floatValue / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
-                    } else 0f,
+                    progress = {
+                        if (scrollState.maxValue > 0) {
+                            (manuallyReadPixels.floatValue / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     color = LiquidCyan,
                     trackColor = SurfaceVeneer,
