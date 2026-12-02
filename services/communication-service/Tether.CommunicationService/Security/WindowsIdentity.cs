@@ -28,6 +28,33 @@ public sealed class WindowsIdentity : IDisposable
         _logger.Info($"Tether Windows identity ready. Fingerprint={_fingerprint}");
     }
 
+    // Test-only identity: ordinary unit tests must not depend on a physical TPM.
+    // Production dependency injection uses the public constructor above, which is TPM-only.
+    internal static WindowsIdentity CreateForTesting(ITetherLogger logger)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest(
+            new X500DistinguishedName("CN=Tether Windows Test Identity"),
+            key,
+            HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
+        var certificate = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddMinutes(-5),
+            DateTimeOffset.UtcNow.AddDays(1));
+        return new WindowsIdentity(logger, certificate);
+    }
+
+    internal WindowsIdentity(ITetherLogger logger, X509Certificate2 testCertificate)
+    {
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _certificate = testCertificate ?? throw new ArgumentNullException(nameof(testCertificate));
+        if (!_certificate.HasPrivateKey)
+            throw new ArgumentException("Test identity certificate must contain a private key.", nameof(testCertificate));
+        _spkiDer = ExportSpki(_certificate);
+        _fingerprint = ComputeFingerprint(_spkiDer);
+    }
+
     public X509Certificate2 Certificate => _certificate;
     public string Fingerprint => _fingerprint;
     public string DeviceId => _fingerprint;
@@ -93,82 +120,50 @@ public sealed class WindowsIdentity : IDisposable
         var req = new CertificateRequest(new X500DistinguishedName(SubjectDn), ecdsa, HashAlgorithmName.SHA256);
 
         req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
-        req.CertificateExtensions.Add(new X509KeyUsageExtension(
-            X509KeyUsageFlags.DigitalSignature, false));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
         req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new Oid(ServerAuthOid) }, false));
         req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, false));
 
-        // Add Subject Alternative Names for Hostname and Network IP addresses
         var sanBuilder = new SubjectAlternativeNameBuilder();
         sanBuilder.AddDnsName(Environment.MachineName);
-        try
-        {
-            sanBuilder.AddDnsName($"{Environment.MachineName.ToLowerInvariant()}.local");
-        }
-        catch { }
+        try { sanBuilder.AddDnsName($"{Environment.MachineName.ToLowerInvariant()}.local"); } catch { }
         sanBuilder.AddDnsName("localhost");
-        try
+        foreach (var netIf in NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up))
         {
-            foreach (var netIf in NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up))
+            foreach (var address in netIf.GetIPProperties().UnicastAddresses)
             {
-                foreach (var u in netIf.GetIPProperties().UnicastAddresses)
-                {
-                    sanBuilder.AddIpAddress(u.Address);
-                }
+                if (address.Address.AddressFamily is System.Net.Sockets.AddressFamily.InterNetwork
+                    or System.Net.Sockets.AddressFamily.InterNetworkV6)
+                    sanBuilder.AddIpAddress(address.Address);
             }
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning($"Could not enumerate network interfaces for cert SAN: {ex.Message}");
         }
         req.CertificateExtensions.Add(sanBuilder.Build());
 
-        var notBefore = DateTimeOffset.UtcNow.AddDays(-1);
-        var notAfter = DateTimeOffset.UtcNow.AddYears(10);
+        var persisted = req.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddYears(10));
 
-        // Private key remains non-exportable inside the TPM 2.0; never export PFX to memory or disk.
-        var persisted = req.CreateSelfSigned(notBefore, notAfter);
-
-        try { persisted.FriendlyName = FriendlyName; } catch { }
         try
         {
             using var store = new X509Store(StoreName, targetStoreLocation);
             store.Open(OpenFlags.ReadWrite);
             store.Add(persisted);
         }
-        catch (Exception ex)
+        catch
         {
-            _logger.Warning($"Could not persist identity cert to {targetStoreLocation}: {ex.Message}");
+            persisted.Dispose();
+            throw;
         }
 
-        if (CanSignWithPrivateKey(persisted))
+        if (!CanSignWithPrivateKey(persisted))
         {
-            return persisted;
+            persisted.Dispose();
+            throw new CryptographicException("TPM-backed Windows identity failed its private-key signing self-test.");
         }
 
-        _logger.Error("Failed loading/creating identity cert in certificate stores. Creating ephemeral identity cert.");
-
-        using var fallbackRsa = RSA.Create(2048);
-        var fallbackReq = new CertificateRequest(new X500DistinguishedName(SubjectDn), fallbackRsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        fallbackReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
-        fallbackReq.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false));
-        fallbackReq.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid(ServerAuthOid) }, false));
-        fallbackReq.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(fallbackReq.PublicKey, false));
-
-        var fallbackSan = new SubjectAlternativeNameBuilder();
-        fallbackSan.AddDnsName(Environment.MachineName);
-        fallbackSan.AddDnsName("localhost");
-        fallbackReq.CertificateExtensions.Add(fallbackSan.Build());
-
-        using var selfSigned = fallbackReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(10));
-        string fallbackPassword = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        byte[] ephemeralPfx = selfSigned.Export(X509ContentType.Pfx, fallbackPassword);
-
-#pragma warning disable SYSLIB0057
-        return new X509Certificate2(ephemeralPfx, fallbackPassword, X509KeyStorageFlags.EphemeralKeySet);
-#pragma warning restore SYSLIB0057
+        return persisted;
     }
 
     private void TryCleanDivergentMachineCerts(string activeThumbprint)

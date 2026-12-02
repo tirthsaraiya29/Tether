@@ -23,7 +23,7 @@ public class TETH_SEC_011_PairingThrottleTests
         Directory.CreateDirectory(dir);
         var trust = new TrustStore(logger, dir);
         var deviceManager = new DeviceManager(logger, trust);
-        var identity = new WindowsIdentity(logger);
+        var identity = WindowsIdentity.CreateForTesting(logger);
         var manager = new PairingManager(new InMemoryEventBus(logger), logger, identity, deviceManager);
         return (manager, trust, dir, identity);
     }

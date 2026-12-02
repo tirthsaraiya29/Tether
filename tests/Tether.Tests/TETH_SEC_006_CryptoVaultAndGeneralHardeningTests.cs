@@ -232,7 +232,7 @@ public class TETH_SEC_006_CryptoVaultAndGeneralHardeningTests
     public void TetherSession_TryVerifyHandshakeProof_RejectsMismatchedSpkiProofOfPossession()
     {
         var session = (TetherSession)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TetherSession));
-        var identity = new Tether.CommunicationService.Security.WindowsIdentity(new NoOpLogger());
+        var identity = Tether.CommunicationService.Security.WindowsIdentity.CreateForTesting(new NoOpLogger());
         typeof(TetherSession).GetField("_identity", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(session, identity);
 
         var verifyMethod = typeof(TetherSession).GetMethod("TryVerifyHandshakeProof", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -277,7 +277,7 @@ public class TETH_SEC_006_CryptoVaultAndGeneralHardeningTests
     public void TetherSession_TryVerifyHandshakeProof_RejectsMalformedProofJson()
     {
         var session = (TetherSession)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TetherSession));
-        var identity = new Tether.CommunicationService.Security.WindowsIdentity(new NoOpLogger());
+        var identity = Tether.CommunicationService.Security.WindowsIdentity.CreateForTesting(new NoOpLogger());
         typeof(TetherSession).GetField("_identity", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(session, identity);
 
         var verifyMethod = typeof(TetherSession).GetMethod("TryVerifyHandshakeProof", BindingFlags.NonPublic | BindingFlags.Instance);
