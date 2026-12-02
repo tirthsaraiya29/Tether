@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Tether</string>
+    <string name="security_fresh_pairing_notice">Tether security has been updated. Pair your PC again and re-enter your saved sign-in details.</string>
+    <string name="security_reset_failed">Tether could not finish its security update. Old pairing data was not reused. Please restart the app and try again.</string>
     <string name="share_to_pc">Share to PC</string>
     <string name="toast_sharing_to_pc">Sending file to PC&#8230;</string>
     <string name="toast_files_sending_to_pc">Sending %1$d files to PC&#8230;</string>

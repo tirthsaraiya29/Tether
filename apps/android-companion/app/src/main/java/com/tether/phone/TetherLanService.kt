@@ -784,10 +784,20 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         super.onCreate()
         instance = this
         val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
+        securityEngine = ProductionSecurityEngine()
+        try {
+            securityEngine.applyFreshPairingMigration(this)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not complete the required security-storage migration; refusing to start.", e)
+            stopSelf()
+            return
+        }
         val isPaired = try {
-            securityEngine = ProductionSecurityEngine()
             securityEngine.getPinnedKeyResult(this) is PinnedKeyResult.Present
-        } catch (_: Exception) { false }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not read the pinned PC identity; treating the device as unpaired.", e)
+            false
+        }
         val hasUnlockedOnce = prefs.getBoolean("has_unlocked_app_once", false)
 
         if (!isPaired && !hasUnlockedOnce) {
