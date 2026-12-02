@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.sp
 import com.tether.phone.R
 import com.tether.phone.ui.theme.AlertRed
 import com.tether.phone.ui.theme.DeepSpace
@@ -731,7 +732,7 @@ fun CompromisedEnvironmentOverlay(score: Int, onDeveloperBypassClick: () -> Unit
                     text = "DEVELOPER BYPASS",
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.2f,
+                    letterSpacing = 1.2.sp,
                 )
             }
             Text(
