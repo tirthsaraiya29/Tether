@@ -62,7 +62,7 @@ class DeviceIntegrityRegistry(private val context: Context) {
         }
         val reason = "Developer override explicitly authorized after the warning and device authentication. Trust score at activation: ${report.score}/100. $failures"
 
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) {
             putBoolean(KEY_DEV_BYPASS_ENABLED, true)
             putString(KEY_DEV_BYPASS_REASON, reason)
             putInt(KEY_DEV_BYPASS_SCORE, report.score)
