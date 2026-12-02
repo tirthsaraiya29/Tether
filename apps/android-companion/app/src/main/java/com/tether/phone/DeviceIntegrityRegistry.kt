@@ -34,10 +34,10 @@ class DeviceIntegrityRegistry(private val context: Context) {
         private const val CACHE_TTL_MS = 24L * 60 * 60 * 1000 // 24 hours
     }
 
-    private const val KEY_DEV_BYPASS_ENABLED = "developer_bypass_enabled"
-    private const val KEY_DEV_BYPASS_REASON = "developer_bypass_reason"
-    private const val KEY_DEV_BYPASS_SCORE = "developer_bypass_score"
-    private const val KEY_DEV_BYPASS_AT = "developer_bypass_at"
+    private val KEY_DEV_BYPASS_ENABLED = "developer_bypass_enabled"
+    private val KEY_DEV_BYPASS_REASON = "developer_bypass_reason"
+    private val KEY_DEV_BYPASS_SCORE = "developer_bypass_score"
+    private val KEY_DEV_BYPASS_AT = "developer_bypass_at"
 
     fun isDeveloperBypassEnabled(): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_DEV_BYPASS_ENABLED, false)
