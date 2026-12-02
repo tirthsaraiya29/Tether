@@ -185,9 +185,7 @@ public sealed class LinuxTrustStore
             _dataFile,
             _dataFile + ".bak",
             _keyFile,
-            _keyFile + ".tmp",
-            Path.Combine(_config.DataDir, "secret-sealing.key"),
-            Path.Combine(_config.DataDir, "secret-sealing.key.tmp")
+            _keyFile + ".tmp"
         };
 
         foreach (string file in staleFiles)
@@ -320,14 +318,6 @@ public sealed class LinuxTrustStore
         }
     }
 
-    private static byte[] GetLegacyV1EncryptionKey()
-    {
-        string machineId = GetMachineId();
-        byte[] pwdBytes = Encoding.UTF8.GetBytes(machineId);
-        byte[] key = Rfc2898DeriveBytes.Pbkdf2(pwdBytes, LegacyKeyDerivationSalt, 100_000, HashAlgorithmName.SHA256, 32);
-        CryptographicOperations.ZeroMemory(pwdBytes);
-        return key;
-    }
 
     private void Load()
     {
@@ -344,56 +334,24 @@ public sealed class LinuxTrustStore
                 string? json = null;
                 bool needsMigration = false;
 
-                if (raw.Length > 4 + 12 + 16 && raw.AsSpan(0, 4).SequenceEqual(Magic))
+                if (raw.Length <= 4 + 12 + 16 || !raw.AsSpan(0, 4).SequenceEqual(Magic))
+                    throw new CryptographicException("Legacy or unprotected Linux trust-store formats are rejected after the fresh-pairing migration.");
+
+                var nonce = raw.AsSpan(4, 12);
+                var tag = raw.AsSpan(16, 16);
+                var cipher = raw.AsSpan(32);
+                var plain = new byte[cipher.Length];
+                byte[] v2Key = GetV2EncryptionKey();
+                try
                 {
-                    var nonce = raw.AsSpan(4, 12);
-                    var tag = raw.AsSpan(16, 16);
-                    var cipher = raw.AsSpan(32);
-                    var plain = new byte[cipher.Length];
-
-                    // 1. Try V2 Master-Key decryption
-                    byte[] v2Key = GetV2EncryptionKey();
-                    bool decrypted = false;
-                    try
-                    {
-                        using var aes = new AesGcm(v2Key, 16);
-                        aes.Decrypt(nonce, cipher, tag, plain);
-                        json = Encoding.UTF8.GetString(plain);
-                        decrypted = true;
-                    }
-                    catch
-                    {
-                        // V2 failed: attempt legacy V1 decryption for migration
-                    }
-                    finally
-                    {
-                        CryptographicOperations.ZeroMemory(v2Key);
-                    }
-
-                    if (!decrypted)
-                    {
-                        byte[] v1Key = GetLegacyV1EncryptionKey();
-                        try
-                        {
-                            using var aes = new AesGcm(v1Key, 16);
-                            aes.Decrypt(nonce, cipher, tag, plain);
-                            json = Encoding.UTF8.GetString(plain);
-                            needsMigration = true;
-                            _logger.Info("Linux trust store: successfully migrated legacy v1 machine-id keystore to v2 protected master key.");
-                        }
-                        finally
-                        {
-                            CryptographicOperations.ZeroMemory(v1Key);
-                        }
-                    }
-
-                    CryptographicOperations.ZeroMemory(plain);
+                    using var aes = new AesGcm(v2Key, 16);
+                    aes.Decrypt(nonce, cipher, tag, plain);
+                    json = Encoding.UTF8.GetString(plain);
                 }
-                else
+                finally
                 {
-                    // Plaintext fallback (e.g. initial import)
-                    json = Encoding.UTF8.GetString(raw);
-                    needsMigration = true;
+                    CryptographicOperations.ZeroMemory(v2Key);
+                    CryptographicOperations.ZeroMemory(plain);
                 }
 
                 if (!string.IsNullOrEmpty(json))

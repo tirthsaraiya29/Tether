@@ -86,7 +86,7 @@ public class LinuxTrustStoreTests : IDisposable
     }
 
     [Fact]
-    public void TrustStore_MigratesLegacyBroadGrantsToLeastPrivilege()
+    public void TrustStore_RejectsLegacyPlaintextStore()
     {
         string spki = GenerateFakeSpkiBase64();
         string fingerprint = LinuxTrustStore.ComputeFingerprintOrNull(spki)!;
@@ -101,37 +101,12 @@ public class LinuxTrustStoreTests : IDisposable
                 DisplayName = "Legacy Phone",
                 PublicKeySpkiBase64 = spki,
                 Fingerprint = fingerprint,
-                Capabilities = new System.Collections.Generic.List<string>
-                {
-                    "MEDIA", "NOTIFICATIONS", "LOCK", "FILES", "APP_LAUNCH",
-                    "INPUT", "TERMINAL", "APP_MANAGEMENT", "POWER_ELEVATED",
-                    "LINUX_ADMIN", "ADMIN", "*"
-                }
+                Capabilities = new System.Collections.Generic.List<string> { "MEDIA", "FILES", "ADMIN" }
             }
         };
         File.WriteAllText(trustFile, System.Text.Json.JsonSerializer.Serialize(legacy));
 
-        var migratedStore = new LinuxTrustStore(_logger, _config);
-        var migrated = migratedStore.FindByFingerprint(fingerprint);
-
-        Assert.NotNull(migrated);
-        Assert.Equal(LinuxTrustStore.CurrentCapabilityConsentVersion, migrated!.CapabilityConsentVersion);
-        Assert.Contains("MEDIA", migrated.Capabilities);
-        Assert.Contains("NOTIFICATIONS", migrated.Capabilities);
-        Assert.Contains("LOCK", migrated.Capabilities);
-        Assert.DoesNotContain("FILES", migrated.Capabilities);
-        Assert.DoesNotContain("APP_LAUNCH", migrated.Capabilities);
-        Assert.DoesNotContain("INPUT", migrated.Capabilities);
-        Assert.DoesNotContain("TERMINAL", migrated.Capabilities);
-        Assert.DoesNotContain("APP_MANAGEMENT", migrated.Capabilities);
-        Assert.DoesNotContain("POWER_ELEVATED", migrated.Capabilities);
-        Assert.DoesNotContain("LINUX_ADMIN", migrated.Capabilities);
-        Assert.DoesNotContain("ADMIN", migrated.Capabilities);
-        Assert.DoesNotContain("*", migrated.Capabilities);
-
-        var reloaded = new LinuxTrustStore(_logger, _config).FindByFingerprint(fingerprint);
-        Assert.NotNull(reloaded);
-        Assert.DoesNotContain("LINUX_ADMIN", reloaded!.Capabilities);
+        Assert.Throws<CryptographicException>(() => new LinuxTrustStore(_logger, _config));
     }
 
     [Fact]

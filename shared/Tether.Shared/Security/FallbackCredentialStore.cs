@@ -210,7 +210,6 @@ public static class FallbackCredentialStore
         using var cpKey = hklm.CreateSubKey(RootSubKey, true)
             ?? throw new IOException("Could not open the Tether credential-provider registry root.");
 
-        cpKey.DeleteSubKeyTree("Secrets", throwOnMissingSubKey: false);
         cpKey.SetValue("FallbackAuthType", (int)FallbackAuthType.None, RegistryValueKind.DWord);
         cpKey.SetValue("MasterAuthType", (int)MasterAuthType.None, RegistryValueKind.DWord);
         cpKey.DeleteValue("FallbackAuthPayload", throwOnMissingValue: false);
@@ -218,14 +217,18 @@ public static class FallbackCredentialStore
 
         var security = CreateSecretsSecurity();
         using var secretsKey = cpKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
-            ?? throw new IOException("Could not recreate the protected Tether Secrets registry key.");
+            ?? throw new IOException("Could not open the protected Tether Secrets registry key.");
         secretsKey.SetAccessControl(security);
+
+        // Preserve failed-attempt and lockout state. Resetting those counters during a
+        // credential purge would weaken the existing brute-force protections.
+        secretsKey.DeleteValue("EncryptedPassword", throwOnMissingValue: false);
+        secretsKey.DeleteValue("TargetUserSid", throwOnMissingValue: false);
+        secretsKey.DeleteValue("TargetUsername", throwOnMissingValue: false);
+        secretsKey.DeleteValue("FallbackAuthPayload", throwOnMissingValue: false);
+        secretsKey.DeleteValue("MasterAuthPayload", throwOnMissingValue: false);
         secretsKey.SetValue("FallbackAuthType", (int)FallbackAuthType.None, RegistryValueKind.DWord);
-        secretsKey.SetValue("FallbackAuthFailedAttempts", 0, RegistryValueKind.DWord);
-        secretsKey.SetValue("FallbackAuthLockoutUntil", 0L, RegistryValueKind.QWord);
         secretsKey.SetValue("MasterAuthType", (int)MasterAuthType.None, RegistryValueKind.DWord);
-        secretsKey.SetValue("MasterAuthFailedAttempts", 0, RegistryValueKind.DWord);
-        secretsKey.SetValue("MasterAuthLockoutUntil", 0L, RegistryValueKind.QWord);
         secretsKey.Flush();
         cpKey.Flush();
     }

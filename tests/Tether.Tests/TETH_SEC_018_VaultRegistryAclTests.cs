@@ -108,6 +108,8 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
             {
                 Assert.NotNull(secrets);
                 secrets!.SetValue("EncryptedPassword", new byte[] { 1, 2, 3, 4 }, RegistryValueKind.Binary);
+                secrets.SetValue("FallbackAuthFailedAttempts", 3, RegistryValueKind.DWord);
+                secrets.SetValue("FallbackAuthLockoutUntil", 123456L, RegistryValueKind.QWord);
                 secrets.SetValue("TargetUserSid", "S-1-5-21-1001", RegistryValueKind.String);
                 secrets.SetValue("TargetUsername", "test-user", RegistryValueKind.String);
             }
