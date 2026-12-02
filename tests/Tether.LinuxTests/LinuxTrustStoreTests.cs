@@ -128,32 +128,19 @@ public class LinuxTrustStoreTests : IDisposable
     }
 
     [Fact]
-    public void TrustStore_RejectsTamperedOrCorruptedFingerprint()
+    public void TrustStore_RejectsTamperedEncryptedStore()
     {
         string fakeSpki = GenerateFakeSpkiBase64();
-        string realFp = LinuxTrustStore.ComputeFingerprintOrNull(fakeSpki)!;
-
         var store = new LinuxTrustStore(_logger, _config);
         store.AddOrUpdate("dev-1", "Phone", fakeSpki, new[] { "MEDIA" }, "2.0");
 
         string trustFile = Path.Combine(_config.DataDir, "trust.json");
-        var forgedList = new[]
-        {
-            new TrustedPhoneRecord
-            {
-                DeviceId = "forged-id",
-                DisplayName = "Forged Phone",
-                PublicKeySpkiBase64 = fakeSpki,
-                Fingerprint = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
-                PairedAtUtc = DateTime.UtcNow,
-                LastSeenUtc = DateTime.UtcNow,
-                Capabilities = new System.Collections.Generic.List<string> { "FILES" }
-            }
-        };
-        File.WriteAllText(trustFile, System.Text.Json.JsonSerializer.Serialize(forgedList));
+        byte[] encryptedStore = File.ReadAllBytes(trustFile);
+        encryptedStore[^1] ^= 0x01;
+        File.WriteAllBytes(trustFile, encryptedStore);
+        CryptographicOperations.ZeroMemory(encryptedStore);
 
-        var storeTampered = new LinuxTrustStore(_logger, _config);
-        Assert.True(storeTampered.IsEmpty);
+        Assert.Throws<CryptographicException>(() => new LinuxTrustStore(_logger, _config));
     }
 
     [Fact]
