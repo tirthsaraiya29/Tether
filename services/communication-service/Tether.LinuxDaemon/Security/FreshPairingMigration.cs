@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Tether.LinuxDaemon.Config;
+using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 
 namespace Tether.LinuxDaemon.Security;
