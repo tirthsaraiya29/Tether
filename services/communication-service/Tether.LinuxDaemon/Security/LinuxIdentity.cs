@@ -60,12 +60,15 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
                         pwdBytes = Tpm2LinuxSealer.UnsealSecret(rawKey, "tether-linux-identity");
                         pwd = System.Text.Encoding.UTF8.GetString(pwdBytes);
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        pwd = System.Text.Encoding.UTF8.GetString(rawKey).Trim();
+                        throw new CryptographicException(
+                            "Existing Linux identity password could not be unsealed; refusing to treat protected key material as a plaintext password.",
+                            ex);
                     }
                     finally
                     {
+                        CryptographicOperations.ZeroMemory(rawKey);
                         if (pwdBytes != null) CryptographicOperations.ZeroMemory(pwdBytes);
                     }
                 }

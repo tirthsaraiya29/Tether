@@ -227,14 +227,21 @@ public sealed class LinuxTrustStore
             try
             {
                 byte[] rawBlob = File.ReadAllBytes(_keyFile);
-                byte[] existingKey = rawBlob.Length == 32
-                    ? rawBlob
-                    : Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust");
-                if (existingKey.Length == 32)
+                byte[] existingKey;
+                try
                 {
-                    return existingKey;
+                    existingKey = Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust");
                 }
-                throw new CryptographicException($"Existing master key file at {_keyFile} has invalid size ({existingKey.Length} bytes, expected 32).");
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(rawBlob);
+                }
+
+                if (existingKey.Length == 32)
+                    return existingKey;
+
+                CryptographicOperations.ZeroMemory(existingKey);
+                throw new CryptographicException($"Existing master key file at {_keyFile} has invalid size (expected 32 bytes after unsealing).");
             }
             catch (Exception ex)
             {
@@ -273,7 +280,9 @@ public sealed class LinuxTrustStore
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Could not persist trust.key with restricted permissions: {ex.Message}");
+            CryptographicOperations.ZeroMemory(freshKey);
+            _logger.Error($"Could not persist the protected trust master key: {ex.Message}");
+            throw new CryptographicException("Could not persist the protected Linux trust master key; refusing to use an ephemeral key.", ex);
         }
 
         return freshKey;
@@ -502,6 +511,7 @@ public sealed class LinuxTrustStore
             catch (Exception ex)
             {
                 _logger.Error($"Linux trust store save failed: {ex.Message}");
+                throw new IOException("Linux trust store could not be persisted; refusing to report the trust change as successful.", ex);
             }
             finally
             {

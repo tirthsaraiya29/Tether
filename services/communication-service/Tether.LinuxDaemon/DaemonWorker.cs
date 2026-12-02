@@ -43,6 +43,7 @@ public sealed class DaemonWorker : BackgroundService
         _logger.Info("DaemonWorker: Initializing Tether Linux Daemon core subsystems...");
 
         var config = LinuxDaemonConfig.Load();
+        FreshPairingMigration.Apply(config, _logger);
         var sessionInfo = PlatformDetection.GetActiveSessionInfo();
         _logger.Info($"DaemonWorker: Running on {PlatformDetection.GetDistributionName()} ({sessionInfo.DisplayServer}).");
 

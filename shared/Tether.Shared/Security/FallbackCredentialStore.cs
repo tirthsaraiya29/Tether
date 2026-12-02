@@ -199,6 +199,37 @@ public static class FallbackCredentialStore
     public static void DisableFallbackAuth(RegistryKey? rootKey = null) =>
         SaveFallbackAuth(Array.Empty<byte>(), FallbackAuthType.None, rootKey);
 
+    /// <summary>
+    /// Purges every Tether-managed saved credential under the protected Secrets key,
+    /// including the saved vault password and fallback PIN/password payloads.
+    /// Unrelated registry settings under the Tether root are preserved.
+    /// </summary>
+    public static void PurgeStoredSecrets(RegistryKey? rootKey = null)
+    {
+        var hklm = rootKey ?? Registry.LocalMachine;
+        using var cpKey = hklm.CreateSubKey(RootSubKey, true)
+            ?? throw new IOException("Could not open the Tether credential-provider registry root.");
+
+        cpKey.DeleteSubKeyTree("Secrets", throwOnMissingSubKey: false);
+        cpKey.SetValue("FallbackAuthType", (int)FallbackAuthType.None, RegistryValueKind.DWord);
+        cpKey.SetValue("MasterAuthType", (int)MasterAuthType.None, RegistryValueKind.DWord);
+        cpKey.DeleteValue("FallbackAuthPayload", throwOnMissingValue: false);
+        cpKey.DeleteValue("MasterAuthPayload", throwOnMissingValue: false);
+
+        var security = CreateSecretsSecurity();
+        using var secretsKey = cpKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
+            ?? throw new IOException("Could not recreate the protected Tether Secrets registry key.");
+        secretsKey.SetAccessControl(security);
+        secretsKey.SetValue("FallbackAuthType", (int)FallbackAuthType.None, RegistryValueKind.DWord);
+        secretsKey.SetValue("FallbackAuthFailedAttempts", 0, RegistryValueKind.DWord);
+        secretsKey.SetValue("FallbackAuthLockoutUntil", 0L, RegistryValueKind.QWord);
+        secretsKey.SetValue("MasterAuthType", (int)MasterAuthType.None, RegistryValueKind.DWord);
+        secretsKey.SetValue("MasterAuthFailedAttempts", 0, RegistryValueKind.DWord);
+        secretsKey.SetValue("MasterAuthLockoutUntil", 0L, RegistryValueKind.QWord);
+        secretsKey.Flush();
+        cpKey.Flush();
+    }
+
     public static (FallbackAuthType Type, byte[]? Payload) LoadFallbackAuth(RegistryKey? rootKey = null)
     {
         var hklm = rootKey ?? Registry.LocalMachine;
