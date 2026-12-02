@@ -194,7 +194,7 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.True(sealedKey.Length > 32);
         Assert.True(
             sealedKey.AsSpan(0, 4).SequenceEqual("T2LN"u8) ||
-            sealedKey.AsSpan(0, 4).SequenceEqual("S2LN"u8));
+            sealedKey.AsSpan(0, 4).SequenceEqual("S3LN"u8));
 
         byte[] unsealedKey = Tpm2LinuxSealer.UnsealSecret(sealedKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
         try
@@ -222,6 +222,8 @@ public class LinuxTrustStoreTests : IDisposable
         string backupFile = Path.Combine(_config.DataDir, "trust.json.bak");
         Assert.True(File.Exists(backupFile));
         byte[] previousKey = File.ReadAllBytes(keyFile);
+        string sealingKeyFile = Path.Combine(_config.DataDir, "secret-sealing.key");
+        byte[] previousSealingKey = File.ReadAllBytes(sealingKeyFile);
 
         store.Clear();
 
@@ -229,6 +231,8 @@ public class LinuxTrustStoreTests : IDisposable
         Assert.False(File.Exists(backupFile));
         Assert.True(File.Exists(keyFile));
         Assert.NotEqual(Convert.ToBase64String(previousKey), Convert.ToBase64String(File.ReadAllBytes(keyFile)));
+        Assert.True(File.Exists(sealingKeyFile));
+        Assert.NotEqual(Convert.ToBase64String(previousSealingKey), Convert.ToBase64String(File.ReadAllBytes(sealingKeyFile)));
         Assert.True(new LinuxTrustStore(_logger, _config).IsEmpty);
     }
 

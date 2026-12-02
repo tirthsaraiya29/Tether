@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace Tether.Shared.Security;
@@ -15,7 +16,7 @@ namespace Tether.Shared.Security;
 public static class Tpm2LinuxSealer
 {
     private static readonly byte[] TpmMagic = "T2LN"u8.ToArray();
-    private static readonly byte[] HostFileMagic = "S2LN"u8.ToArray();
+    private static readonly byte[] HostFileMagic = "S3LN"u8.ToArray();
     private static readonly object KeyFileGate = new();
 
     public static byte[] SealSecret(byte[] plaintext, string label, string? fallbackKeyPath = null)
@@ -36,10 +37,11 @@ public static class Tpm2LinuxSealer
         byte[] nonce = RandomNumberGenerator.GetBytes(12);
         byte[] tag = new byte[16];
         byte[] cipher = new byte[plaintext.Length];
+        byte[] aad = Encoding.UTF8.GetBytes("Tether-Linux-Secret-Seal-v2:" + label);
         try
         {
             using var aes = new AesGcm(key, 16);
-            aes.Encrypt(nonce, plaintext, cipher, tag);
+            aes.Encrypt(nonce, plaintext, cipher, tag, aad);
 
             byte[] result = new byte[HostFileMagic.Length + 12 + 16 + cipher.Length];
             Buffer.BlockCopy(HostFileMagic, 0, result, 0, HostFileMagic.Length);
@@ -52,6 +54,7 @@ public static class Tpm2LinuxSealer
         {
             CryptographicOperations.ZeroMemory(key);
             CryptographicOperations.ZeroMemory(cipher);
+            CryptographicOperations.ZeroMemory(aad);
         }
     }
 
@@ -83,10 +86,11 @@ public static class Tpm2LinuxSealer
             var tag = sealedBlob.AsSpan(HostFileMagic.Length + 12, 16);
             var cipher = sealedBlob.AsSpan(HostFileMagic.Length + 28);
             byte[] plain = new byte[cipher.Length];
+            byte[] aad = Encoding.UTF8.GetBytes("Tether-Linux-Secret-Seal-v2:" + label);
             try
             {
                 using var aes = new AesGcm(key, 16);
-                aes.Decrypt(nonce, cipher, tag, plain);
+                aes.Decrypt(nonce, cipher, tag, plain, aad);
                 return plain;
             }
             catch
@@ -97,10 +101,11 @@ public static class Tpm2LinuxSealer
             finally
             {
                 CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(aad);
             }
         }
 
-        // Legacy S2LN blobs derived from public machine-id values are intentionally rejected.
+        // Previous S2LN blobs derived from public machine-id values are intentionally rejected.
         // The v1.2.5 fresh-pairing migration removes the old trust and identity files first.
         throw new CryptographicException("Unrecognized or legacy-insecure sealed secret format.");
     }
