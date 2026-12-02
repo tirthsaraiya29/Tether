@@ -619,7 +619,9 @@ fun SettingsScreen(
     windowsFingerprint: String = "",
     onRestartServer: () -> Unit,
     onForgetTrust: () -> Unit = {},
-    onCheckForUpdates: () -> Unit = {}
+    onCheckForUpdates: () -> Unit = {},
+    integrityBypassEnabled: Boolean = false,
+    integrityBypassReason: String = "",
 ) {
     val context = LocalContext.current
     val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
@@ -836,13 +838,13 @@ fun SettingsScreen(
             enter = fadeIn(animationSpec = tween(durationMillis = 600, delayMillis = 500)) + 
                     slideInVertically(animationSpec = tween(durationMillis = 600, delayMillis = 500)) { it / 3 }
         ) {
-            DeviceAttestationCard(context = LocalContext.current)
+            DeviceAttestationCard(context = LocalContext.current, integrityBypassEnabled = integrityBypassEnabled, integrityBypassReason = integrityBypassReason)
         }
     }
 }
 
 @Composable
-fun DeviceAttestationCard(context: Context) {
+fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = false, integrityBypassReason: String = "") {
     val evaluator = remember { DeviceIntegrityRegistry(context = context) }
     val report by produceState(
         initialValue = IntegrityReport(
@@ -890,6 +892,27 @@ fun DeviceAttestationCard(context: Context) {
             MetricRow(label = stringResource(R.string.label_root), pass = report.isNotRooted)
             MetricRow(label = stringResource(R.string.label_dev_module), pass = report.isDevOptionsDisabled)
             MetricRow(label = stringResource(R.string.label_adb), pass = report.isUsbDebuggingDisabled)
+        }
+        if (integrityBypassEnabled) {
+            Spacer(modifier = Modifier.height(18.dp))
+            Divider(color = AlertRed.copy(alpha = 0.55f))
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "DEVELOPER BYPASS ACTIVE — ACCESS RESTRICTION OVERRIDDEN",
+                style = MaterialTheme.typography.labelLarge,
+                color = AlertRed,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = integrityBypassReason.ifBlank { "The device-integrity access restriction was explicitly overridden by the user." },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextPrimary,
+            )
+            Text(
+                text = "The score and individual check results above remain the actual integrity assessment; failed checks are not treated as passed.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
         }
     }
 }
@@ -1222,6 +1245,8 @@ fun TetherNavigationShell(
     onConfirmPairing: (String) -> Unit = {},
     onForgetTrust: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    integrityBypassEnabled: Boolean = false,
+    integrityBypassReason: String = "",
     permissionItems: List<PermissionItemState> = emptyList(),
     showPermissionsBanner: Boolean = false,
     missingPermissionsCount: Int = 0,
@@ -1388,7 +1413,9 @@ fun TetherNavigationShell(
                             windowsFingerprint = windowsFingerprint,
                             onRestartServer = onRestartServer,
                             onForgetTrust = onForgetTrust,
-                            onCheckForUpdates = onCheckForUpdates
+                            onCheckForUpdates = onCheckForUpdates,
+                            integrityBypassEnabled = integrityBypassEnabled,
+                            integrityBypassReason = integrityBypassReason,
                         )
                         AppScreen.LAPTOP_CONTROL -> LaptopControlScreen(
                             isConnected = isConnected,
