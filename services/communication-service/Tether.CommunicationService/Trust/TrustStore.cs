@@ -9,7 +9,6 @@ using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Tether.Shared.Logging;
-using Tether.CommunicationService.Security;
 
 namespace Tether.CommunicationService.Trust;
 
@@ -54,9 +53,9 @@ public sealed class TrustStore
 
     public TrustStore(ITetherLogger logger, string? customDataDir = null)
         : this(logger, customDataDir,
-            bytes => WindowsTpmCng.WrapSecret(bytes),
-            bytes => WindowsTpmCng.UnwrapSecret(bytes),
-            WindowsTpmCng.IsTpmWrapped)
+            bytes => Tether.CommunicationService.Security.WindowsTpmCng.WrapSecret(bytes),
+            bytes => Tether.CommunicationService.Security.WindowsTpmCng.UnwrapSecret(bytes),
+            Tether.CommunicationService.Security.WindowsTpmCng.IsTpmWrapped)
     {
     }
 
