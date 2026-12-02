@@ -133,8 +133,8 @@ class HybridSessionCipher(sendKey: ByteArray, recvKey: ByteArray) {
     private val recvKeyBytes = recvKey.copyOf()
     private val sendLock = Any()
     private val recvLock = Any()
-    private var sendSeq: ULong = 0u
-    private var recvSeq: ULong = 0u
+    private var sendSeq: ULong = 0uL
+    private var recvSeq: ULong = 0uL
 
     @Volatile
     private var closed = false
@@ -158,7 +158,7 @@ class HybridSessionCipher(sendKey: ByteArray, recvKey: ByteArray) {
             val output = ByteArray(NONCE_SIZE + cipherAndTag.size)
             System.arraycopy(nonce, 0, output, 0, NONCE_SIZE)
             System.arraycopy(cipherAndTag, 0, output, NONCE_SIZE, cipherAndTag.size)
-            sendSeq = seq + 1u
+            sendSeq = seq + 1uL
             return output
         }
     }
@@ -182,7 +182,7 @@ class HybridSessionCipher(sendKey: ByteArray, recvKey: ByteArray) {
             cipher.updateAAD(aad)
             val plaintext = cipher.doFinal(encrypted, NONCE_SIZE, encrypted.size - NONCE_SIZE)
             // Consume the sequence only after AES-GCM authentication succeeds.
-            recvSeq = expectedSeq + 1u
+            recvSeq = expectedSeq + 1uL
             return plaintext
         }
     }
