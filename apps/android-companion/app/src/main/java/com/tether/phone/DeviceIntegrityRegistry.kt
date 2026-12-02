@@ -34,6 +34,42 @@ class DeviceIntegrityRegistry(private val context: Context) {
         private const val CACHE_TTL_MS = 24L * 60 * 60 * 1000 // 24 hours
     }
 
+    private const val KEY_DEV_BYPASS_ENABLED = "developer_bypass_enabled"
+    private const val KEY_DEV_BYPASS_REASON = "developer_bypass_reason"
+    private const val KEY_DEV_BYPASS_SCORE = "developer_bypass_score"
+    private const val KEY_DEV_BYPASS_AT = "developer_bypass_at"
+
+    fun isDeveloperBypassEnabled(): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_DEV_BYPASS_ENABLED, false)
+
+    fun getDeveloperBypassReason(): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_DEV_BYPASS_REASON, "") ?: ""
+
+    fun recordDeveloperBypass(report: IntegrityReport) {
+        val failedChecks = mutableListOf<String>()
+        if (!report.isBootloaderLocked) failedChecks += "bootloader lock"
+        if (!report.isNotRooted) failedChecks += "root status"
+        if (!report.isDevOptionsDisabled) failedChecks += "developer options"
+        if (!report.isUsbDebuggingDisabled) failedChecks += "USB debugging"
+        if (!report.isAppIntegrityValid) failedChecks += "app integrity validation"
+        if (!report.isSecureLockscreenEnabled) failedChecks += "secure device lock screen"
+
+        val failures = if (failedChecks.isEmpty()) {
+            "No individual failed signal was present in the report captured at activation; the reported trust score was below the configured access threshold."
+        } else {
+            "Failed checks: ${failedChecks.joinToString(", ")}."
+        }
+        val reason = "Developer override explicitly authorized after the warning and device authentication. Trust score at activation: ${report.score}/100. $failures"
+
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_DEV_BYPASS_ENABLED, true)
+            putString(KEY_DEV_BYPASS_REASON, reason)
+            putInt(KEY_DEV_BYPASS_SCORE, report.score)
+            putLong(KEY_DEV_BYPASS_AT, System.currentTimeMillis())
+        }
+    }
+
     /**
      * Fast tier assessment (< 50ms):
      * Checks Build flags, bootloader status, KeyguardManager, and Settings flags.
