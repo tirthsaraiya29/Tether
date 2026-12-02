@@ -1,18 +1,16 @@
 using System;
 using System.IO;
-using System.Security.Cryptography;
-using System.Linq;
-using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32;
 using Serilog;
 using Tether.Shared.Security;
+using Tether.CommunicationService.Trust;
+using Tether.Shared.Logging;
 
 namespace Tether.CommunicationService.Security;
 
 /// <summary>
-/// One-time v1.2.5 machine-wide migration. Removes old Tether trust, saved fallback/vault
-/// credentials, plaintext device cache, and the prior Windows identity certificate before
-/// the communication service loads any of those stores.
+/// One-time v1.2.5 machine-wide migration. Revokes previous device trust and saved
+/// fallback credentials while preserving the current TPM identity and trust-wrapping key.
 /// </summary>
 internal static class FreshPairingMigration
 {
@@ -43,11 +41,7 @@ internal static class FreshPairingMigration
 
             if (Directory.Exists(dataDir))
             {
-                foreach (string name in new[]
-                {
-                    "trust.json",
-                    "paired_devices_cache.json"
-                })
+                foreach (string name in new[] { "paired_devices_cache.json" })
                 {
                     string path = Path.Combine(dataDir, name);
                     if (File.Exists(path))
@@ -61,36 +55,21 @@ internal static class FreshPairingMigration
                 }
             }
 
-            // This removes the saved vault password and fallback PIN/password payloads while
-            // preserving unrelated settings under SOFTWARE\Tether.
+            // Revoke paired-device trust through the existing TPM-backed storage path.
+            // Preserve the TPM wrapping key and current Windows host identity.
+            var trustStore = new TrustStore(new SerilogTetherLogger(), dataDir);
+            trustStore.Clear();
+            string trustPath = Path.Combine(dataDir, "trust.json");
+            if (!File.Exists(trustPath) || !WindowsTpmCng.IsTpmWrapped(File.ReadAllBytes(trustPath)))
+                throw new IOException("Could not persist the empty TPM-protected Windows trust store.");
+
+            // Remove saved vault/fallback PIN/password payloads while preserving lockout
+            // counters and unrelated settings under SOFTWARE\Tether.
             FallbackCredentialStore.PurgeStoredSecrets();
-
-            foreach (StoreLocation location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
-            {
-                using var store = new X509Store(StoreName.My, location);
-                store.Open(OpenFlags.ReadWrite);
-                var oldCertificates = store.Certificates
-                    .Find(X509FindType.FindBySubjectDistinguishedName, IdentitySubject, validOnly: false)
-                    .OfType<X509Certificate2>()
-                    .ToArray();
-
-                foreach (var certificate in oldCertificates)
-                    store.Remove(certificate);
-            }
-
-            // Remove both user-scoped and machine-scoped copies of the old TPM CNG key.
-            // The new identity will be generated only after this migration completes.
-            foreach (CngKeyOpenOptions options in new[] { CngKeyOpenOptions.None, CngKeyOpenOptions.MachineKey })
-            {
-                if (!CngKey.Exists("TetherWindowsIdentity_TPM", CngProvider.MicrosoftPlatformCryptoProvider, options))
-                    continue;
-                using var oldKey = CngKey.Open("TetherWindowsIdentity_TPM", CngProvider.MicrosoftPlatformCryptoProvider, options);
-                oldKey.Delete();
-            }
 
             migrationKey.SetValue("FreshPairingMigrationVersion", CurrentVersion, RegistryValueKind.DWord);
             migrationKey.Flush();
-            Log.Warning("Tether security migration completed: old paired devices, saved vault/fallback credentials, trust caches, and host identity certificates were purged. Fresh pairing and credential entry are required.");
+            Log.Warning("Tether security migration completed: previous paired-device trust and saved fallback credentials were revoked. Existing TPM identity and trust-wrapping keys were preserved; fresh pairing is required.");
         }
     }
 }
