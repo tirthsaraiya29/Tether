@@ -102,9 +102,24 @@ class ProductionSecurityEngine {
         if (!LaptopStateCache.clearAll(context)) {
             throw IllegalStateException("Could not clear cached data belonging to the previous paired PC.")
         }
+        for (name in listOf("laptop_wallpaper.jpg", "laptop_wallpaper.png", "laptop_wallpaper.jpg.tmp")) {
+            val cachedFile = File(context.filesDir, name)
+            if (cachedFile.exists() && !cachedFile.delete()) {
+                throw IllegalStateException("Could not remove cached data belonging to the previous paired PC.")
+            }
+        }
 
         val committed = prefs.edit()
             .remove(PINNED_WINDOWS_KEY_PREF)
+            .remove("saved_host_ip")
+            .remove("laptop_power_state")
+            .remove("last_power_command")
+            .remove("last_power_command_at_ms")
+            .remove("last_power_event_type")
+            .remove("last_power_event_timestamp_ms")
+            .remove("last_answered_power_event_type")
+            .remove("last_answered_power_event_timestamp_ms")
+            .remove("is_unlock_prompt_dismissed")
             .putInt(SECURITY_MIGRATION_VERSION_KEY, CURRENT_SECURITY_MIGRATION_VERSION)
             .putBoolean(FRESH_PAIRING_REQUIRED_KEY, hadPreviousTrust)
             .commit()
