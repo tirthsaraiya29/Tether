@@ -317,8 +317,14 @@ jobs:
             Copy-Item $credentialProviderDll (Join-Path $packDir "TetherCredentialProvider.dll") -Force
 
             $installerName = "Tether-$kind-$version-x64.exe"
-            & $iscc "/DMyAppVersion=$numericVersion" "/DBuildKind=$kind" "/DTargetArchitecture=x64" "/DPackDir=pack" "/O$outputDir" $installerScript
-            if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed for $installerName." }
+            Push-Location $installerDirectory
+            try {
+              & $iscc "/DMyAppVersion=$numericVersion" "/DBuildKind=$kind" "/DTargetArchitecture=x64" "/DPackDir=pack" "/O$outputDir" "Tether.iss"
+              if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed for $installerName." }
+            }
+            finally {
+              Pop-Location
+            }
 
             $installerPath = Join-Path $outputDir $installerName
             if (!(Test-Path $installerPath) -or (Get-Item $installerPath).Length -eq 0) {
