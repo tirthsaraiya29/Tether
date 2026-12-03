@@ -183,6 +183,38 @@ jobs:
             if (!(Test-Path $apk) -or (Get-Item $apk).Length -eq 0) { throw "Expected APK was not produced: $apk" }
           }
 
+          $sdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
+          if ([string]::IsNullOrWhiteSpace($sdkRoot)) { throw "Android SDK root is not configured." }
+          $buildTools = Get-ChildItem (Join-Path $sdkRoot "build-tools") -Directory |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1
+          if ($null -eq $buildTools) { throw "Android build-tools were not installed." }
+          $aapt = Join-Path $buildTools.FullName "aapt.exe"
+          $apksigner = Join-Path $buildTools.FullName "apksigner.bat"
+          if (!(Test-Path $aapt) -or !(Test-Path $apksigner)) { throw "aapt or apksigner is missing from the selected build-tools." }
+
+          $normalRelease = "app/build/outputs/apk/normal/release/app-normal-release.apk"
+          $bypassRelease = "app/build/outputs/apk/bypass/release/app-bypass-release.apk"
+          $normalBadging = (& $aapt dump badging $normalRelease) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $normalBadging -notmatch "package: name='com\.tether\.phone'") {
+            throw "Normal release APK does not declare package com.tether.phone."
+          }
+          $bypassBadging = (& $aapt dump badging $bypassRelease) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $bypassBadging -notmatch "package: name='com\.tether\.phone\.bypass'") {
+            throw "Bypass release APK does not declare package com.tether.phone.bypass."
+          }
+
+          $normalSignature = (& $apksigner verify --verbose --print-certs $normalRelease) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "Normal release APK signature verification failed." }
+          $bypassSignature = (& $apksigner verify --verbose --print-certs $bypassRelease) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "Bypass release APK signature verification failed." }
+
+          $normalDigest = [regex]::Match($normalSignature, "Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)").Groups[1].Value
+          $bypassDigest = [regex]::Match($bypassSignature, "Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)").Groups[1].Value
+          if ([string]::IsNullOrWhiteSpace($normalDigest) -or $normalDigest -ne $bypassDigest) {
+            throw "Normal and bypass release APKs are not signed by the same release certificate."
+          }
+
       - name: Publish Windows x64 Debug and Release executables
         shell: pwsh
         run: |
