@@ -686,7 +686,6 @@ fun LinkServiceDialog(
 
 @Composable
 fun CompromisedEnvironmentOverlay(
-    score: Int,
     showDeveloperBypass: Boolean = false,
     onDeveloperBypassClick: () -> Unit = {},
 ) {
@@ -706,19 +705,14 @@ fun CompromisedEnvironmentOverlay(
             )
             Spacer(modifier = Modifier.height(56.dp))
             Text(
-                text = score.toString(),
-                style = MaterialTheme.typography.headlineLarge,
+                text = "MANDATORY CHECKS FAILED",
+                style = MaterialTheme.typography.headlineMedium,
                 color = AlertRed,
-                fontSize = 80.sp,
-            )
-            Text(
-                text = stringResource(R.string.label_trust_index),
-                color = TextSecondary,
-                style = MaterialTheme.typography.labelMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(28.dp))
             Text(
-                text = "TETHER HAS RESTRICTED ACCESS BECAUSE THIS DEVICE DID NOT MEET THE INTEGRITY THRESHOLD.",
+                text = "TETHER HAS RESTRICTED ACCESS BECAUSE ONE OR MORE MANDATORY DEVICE-INTEGRITY CHECKS FAILED.",
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -746,7 +740,8 @@ fun CompromisedEnvironmentOverlay(
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
                 )
-            }        }
+            }
+        }
     }
 }
 
