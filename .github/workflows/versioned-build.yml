@@ -368,6 +368,14 @@ jobs:
             dotnet publish $desktopProject --configuration $configuration --runtime win-x64 --self-contained true --output $desktopDir --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
             if ($LASTEXITCODE -ne 0) { throw "Desktop UI publish failed for x64 $configuration." }
 
+            # The communication-service project invokes a nested Publish of
+            # Tether.SessionHelper before its own build. That helper is not a
+            # ProjectReference, so the service restore does not create its assets.
+            # Restore it explicitly first so the nested MSBuild Publish has a
+            # valid project.assets.json for this configuration and RID.
+            dotnet restore $helperProject --configuration $configuration --runtime win-x64 --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Session helper restore failed for x64 $configuration." }
+
             dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $serviceDir --nologo
             if ($LASTEXITCODE -ne 0) { throw "Communication service publish failed for x64 $configuration." }
 
