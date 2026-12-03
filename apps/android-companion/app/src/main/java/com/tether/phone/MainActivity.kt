@@ -93,6 +93,8 @@ class MainActivity : FragmentActivity() {
     private var unlockAttemptSequence = 0L
     private var unlockPromptActive = false
     private var bypassAuthorizationCompleted = false
+    // Prevent Activity onStart callbacks from restarting the notice between PIN and biometric stages.
+    private var bypassAuthorizationInProgress = false
     private var sharedUriProcessingJob: Job? = null
 
     private var trustState = mutableStateOf(TrustState.UNPAIRED)
@@ -906,6 +908,11 @@ class MainActivity : FragmentActivity() {
         // Bypass distribution must complete the warning and two-stage authorization
         // before ordinary biometric reauthentication is permitted.
         if (BuildConfig.BYPASS_BUILD && !bypassAuthorizationCompleted) {
+            // System credential/biometric prompts temporarily stop and restart this Activity.
+            // Keep the in-flight two-stage ceremony intact instead of reopening the notice or
+            // exposing the ordinary lock overlay between its authentication stages.
+            if (bypassAuthorizationInProgress) return
+            isLoading.value = false
             if (!showIntegrityBypassWarning.value) showIntegrityBypassWarning.value = true
             return
         }
@@ -980,6 +987,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun authenticateForAppUnlock() {
+        // A bypass build must finish its initial PIN + strong-biometric ceremony through
+        // the warning's Continue action. The ordinary lock overlay must not start a
+        // second, independent unlock flow while that ceremony is pending.
+        if (BuildConfig.BYPASS_BUILD &&
+            (!bypassAuthorizationCompleted || bypassAuthorizationInProgress)
+        ) return
         if (unlockPromptActive) return
         unlockPromptActive = true
         authenticateViaSystem(
@@ -1101,11 +1114,27 @@ class MainActivity : FragmentActivity() {
      * The override is persisted only after both stages succeed.
      */
     private fun beginIntegrityBypassAuthentication() {
+        if (BuildConfig.BYPASS_BUILD) {
+            if (bypassAuthorizationCompleted || bypassAuthorizationInProgress) return
+            // Keep a progress surface visible while Android temporarily backgrounds this
+            // Activity for the credential and biometric system prompts.
+            bypassAuthorizationInProgress = true
+            showIntegrityBypassWarning.value = false
+            isLoading.value = true
+        }
+
+        fun rejectBypassAuthorization(message: String) {
+            bypassAuthorizationInProgress = false
+            isLoading.value = false
+            isAppLocked.value = true
+            showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+
         val biometricManager = BiometricManager.from(this)
         val credentialStatus = biometricManager.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
         if (credentialStatus != BiometricManager.BIOMETRIC_SUCCESS) {
-            showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
-            Toast.makeText(this, "A secure screen PIN, password, or pattern is required before the developer bypass can be enabled.", Toast.LENGTH_LONG).show()
+            rejectBypassAuthorization("A secure screen PIN, password, or pattern is required before the developer bypass can be enabled.")
             return
         }
 
@@ -1115,14 +1144,12 @@ class MainActivity : FragmentActivity() {
             allowedAuthenticators = BiometricManager.Authenticators.DEVICE_CREDENTIAL,
         ) { credentialVerified ->
             if (!credentialVerified) {
-                showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
-                Toast.makeText(this, "Device-credential verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                rejectBypassAuthorization("Device-credential verification was not completed. Integrity restriction remains active.")
             } else {
                 val biometricStatus = BiometricManager.from(this)
                     .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 if (biometricStatus != BiometricManager.BIOMETRIC_SUCCESS) {
-                    showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
-                    Toast.makeText(this, "A registered strong fingerprint or face biometric is required. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                    rejectBypassAuthorization("A registered strong fingerprint or face biometric is required. Integrity restriction remains active.")
                 } else {
                     authenticateViaSystem(
                         title = getString(R.string.auth_biometric_validation),
@@ -1130,16 +1157,23 @@ class MainActivity : FragmentActivity() {
                         allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
                     ) { biometricVerified ->
                         if (!biometricVerified) {
-                            showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
-                            Toast.makeText(this, "Biometric verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                            rejectBypassAuthorization("Biometric verification was not completed. Integrity restriction remains active.")
                         } else if (BuildConfig.BYPASS_BUILD) {
-                            // This distribution intentionally performs no device/app integrity assessment.
+                            // Commit the authorization state before revealing the app UI.
+                            // Subsequent Activity onStart callbacks must not replay this ceremony.
                             bypassAuthorizationCompleted = true
+                            bypassAuthorizationInProgress = false
                             showIntegrityBypassWarning.value = false
+                            isLoading.value = false
                             isAppLocked.value = false
+                            isIntegrityAssessmentPending.value = false
                             isIntegrityBypassed.value = true
                             integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
                             isEnvironmentRestricted.value = false
+                            getSharedPreferences(preferenceName, MODE_PRIVATE).edit {
+                                putBoolean("has_unlocked_app_once", true)
+                                putLong(appLockBackgroundTimestampKey, 0L)
+                            }
                             if (checkPermissions()) {
                                 startLanService()
                             } else {
@@ -1149,6 +1183,8 @@ class MainActivity : FragmentActivity() {
                             processPendingSharedUris()
                             Toast.makeText(this@MainActivity, "Developer bypass distribution enabled after device authentication.", Toast.LENGTH_LONG).show()
                         } else {
+                            bypassAuthorizationInProgress = false
+                            isLoading.value = false
                             lifecycleScope.launch {
                                 val registry = DeviceIntegrityRegistry(this@MainActivity)
                                 // Re-run the full attestation after both proofs rather than
