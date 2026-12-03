@@ -85,8 +85,6 @@ class MainActivity : FragmentActivity() {
     private var isHideInRecentsEnabled = mutableStateOf(value = false)
 
     private var isEnvironmentRestricted = mutableStateOf(value = false)
-    private var currentIntegrityScore = mutableIntStateOf(value = 100)
-    private var currentIntegrityReport = mutableStateOf<IntegrityReport?>(null)
     private var isIntegrityBypassed = mutableStateOf(value = false)
     private var integrityBypassReason = mutableStateOf("")
     private var showIntegrityBypassWarning = mutableStateOf(false)
@@ -406,7 +404,6 @@ class MainActivity : FragmentActivity() {
             prefs.edit().remove("fresh_pairing_required").commit()
         }
         isPanicActive.value = prefs.getBoolean(panicStateKey, false)
-        val integrityRegistry = DeviceIntegrityRegistry(this)
         if (BuildConfig.BYPASS_BUILD) {
             isIntegrityBypassed.value = true
             integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
@@ -517,7 +514,6 @@ class MainActivity : FragmentActivity() {
                             }
                         } else if (isEnvironmentRestricted.value) {
                             CompromisedEnvironmentOverlay(
-                                score = currentIntegrityScore.intValue,
                                 showDeveloperBypass = BuildConfig.BYPASS_BUILD,
                                 onDeveloperBypassClick = { showIntegrityBypassWarning.value = true },
                             )
@@ -1104,18 +1100,10 @@ class MainActivity : FragmentActivity() {
                             return@withContext
                         }
 
-                        currentIntegrityReport.value = report
-                        currentIntegrityScore.intValue = report.score
                         isIntegrityBypassed.value = false
                         integrityBypassReason.value = ""
 
-                        val requiredIntegrityChecksPassed =
-                            report.isBootloaderLocked &&
-                            report.isNotRooted &&
-                            report.isAppIntegrityValid &&
-                            report.isSecureLockscreenEnabled
-
-                        if (!requiredIntegrityChecksPassed) {
+                        if (!report.allChecksPassed) {
                             isEnvironmentRestricted.value = true
                             stopService(Intent(this@MainActivity, TetherLanService::class.java))
                             return@withContext
