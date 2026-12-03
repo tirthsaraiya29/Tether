@@ -55,7 +55,16 @@ android {
         release {
             isMinifyEnabled = false
 
-            // Read the same material that Gradle uses to sign the release APK.
+            // Only resolve and validate release credentials when a release-producing
+            // task is requested. Android Studio sync, debug builds, and CodeQL's
+            // debug-only source compilation must not require release credentials.
+            val releaseBuildRequested = gradle.startParameter.taskNames.any { requestedTask ->
+                val taskName = requestedTask.substringAfterLast(':').lowercase(Locale.ROOT)
+                taskName.contains("release") || taskName in setOf("assemble", "build", "bundle")
+            }
+
+            if (releaseBuildRequested) {
+                // Read the same material that Gradle uses to sign the release APK.
             // Never embed a guessed/default key: a release without explicit signing
             // material must fail during configuration instead of shipping a build
             // that will reject its own installed APK.
@@ -130,7 +139,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-        }
+\n            }\n        }
     }
 
     compileOptions {
