@@ -60,6 +60,22 @@ jobs:
               <<< "$runs_json"
           }
 
+          should_retry_same_version() {
+            local status="$1"
+            local conclusion="$2"
+            [[ "$status" == "completed" && -n "$conclusion" &&
+               "$conclusion" != "success" && "$conclusion" != "skipped" ]]
+          }
+
+          # Same-version retry policy: completed failures retry; success, skipped,
+          # and still-running attempts do not.
+          if ! should_retry_same_version "completed" "failure" ||
+             should_retry_same_version "completed" "success" ||
+             should_retry_same_version "in_progress" ""; then
+            echo "::error::Same-version retry policy regression."
+            exit 1
+          fi
+
           # Regression test for the queued-future-run race:
           # run 11 must choose run 10, never the already-visible queued run 12.
           SELECTOR_FIXTURE='{"workflow_runs":[{"run_number":10,"id":10},{"run_number":11,"id":11},{"run_number":12,"id":12,"status":"queued"}]}'
@@ -104,10 +120,7 @@ jobs:
           elif [[ "$CURRENT_NUMERIC" == "$PREVIOUS_NUMERIC" ]]; then
             # Same-version retries are allowed only after a completed unsuccessful
             # attempt. A queued/running or already-successful run is not retried.
-            if [[ "$PREVIOUS_STATUS" == "completed" &&
-                  -n "$PREVIOUS_CONCLUSION" &&
-                  "$PREVIOUS_CONCLUSION" != "success" &&
-                  "$PREVIOUS_CONCLUSION" != "skipped" ]]; then
+            if should_retry_same_version "$PREVIOUS_STATUS" "$PREVIOUS_CONCLUSION"; then
               echo "Previous run for $VERSION concluded '$PREVIOUS_CONCLUSION'; retrying after this new push."
               echo "should_build=true" >> "$GITHUB_OUTPUT"
             else
