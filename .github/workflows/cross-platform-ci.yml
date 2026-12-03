@@ -55,7 +55,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}
+  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'workflow_call' && github.run_id || github.event_name }}
   # Cancel stale PR runs when a newer commit supersedes the tested tree.
   cancel-in-progress: true
 
