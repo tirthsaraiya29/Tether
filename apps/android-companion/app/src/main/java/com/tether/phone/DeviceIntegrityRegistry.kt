@@ -73,16 +73,8 @@ class DeviceIntegrityRegistry(private val context: Context) {
 
         val bootloaderLocked = checkBootloaderStatus()
         val notRooted = !checkRootStatusParallel()
-        val devOptionsDisabled = Settings.Global.getInt(
-            context.contentResolver,
-            Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
-            0,
-        ) == 0
-        val usbDebuggingDisabled = Settings.Global.getInt(
-            context.contentResolver,
-            Settings.Global.ADB_ENABLED,
-            0,
-        ) == 0
+        val devOptionsDisabled = isGlobalSettingDisabled(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED)
+        val usbDebuggingDisabled = isGlobalSettingDisabled(Settings.Global.ADB_ENABLED)
 
         // GitHub Releases are sideloaded and are not enrolled in Google Play
         // Integrity. Verify the APK's signing identity against the release-key
@@ -107,6 +99,12 @@ class DeviceIntegrityRegistry(private val context: Context) {
         )
         report
     }
+
+    private fun isGlobalSettingDisabled(settingName: String): Boolean =
+        runCatching {
+            // Do not treat a missing or unreadable setting as a passing result.
+            Settings.Global.getInt(context.contentResolver, settingName) == 0
+        }.getOrDefault(false)
 
     private fun checkBootloaderStatus(): Boolean {
         val bootloader = Build.BOOTLOADER
