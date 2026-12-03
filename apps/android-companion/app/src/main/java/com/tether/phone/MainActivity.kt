@@ -998,7 +998,7 @@ class MainActivity : FragmentActivity() {
 
                     withContext(Dispatchers.Main) {
                         // A newer lock/authentication attempt supersedes this result.
-                        if (attemptId != unlockAttemptSequence || isAppLocked.value) {
+                        if (!IntegrityUnlockAttemptGuard.canApply(attemptId, unlockAttemptSequence, isAppLocked.value)) {
                             return@withContext
                         }
 
