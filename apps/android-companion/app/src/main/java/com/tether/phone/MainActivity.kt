@@ -183,7 +183,7 @@ class MainActivity : FragmentActivity() {
                 Log.d("TetherActivity", "LAN transport state changed: $stateName ($count), trustState=$trustStateName, laptopPowerState=$powerState")
                 runOnUiThread {
                     isConnected.value = count > 0
-                    if (count > 0 && !isAppLocked.value && !isEnvironmentRestricted.value) {
+                    if (count > 0 && !isAppLocked.value && !isIntegrityAssessmentPending.value && !isEnvironmentRestricted.value) {
                         processPendingSharedUris()
                     }
                     phoneFingerprint.value = phoneFp
