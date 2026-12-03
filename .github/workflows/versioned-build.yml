@@ -1,11 +1,11 @@
-name: Version-gated Android release
+name: Version-gated release bundle
 
 on:
+  # Every main push is checked so a failed version build can be retried by a
+  # subsequent push without requiring another .version increment.
   push:
     branches:
       - main
-    paths:
-      - ".version"
 
 permissions:
   contents: read
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   version-check:
-    name: Validate version increment
+    name: Validate increment or retry failed version
     runs-on: ubuntu-24.04
     outputs:
       should_build: ${{ steps.version.outputs.should_build }}
@@ -28,16 +28,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Validate placeholder and monotonic version increment
+      - name: Validate version and select a strictly earlier baseline run
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          CURRENT_RUN_ID: ${{ github.run_id }}
+          CURRENT_RUN_NUMBER: ${{ github.run_number }}
         shell: bash
         run: |
           set -euo pipefail
 
-          # The version file is read only by this workflow at runtime.
+          # .version is intentionally read only by this workflow at runtime.
           VERSION="$(tr -d '[:space:]' < .version)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -53,37 +53,54 @@ jobs:
           fi
 
           RUNS_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/versioned-build.yml/runs?branch=main&per_page=100")"
-          PREVIOUS_RUN="$(jq -c --arg current "$CURRENT_RUN_ID" '[.workflow_runs[] | select((.id | tostring) != $current)] | sort_by(.run_number) | last // empty' <<< "$RUNS_JSON")"
 
-          # No previous workflow run (or only the initial placeholder run) means
-          # this is the first real versioned build.
+          # A queued future run may already be visible to the API. It must never
+          # become this run's baseline. Select only run_numbers < current.
+          PREVIOUS_RUN="$(jq -c --argjson current "$CURRENT_RUN_NUMBER" '([.workflow_runs[] | select(.run_number < $current)] | sort_by(.run_number) | last) // empty' <<< "$RUNS_JSON")"
+
           if [[ -z "$PREVIOUS_RUN" || "$PREVIOUS_RUN" == "null" ]]; then
-            echo "No previous version-gated run exists; allowing the first versioned build."
+            echo "No earlier version workflow run exists; allowing the first versioned build."
             echo "should_build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           PREVIOUS_SHA="$(jq -r '.head_sha' <<< "$PREVIOUS_RUN")"
+          PREVIOUS_STATUS="$(jq -r '.status // ""' <<< "$PREVIOUS_RUN")"
+          PREVIOUS_CONCLUSION="$(jq -r '.conclusion // ""' <<< "$PREVIOUS_RUN")"
           PREVIOUS_VERSION="$(git show "${PREVIOUS_SHA}:.version" 2>/dev/null | tr -d '[:space:]' || true)"
 
           if [[ -z "$PREVIOUS_VERSION" || "$PREVIOUS_VERSION" == "vx.x.x" ]]; then
-            echo "Previous run was only the placeholder; allowing the first versioned build."
+            echo "The latest earlier run used the placeholder; allowing the first real versioned build."
             echo "should_build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           if [[ ! "$PREVIOUS_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Previous workflow run has an invalid recorded version: '$PREVIOUS_VERSION'."
+            echo "::error::Earlier run has an invalid recorded version: '$PREVIOUS_VERSION'."
             exit 1
           fi
 
           CURRENT_NUMERIC="${VERSION#v}"
           PREVIOUS_NUMERIC="${PREVIOUS_VERSION#v}"
+
           if dpkg --compare-versions "$CURRENT_NUMERIC" gt "$PREVIOUS_NUMERIC"; then
             echo "Version increment confirmed: $PREVIOUS_VERSION -> $VERSION"
             echo "should_build=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$CURRENT_NUMERIC" == "$PREVIOUS_NUMERIC" ]]; then
+            # Same-version retries are allowed only after a completed unsuccessful
+            # attempt. A queued/running or already-successful run is not retried.
+            if [[ "$PREVIOUS_STATUS" == "completed" &&
+                  -n "$PREVIOUS_CONCLUSION" &&
+                  "$PREVIOUS_CONCLUSION" != "success" &&
+                  "$PREVIOUS_CONCLUSION" != "skipped" ]]; then
+              echo "Previous run for $VERSION concluded '$PREVIOUS_CONCLUSION'; retrying after this new push."
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Version $VERSION already has a successful, skipped, or in-progress earlier run; skipping."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+            fi
           else
-            echo "No version increment detected ($PREVIOUS_VERSION -> $VERSION); skipping build."
+            echo "Version downgrade detected ($PREVIOUS_VERSION -> $VERSION); skipping release build."
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -95,16 +112,23 @@ jobs:
       contents: read
     uses: ./.github/workflows/cross-platform-ci.yml
 
-  android-release:
-    name: Build signed normal and bypass release APKs
+  build-and-package:
+    name: Build Windows and Android binaries into one release artifact
     needs:
       - version-check
       - canonical-ci
     if: needs.version-check.outputs.should_build == 'true' && needs.canonical-ci.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -118,40 +142,133 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Restore release signing keystore
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "$TETHER_RELEASE_KEYSTORE_BASE64" || { echo "::error::Missing TETHER_RELEASE_KEYSTORE_BASE64 secret."; exit 1; }
-          test -n "$TETHER_RELEASE_STORE_PASSWORD" || { echo "::error::Missing TETHER_RELEASE_STORE_PASSWORD secret."; exit 1; }
-          test -n "$TETHER_RELEASE_KEY_PASSWORD" || { echo "::error::Missing TETHER_RELEASE_KEY_PASSWORD secret."; exit 1; }
-          KEYSTORE_PATH="$RUNNER_TEMP/tether-release-universal.jks"
-          printf '%s' "$TETHER_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          test -s "$KEYSTORE_PATH"
-          echo "TETHER_RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+      - name: Restore Android release signing key
+        shell: pwsh
         env:
           TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
           TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
           TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:TETHER_RELEASE_KEYSTORE_BASE64)) { throw "Missing TETHER_RELEASE_KEYSTORE_BASE64 secret." }
+          if ([string]::IsNullOrWhiteSpace($env:TETHER_RELEASE_STORE_PASSWORD)) { throw "Missing TETHER_RELEASE_STORE_PASSWORD secret." }
+          if ([string]::IsNullOrWhiteSpace($env:TETHER_RELEASE_KEY_PASSWORD)) { throw "Missing TETHER_RELEASE_KEY_PASSWORD secret." }
 
-      - name: Build both signed release variants
+          $keyPath = Join-Path $env:RUNNER_TEMP "tether-release-universal.jks"
+          $keyBytes = [Convert]::FromBase64String($env:TETHER_RELEASE_KEYSTORE_BASE64)
+          [IO.File]::WriteAllBytes($keyPath, $keyBytes)
+          if (!(Test-Path $keyPath) -or (Get-Item $keyPath).Length -eq 0) { throw "Release keystore was not restored." }
+          Add-Content -Path $env:GITHUB_ENV -Value "TETHER_RELEASE_STORE_FILE=$keyPath" -Encoding utf8
+
+      - name: Build Android debug and signed release variants
+        shell: pwsh
         working-directory: apps/android-companion
         env:
           TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
           TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
           TETHER_RELEASE_KEY_ALIAS: universal
         run: |
-          chmod +x ./gradlew
-          ./gradlew --no-daemon :app:assembleNormalRelease :app:assembleBypassRelease
-          test -s app/build/outputs/apk/normal/release/app-normal-release.apk
-          test -s app/build/outputs/apk/bypass/release/app-bypass-release.apk
+          $ErrorActionPreference = "Stop"
+          $version = "${{ needs.version-check.outputs.version }}"
+          .\gradlew.bat --no-daemon "-PtetherVersion=$version" :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease
+          if ($LASTEXITCODE -ne 0) { throw "Android variant assembly failed with exit code $LASTEXITCODE." }
 
-      - name: Upload signed release APKs
+          $expectedApks = @(
+            "app/build/outputs/apk/normal/debug/app-normal-debug.apk",
+            "app/build/outputs/apk/bypass/debug/app-bypass-debug.apk",
+            "app/build/outputs/apk/normal/release/app-normal-release.apk",
+            "app/build/outputs/apk/bypass/release/app-bypass-release.apk"
+          )
+          foreach ($apk in $expectedApks) {
+            if (!(Test-Path $apk) -or (Get-Item $apk).Length -eq 0) { throw "Expected APK was not produced: $apk" }
+          }
+
+      - name: Publish Windows x64 Debug and Release executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ needs.version-check.outputs.version }}"
+          $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
+          New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+
+          $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
+          $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
+
+          foreach ($configuration in @("Debug", "Release")) {
+            $kind = if ($configuration -eq "Debug") { "d" } else { "r" }
+            $publishDir = Join-Path $env:RUNNER_TEMP "tether-windows-$configuration"
+            $helperDir = Join-Path $env:RUNNER_TEMP "tether-helper-$configuration"
+            $targetDir = Join-Path $packageRoot "windows/$configuration"
+            New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+
+            dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $publishDir --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Windows service $configuration publish failed." }
+
+            dotnet publish $helperProject --configuration $configuration --runtime win-x64 --self-contained true --output $helperDir --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Windows session helper $configuration publish failed." }
+
+            $serviceExe = Join-Path $publishDir "Tether.CommunicationService.exe"
+            $helperExe = Join-Path $helperDir "Tether.SessionHelper.exe"
+            if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Windows service executable missing: $serviceExe" }
+            if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Windows session helper missing: $helperExe" }
+
+            $namedExe = "Tether-$kind-$version-x64.exe"
+            Copy-Item $serviceExe (Join-Path $targetDir $namedExe) -Force
+            # The service launches this same-directory helper for interactive-session work.
+            Copy-Item $helperExe (Join-Path $targetDir "Tether.SessionHelper.exe") -Force
+          }
+
+      - name: Assemble one versioned package directory
+        shell: pwsh
+        working-directory: apps/android-companion
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ needs.version-check.outputs.version }}"
+          $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
+          $apkFiles = @(
+            @{ Source = "app/build/outputs/apk/normal/debug/app-normal-debug.apk"; Name = "Tether-d-$version-normal.apk" },
+            @{ Source = "app/build/outputs/apk/bypass/debug/app-bypass-debug.apk"; Name = "Tether-d-$version-bypass.apk" },
+            @{ Source = "app/build/outputs/apk/normal/release/app-normal-release.apk"; Name = "Tether-r-$version-normal.apk" },
+            @{ Source = "app/build/outputs/apk/bypass/release/app-bypass-release.apk"; Name = "Tether-r-$version-bypass.apk" }
+          )
+          foreach ($apk in $apkFiles) {
+            Copy-Item $apk.Source (Join-Path $packageRoot $apk.Name) -Force
+          }
+
+          @(
+            "Tether $version release bundle",
+            "",
+            "Windows: x64 Debug and Release service executables. The Tether.SessionHelper.exe beside each service executable is a required runtime companion.",
+            "Android: normal and bypass Debug APKs, plus signed normal and bypass Release APKs.",
+            "APK package IDs: normal=com.tether.phone; bypass=com.tether.phone.bypass."
+          ) | Set-Content -Path (Join-Path $packageRoot "README.txt") -Encoding utf8
+
+          $expected = @(
+            "windows/Debug/Tether-d-$version-x64.exe",
+            "windows/Release/Tether-r-$version-x64.exe",
+            "Tether-d-$version-normal.apk",
+            "Tether-d-$version-bypass.apk",
+            "Tether-r-$version-normal.apk",
+            "Tether-r-$version-bypass.apk"
+          )
+          foreach ($relative in $expected) {
+            $fullPath = Join-Path $packageRoot $relative
+            if (!(Test-Path $fullPath) -or (Get-Item $fullPath).Length -eq 0) { throw "Release package is incomplete: $relative" }
+          }
+
+          $hashLines = Get-ChildItem -Path $packageRoot -File -Recurse |
+            Where-Object { $_.Name -ne "SHA256SUMS.txt" } |
+            ForEach-Object {
+              $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+              $relative = $_.FullName.Substring($packageRoot.Length + 1).Replace("\", "/")
+              "$hash  $relative"
+            }
+          $hashLines | Set-Content -Path (Join-Path $packageRoot "SHA256SUMS.txt") -Encoding ascii
+
+      - name: Upload the single versioned Tether artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Tether-Android-${{ needs.version-check.outputs.version }}
-          path: |
-            apps/android-companion/app/build/outputs/apk/normal/release/app-normal-release.apk
-            apps/android-companion/app/build/outputs/apk/bypass/release/app-bypass-release.apk
+          name: Tether-${{ needs.version-check.outputs.version }}
+          path: ${{ runner.temp }}/Tether-${{ needs.version-check.outputs.version }}/
           if-no-files-found: error
           retention-days: 3
