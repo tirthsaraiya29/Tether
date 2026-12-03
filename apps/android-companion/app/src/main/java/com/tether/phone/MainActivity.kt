@@ -375,8 +375,16 @@ class MainActivity : FragmentActivity() {
         }
         isPanicActive.value = prefs.getBoolean(panicStateKey, false)
         val integrityRegistry = DeviceIntegrityRegistry(this)
-        isIntegrityBypassed.value = integrityRegistry.isDeveloperBypassEnabled()
-        integrityBypassReason.value = integrityRegistry.getDeveloperBypassReason()
+        if (BuildConfig.BYPASS_BUILD) {
+            isIntegrityBypassed.value = true
+            integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
+            isEnvironmentRestricted.value = false
+            showIntegrityBypassWarning.value = true
+        } else {
+            // The normal distribution never honors a persisted developer override.
+            isIntegrityBypassed.value = false
+            integrityBypassReason.value = ""
+        }
 
         val persistedCmd = prefs.getString("last_power_command", null)
         val persistedCmdAtMs = prefs.getLong("last_power_command_at_ms", 0L)
@@ -438,7 +446,7 @@ class MainActivity : FragmentActivity() {
 
         // Show biometric authentication prompt IMMEDIATELY on app launch
         isLoading.value = false
-        authenticateForAppUnlock()
+        if (!BuildConfig.BYPASS_BUILD) authenticateForAppUnlock()
 
         setContent {
             LaunchedEffect(isPrivacyMaskEnabled.value, isBlockScreenReadingEnabled.value, isHideInRecentsEnabled.value) {
@@ -450,9 +458,9 @@ class MainActivity : FragmentActivity() {
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         DeepSpaceCanvasVisualizer()
-                        if (showIntegrityBypassWarning.value) {
+                        if (BuildConfig.BYPASS_BUILD && showIntegrityBypassWarning.value) {
                             IntegrityBypassWarningDialog(
-                                onCancel = { showIntegrityBypassWarning.value = false },
+                                onCancel = { finish() },
                                 onContinue = {
                                     showIntegrityBypassWarning.value = false
                                     beginIntegrityBypassAuthentication()
@@ -472,6 +480,7 @@ class MainActivity : FragmentActivity() {
                         } else if (isEnvironmentRestricted.value) {
                             CompromisedEnvironmentOverlay(
                                 score = currentIntegrityScore.intValue,
+                                showDeveloperBypass = BuildConfig.BYPASS_BUILD,
                                 onDeveloperBypassClick = { showIntegrityBypassWarning.value = true },
                             )
                         } else if (isAppLocked.value) {
@@ -1002,6 +1011,19 @@ class MainActivity : FragmentActivity() {
                     ) { biometricVerified ->
                         if (!biometricVerified) {
                             Toast.makeText(this, "Biometric verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                        } else if (BuildConfig.BYPASS_BUILD) {
+                            // This distribution intentionally performs no device/app integrity assessment.
+                            isAppLocked.value = false
+                            isIntegrityBypassed.value = true
+                            integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
+                            isEnvironmentRestricted.value = false
+                            if (checkPermissions()) {
+                                startLanService()
+                            } else {
+                                requestPermissions()
+                            }
+                            handleVoiceIntent(intent)
+                            Toast.makeText(this@MainActivity, "Developer bypass distribution enabled after device authentication.", Toast.LENGTH_LONG).show()
                         } else {
                             lifecycleScope.launch {
                                 val registry = DeviceIntegrityRegistry(this@MainActivity)
