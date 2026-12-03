@@ -37,8 +37,22 @@ Open `apps/android-companion` in Android Studio, or use the Gradle wrapper:
 ```bash
 ./gradlew assembleDebug
 ./gradlew test
-./gradlew assembleRelease
 ```
+
+### Signed release builds
+
+Every release variant (normal and developer-bypass) must be signed with the configured release keystore. The expected APK signing public-key pin is derived directly from that same keystore during Gradle configuration; there is no hard-coded fallback. A release build fails before compilation if the keystore, store password, alias, or key password is missing or invalid.
+
+Provide these values to Gradle as environment variables or Gradle properties:
+
+- `TETHER_RELEASE_STORE_FILE`
+- `TETHER_RELEASE_STORE_PASSWORD`
+- `TETHER_RELEASE_KEY_ALIAS`
+- `TETHER_RELEASE_KEY_PASSWORD`
+
+For local Android Studio builds, you can place the four properties in your user-level Gradle properties file (on Windows: `%USERPROFILE%\.gradle\gradle.properties`; on macOS/Linux: `~/.gradle/gradle.properties`). Keep this file outside the repository and never commit keystore credentials. The Android Studio **Generate Signed Bundle / APK** wizard's keystore fields do not, by themselves, configure the Gradle properties used to derive the embedded signer pin. Configure the same keystore values for Gradle before generating a release APK.
+
+Then run `./gradlew assembleNormalRelease` or `./gradlew assembleBypassRelease` (use `gradlew.bat` on Windows).
 
 The Android module's current Gradle configuration declares `minSdk 27`, `targetSdk 37`, and `compileSdk 37`. These values are build configuration, not a guarantee that every feature behaves identically on every device. Hardware-backed/StrongBox key support is device-dependent.
 

@@ -602,11 +602,16 @@ All command payloads require:
 - UTC timestamp validated against a strict drift window.
 - Ephemeral cryptographic challenge nonces.
 
-### 4. Device Integrity Signals
-`DeviceIntegrityRegistry` verifies:
-- Uncompromised root/SU status.
-- Hardware-backed biometric availability.
-- Developer options status.
+### 4. Mandatory Android Device Integrity
+`DeviceIntegrityRegistry` requires every check below to pass before normal-release access is granted:
+- Locked bootloader.
+- No detected root indicators or test-key / engineering build.
+- Developer options disabled.
+- USB debugging disabled.
+- Installed APK signing identity matches the pinned GitHub Release signing key.
+- Secure Android device lockscreen enabled.
+
+There is no weighted trust score or partial-credit threshold. Any failed or unavailable check rejects access. Because Android builds are distributed through GitHub Releases as sideloaded APKs rather than Google Play, app integrity is verified using the release signing-key pin; Google Play Integrity attestation is not required.
 
 ### 5. Windows Credential Storage & Password Verification
 - **Phone-app unlock only:** The Credential Provider tile (labeled simply **Tether**) offers a focused sign-in path driven by the paired Android app. It monitors phone connection state in real time and presents the "Send unlock prompt to phone" command link only when the phone is actively connected.

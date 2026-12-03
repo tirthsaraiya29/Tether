@@ -121,9 +121,7 @@
     <string name="btn_show_pairing_qr">SHOW PAIRING QR</string>
     <string name="desc_pairing_key">The QR code contains your phone\'s public key.\nScan it with Tether Desktop to establish a secure connection.</string>
     <string name="btn_execute">EXECUTE</string>
-    <string name="header_security_lockdown">SECURITY LOCKDOWN</string>
-    <string name="label_trust_index">TRUST INDEX</string>
-    <string name="label_vault_enforced">VAULT ENFORCED</string>
+    <string name="header_security_lockdown">SECURITY LOCKDOWN</string>    <string name="label_vault_enforced">VAULT ENFORCED</string>
     <string name="label_tap_to_decrypt">TAP TO DECRYPT</string>
     <string name="status_verifying_security">VERIFYING SECURITY CONTEXT&#8230;</string>
     <string name="auth_unlock_title">UNLOCK AUTHORIZATION</string>
@@ -145,10 +143,6 @@
     <string name="notification_title">Tether Shield Active</string>
     <string name="notification_text">Maintaining secure local Wi-Fi / LAN communication link&#8230;</string>
     <string name="notification_channel_name">Tether LAN Services</string>
-
-    <string name="tier_trusted">VAULT SECURED</string>
-    <string name="tier_elevated_risk">ELEVATED RISK</string>
-    <string name="tier_restricted">LOCKDOWN ACTIVE</string>
     <string name="label_unknown">UNKNOWN</string>
 
     <string name="label_phone_fingerprint">PHONE PUBLIC KEY FINGERPRINT</string>

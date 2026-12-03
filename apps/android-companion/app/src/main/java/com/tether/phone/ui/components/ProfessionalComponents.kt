@@ -686,7 +686,7 @@ fun LinkServiceDialog(
 
 @Composable
 fun CompromisedEnvironmentOverlay(
-    score: Int,
+    failedChecks: List<String> = emptyList(),
     showDeveloperBypass: Boolean = false,
     onDeveloperBypassClick: () -> Unit = {},
 ) {
@@ -706,24 +706,44 @@ fun CompromisedEnvironmentOverlay(
             )
             Spacer(modifier = Modifier.height(56.dp))
             Text(
-                text = score.toString(),
-                style = MaterialTheme.typography.headlineLarge,
+                text = "MANDATORY CHECKS FAILED",
+                style = MaterialTheme.typography.headlineMedium,
                 color = AlertRed,
-                fontSize = 80.sp,
-            )
-            Text(
-                text = stringResource(R.string.label_trust_index),
-                color = TextSecondary,
-                style = MaterialTheme.typography.labelMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(28.dp))
             Text(
-                text = "TETHER HAS RESTRICTED ACCESS BECAUSE THIS DEVICE DID NOT MEET THE INTEGRITY THRESHOLD.",
+                text = "TETHER HAS RESTRICTED ACCESS BECAUSE ONE OR MORE MANDATORY DEVICE-INTEGRITY CHECKS FAILED.",
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 28.dp),
             )
+            if (failedChecks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "FAILED OR UNVERIFIABLE CHECKS",
+                    color = AlertRed,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.1.sp,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    failedChecks.forEach { check ->
+                        Text(
+                            text = "• $check",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Start,
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(20.dp))
             if (showDeveloperBypass) {
                 Button(
@@ -746,7 +766,8 @@ fun CompromisedEnvironmentOverlay(
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
                 )
-            }        }
+            }
+        }
     }
 }
 
