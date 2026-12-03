@@ -685,7 +685,11 @@ fun LinkServiceDialog(
 }
 
 @Composable
-fun CompromisedEnvironmentOverlay(score: Int, onDeveloperBypassClick: () -> Unit = {}) {
+fun CompromisedEnvironmentOverlay(
+    score: Int,
+    showDeveloperBypass: Boolean = false,
+    onDeveloperBypassClick: () -> Unit = {},
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
