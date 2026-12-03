@@ -1,6 +1,7 @@
 name: Cross-platform build and tests
 
 on:
+  workflow_call:
   push:
     branches: [main]
     paths:
