@@ -1,9 +1,6 @@
 package com.tether.phone.ui.components
 
-import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.FlingBehavior
-import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -11,24 +8,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tether.phone.ui.theme.*
-import kotlinx.coroutines.delay
-import kotlin.math.abs
-
-private object NoFlingBehavior : FlingBehavior {
-    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
-}
 
 /**
  * Release-build developer override consent. The timer uses monotonic elapsed realtime,
@@ -40,7 +25,6 @@ fun IntegrityBypassWarningDialog(
     onContinue: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    val density = LocalDensity.current
     var accepted by remember { mutableStateOf(false) }
 
     val noticeComplete by remember {
@@ -85,7 +69,6 @@ fun IntegrityBypassWarningDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 160.dp, max = 390.dp)
-                        .nestedScroll(scrollConnection)
                         .verticalScroll(scrollState)
                         .padding(end = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
