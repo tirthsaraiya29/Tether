@@ -346,7 +346,8 @@ jobs:
           @(
             "Tether $version release bundle",
             "",
-            "Windows: x64 and ARM64 Debug and Release desktop executables. Each folder also contains the matching communication service and Tether.SessionHelper.exe runtime companion.",
+            "Windows: Debug and Release x64 installers compiled from installer/Tether.iss. Each installer includes the matching configuration's self-contained desktop UI, communication service, session helper, and x64 Credential Provider DLL.",
+            "Windows installer architecture: x64. Native ARM64 installation is not advertised because the current Inno Setup script and Credential Provider project do not provide an ARM64 Credential Provider build.",
             "Android: normal and bypass Debug APKs, plus signed normal and bypass Release APKs.",
             "APK package IDs: normal=com.tether.phone; bypass=com.tether.phone.bypass."
           ) | Set-Content -Path (Join-Path $packageRoot "README.txt") -Encoding utf8
@@ -354,8 +355,6 @@ jobs:
           $expected = @(
             "windows/x64/Debug/Tether-d-$version-x64.exe",
             "windows/x64/Release/Tether-r-$version-x64.exe",
-            "windows/arm64/Debug/Tether-d-$version-arm64.exe",
-            "windows/arm64/Release/Tether-r-$version-arm64.exe",
             "Tether-d-$version-normal.apk",
             "Tether-d-$version-bypass.apk",
             "Tether-r-$version-normal.apk",
