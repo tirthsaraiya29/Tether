@@ -207,6 +207,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # setup-android@v3 defaults to the retired `tools` SDK package.
+          # Install platform-tools here; AGP resolves the exact compileSdk
+          # (API 37 extension 1) and required build-tools during Gradle sync.
+          packages: platform-tools
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
