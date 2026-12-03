@@ -1,5 +1,8 @@
 package com.tether.phone.ui.components
 
+import android.os.SystemClock
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,6 +17,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tether.phone.ui.theme.*
+import kotlinx.coroutines.delay
+
+private object NoFlingBehavior : FlingBehavior {
+    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
+}
 
 /**
  * Release-build developer override consent. The timer uses monotonic elapsed realtime,
@@ -26,11 +34,20 @@ fun IntegrityBypassWarningDialog(
 ) {
     val scrollState = rememberScrollState()
     var accepted by remember { mutableStateOf(false) }
+    val noticeStartedAtMs = remember { SystemClock.elapsedRealtime() }
+    var elapsedMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(noticeStartedAtMs) {
+        while (elapsedMs < 20_000L) {
+            elapsedMs = SystemClock.elapsedRealtime() - noticeStartedAtMs
+            delay(100L)
+        }
+    }
 
     val noticeComplete by remember {
         derivedStateOf { scrollState.maxValue == 0 || scrollState.value >= scrollState.maxValue }
     }
-    val mayAcknowledge = noticeComplete
+    val mayAcknowledge = noticeComplete && elapsedMs >= 20_000L
 
     Dialog(
         onDismissRequest = {},
@@ -69,7 +86,7 @@ fun IntegrityBypassWarningDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 160.dp, max = 390.dp)
-                        .verticalScroll(scrollState)
+                        .verticalScroll(scrollState, flingBehavior = NoFlingBehavior)
                         .padding(end = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -115,7 +132,11 @@ fun IntegrityBypassWarningDialog(
                 }
 
                 Text(
-                    text = if (noticeComplete) "NOTICE COMPLETE — ACKNOWLEDGEMENT AVAILABLE" else "SCROLL TO THE VERY BOTTOM TO CONTINUE",
+                    text = when {
+                        !noticeComplete -> "SCROLL TO THE VERY BOTTOM TO CONTINUE"
+                        elapsedMs < 20_000L -> "PLEASE READ THE NOTICE — ${((20_000L - elapsedMs + 999L) / 1_000L)}s REMAINING"
+                        else -> "NOTICE COMPLETE — ACKNOWLEDGEMENT AVAILABLE"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (mayAcknowledge) IntegrityGreen else MatrixGold,
                     fontWeight = FontWeight.Bold,

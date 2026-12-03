@@ -16,6 +16,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.util.Locale
 
 class DeviceIntegrityRegistry(private val context: Context) {
 
@@ -313,8 +314,7 @@ class DeviceIntegrityRegistry(private val context: Context) {
             val signatures = PackageInfoCompat.getSignatures(context.packageManager, context.packageName)
             if (signatures.isEmpty()) return false
 
-            val targetCertificatePin = "8C:D7:6D:6B:66:43:53:1F:11:37:90:FD:CD:34:73:95:AD:88:DE:A6:6E:B7:0C:4E:C8:33:F0:02:2E:3D:33:1B"
-
+            val expectedSigningPin = BuildConfig.EXPECTED_SIGNING_PUBLIC_KEY_SHA256
             val certBytes = signatures[0].toByteArray()
             val certObj = CertificateFactory
                 .getInstance("X.509")
@@ -323,10 +323,12 @@ class DeviceIntegrityRegistry(private val context: Context) {
 
             val digestEngine = MessageDigest.getInstance("SHA-256")
             val computedHash = digestEngine.digest(publicKeyBytes).joinToString(":") {
-                String.format("%02X", it)
+                String.format(Locale.ROOT, "%02X", it.toInt() and 0xFF)
             }
 
-            computedHash == targetCertificatePin
+            val matches = AppSignaturePin.matches(expectedSigningPin, computedHash)
+            if (!matches) Log.w(TAG, "Installed APK signer does not match the configured release signing identity.")
+            matches
         } catch (_: Exception) {
             false
         }

@@ -455,7 +455,7 @@ class MainActivity : FragmentActivity() {
 
         // Show biometric authentication prompt IMMEDIATELY on app launch
         isLoading.value = false
-        if (!BuildConfig.BYPASS_BUILD) authenticateForAppUnlock()
+        // The initial app-unlock prompt is posted after the Compose lock surface is installed.
 
         setContent {
             LaunchedEffect(isPrivacyMaskEnabled.value, isBlockScreenReadingEnabled.value, isHideInRecentsEnabled.value) {
@@ -643,6 +643,14 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (!BuildConfig.BYPASS_BUILD) {
+            window.decorView.post {
+                if (!isFinishing && isAppLocked.value && !unlockPromptActive) {
+                    authenticateForAppUnlock()
                 }
             }
         }
@@ -903,7 +911,8 @@ class MainActivity : FragmentActivity() {
         }
 
         if (isAppLocked.value) {
-            if (!unlockPromptActive) authenticateForAppUnlock()
+            // Keep the lock surface available after cancellation or unavailable authentication.
+            // A user-initiated retry avoids an automatic prompt/onStart loop on affected devices.
             return
         }
 
@@ -918,7 +927,7 @@ class MainActivity : FragmentActivity() {
                 isLoading.value = false
                 cancelPendingSharedUriProcessing()
                 stopService(Intent(this, TetherLanService::class.java))
-                authenticateForAppUnlock()
+                // The lock overlay offers an explicit retry; do not auto-launch another prompt here.
                 return
             }
         }
@@ -976,7 +985,12 @@ class MainActivity : FragmentActivity() {
         authenticateViaSystem(
             title = getString(R.string.auth_title),
             subtitle = getString(R.string.auth_subtitle),
-            allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
+            allowedAuthenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            } else {
+                BiometricManager.Authenticators.BIOMETRIC_STRONG
+            },
         ) { success ->
             runOnUiThread {
                 unlockPromptActive = false

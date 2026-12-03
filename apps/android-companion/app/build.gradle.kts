@@ -1,6 +1,41 @@
+import java.io.FileInputStream
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Locale
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+val expectedSigningPublicKeySha256 = run {
+    val keystorePath = System.getenv("TETHER_RELEASE_STORE_FILE")
+        ?: providers.gradleProperty("TETHER_RELEASE_STORE_FILE").orNull
+    if (keystorePath.isNullOrBlank()) {
+        "8C:D7:6D:6B:66:43:53:1F:11:37:90:FD:CD:34:73:95:AD:88:DE:A6:6E:B7:0C:4E:C8:33:F0:02:2E:3D:33:1B"
+    } else {
+        val keystoreFile = file(keystorePath)
+        val storePassword = System.getenv("TETHER_RELEASE_STORE_PASSWORD")
+            ?: providers.gradleProperty("TETHER_RELEASE_STORE_PASSWORD").orNull
+            ?: throw GradleException("TETHER_RELEASE_STORE_PASSWORD is required to derive the Android signing identity.")
+        val keyAlias = System.getenv("TETHER_RELEASE_KEY_ALIAS")
+            ?: providers.gradleProperty("TETHER_RELEASE_KEY_ALIAS").orNull
+            ?: throw GradleException("TETHER_RELEASE_KEY_ALIAS is required to derive the Android signing identity.")
+        if (!keystoreFile.isFile) throw GradleException("Configured Android release keystore does not exist: $keystorePath")
+
+        val password = storePassword.toCharArray()
+        val keyStore = sequenceOf("JKS", "PKCS12").mapNotNull { type ->
+            runCatching {
+                KeyStore.getInstance(type).apply {
+                    FileInputStream(keystoreFile).use { load(it, password) }
+                }.takeIf { it.containsAlias(keyAlias) }
+            }.getOrNull()
+        }.firstOrNull() ?: throw GradleException("Unable to read the configured Android release keystore or find its configured alias.")
+        val certificate = keyStore.getCertificate(keyAlias)
+            ?: throw GradleException("The configured Android release key alias has no signing certificate.")
+        MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded)
+            .joinToString(":") { byte -> "%02X".format(Locale.ROOT, byte.toInt() and 0xFF) }
+    }
 }
 
 android {
@@ -36,6 +71,7 @@ android {
         versionName = tetherVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "EXPECTED_SIGNING_PUBLIC_KEY_SHA256", "\"$expectedSigningPublicKeySha256\"")
     }
 
     signingConfigs {

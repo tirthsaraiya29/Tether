@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import android.util.Log
@@ -83,26 +82,21 @@ class ProductionSecurityEngine {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return generate(false)
         return try {
             generate(true)
-        } catch (error: Exception) {
-            var cause: Throwable? = error
-            var strongBoxUnavailable = false
-            var providerFailure = false
-            var unsupportedDigest = false
-            while (cause != null) {
-                if (cause is StrongBoxUnavailableException) strongBoxUnavailable = true
-                if (cause is java.security.ProviderException) providerFailure = true
-                if (cause.message?.contains("Unsupported digest", ignoreCase = true) == true) {
-                    unsupportedDigest = true
-                }
-                cause = cause.cause
-            }
-            if (!strongBoxUnavailable && !(providerFailure && unsupportedDigest)) throw error
+        } catch (strongBoxError: Exception) {
+            // StrongBox is optional. Some vendors report unsupported algorithms or transient
+            // StrongBox failures as generic provider exceptions. Retry the identical key policy
+            // with the default AndroidKeyStore security level; do not weaken key parameters.
             Log.w(
                 TAG,
-                "StrongBox cannot satisfy this key configuration; retrying the unchanged policy with the default AndroidKeyStore security level.",
-                error,
+                "StrongBox key provisioning failed; retrying the unchanged policy with the default AndroidKeyStore security level.",
+                strongBoxError,
             )
-            generate(false)
+            try {
+                generate(false)
+            } catch (fallbackError: Exception) {
+                fallbackError.addSuppressed(strongBoxError)
+                throw fallbackError
+            }
         }
     }
     /**
@@ -162,8 +156,7 @@ class ProductionSecurityEngine {
         hadPreviousTrust
     }
 
-    @Synchronized
-    private fun ensureIdentityKeyPairExists() {
+    private fun ensureIdentityKeyPairExists() = synchronized(keyCacheLock) {
         // Legacy v1 keys were generated with per-operation auth and cannot sign in
         // background flows; drop them so a usable v2 key is generated instead.
         try {
@@ -256,8 +249,7 @@ class ProductionSecurityEngine {
         }
     }
 
-    @Synchronized
-    private fun ensureStorageKeyExists() {
+    private fun ensureStorageKeyExists() = synchronized(keyCacheLock) {
         if (!keyStore.containsAlias(STORAGE_KEY_ALIAS)) {
             Log.i(TAG, "Generating hardware AES-256 storage key in AndroidKeyStore...")
             val keyGenerator = KeyGenerator.getInstance(
@@ -306,8 +298,7 @@ class ProductionSecurityEngine {
      * authentication and the key is destroyed when biometric enrollment changes. It is never
      * returned to callers as a PrivateKey and cannot be reached through the identity-key path.
      */
-    @Synchronized
-    private fun ensureUnlockKeyPairExists() {
+    private fun ensureUnlockKeyPairExists() = synchronized(keyCacheLock) {
         if (keyStore.containsAlias(UNLOCK_KEY_ALIAS)) {
             // If the key was invalidated (biometric enrollment changed), remove it so the next
             // enrollment is explicit rather than silently using an unusable key.
@@ -408,7 +399,7 @@ class ProductionSecurityEngine {
         }
     }
 
-    fun deleteUnlockKey() {
+    fun deleteUnlockKey() = synchronized(keyCacheLock) {
         try {
             if (keyStore.containsAlias(UNLOCK_KEY_ALIAS)) {
                 keyStore.deleteEntry(UNLOCK_KEY_ALIAS)
