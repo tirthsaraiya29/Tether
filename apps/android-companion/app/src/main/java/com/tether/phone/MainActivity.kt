@@ -942,14 +942,19 @@ class MainActivity : FragmentActivity() {
                     lifecycleScope.launch(Dispatchers.IO) {
                         val registry = DeviceIntegrityRegistry(this@MainActivity)
                         val report = registry.getCachedOrFastReport()
-                        val bypassEnabled = registry.isDeveloperBypassEnabled()
+                        val bypassEnabled = BuildConfig.BYPASS_BUILD && registry.isDeveloperBypassEnabled()
                         val bypassReason = registry.getDeveloperBypassReason()
                         withContext(Dispatchers.Main) {
                             currentIntegrityReport.value = report
                             currentIntegrityScore.intValue = report.score
                             isIntegrityBypassed.value = bypassEnabled
                             integrityBypassReason.value = bypassReason
-                            if (report.score < 70 && !bypassEnabled) {
+                            val requiredIntegrityChecksPassed =
+                                report.isBootloaderLocked &&
+                                report.isNotRooted &&
+                                report.isAppIntegrityValid &&
+                                report.isSecureLockscreenEnabled
+                            if (!requiredIntegrityChecksPassed && !bypassEnabled) {
                                 isEnvironmentRestricted.value = true
                                 stopService(Intent(this@MainActivity, TetherLanService::class.java))
                             } else {
