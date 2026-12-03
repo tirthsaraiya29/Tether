@@ -64,82 +64,84 @@ android {
             }
 
             if (releaseBuildRequested) {
-                // Read the same material that Gradle uses to sign the release APK.
-            // Never embed a guessed/default key: a release without explicit signing
-            // material must fail during configuration instead of shipping a build
-            // that will reject its own installed APK.
-            val keystorePath = System.getenv("TETHER_RELEASE_STORE_FILE")
-                ?: providers.gradleProperty("TETHER_RELEASE_STORE_FILE").orNull
-            val storePasswordValue = System.getenv("TETHER_RELEASE_STORE_PASSWORD")
-                ?: providers.gradleProperty("TETHER_RELEASE_STORE_PASSWORD").orNull
-            val keyAliasValue = System.getenv("TETHER_RELEASE_KEY_ALIAS")
-                ?: providers.gradleProperty("TETHER_RELEASE_KEY_ALIAS").orNull
-            val keyPasswordValue = System.getenv("TETHER_RELEASE_KEY_PASSWORD")
-                ?: providers.gradleProperty("TETHER_RELEASE_KEY_PASSWORD").orNull
-
-            val missingSettings = buildList {
-                if (keystorePath.isNullOrBlank()) add("TETHER_RELEASE_STORE_FILE")
-                if (storePasswordValue.isNullOrBlank()) add("TETHER_RELEASE_STORE_PASSWORD")
-                if (keyAliasValue.isNullOrBlank()) add("TETHER_RELEASE_KEY_ALIAS")
-                if (keyPasswordValue.isNullOrBlank()) add("TETHER_RELEASE_KEY_PASSWORD")
-            }
-            if (missingSettings.isNotEmpty()) {
-                throw GradleException(
-                    "Release signing is not configured. Provide these environment variables " +
-                        "or Gradle properties: ${missingSettings.joinToString(", ")}. " +
-                        "No fallback signing identity is permitted."
-                )
-            }
-
-            val releaseKeystoreFile = file(keystorePath!!)
-            if (!releaseKeystoreFile.isFile) {
-                throw GradleException("Configured Android release keystore does not exist: $keystorePath")
-            }
-
-            val storePasswordChars = storePasswordValue!!.toCharArray()
-            val keyStore = sequenceOf("JKS", "PKCS12").mapNotNull { type ->
-                runCatching {
-                    KeyStore.getInstance(type).apply {
-                        FileInputStream(releaseKeystoreFile).use { load(it, storePasswordChars) }
-                    }.takeIf { it.containsAlias(keyAliasValue!!) }
-                }.getOrNull()
-            }.firstOrNull() ?: throw GradleException(
-                "Unable to open the configured Android release keystore or find alias '$keyAliasValue'."
-            )
-
-            val certificate = keyStore.getCertificate(keyAliasValue!!)
-                ?: throw GradleException("The configured release alias has no signing certificate.")
-            val privateKey = runCatching {
-                keyStore.getKey(keyAliasValue, keyPasswordValue!!.toCharArray())
-            }.getOrNull()
-            if (privateKey !is PrivateKey) {
-                throw GradleException("The configured release alias does not expose a private signing key. Check the key password and alias.")
-            }
-
-            val signingPublicKeySha256 = MessageDigest.getInstance("SHA-256")
-                .digest(certificate.publicKey.encoded)
-                .joinToString(":") { byte ->
-                    "%02X".format(Locale.ROOT, byte.toInt() and 0xFF)
+                    // Read the same material that Gradle uses to sign the release APK.
+                // Never embed a guessed/default key: a release without explicit signing
+                // material must fail during configuration instead of shipping a build
+                // that will reject its own installed APK.
+                val keystorePath = System.getenv("TETHER_RELEASE_STORE_FILE")
+                    ?: providers.gradleProperty("TETHER_RELEASE_STORE_FILE").orNull
+                val storePasswordValue = System.getenv("TETHER_RELEASE_STORE_PASSWORD")
+                    ?: providers.gradleProperty("TETHER_RELEASE_STORE_PASSWORD").orNull
+                val keyAliasValue = System.getenv("TETHER_RELEASE_KEY_ALIAS")
+                    ?: providers.gradleProperty("TETHER_RELEASE_KEY_ALIAS").orNull
+                val keyPasswordValue = System.getenv("TETHER_RELEASE_KEY_PASSWORD")
+                    ?: providers.gradleProperty("TETHER_RELEASE_KEY_PASSWORD").orNull
+    
+                val missingSettings = buildList {
+                    if (keystorePath.isNullOrBlank()) add("TETHER_RELEASE_STORE_FILE")
+                    if (storePasswordValue.isNullOrBlank()) add("TETHER_RELEASE_STORE_PASSWORD")
+                    if (keyAliasValue.isNullOrBlank()) add("TETHER_RELEASE_KEY_ALIAS")
+                    if (keyPasswordValue.isNullOrBlank()) add("TETHER_RELEASE_KEY_PASSWORD")
                 }
-
-            val releaseSigning = signingConfigs.getByName("release")
-            releaseSigning.storeFile = releaseKeystoreFile
-            releaseSigning.storePassword = storePasswordValue
-            releaseSigning.keyAlias = keyAliasValue
-            releaseSigning.keyPassword = keyPasswordValue
-            signingConfig = releaseSigning
-
-            buildConfigField(
-                "String",
-                "EXPECTED_SIGNING_PUBLIC_KEY_SHA256",
-                "\"$signingPublicKeySha256\"",
-            )
-
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
-\n            }\n        }
+                if (missingSettings.isNotEmpty()) {
+                    throw GradleException(
+                        "Release signing is not configured. Provide these environment variables " +
+                            "or Gradle properties: ${missingSettings.joinToString(", ")}. " +
+                            "No fallback signing identity is permitted."
+                    )
+                }
+    
+                val releaseKeystoreFile = file(keystorePath!!)
+                if (!releaseKeystoreFile.isFile) {
+                    throw GradleException("Configured Android release keystore does not exist: $keystorePath")
+                }
+    
+                val storePasswordChars = storePasswordValue!!.toCharArray()
+                val keyStore = sequenceOf("JKS", "PKCS12").mapNotNull { type ->
+                    runCatching {
+                        KeyStore.getInstance(type).apply {
+                            FileInputStream(releaseKeystoreFile).use { load(it, storePasswordChars) }
+                        }.takeIf { it.containsAlias(keyAliasValue!!) }
+                    }.getOrNull()
+                }.firstOrNull() ?: throw GradleException(
+                    "Unable to open the configured Android release keystore or find alias '$keyAliasValue'."
+                )
+    
+                val certificate = keyStore.getCertificate(keyAliasValue!!)
+                    ?: throw GradleException("The configured release alias has no signing certificate.")
+                val privateKey = runCatching {
+                    keyStore.getKey(keyAliasValue, keyPasswordValue!!.toCharArray())
+                }.getOrNull()
+                if (privateKey !is PrivateKey) {
+                    throw GradleException("The configured release alias does not expose a private signing key. Check the key password and alias.")
+                }
+    
+                val signingPublicKeySha256 = MessageDigest.getInstance("SHA-256")
+                    .digest(certificate.publicKey.encoded)
+                    .joinToString(":") { byte ->
+                        "%02X".format(Locale.ROOT, byte.toInt() and 0xFF)
+                    }
+    
+                val releaseSigning = signingConfigs.getByName("release")
+                releaseSigning.storeFile = releaseKeystoreFile
+                releaseSigning.storePassword = storePasswordValue
+                releaseSigning.keyAlias = keyAliasValue
+                releaseSigning.keyPassword = keyPasswordValue
+                signingConfig = releaseSigning
+    
+                buildConfigField(
+                    "String",
+                    "EXPECTED_SIGNING_PUBLIC_KEY_SHA256",
+                    "\"$signingPublicKeySha256\"",
+                )
+    
+                proguardFiles(
+                    getDefaultProguardFile("proguard-android-optimize.txt"),
+                    "proguard-rules.pro",
+                )
+    
+            }
+        }
     }
 
     compileOptions {
