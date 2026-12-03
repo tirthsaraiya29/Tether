@@ -408,7 +408,9 @@ class MainActivity : FragmentActivity() {
             isIntegrityBypassed.value = true
             integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
             isEnvironmentRestricted.value = false
-            showIntegrityBypassWarning.value = true
+            val bypassRegistry = DeviceIntegrityRegistry(this)
+            showIntegrityBypassWarning.value =
+                !bypassRegistry.hasAcknowledgedDeveloperBypassNotice()
         } else {
             // The normal distribution never honors a persisted developer override.
             isIntegrityBypassed.value = false
@@ -493,8 +495,22 @@ class MainActivity : FragmentActivity() {
                             IntegrityBypassWarningDialog(
                                 onCancel = { finish() },
                                 onContinue = {
-                                    showIntegrityBypassWarning.value = false
-                                    beginIntegrityBypassAuthentication()
+                                    // Save the acknowledgement before authentication begins.
+                                    // SharedPreferences survive in-place APK updates, so the
+                                    // notice is shown only once for this installed app.
+                                    val acknowledged =
+                                        DeviceIntegrityRegistry(this@MainActivity)
+                                            .acknowledgeDeveloperBypassNotice()
+                                    if (acknowledged) {
+                                        showIntegrityBypassWarning.value = false
+                                        beginIntegrityBypassAuthentication()
+                                    } else {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Unable to save the developer notice acknowledgement. Please try again.",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
                                 },
                             )
                         }
