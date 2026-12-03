@@ -1257,6 +1257,174 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun persistPanicState(active: Boolean) {
+        isPanicActive.value = active
+        getSharedPreferences(preferenceName, MODE_PRIVATE).edit(commit = true) {
+            putBoolean(panicStateKey, active)
+        }
+        if (active) {
+            setPanicUiState()
+        } else {
+            currentVerificationStep.value = TrustVerificationStep.NOT_IN_PANIC
+            if (checkPermissions()) {
+                startLanService()
+            }
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestBatteryOptimizationExemption() {
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        if (!powerManager.isIgnoringBatteryOptimizations(packageName)) {
+            Log.w("TetherUI", "App is not exempted from battery optimizations. Requesting exemption.")
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                batteryOptimizationLauncher.launch(intent)
+            } catch (e: Exception) {
+                Log.e("TetherUI", "Direct battery prompt failed, opening app settings: ${e.message}")
+                openAppSettings()
+            }
+        } else {
+            Toast.makeText(this, "Battery optimization exemption already active.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun setPanicUiState() {
+        uiStatusText.value = getString(R.string.status_lockdown_active)
+        uiStatusColor.value = AlertRed
+        uiConnectionStatusText.value = getString(R.string.status_trust_revoked)
+        isConnected.value = false
+    }
+
+    private fun executeVerificationPipeline(nextStep: TrustVerificationStep) {
+        currentVerificationStep.value = nextStep
+        if (nextStep == TrustVerificationStep.DEVICE_CREDENTIAL) {
+            triggerSystemBiometricPrompt(nextStep)
+        }
+    }
+
+    private fun triggerSystemBiometricPrompt(step: TrustVerificationStep) {
+        when (step) {
+            TrustVerificationStep.DEVICE_CREDENTIAL -> {
+                authenticateViaSystem(
+                    title = getString(R.string.auth_trust_restoration),
+                    subtitle = getString(R.string.auth_confirm_master_code),
+                    allowedAuthenticators = BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                ) { success ->
+                    if (success) {
+                        lastBiometricAuthTime = System.currentTimeMillis()
+                        executeVerificationPipeline(TrustVerificationStep.BIOMETRIC_FINGERPRINT)
+                    } else handleVerificationFailure()
+                }
+            }
+            TrustVerificationStep.BIOMETRIC_FINGERPRINT -> {
+                authenticateViaSystem(
+                    title = getString(R.string.auth_biometric_validation),
+                    subtitle = getString(R.string.auth_scan_fingerprint),
+                    allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
+                ) { success ->
+                    if (success) {
+                        lastBiometricAuthTime = System.currentTimeMillis()
+                        persistPanicState(active = false)
+                    } else {
+                        handleVerificationFailure()
+                    }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun authenticateViaSystem(
+        title: String,
+        subtitle: String,
+        allowedAuthenticators: Int,
+        cryptoObject: BiometricPrompt.CryptoObject? = null,
+        requireCryptoObject: Boolean = false,
+        timeoutMs: Long = 60_000L,
+        callback: (Boolean) -> Unit
+    ) {
+        if (requireCryptoObject && cryptoObject == null) {
+            Log.e("TetherActivity", "Biometric authentication aborted: CryptoObject required but null (fail-closed)")
+            callback(false)
+            return
+        }
+
+        runOnUiThread {
+            val effectiveAuthenticators = if (cryptoObject != null) {
+                BiometricManager.Authenticators.BIOMETRIC_STRONG
+            } else {
+                allowedAuthenticators
+            }
+
+            val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+            var biometricPrompt: BiometricPrompt? = null
+            var timeoutJob: Job? = null
+            fun finish(success: Boolean) {
+                if (completed.compareAndSet(false, true)) {
+                    timeoutJob?.cancel()
+                    callback(success)
+                }
+            }
+
+            val promptBuilder = BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setConfirmationRequired(false)
+                .setAllowedAuthenticators(effectiveAuthenticators)
+            if ((effectiveAuthenticators and BiometricManager.Authenticators.DEVICE_CREDENTIAL) == 0) {
+                promptBuilder.setNegativeButtonText(getString(R.string.btn_abort))
+            }
+
+            biometricPrompt = BiometricPrompt(
+                this,
+                ContextCompat.getMainExecutor(this),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        if (requireCryptoObject && result.cryptoObject == null) {
+                            Log.w("TetherActivity", "Authentication succeeded but CryptoObject is null (fail-closed)")
+                            finish(false)
+                            return
+                        }
+                        Log.i("TetherActivity", "Authenticated via biometric prompt.")
+                        finish(true)
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        super.onAuthenticationError(errorCode, errString)
+                        finish(false)
+                    }
+                },
+            )
+
+            timeoutJob = lifecycleScope.launch {
+                delay(timeoutMs.coerceAtLeast(1L))
+                if (completed.compareAndSet(false, true)) {
+                    Log.w("TetherActivity", "System authentication timed out after ${timeoutMs}ms.")
+                    biometricPrompt?.cancelAuthentication()
+                    callback(false)
+                }
+            }
+
+            try {
+                val promptInfo = promptBuilder.build()
+                if (cryptoObject != null) {
+                    biometricPrompt?.authenticate(promptInfo, cryptoObject)
+                } else if (!requireCryptoObject) {
+                    biometricPrompt?.authenticate(promptInfo)
+                } else {
+                    finish(false)
+                }
+            } catch (e: Exception) {
+                Log.e("TetherActivity", "Failed launching BiometricPrompt: ${e.message}", e)
+                finish(false)
+            }
+        }
+    }
+
     /**
      * Biometric-bound remote unlock. The server challenge transcript is signed by a dedicated
      * per-use biometric key through BiometricPrompt.CryptoObject; the signature returned by that
