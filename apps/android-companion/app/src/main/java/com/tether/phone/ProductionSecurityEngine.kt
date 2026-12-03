@@ -156,7 +156,7 @@ class ProductionSecurityEngine {
         hadPreviousTrust
     }
 
-    private fun ensureIdentityKeyPairExists() = synchronized(keyCacheLock) {
+    private fun ensureIdentityKeyPairExists(): Unit = synchronized(keyCacheLock) {
         // Legacy v1 keys were generated with per-operation auth and cannot sign in
         // background flows; drop them so a usable v2 key is generated instead.
         try {
@@ -249,7 +249,7 @@ class ProductionSecurityEngine {
         }
     }
 
-    private fun ensureStorageKeyExists() = synchronized(keyCacheLock) {
+    private fun ensureStorageKeyExists(): Unit = synchronized(keyCacheLock) {
         if (!keyStore.containsAlias(STORAGE_KEY_ALIAS)) {
             Log.i(TAG, "Generating hardware AES-256 storage key in AndroidKeyStore...")
             val keyGenerator = KeyGenerator.getInstance(
@@ -298,7 +298,7 @@ class ProductionSecurityEngine {
      * authentication and the key is destroyed when biometric enrollment changes. It is never
      * returned to callers as a PrivateKey and cannot be reached through the identity-key path.
      */
-    private fun ensureUnlockKeyPairExists() = synchronized(keyCacheLock) {
+    private fun ensureUnlockKeyPairExists(): Unit = synchronized(keyCacheLock) {
         if (keyStore.containsAlias(UNLOCK_KEY_ALIAS)) {
             // If the key was invalidated (biometric enrollment changed), remove it so the next
             // enrollment is explicit rather than silently using an unusable key.
