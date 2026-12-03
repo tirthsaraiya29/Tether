@@ -1,9 +1,6 @@
 package com.tether.phone.ui.components
 
-import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.gestures.FlingBehavior
-import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -11,24 +8,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tether.phone.ui.theme.*
-import kotlinx.coroutines.delay
-import kotlin.math.abs
-
-private object NoFlingBehavior : FlingBehavior {
-    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
-}
 
 /**
  * Release-build developer override consent. The timer uses monotonic elapsed realtime,
@@ -40,77 +25,12 @@ fun IntegrityBypassWarningDialog(
     onContinue: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    val density = LocalDensity.current
-    val remainingSeconds = remember { mutableIntStateOf(20) }
-    val manuallyReadPixels = remember { mutableFloatStateOf(0f) }
-    val lastUserScrollAt = remember { mutableLongStateOf(0L) }
-    val fastScrollGeneration = remember { mutableIntStateOf(0) }
     var accepted by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        val deadline = SystemClock.elapsedRealtime() + 20_000L
-        while (true) {
-            val remaining = deadline - SystemClock.elapsedRealtime()
-            remainingSeconds.intValue = if (remaining > 0L) ((remaining + 999L) / 1000L).toInt() else 0
-            if (remaining <= 0L) break
-            delay(100L)
-        }
+    val noticeComplete by remember {
+        derivedStateOf { scrollState.maxValue == 0 || scrollState.value >= scrollState.maxValue }
     }
-
-    val scrollConnection = remember(scrollState, density) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                if (source != NestedScrollSource.UserInput || consumed.y == 0f) return Offset.Zero
-
-                val now = SystemClock.elapsedRealtime()
-                val stepDp = with(density) { consumed.y.toDp().value }
-                val previous = lastUserScrollAt.longValue
-                val gap = if (previous == 0L) Long.MAX_VALUE else now - previous
-                val newGesture = gap > 250L
-                val elapsed = if (newGesture) 100L else gap.coerceAtLeast(1L)
-                val speedDpPerSecond = abs(stepDp) * 1000f / elapsed.toFloat()
-                lastUserScrollAt.longValue = now
-
-                // Track net position, not cumulative movement, so repeatedly moving
-                // over the same paragraph cannot fake a complete read. Treat the
-                // first movement after a pause as a new gesture and reject fast swipes.
-                val tooFast = if (newGesture) {
-                    abs(stepDp) > 8f
-                } else {
-                    abs(stepDp) > 28f || speedDpPerSecond > 450f
-                }
-                if (tooFast) {
-                    manuallyReadPixels.floatValue = 0f
-                    fastScrollGeneration.intValue += 1
-                } else {
-                    manuallyReadPixels.floatValue =
-                        (manuallyReadPixels.floatValue + consumed.y).coerceAtLeast(0f)
-                }
-                return Offset.Zero
-            }
-        }
-    }
-
-    LaunchedEffect(fastScrollGeneration.intValue) {
-        if (fastScrollGeneration.intValue > 0) {
-            scrollState.scrollTo(0)
-            manuallyReadPixels.floatValue = 0f
-        }
-    }
-
-    val manualReadComplete by remember {
-        derivedStateOf {
-            scrollState.maxValue > 0 &&
-                scrollState.value >= scrollState.maxValue &&
-                manuallyReadPixels.floatValue >= (scrollState.maxValue - 1).coerceAtLeast(0)
-        }
-    }
-    val timerComplete = remainingSeconds.intValue == 0
-    val mayAcknowledge = timerComplete && manualReadComplete
+    val mayAcknowledge = noticeComplete
 
     Dialog(
         onDismissRequest = {},
@@ -149,8 +69,7 @@ fun IntegrityBypassWarningDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 160.dp, max = 390.dp)
-                        .nestedScroll(scrollConnection)
-                        .verticalScroll(scrollState, flingBehavior = NoFlingBehavior)
+                        .verticalScroll(scrollState)
                         .padding(end = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -196,11 +115,7 @@ fun IntegrityBypassWarningDialog(
                 }
 
                 Text(
-                    text = when {
-                        !timerComplete -> "MANDATORY READING PERIOD: ${remainingSeconds.intValue}s remaining"
-                        !manualReadComplete -> "SCROLL SLOWLY TO THE VERY BOTTOM TO CONTINUE"
-                        else -> "READING PERIOD COMPLETE — ACKNOWLEDGEMENT AVAILABLE"
-                    },
+                    text = if (noticeComplete) "NOTICE COMPLETE — ACKNOWLEDGEMENT AVAILABLE" else "SCROLL TO THE VERY BOTTOM TO CONTINUE",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (mayAcknowledge) IntegrityGreen else MatrixGold,
                     fontWeight = FontWeight.Bold,
@@ -208,8 +123,8 @@ fun IntegrityBypassWarningDialog(
                 LinearProgressIndicator(
                     progress = {
                         if (scrollState.maxValue > 0) {
-                            (manuallyReadPixels.floatValue / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
-                        } else 0f
+                            (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+                        } else 1f
                     },
                     modifier = Modifier.fillMaxWidth(),
                     color = LiquidCyan,

@@ -685,7 +685,11 @@ fun LinkServiceDialog(
 }
 
 @Composable
-fun CompromisedEnvironmentOverlay(score: Int, onDeveloperBypassClick: () -> Unit = {}) {
+fun CompromisedEnvironmentOverlay(
+    score: Int,
+    showDeveloperBypass: Boolean = false,
+    onDeveloperBypassClick: () -> Unit = {},
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -721,27 +725,28 @@ fun CompromisedEnvironmentOverlay(score: Int, onDeveloperBypassClick: () -> Unit
                 modifier = Modifier.padding(horizontal = 28.dp),
             )
             Spacer(modifier = Modifier.height(20.dp))
-            Button(
-                onClick = onDeveloperBypassClick,
-                colors = ButtonDefaults.buttonColors(containerColor = AlertRed),
-                border = BorderStroke(1.dp, AlertRed.copy(alpha = 0.75f)),
-                shape = RoundedCornerShape(14.dp),
-            ) {
+            if (showDeveloperBypass) {
+                Button(
+                    onClick = onDeveloperBypassClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertRed),
+                    border = BorderStroke(1.dp, AlertRed.copy(alpha = 0.75f)),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text(
+                        text = "DEVELOPER BYPASS",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                    )
+                }
                 Text(
-                    text = "DEVELOPER BYPASS",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.2.sp,
+                    text = "ADVANCED USERS ONLY • AUTHENTICATION AND FULL RISK ACKNOWLEDGEMENT REQUIRED",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
                 )
-            }
-            Text(
-                text = "ADVANCED USERS ONLY • AUTHENTICATION AND FULL RISK ACKNOWLEDGEMENT REQUIRED",
-                color = TextSecondary,
-                style = MaterialTheme.typography.labelSmall,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
-            )
-        }
+            }        }
     }
 }
 

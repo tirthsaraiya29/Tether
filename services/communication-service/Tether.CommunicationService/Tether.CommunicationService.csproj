@@ -4,6 +4,7 @@
 
 		<TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
 		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+		<RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
 		<UseWindowsForms>true</UseWindowsForms>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
@@ -30,22 +31,63 @@
 		<ProjectReference Include="..\..\panic-engine\Tether.PanicEngine\Tether.PanicEngine.csproj" />
 		<ProjectReference Include="..\..\recovery-engine\Tether.RecoveryEngine\Tether.RecoveryEngine.csproj" />
 	</ItemGroup>
+
+	<!--
+	  Publish the session helper into an explicit project-local directory.
+	  A parent dotnet publish passes its own PublishDir as a global property;
+	  without overriding it, the nested helper publish can be redirected into
+	  the service output directory while the Copy task still looks in the
+	  helper's default publish directory.
+	-->
 	<Target Name="BuildAndCopySessionHelper" BeforeTargets="BeforeBuild">
+		<PropertyGroup>
+			<SessionHelperRuntimeIdentifier Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</SessionHelperRuntimeIdentifier>
+			<SessionHelperRuntimeIdentifier Condition="'$(SessionHelperRuntimeIdentifier)' == ''">win-x64</SessionHelperRuntimeIdentifier>
+			<SessionHelperPublishDir>$(MSBuildThisFileDirectory)..\Tether.SessionHelper\bin\$(Configuration)\net10.0-windows10.0.22621.0\$(SessionHelperRuntimeIdentifier)\publish\</SessionHelperPublishDir>
+		</PropertyGroup>
+
 		<MSBuild
-		  Projects="..\Tether.SessionHelper\Tether.SessionHelper.csproj"
+		  Projects="$(MSBuildThisFileDirectory)..\Tether.SessionHelper\Tether.SessionHelper.csproj"
 		  Targets="Publish"
-		  Properties="Configuration=$(Configuration);Platform=AnyCPU" />
+		  Properties="Configuration=$(Configuration);Platform=AnyCPU;RuntimeIdentifier=$(SessionHelperRuntimeIdentifier);PublishDir=$(SessionHelperPublishDir)" />
 
 		<ItemGroup>
-			<SessionHelperFiles Include="..\Tether.SessionHelper\bin\$(Configuration)\net10.0-windows10.0.22621.0\win-x64\publish\Tether.SessionHelper.exe" />
+			<SessionHelperFiles Include="$(SessionHelperPublishDir)Tether.SessionHelper.exe" />
 		</ItemGroup>
+
+		<Error
+		  Condition="!Exists('$(SessionHelperPublishDir)Tether.SessionHelper.exe')"
+		  Text="SessionHelper publish did not produce $(SessionHelperPublishDir)Tether.SessionHelper.exe for $(SessionHelperRuntimeIdentifier) $(Configuration)." />
 
 		<Copy
 		  SourceFiles="@(SessionHelperFiles)"
 		  DestinationFolder="$(OutDir)"
-		  SkipUnchangedFiles="true"
-		  ContinueOnError="true" />
+		  SkipUnchangedFiles="true" />
 	</Target>
+
+	<!--
+	  The normal build output and the publish output are distinct directories.
+	  Keep the helper beside the service for ordinary builds, and explicitly
+	  stage it into PublishDir after the service publish pipeline has completed.
+	  This is required because single-file publishing does not automatically
+	  include an executable produced by the nested helper project.
+	-->
+	<Target Name="CopySessionHelperToPublishDirectory" AfterTargets="Publish">
+		<Error
+		  Condition="'$(PublishDir)' == ''"
+		  Text="PublishDir was not set while publishing Tether.CommunicationService." />
+		<Error
+		  Condition="!Exists('$(SessionHelperPublishDir)Tether.SessionHelper.exe')"
+		  Text="Required SessionHelper payload is missing before publish staging: $(SessionHelperPublishDir)Tether.SessionHelper.exe." />
+		<Copy
+		  SourceFiles="$(SessionHelperPublishDir)Tether.SessionHelper.exe"
+		  DestinationFolder="$(PublishDir)"
+		  SkipUnchangedFiles="true" />
+		<Error
+		  Condition="!Exists('$(PublishDir)Tether.SessionHelper.exe')"
+		  Text="SessionHelper payload was not staged into service publish directory $(PublishDir)." />
+	</Target>
+
 	<ItemGroup>
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 	</ItemGroup>

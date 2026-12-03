@@ -7,12 +7,33 @@ android {
     namespace = "com.tether.phone"
     compileSdk = 37
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("normal") {
+            dimension = "distribution"
+            buildConfigField("boolean", "BYPASS_BUILD", "false")
+        }
+        create("bypass") {
+            dimension = "distribution"
+            applicationIdSuffix = ".bypass"
+            buildConfigField("boolean", "BYPASS_BUILD", "true")
+        }
+    }
+
     defaultConfig {
         applicationId = "com.tether.phone"
         minSdk = 27
         targetSdk = 37
-        versionCode = 17
-        versionName = "1.2.5"
+        val tetherVersion = providers.gradleProperty("tetherVersion")
+            .orElse("1.2.5")
+            .get()
+            .removePrefix("v")
+        val versionParts = tetherVersion.split(".").mapNotNull { it.toIntOrNull() }
+        require(versionParts.size == 3 && versionParts.all { it in 0..999 }) {
+            "tetherVersion must be a semantic version with major, minor, and patch components in 0..999"
+        }
+        versionCode = versionParts[0] * 1_000_000 + versionParts[1] * 1_000 + versionParts[2] + 1
+        versionName = tetherVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

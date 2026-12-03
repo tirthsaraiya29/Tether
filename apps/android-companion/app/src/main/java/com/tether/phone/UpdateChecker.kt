@@ -32,6 +32,7 @@ object UpdateChecker {
     private const val KEY_CACHED_RELEASE_URL = "cached_release_url"
     private const val KEY_CACHED_RELEASE_NOTES = "cached_release_notes"
     private const val KEY_CACHED_APK_URL = "cached_apk_url"
+    private const val KEY_CACHED_APK_FLAVOR = "cached_apk_flavor"
     private const val KEY_CACHED_ETAG = "cached_github_etag"
     private const val KEY_SNOOZE_UNTIL_MS = "update_snooze_until_ms"
     private const val KEY_SNOOZED_VERSION = "update_snoozed_version"
@@ -90,19 +91,13 @@ object UpdateChecker {
             val htmlUrl = json.optString("html_url", "")
             val bodyText = json.optString("body", "")
 
-            // Find the first .apk asset
+            // Only offer the APK whose package ID matches this installed flavor.
             val assets = json.optJSONArray("assets")
-            var apkUrl: String? = null
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = if (asset.has("browser_download_url")) asset.optString("browser_download_url") else null
-                        break
-                    }
-                }
-            }
+            val apkUrl = selectFlavorApkDownloadUrl(
+                assets = assets,
+                tagName = tagName,
+                bypassBuild = BuildConfig.BYPASS_BUILD,
+            )
 
             val info = UpdateInfo(
                 latestVersion = tagName,
@@ -117,6 +112,36 @@ object UpdateChecker {
             Log.e(TAG, "Failed to fetch latest release: ${e.message}", e)
             null
         }
+    }
+
+    /**
+     * Selects only the release asset intended for this installed application ID.
+     * The exact filename prevents a normal APK from being offered to bypass users.
+     */
+    internal fun expectedApkAssetName(tagName: String, bypassBuild: Boolean): String {
+        val version = tagName.trim().removePrefix("v").removePrefix("V")
+        val flavor = if (bypassBuild) "bypass" else "normal"
+        return "Tether-r-v$version-$flavor.apk"
+    }
+
+    internal fun selectFlavorApkDownloadUrl(
+        assets: org.json.JSONArray?,
+        tagName: String,
+        bypassBuild: Boolean,
+    ): String? {
+        val expectedName = expectedApkAssetName(tagName, bypassBuild)
+        if (assets == null) return null
+
+        for (index in 0 until assets.length()) {
+            val asset = assets.optJSONObject(index) ?: continue
+            if (!asset.optString("name").equals(expectedName, ignoreCase = true)) continue
+
+            val downloadUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                ?: return null
+            // Release assets must be served over HTTPS from GitHub's release host.
+            return downloadUrl.takeIf { it.startsWith("https://github.com/", ignoreCase = true) }
+        }
+        return null
     }
 
     /**
@@ -191,6 +216,7 @@ object UpdateChecker {
             putString(KEY_CACHED_RELEASE_URL, info.releaseUrl)
             putString(KEY_CACHED_RELEASE_NOTES, info.releaseNotes)
             putString(KEY_CACHED_APK_URL, info.apkDownloadUrl)
+            putString(KEY_CACHED_APK_FLAVOR, if (BuildConfig.BYPASS_BUILD) "bypass" else "normal")
         }
     }
 
@@ -199,7 +225,14 @@ object UpdateChecker {
         val version = prefs.getString(KEY_CACHED_VERSION, null) ?: return null
         val releaseUrl = prefs.getString(KEY_CACHED_RELEASE_URL, "") ?: ""
         val releaseNotes = prefs.getString(KEY_CACHED_RELEASE_NOTES, "") ?: ""
-        val apkUrl = prefs.getString(KEY_CACHED_APK_URL, null)
+        val cachedFlavor = prefs.getString(KEY_CACHED_APK_FLAVOR, null)
+        val expectedFlavor = if (BuildConfig.BYPASS_BUILD) "bypass" else "normal"
+        val expectedAsset = expectedApkAssetName(version, BuildConfig.BYPASS_BUILD)
+        val cachedUrl = prefs.getString(KEY_CACHED_APK_URL, null)
+        val apkUrl = cachedUrl?.takeIf {
+            cachedFlavor == expectedFlavor &&
+                it.substringBefore('?').substringAfterLast('/') == expectedAsset
+        }
         return UpdateInfo(
             latestVersion = version,
             releaseUrl = releaseUrl,

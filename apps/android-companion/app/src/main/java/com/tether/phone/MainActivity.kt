@@ -45,6 +45,8 @@ import androidx.lifecycle.lifecycleScope
 import com.tether.phone.ui.components.*
 import com.tether.phone.ui.screens.*
 import com.tether.phone.ui.theme.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -87,6 +89,11 @@ class MainActivity : FragmentActivity() {
     private var integrityBypassReason = mutableStateOf("")
     private var showIntegrityBypassWarning = mutableStateOf(false)
     private var isLoading = mutableStateOf(value = true)
+    private var isIntegrityAssessmentPending = mutableStateOf(value = false)
+    private var unlockAttemptSequence = 0L
+    private var unlockPromptActive = false
+    private var bypassAuthorizationCompleted = false
+    private var sharedUriProcessingJob: Job? = null
 
     private var trustState = mutableStateOf(TrustState.UNPAIRED)
     private var phoneFingerprint = mutableStateOf("")
@@ -179,7 +186,7 @@ class MainActivity : FragmentActivity() {
                 Log.d("TetherActivity", "LAN transport state changed: $stateName ($count), trustState=$trustStateName, laptopPowerState=$powerState")
                 runOnUiThread {
                     isConnected.value = count > 0
-                    if (count > 0 && !isAppLocked.value && !isEnvironmentRestricted.value) {
+                    if (count > 0 && !isAppLocked.value && !isIntegrityAssessmentPending.value && !isEnvironmentRestricted.value) {
                         processPendingSharedUris()
                     }
                     phoneFingerprint.value = phoneFp
@@ -375,8 +382,16 @@ class MainActivity : FragmentActivity() {
         }
         isPanicActive.value = prefs.getBoolean(panicStateKey, false)
         val integrityRegistry = DeviceIntegrityRegistry(this)
-        isIntegrityBypassed.value = integrityRegistry.isDeveloperBypassEnabled()
-        integrityBypassReason.value = integrityRegistry.getDeveloperBypassReason()
+        if (BuildConfig.BYPASS_BUILD) {
+            isIntegrityBypassed.value = true
+            integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
+            isEnvironmentRestricted.value = false
+            showIntegrityBypassWarning.value = true
+        } else {
+            // The normal distribution never honors a persisted developer override.
+            isIntegrityBypassed.value = false
+            integrityBypassReason.value = ""
+        }
 
         val persistedCmd = prefs.getString("last_power_command", null)
         val persistedCmdAtMs = prefs.getLong("last_power_command_at_ms", 0L)
@@ -423,6 +438,8 @@ class MainActivity : FragmentActivity() {
         isBiometricSettingEnabled.value = true
         selectedTimeoutMs.longValue = 60_000L
         isAppLocked.value = true
+        cancelPendingSharedUriProcessing()
+        stopService(Intent(this, TetherLanService::class.java))
 
         isPrivacyMaskEnabled.value = false
         isBlockScreenReadingEnabled.value = false
@@ -438,7 +455,7 @@ class MainActivity : FragmentActivity() {
 
         // Show biometric authentication prompt IMMEDIATELY on app launch
         isLoading.value = false
-        authenticateForAppUnlock()
+        if (!BuildConfig.BYPASS_BUILD) authenticateForAppUnlock()
 
         setContent {
             LaunchedEffect(isPrivacyMaskEnabled.value, isBlockScreenReadingEnabled.value, isHideInRecentsEnabled.value) {
@@ -450,9 +467,9 @@ class MainActivity : FragmentActivity() {
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         DeepSpaceCanvasVisualizer()
-                        if (showIntegrityBypassWarning.value) {
+                        if (BuildConfig.BYPASS_BUILD && showIntegrityBypassWarning.value) {
                             IntegrityBypassWarningDialog(
-                                onCancel = { showIntegrityBypassWarning.value = false },
+                                onCancel = { finish() },
                                 onContinue = {
                                     showIntegrityBypassWarning.value = false
                                     beginIntegrityBypassAuthentication()
@@ -472,6 +489,7 @@ class MainActivity : FragmentActivity() {
                         } else if (isEnvironmentRestricted.value) {
                             CompromisedEnvironmentOverlay(
                                 score = currentIntegrityScore.intValue,
+                                showDeveloperBypass = BuildConfig.BYPASS_BUILD,
                                 onDeveloperBypassClick = { showIntegrityBypassWarning.value = true },
                             )
                         } else if (isAppLocked.value) {
@@ -659,7 +677,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent)
-        if (!isEnvironmentRestricted.value && !isAppLocked.value) {
+        if (!isEnvironmentRestricted.value && !isAppLocked.value && !isIntegrityAssessmentPending.value && !isLoading.value) {
             handleVoiceIntent(intent)
             processPendingSharedUris()
         }
@@ -721,7 +739,7 @@ class MainActivity : FragmentActivity() {
             synchronized(pendingSharedUris) {
                 pendingSharedUris.addAll(uris.distinctBy { it.toString() })
             }
-            if (!isEnvironmentRestricted.value && !isAppLocked.value) {
+            if (!isEnvironmentRestricted.value && !isAppLocked.value && !isIntegrityAssessmentPending.value && !isLoading.value) {
                 processPendingSharedUris()
             }
         }
@@ -740,6 +758,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun processPendingSharedUris() {
+        if (isAppLocked.value || isIntegrityAssessmentPending.value || isLoading.value || isEnvironmentRestricted.value) return
         // Lifecycle and intent callbacks may overlap for one Android share action.
         // Only one worker may drain the queue, preventing duplicate uploads.
         if (!isProcessingSharedUris.compareAndSet(false, true)) return
@@ -758,7 +777,7 @@ class MainActivity : FragmentActivity() {
             return
         }
 
-        lifecycleScope.launch(Dispatchers.Main) {
+        val processingJob = lifecycleScope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) {
             var deferQueuedSharesUntilConnectionChange = false
             var tokenAcquired = false
             try {
@@ -784,6 +803,8 @@ class MainActivity : FragmentActivity() {
                             try {
                                 FileTransferClient.uploadFile(hostIp, uri, "", this@MainActivity, token)
                                 succeeded++
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 // Do not requeue failed uploads. In particular, HTTP 400 is a
                                 // permanent request/content rejection; automatic requeueing
@@ -807,6 +828,12 @@ class MainActivity : FragmentActivity() {
                         Toast.LENGTH_LONG
                     ).show()
                 }
+            } catch (e: CancellationException) {
+                if (!tokenAcquired) {
+                    synchronized(pendingSharedUris) { pendingSharedUris.addAll(toSend) }
+                }
+                deferQueuedSharesUntilConnectionChange = true
+                throw e
             } catch (e: Exception) {
                 // Token acquisition can fail before any upload starts. Preserve the batch,
                 // but wait for the next connection/state callback rather than busy-looping.
@@ -816,6 +843,7 @@ class MainActivity : FragmentActivity() {
                 }
                 Log.e("TetherActivity", "Unable to process queued shares: ${e.message}", e)
             } finally {
+                sharedUriProcessingJob = null
                 val restart = synchronized(pendingSharedUris) {
                     isProcessingSharedUris.set(false)
                     !deferQueuedSharesUntilConnectionChange &&
@@ -826,10 +854,17 @@ class MainActivity : FragmentActivity() {
                 if (restart) processPendingSharedUris()
             }
         }
+        sharedUriProcessingJob = processingJob
+        processingJob.start()
+    }
+
+    private fun cancelPendingSharedUriProcessing() {
+        sharedUriProcessingJob?.cancel()
+        sharedUriProcessingJob = null
     }
 
     private fun handleVoiceIntent(intent: Intent?) {
-        if (intent == null) return
+        if (intent == null || isAppLocked.value || isIntegrityAssessmentPending.value || isLoading.value || isEnvironmentRestricted.value) return
         val commandType = intent.getStringExtra("command_type") ?: intent.getStringExtra("action_command")
         val action = intent.action
 
@@ -857,37 +892,48 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (isEnvironmentRestricted.value) return
 
-        if (isAppLocked.value) return
+        if (isEnvironmentRestricted.value) return
+        if (isIntegrityAssessmentPending.value) return
+        // Bypass distribution must complete the warning and two-stage authorization
+        // before ordinary biometric reauthentication is permitted.
+        if (BuildConfig.BYPASS_BUILD && !bypassAuthorizationCompleted) {
+            if (!showIntegrityBypassWarning.value) showIntegrityBypassWarning.value = true
+            return
+        }
+
+        if (isAppLocked.value) {
+            if (!unlockPromptActive) authenticateForAppUnlock()
+            return
+        }
+
+        if (isBiometricSettingEnabled.value) {
+            val prefs = getSharedPreferences(preferenceName, MODE_PRIVATE)
+            val leftBackgroundAt = prefs.getLong(appLockBackgroundTimestampKey, 0L)
+            val elapsed = if (leftBackgroundAt == 0L) Long.MAX_VALUE
+                else System.currentTimeMillis() - leftBackgroundAt
+            if (selectedTimeoutMs.longValue == 0L || elapsed >= selectedTimeoutMs.longValue) {
+                ++unlockAttemptSequence
+                isAppLocked.value = true
+                isLoading.value = false
+                cancelPendingSharedUriProcessing()
+                stopService(Intent(this, TetherLanService::class.java))
+                authenticateForAppUnlock()
+                return
+            }
+        }
 
         if (checkPermissions()) {
             startLanService()
         } else {
             requestPermissions()
-            return
-        }
-
-        if (isBiometricSettingEnabled.value && !isAppLocked.value) {
-            val prefs = getSharedPreferences(preferenceName, MODE_PRIVATE)
-            val leftBackgroundAt = prefs.getLong(appLockBackgroundTimestampKey, 0L)
-            if (selectedTimeoutMs.longValue == 0L) {
-                isAppLocked.value = true
-                authenticateForAppUnlock()
-            } else if (leftBackgroundAt != 0L) {
-                val elapsed = System.currentTimeMillis() - leftBackgroundAt
-                if (elapsed >= selectedTimeoutMs.longValue) {
-                    isAppLocked.value = true
-                    authenticateForAppUnlock()
-                }
-            }
         }
     }
 
     override fun onResume() {
         super.onResume()
         updatePermissionStates()
-        if (isAppLocked.value) return
+        if (isAppLocked.value || isIntegrityAssessmentPending.value) return
         updateViewModel.checkForUpdate(BuildConfig.VERSION_NAME, this)
         if (isEnvironmentRestricted.value || isPanicActive.value) return
         if (checkPermissions()) {
@@ -898,6 +944,16 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         updateViewModel.onAppBackgrounded()
+        if (isIntegrityAssessmentPending.value) {
+            // Invalidate an assessment that finishes after this activity leaves the foreground.
+            ++unlockAttemptSequence
+            isIntegrityAssessmentPending.value = false
+            isLoading.value = false
+            isAppLocked.value = true
+            unlockPromptActive = false
+            cancelPendingSharedUriProcessing()
+            stopService(Intent(this, TetherLanService::class.java))
+        }
         if (isBiometricSettingEnabled.value) {
             getSharedPreferences(preferenceName, MODE_PRIVATE).edit {
                 putLong(appLockBackgroundTimestampKey, System.currentTimeMillis())
@@ -915,55 +971,111 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun authenticateForAppUnlock() {
+        if (unlockPromptActive) return
+        unlockPromptActive = true
         authenticateViaSystem(
             title = getString(R.string.auth_title),
             subtitle = getString(R.string.auth_subtitle),
             allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
         ) { success ->
-            if (success) {
-                runOnUiThread {
-                    lastBiometricAuthTime = System.currentTimeMillis()
-                    getSharedPreferences(preferenceName, MODE_PRIVATE).edit {
-                        putBoolean("has_unlocked_app_once", true)
-                        putLong(appLockBackgroundTimestampKey, 0L)
-                    }
-
-                    isAppLocked.value = false
-
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        val registry = DeviceIntegrityRegistry(this@MainActivity)
-                        val report = registry.getCachedOrFastReport()
-                        val bypassEnabled = registry.isDeveloperBypassEnabled()
-                        val bypassReason = registry.getDeveloperBypassReason()
-                        withContext(Dispatchers.Main) {
-                            currentIntegrityReport.value = report
-                            currentIntegrityScore.intValue = report.score
-                            isIntegrityBypassed.value = bypassEnabled
-                            integrityBypassReason.value = bypassReason
-                            if (report.score < 70 && !bypassEnabled) {
-                                isEnvironmentRestricted.value = true
-                                stopService(Intent(this@MainActivity, TetherLanService::class.java))
-                            } else {
-                                isEnvironmentRestricted.value = false
-                                if (checkPermissions()) {
-                                    startLanService()
-                                } else {
-                                    requestPermissions()
-                                }
-                                handleVoiceIntent(intent)
-
-                                // Continue evaluating real device integrity even while a
-                                // previously acknowledged developer override is active.
-                                lifecycleScope.launch(Dispatchers.IO) {
-                                    registry.runAttestationPipelineAsync()
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                runOnUiThread {
+            runOnUiThread {
+                unlockPromptActive = false
+                if (!success) {
                     Log.w("TetherActivity", "App unlock failed: Unauthorized")
+                    return@runOnUiThread
+                }
+
+                lastBiometricAuthTime = System.currentTimeMillis()
+                getSharedPreferences(preferenceName, MODE_PRIVATE).edit {
+                    putBoolean("has_unlocked_app_once", true)
+                    putLong(appLockBackgroundTimestampKey, 0L)
+                }
+
+                // The separately distributed bypass build must remain independent of
+                // attestation, including after its background lock timeout. It may only
+                // reauthenticate after the initial two-stage authorization has passed.
+                if (BuildConfig.BYPASS_BUILD) {
+                    if (!bypassAuthorizationCompleted) {
+                        showIntegrityBypassWarning.value = true
+                        return@runOnUiThread
+                    }
+                    isAppLocked.value = false
+                    isIntegrityAssessmentPending.value = false
+                    isLoading.value = false
+                    isIntegrityBypassed.value = true
+                    integrityBypassReason.value =
+                        "Integrity assessment is intentionally disabled in this separately distributed bypass build."
+                    isEnvironmentRestricted.value = false
+                    if (checkPermissions()) {
+                        startLanService()
+                    } else {
+                        requestPermissions()
+                    }
+                    handleVoiceIntent(intent)
+                    processPendingSharedUris()
+                    return@runOnUiThread
+                }
+
+                val attemptId = ++unlockAttemptSequence
+                isAppLocked.value = false
+                isIntegrityAssessmentPending.value = true
+                isLoading.value = true
+                cancelPendingSharedUriProcessing()
+                stopService(Intent(this@MainActivity, TetherLanService::class.java))
+
+                lifecycleScope.launch {
+                    val registry = DeviceIntegrityRegistry(this@MainActivity)
+                    val report = runCatching {
+                        withContext(Dispatchers.IO) {
+                            registry.runAttestationPipelineAsync()
+                        }
+                    }.onFailure {
+                        Log.e("TetherActivity", "Integrity assessment failed; keeping access restricted.", it)
+                    }.getOrNull()
+
+                    withContext(Dispatchers.Main) {
+                        // A newer lock/authentication attempt supersedes this result.
+                        if (!IntegrityUnlockAttemptGuard.canApply(attemptId, unlockAttemptSequence, isAppLocked.value)) {
+                            return@withContext
+                        }
+
+                        isIntegrityAssessmentPending.value = false
+                        isLoading.value = false
+
+                        if (report == null) {
+                            isEnvironmentRestricted.value = true
+                            isIntegrityBypassed.value = false
+                            integrityBypassReason.value = ""
+                            stopService(Intent(this@MainActivity, TetherLanService::class.java))
+                            return@withContext
+                        }
+
+                        currentIntegrityReport.value = report
+                        currentIntegrityScore.intValue = report.score
+                        isIntegrityBypassed.value = false
+                        integrityBypassReason.value = ""
+
+                        val requiredIntegrityChecksPassed =
+                            report.isBootloaderLocked &&
+                            report.isNotRooted &&
+                            report.isAppIntegrityValid &&
+                            report.isSecureLockscreenEnabled
+
+                        if (!requiredIntegrityChecksPassed) {
+                            isEnvironmentRestricted.value = true
+                            stopService(Intent(this@MainActivity, TetherLanService::class.java))
+                            return@withContext
+                        }
+
+                        isEnvironmentRestricted.value = false
+                        if (checkPermissions()) {
+                            startLanService()
+                        } else {
+                            requestPermissions()
+                        }
+                        handleVoiceIntent(intent)
+                        processPendingSharedUris()
+                    }
                 }
             }
         }
@@ -978,6 +1090,7 @@ class MainActivity : FragmentActivity() {
         val biometricManager = BiometricManager.from(this)
         val credentialStatus = biometricManager.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
         if (credentialStatus != BiometricManager.BIOMETRIC_SUCCESS) {
+            showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
             Toast.makeText(this, "A secure screen PIN, password, or pattern is required before the developer bypass can be enabled.", Toast.LENGTH_LONG).show()
             return
         }
@@ -988,11 +1101,13 @@ class MainActivity : FragmentActivity() {
             allowedAuthenticators = BiometricManager.Authenticators.DEVICE_CREDENTIAL,
         ) { credentialVerified ->
             if (!credentialVerified) {
+                showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
                 Toast.makeText(this, "Device-credential verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
             } else {
                 val biometricStatus = BiometricManager.from(this)
                     .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 if (biometricStatus != BiometricManager.BIOMETRIC_SUCCESS) {
+                    showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
                     Toast.makeText(this, "A registered strong fingerprint or face biometric is required. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
                 } else {
                     authenticateViaSystem(
@@ -1001,7 +1116,24 @@ class MainActivity : FragmentActivity() {
                         allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
                     ) { biometricVerified ->
                         if (!biometricVerified) {
+                            showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
                             Toast.makeText(this, "Biometric verification was not completed. Integrity restriction remains active.", Toast.LENGTH_LONG).show()
+                        } else if (BuildConfig.BYPASS_BUILD) {
+                            // This distribution intentionally performs no device/app integrity assessment.
+                            bypassAuthorizationCompleted = true
+                            showIntegrityBypassWarning.value = false
+                            isAppLocked.value = false
+                            isIntegrityBypassed.value = true
+                            integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
+                            isEnvironmentRestricted.value = false
+                            if (checkPermissions()) {
+                                startLanService()
+                            } else {
+                                requestPermissions()
+                            }
+                            handleVoiceIntent(intent)
+                            processPendingSharedUris()
+                            Toast.makeText(this@MainActivity, "Developer bypass distribution enabled after device authentication.", Toast.LENGTH_LONG).show()
                         } else {
                             lifecycleScope.launch {
                                 val registry = DeviceIntegrityRegistry(this@MainActivity)
@@ -1023,6 +1155,7 @@ class MainActivity : FragmentActivity() {
                                         requestPermissions()
                                     }
                                     handleVoiceIntent(intent)
+                                    processPendingSharedUris()
                                     Toast.makeText(this@MainActivity, "The current integrity assessment meets the access threshold. No bypass was enabled.", Toast.LENGTH_LONG).show()
                                 } else {
                                     withContext(Dispatchers.IO) {
@@ -1038,6 +1171,7 @@ class MainActivity : FragmentActivity() {
                                         requestPermissions()
                                     }
                                     handleVoiceIntent(intent)
+                                    processPendingSharedUris()
                                     Toast.makeText(this@MainActivity, "Developer integrity override enabled. Actual integrity failures remain recorded.", Toast.LENGTH_LONG).show()
                                 }
                             }
@@ -1370,7 +1504,7 @@ class MainActivity : FragmentActivity() {
 
     private fun triggerLanAction(action: String, isAuthorizedBiometric: Boolean = false) {
         val isUnlock = action.equals("unlock", ignoreCase = true)
-        if (isEnvironmentRestricted.value || !checkPermissions()) return
+        if (isEnvironmentRestricted.value || isIntegrityAssessmentPending.value || isLoading.value || !checkPermissions()) return
         if (isUnlock && !isAuthorizedBiometric) {
             Log.w("TetherActivity", "Unlock action rejected: biometric authorization required.")
             return
@@ -1740,7 +1874,13 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun startLanService() {
-        if (isPanicActive.value || isEnvironmentRestricted.value) return
+        if (
+            isPanicActive.value ||
+            isEnvironmentRestricted.value ||
+            isAppLocked.value ||
+            isIntegrityAssessmentPending.value ||
+            isLoading.value
+        ) return
         getSharedPreferences(preferenceName, MODE_PRIVATE).edit {
             putBoolean("has_unlocked_app_once", true)
         }

@@ -1,6 +1,13 @@
 name: Cross-platform build and tests
 
 on:
+  workflow_call:
+    inputs:
+      suppress_artifacts:
+        description: "Skip standalone test/build artifact uploads when called by the versioned release workflow."
+        required: false
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -54,7 +61,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}
+  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
   # Cancel stale PR runs when a newer commit supersedes the tested tree.
   cancel-in-progress: true
 
@@ -118,6 +125,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
 
       - name: Upload Linux x64 release bundle
+        if: inputs.suppress_artifacts != true
         uses: actions/upload-artifact@v4
         with:
           name: tether-linux-x64-release
@@ -127,7 +135,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload test results
-        if: always()
+        if: always() && inputs.suppress_artifacts != true
         uses: actions/upload-artifact@v4
         with:
           name: linux-test-results
@@ -173,6 +181,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-arm64.tar.gz" > "$RUNNER_TEMP/tether-linux-arm64.tar.gz.sha256"
 
       - name: Upload Linux ARM64 release bundle
+        if: github.workflow != 'Version-gated release bundle'
         uses: actions/upload-artifact@v4
         with:
           name: tether-linux-arm64-release
@@ -206,6 +215,39 @@ jobs:
           dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release --no-restore
           dotnet build apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj --configuration Release
           dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release --no-restore --logger "trx;LogFileName=windows-tests.trx"
+
+      - name: Validate Windows x64 and ARM64 Debug and Release executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
+          $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
+          $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
+
+          foreach ($architecture in @("x64", "arm64")) {
+            $rid = "win-$architecture"
+            foreach ($configuration in @("Debug", "Release")) {
+              $desktopOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-desktop"
+              $serviceOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-service"
+              $helperOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-helper"
+
+              dotnet publish $desktopProject --configuration $configuration --runtime $rid --self-contained true --output $desktopOut --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+              if ($LASTEXITCODE -ne 0) { throw "Desktop UI publish failed for $rid $configuration." }
+              dotnet publish $serviceProject --configuration $configuration --runtime $rid --self-contained true --output $serviceOut --nologo
+              if ($LASTEXITCODE -ne 0) { throw "Service publish failed for $rid $configuration." }
+              dotnet publish $helperProject --configuration $configuration --runtime $rid --self-contained true --output $helperOut --nologo
+              if ($LASTEXITCODE -ne 0) { throw "Session helper publish failed for $rid $configuration." }
+
+              $desktopExe = Join-Path $desktopOut "Tether.DesktopUI.exe"
+              $serviceExe = Join-Path $serviceOut "Tether.CommunicationService.exe"
+              $serviceHelperExe = Join-Path $serviceOut "Tether.SessionHelper.exe"
+              $helperExe = Join-Path $helperOut "Tether.SessionHelper.exe"
+              if (!(Test-Path $desktopExe) -or (Get-Item $desktopExe).Length -eq 0) { throw "Missing desktop UI executable for $rid $configuration." }
+              if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Missing service executable for $rid $configuration." }
+              if (!(Test-Path $serviceHelperExe) -or (Get-Item $serviceHelperExe).Length -eq 0) { throw "Service publish is missing its required SessionHelper payload for $rid $configuration." }
+              if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Missing standalone session helper for $rid $configuration." }
+            }
+          }
 
       - name: Build Windows Credential Provider and native regression harness
         shell: pwsh
@@ -260,4 +302,27 @@ jobs:
         working-directory: apps/android-companion
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest
+          ./gradlew --no-daemon :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+
+      - name: Verify flavor package IDs and shortcut targets
+        working-directory: apps/android-companion
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$AAPT"
+
+          NORMAL_APK="app/build/outputs/apk/normal/debug/app-normal-debug.apk"
+          BYPASS_APK="app/build/outputs/apk/bypass/debug/app-bypass-debug.apk"
+          "$AAPT" dump badging "$NORMAL_APK" | grep -F "package: name='com.tether.phone'"
+          "$AAPT" dump badging "$BYPASS_APK" | grep -F "package: name='com.tether.phone.bypass'"
+
+          NORMAL_SHORTCUTS="$("$AAPT" dump xmltree "$NORMAL_APK" res/xml/shortcuts.xml)"
+          BYPASS_SHORTCUTS="$("$AAPT" dump xmltree "$BYPASS_APK" res/xml/shortcuts.xml)"
+          grep -F "targetPackage" <<< "$NORMAL_SHORTCUTS" | grep -F "com.tether.phone"
+          if grep -F "com.tether.phone.bypass" <<< "$NORMAL_SHORTCUTS"; then
+            echo "::error::Normal flavor shortcuts target the bypass package."
+            exit 1
+          fi
+          grep -F "targetPackage" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.bypass"
+          grep -F "targetClass" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.MainActivity"

@@ -63,6 +63,10 @@ class UpdateCheckService : Service() {
 
     private suspend fun checkAndNotifyUpdate() {
         val latest = UpdateChecker.fetchLatestRelease(applicationContext) ?: return
+        if (latest.apkDownloadUrl.isNullOrBlank()) {
+            Log.w(TAG, "No APK asset matches the installed distribution; skipping the update notification.")
+            return
+        }
         val currentVersion = BuildConfig.VERSION_NAME
 
         if (UpdateChecker.isNewerVersion(local = currentVersion, remote = latest.latestVersion)) {
