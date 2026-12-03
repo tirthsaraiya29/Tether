@@ -44,7 +44,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Debug variants do not enforce release signing identity. The release
         // build type replaces this with the pin derived from its signing keystore.
-        buildConfigField("String", "EXPECTED_SIGNING_PUBLIC_KEY_SHA256", "\"\\\"\\\"")
+        buildConfigField("String", "EXPECTED_SIGNING_PUBLIC_KEY_SHA256", "\"\"")
     }
 
     signingConfigs {
