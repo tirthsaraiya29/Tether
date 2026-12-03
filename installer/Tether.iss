@@ -11,7 +11,18 @@
 ; ============================================================================
 
 #define MyAppName           "Tether"
-#define MyAppVersion        "1.2.5"
+#ifndef MyAppVersion
+  #define MyAppVersion      "1.2.5"
+#endif
+#ifndef VersionTag
+  #define VersionTag        "v" + MyAppVersion
+#endif
+#ifndef BuildKind
+  #define BuildKind         "r"
+#endif
+#ifndef TargetArchitecture
+  #define TargetArchitecture "x64"
+#endif
 #define MyAppPublisher      "Tether Project"
 #define MyAppURL            "https://github.com/tirthsaraiya29/Tether"
 #define MyAppExeName        "Tether.CommunicationService.exe"
@@ -33,7 +44,9 @@
 #define RuleFileTransferTcp "Tether File Transfer (TCP-In 37124)"
 
 ; Compile-time relative path to published files
-#define PackDir             "pack"
+#ifndef PackDir
+  #define PackDir           "pack"
+#endif
 
 ; ---------------------------------------------------------------------------
 ;  Runtime prerequisite URLs (official Microsoft endpoints)
@@ -67,7 +80,7 @@ WizardStyle=dynamic
 WizardSizePercent=110
 
 OutputDir=output
-OutputBaseFilename=Tether-Setup-{#MyAppVersion}
+OutputBaseFilename=Tether-{#BuildKind}-{#VersionTag}-{#TargetArchitecture}
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
