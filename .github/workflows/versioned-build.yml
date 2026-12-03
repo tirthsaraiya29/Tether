@@ -194,28 +194,31 @@ jobs:
           $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
           $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
 
-          foreach ($configuration in @("Debug", "Release")) {
-            $kind = if ($configuration -eq "Debug") { "d" } else { "r" }
-            $publishDir = Join-Path $env:RUNNER_TEMP "tether-windows-$configuration"
-            $helperDir = Join-Path $env:RUNNER_TEMP "tether-helper-$configuration"
-            $targetDir = Join-Path $packageRoot "windows/$configuration"
-            New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+          foreach ($architecture in @("x64", "arm64")) {
+            $runtimeIdentifier = "win-$architecture"
+            foreach ($configuration in @("Debug", "Release")) {
+              $kind = if ($configuration -eq "Debug") { "d" } else { "r" }
+              $publishDir = Join-Path $env:RUNNER_TEMP "tether-windows-$architecture-$configuration"
+              $helperDir = Join-Path $env:RUNNER_TEMP "tether-helper-$architecture-$configuration"
+              $targetDir = Join-Path $packageRoot "windows/$architecture/$configuration"
+              New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
 
-            dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $publishDir --nologo
-            if ($LASTEXITCODE -ne 0) { throw "Windows service $configuration publish failed." }
+              dotnet publish $serviceProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $publishDir --nologo
+              if ($LASTEXITCODE -ne 0) { throw "Windows service $architecture $configuration publish failed." }
 
-            dotnet publish $helperProject --configuration $configuration --runtime win-x64 --self-contained true --output $helperDir --nologo
-            if ($LASTEXITCODE -ne 0) { throw "Windows session helper $configuration publish failed." }
+              dotnet publish $helperProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $helperDir --nologo
+              if ($LASTEXITCODE -ne 0) { throw "Windows session helper $architecture $configuration publish failed." }
 
-            $serviceExe = Join-Path $publishDir "Tether.CommunicationService.exe"
-            $helperExe = Join-Path $helperDir "Tether.SessionHelper.exe"
-            if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Windows service executable missing: $serviceExe" }
-            if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Windows session helper missing: $helperExe" }
+              $serviceExe = Join-Path $publishDir "Tether.CommunicationService.exe"
+              $helperExe = Join-Path $helperDir "Tether.SessionHelper.exe"
+              if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Windows service executable missing: $serviceExe" }
+              if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Windows session helper missing: $helperExe" }
 
-            $namedExe = "Tether-$kind-$version-x64.exe"
-            Copy-Item $serviceExe (Join-Path $targetDir $namedExe) -Force
-            # The service launches this same-directory helper for interactive-session work.
-            Copy-Item $helperExe (Join-Path $targetDir "Tether.SessionHelper.exe") -Force
+              $namedExe = "Tether-$kind-$version-$architecture.exe"
+              Copy-Item $serviceExe (Join-Path $targetDir $namedExe) -Force
+              # The service launches this same-architecture helper from its own directory.
+              Copy-Item $helperExe (Join-Path $targetDir "Tether.SessionHelper.exe") -Force
+            }
           }
 
       - name: Assemble one versioned package directory
@@ -238,14 +241,16 @@ jobs:
           @(
             "Tether $version release bundle",
             "",
-            "Windows: x64 Debug and Release service executables. The Tether.SessionHelper.exe beside each service executable is a required runtime companion.",
+            "Windows: x64 and ARM64 Debug and Release service executables. The Tether.SessionHelper.exe beside each service executable is a required same-architecture runtime companion.",
             "Android: normal and bypass Debug APKs, plus signed normal and bypass Release APKs.",
             "APK package IDs: normal=com.tether.phone; bypass=com.tether.phone.bypass."
           ) | Set-Content -Path (Join-Path $packageRoot "README.txt") -Encoding utf8
 
           $expected = @(
-            "windows/Debug/Tether-d-$version-x64.exe",
-            "windows/Release/Tether-r-$version-x64.exe",
+            "windows/x64/Debug/Tether-d-$version-x64.exe",
+            "windows/x64/Release/Tether-r-$version-x64.exe",
+            "windows/arm64/Debug/Tether-d-$version-arm64.exe",
+            "windows/arm64/Release/Tether-r-$version-arm64.exe",
             "Tether-d-$version-normal.apk",
             "Tether-d-$version-bypass.apk",
             "Tether-r-$version-normal.apk",
