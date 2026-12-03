@@ -97,6 +97,8 @@ class MainActivity : FragmentActivity() {
     private var bypassAuthorizationCompleted = false
     // Prevent Activity onStart callbacks from restarting the notice between PIN and biometric stages.
     private var bypassAuthorizationInProgress = false
+    private var bypassCredentialStagePending = false
+    private var bypassCredentialTimeoutJob: Job? = null
     private var sharedUriProcessingJob: Job? = null
 
     // Use Android's dedicated device-credential confirmation activity for the first
@@ -105,6 +107,10 @@ class MainActivity : FragmentActivity() {
     private val bypassCredentialLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        if (!bypassCredentialStagePending) return@registerForActivityResult
+        bypassCredentialStagePending = false
+        bypassCredentialTimeoutJob?.cancel()
+        bypassCredentialTimeoutJob = null
         if (result.resultCode == Activity.RESULT_OK) {
             launchBypassBiometricStage()
         } else {
@@ -1135,6 +1141,9 @@ class MainActivity : FragmentActivity() {
      * The override is persisted only after both stages succeed.
      */
     private fun rejectBypassAuthorization(message: String) {
+        bypassCredentialStagePending = false
+        bypassCredentialTimeoutJob?.cancel()
+        bypassCredentialTimeoutJob = null
         bypassAuthorizationInProgress = false
         isLoading.value = false
         isAppLocked.value = true
@@ -1175,8 +1184,23 @@ class MainActivity : FragmentActivity() {
         }
 
         try {
+            bypassCredentialStagePending = true
+            bypassCredentialTimeoutJob?.cancel()
+            bypassCredentialTimeoutJob = lifecycleScope.launch {
+                delay(60_000L)
+                if (bypassCredentialStagePending) {
+                    bypassCredentialStagePending = false
+                    Log.w("TetherActivity", "Device-credential confirmation did not return within 60000ms.")
+                    rejectBypassAuthorization(
+                        "Device-credential verification did not finish. Please retry; integrity restriction remains active."
+                    )
+                }
+            }
             bypassCredentialLauncher.launch(credentialIntent)
         } catch (error: Exception) {
+            bypassCredentialStagePending = false
+            bypassCredentialTimeoutJob?.cancel()
+            bypassCredentialTimeoutJob = null
             Log.e("TetherActivity", "Unable to launch device-credential confirmation.", error)
             rejectBypassAuthorization(
                 "Unable to open device-credential verification. Integrity restriction remains active."
