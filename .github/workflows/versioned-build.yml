@@ -313,8 +313,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $version = "${{ needs.version-check.outputs.version }}"
-          $numericVersion = $version.TrimStart("v")
+          $version = $env:TETHER_VERSION
+          $numericVersion = $env:TETHER_VERSION_NAME
           $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
           $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
           $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
@@ -386,7 +386,7 @@ jobs:
         working-directory: apps/android-companion
         run: |
           $ErrorActionPreference = "Stop"
-          $version = "${{ needs.version-check.outputs.version }}"
+          $version = $env:TETHER_VERSION
           $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
           $apkFiles = @(
             @{ Source = "app/build/outputs/apk/normal/debug/app-normal-debug.apk"; Name = "Tether-d-$version-normal.apk" },
