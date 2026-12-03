@@ -208,6 +208,31 @@ jobs:
           dotnet build apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj --configuration Release
           dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release --no-restore --logger "trx;LogFileName=windows-tests.trx"
 
+      - name: Validate Windows x64 and ARM64 Debug and Release executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
+          $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
+
+          foreach ($architecture in @("x64", "arm64")) {
+            $rid = "win-$architecture"
+            foreach ($configuration in @("Debug", "Release")) {
+              $serviceOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-service"
+              $helperOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-helper"
+
+              dotnet publish $serviceProject --configuration $configuration --runtime $rid --self-contained true --output $serviceOut --nologo
+              if ($LASTEXITCODE -ne 0) { throw "Service publish failed for $rid $configuration." }
+              dotnet publish $helperProject --configuration $configuration --runtime $rid --self-contained true --output $helperOut --nologo
+              if ($LASTEXITCODE -ne 0) { throw "Session helper publish failed for $rid $configuration." }
+
+              $serviceExe = Join-Path $serviceOut "Tether.CommunicationService.exe"
+              $helperExe = Join-Path $helperOut "Tether.SessionHelper.exe"
+              if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Missing service executable for $rid $configuration." }
+              if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Missing session helper for $rid $configuration." }
+            }
+          }
+
       - name: Build Windows Credential Provider and native regression harness
         shell: pwsh
         run: |
