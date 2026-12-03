@@ -287,7 +287,7 @@ jobs:
             # Accept continuous or colon-separated SHA-256 fingerprints.
             $match = [regex]::Match(
               $signatureOutput,
-              '(?im)^\s*(?:Signer\s+#\d+\s+certificate|V\d+(?:\.\d+)?\s+Signer:\s+certificate)\s+SHA-256\s+digest\s*:\s*([0-9a-fA-F: ]+)\s*
+              '(?im)^\s*(?:Signer\s+#\d+\s+certificate|V\d+(?:\.\d+)?\s+Signer:\s+certificate)\s+SHA-256\s+digest\s*:\s*([0-9a-fA-F: ]+)\s*$'
             )
             if (!$match.Success) {
               throw "Could not locate the SHA-256 signer certificate fingerprint for the $variant release APK. apksigner output: $signatureOutput"
