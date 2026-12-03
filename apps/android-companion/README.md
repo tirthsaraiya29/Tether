@@ -50,7 +50,7 @@ Provide these values to Gradle as environment variables or Gradle properties:
 - `TETHER_RELEASE_KEY_ALIAS`
 - `TETHER_RELEASE_KEY_PASSWORD`
 
-For local Android Studio builds, you can place the four properties in your user-level Gradle properties file (on Windows: `%USERPROFILE%\\.gradle\\gradle.properties`; on macOS/Linux: `~/.gradle/gradle.properties`). Keep this file outside the repository and never commit keystore credentials. The Android Studio **Generate Signed Bundle / APK** wizard's keystore fields do not, by themselves, configure the Gradle properties used to derive the embedded signer pin. Configure the same keystore values for Gradle before generating a release APK.
+For local Android Studio builds, you can place the four properties in your user-level Gradle properties file (on Windows: `%USERPROFILE%\.gradle\gradle.properties`; on macOS/Linux: `~/.gradle/gradle.properties`). Keep this file outside the repository and never commit keystore credentials. The Android Studio **Generate Signed Bundle / APK** wizard's keystore fields do not, by themselves, configure the Gradle properties used to derive the embedded signer pin. Configure the same keystore values for Gradle before generating a release APK.
 
 Then run `./gradlew assembleNormalRelease` or `./gradlew assembleBypassRelease` (use `gradlew.bat` on Windows).
 
