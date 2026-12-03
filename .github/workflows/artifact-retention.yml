@@ -1,0 +1,45 @@
+name: Nightly artifact retention cleanup
+
+on:
+  schedule:
+    - cron: "41 2 * * *"
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  delete-expired-artifacts:
+    name: Delete artifacts older than three days
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Remove artifacts past the retention window
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CUTOFF_EPOCH="$(date -u -d '3 days ago' +%s)"
+          ARTIFACT_PAGES="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100")"
+          OLD_IDS="$(jq -r --argjson cutoff "$CUTOFF_EPOCH" '
+            .[].artifacts[]
+            | select(.expired == false)
+            | select((.created_at | fromdateiso8601) < $cutoff)
+            | .id
+          ' <<< "$ARTIFACT_PAGES")"
+
+          if [[ -z "$OLD_IDS" ]]; then
+            echo "No unexpired artifacts are older than three days."
+            exit 0
+          fi
+
+          deleted=0
+          while IFS= read -r artifact_id; do
+            [[ -z "$artifact_id" ]] && continue
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$artifact_id"
+            deleted=$((deleted + 1))
+            echo "Deleted artifact $artifact_id"
+          done <<< "$OLD_IDS"
+
+          echo "Deleted $deleted artifact(s) older than three days."
