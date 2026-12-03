@@ -85,6 +85,7 @@ class MainActivity : FragmentActivity() {
     private var isHideInRecentsEnabled = mutableStateOf(value = false)
 
     private var isEnvironmentRestricted = mutableStateOf(value = false)
+    private var integrityFailureDetails = mutableStateOf<List<String>>(emptyList())
     private var isIntegrityBypassed = mutableStateOf(value = false)
     private var integrityBypassReason = mutableStateOf("")
     private var showIntegrityBypassWarning = mutableStateOf(false)
@@ -409,6 +410,7 @@ class MainActivity : FragmentActivity() {
             isIntegrityBypassed.value = true
             integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
             isEnvironmentRestricted.value = false
+            integrityFailureDetails.value = emptyList()
             val bypassRegistry = DeviceIntegrityRegistry(this)
             showIntegrityBypassWarning.value =
                 !bypassRegistry.hasAcknowledgedDeveloperBypassNotice()
@@ -531,6 +533,7 @@ class MainActivity : FragmentActivity() {
                             }
                         } else if (isEnvironmentRestricted.value) {
                             CompromisedEnvironmentOverlay(
+                                failedChecks = integrityFailureDetails.value,
                                 showDeveloperBypass = BuildConfig.BYPASS_BUILD,
                                 onDeveloperBypassClick = { showIntegrityBypassWarning.value = true },
                             )
@@ -1122,6 +1125,9 @@ class MainActivity : FragmentActivity() {
                         isLoading.value = false
 
                         if (report == null) {
+                            integrityFailureDetails.value = listOf(
+                                "Integrity assessment could not be completed. Access remains restricted because the result could not be verified."
+                            )
                             isEnvironmentRestricted.value = true
                             isIntegrityBypassed.value = false
                             integrityBypassReason.value = ""
@@ -1132,12 +1138,14 @@ class MainActivity : FragmentActivity() {
                         isIntegrityBypassed.value = false
                         integrityBypassReason.value = ""
 
+                        integrityFailureDetails.value = report.failedChecks
                         if (!report.allChecksPassed) {
                             isEnvironmentRestricted.value = true
                             stopService(Intent(this@MainActivity, TetherLanService::class.java))
                             return@withContext
                         }
 
+                        integrityFailureDetails.value = emptyList()
                         isEnvironmentRestricted.value = false
                         if (checkPermissions()) {
                             startLanService()

@@ -686,6 +686,7 @@ fun LinkServiceDialog(
 
 @Composable
 fun CompromisedEnvironmentOverlay(
+    failedChecks: List<String> = emptyList(),
     showDeveloperBypass: Boolean = false,
     onDeveloperBypassClick: () -> Unit = {},
 ) {
@@ -718,6 +719,31 @@ fun CompromisedEnvironmentOverlay(
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 28.dp),
             )
+            if (failedChecks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "FAILED OR UNVERIFIABLE CHECKS",
+                    color = AlertRed,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.1.sp,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    failedChecks.forEach { check ->
+                        Text(
+                            text = "• $check",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Start,
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(20.dp))
             if (showDeveloperBypass) {
                 Button(

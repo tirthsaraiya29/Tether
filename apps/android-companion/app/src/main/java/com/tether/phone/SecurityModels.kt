@@ -40,12 +40,18 @@ data class IntegrityReport(
     val isSecureLockscreenEnabled: Boolean,
 ) {
     val allChecksPassed: Boolean
-        get() = isBootloaderLocked &&
-            isNotRooted &&
-            isDevOptionsDisabled &&
-            isUsbDebuggingDisabled &&
-            isAppIntegrityValid &&
-            isSecureLockscreenEnabled
+        get() = failedChecks.isEmpty()
+
+    /** Human-readable, stable diagnostics for every mandatory gate. */
+    val failedChecks: List<String>
+        get() = buildList {
+            if (!isBootloaderLocked) add("Bootloader lock status")
+            if (!isNotRooted) add("Root status")
+            if (!isDevOptionsDisabled) add("Developer options")
+            if (!isUsbDebuggingDisabled) add("USB debugging")
+            if (!isAppIntegrityValid) add("APK signing identity")
+            if (!isSecureLockscreenEnabled) add("Secure device lock screen")
+        }
 }
 
 data class DesktopWindow(

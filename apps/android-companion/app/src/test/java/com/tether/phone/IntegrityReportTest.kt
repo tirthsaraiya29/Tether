@@ -23,6 +23,32 @@ class IntegrityReportTest {
     )
 
     @Test
+    fun failedChecksListsEveryFailedRequirementAndOnlyFailedRequirements() {
+        val result = report(
+            bootloaderLocked = false,
+            devOptionsDisabled = false,
+            appIntegrityValid = false,
+        )
+
+        assertFalse(result.allChecksPassed)
+        assertTrue(
+            result.failedChecks == listOf(
+                "Bootloader lock status",
+                "Developer options",
+                "APK signing identity",
+            )
+        )
+    }
+
+    @Test
+    fun passedReportHasNoFailureDiagnostics() {
+        val result = report()
+
+        assertTrue(result.allChecksPassed)
+        assertTrue(result.failedChecks.isEmpty())
+    }
+
+    @Test
     fun allMandatoryChecksMustPass() {
         assertTrue(report().allChecksPassed)
     }
