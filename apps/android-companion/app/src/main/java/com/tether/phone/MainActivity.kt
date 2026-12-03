@@ -93,6 +93,7 @@ class MainActivity : FragmentActivity() {
     private var unlockAttemptSequence = 0L
     private var unlockPromptActive = false
     private var bypassAuthorizationCompleted = false
+    private var bypassAuthorizationAttemptRejected = false
     // Prevent Activity onStart callbacks from restarting the notice between PIN and biometric stages.
     private var bypassAuthorizationInProgress = false
     private var bypassCredentialStagePending = false
@@ -944,15 +945,21 @@ class MainActivity : FragmentActivity() {
 
         if (isEnvironmentRestricted.value) return
         if (isIntegrityAssessmentPending.value) return
-        // Bypass distribution must complete the warning and two-stage authorization
-        // before ordinary biometric reauthentication is permitted.
+        // The notice is installation-scoped. Once acknowledged, a fresh Activity
+        // starts the required two-stage authentication directly instead of showing
+        // the notice again. A failed/cancelled attempt leaves the lock screen available
+        // for an explicit retry rather than creating an authentication prompt loop.
         if (BuildConfig.BYPASS_BUILD && !bypassAuthorizationCompleted) {
-            // System credential/biometric prompts temporarily stop and restart this Activity.
-            // Keep the in-flight two-stage ceremony intact instead of reopening the notice or
-            // exposing the ordinary lock overlay between its authentication stages.
             if (bypassAuthorizationInProgress) return
             isLoading.value = false
-            if (!showIntegrityBypassWarning.value) showIntegrityBypassWarning.value = true
+            if (!DeviceIntegrityRegistry(this).hasAcknowledgedDeveloperBypassNotice()) {
+                showIntegrityBypassWarning.value = true
+            } else if (bypassAuthorizationAttemptRejected) {
+                isAppLocked.value = true
+                showIntegrityBypassWarning.value = false
+            } else {
+                beginIntegrityBypassAuthentication()
+            }
             return
         }
 
@@ -1026,12 +1033,18 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun authenticateForAppUnlock() {
-        // A bypass build must finish its initial PIN + strong-biometric ceremony through
-        // the warning's Continue action. The ordinary lock overlay must not start a
-        // second, independent unlock flow while that ceremony is pending.
-        if (BuildConfig.BYPASS_BUILD &&
-            (!bypassAuthorizationCompleted || bypassAuthorizationInProgress)
-        ) return
+        // Before the first authorization is complete, the lock surface is the
+        // explicit retry affordance after a cancelled or failed system-auth attempt.
+        if (BuildConfig.BYPASS_BUILD && !bypassAuthorizationCompleted) {
+            if (!bypassAuthorizationInProgress &&
+                DeviceIntegrityRegistry(this).hasAcknowledgedDeveloperBypassNotice()
+            ) {
+                bypassAuthorizationAttemptRejected = false
+                beginIntegrityBypassAuthentication()
+            }
+            return
+        }
+        if (BuildConfig.BYPASS_BUILD && bypassAuthorizationInProgress) return
         if (unlockPromptActive) return
         unlockPromptActive = true
         authenticateViaSystem(
@@ -1149,9 +1162,10 @@ class MainActivity : FragmentActivity() {
         bypassCredentialTimeoutJob?.cancel()
         bypassCredentialTimeoutJob = null
         bypassAuthorizationInProgress = false
+        bypassAuthorizationAttemptRejected = true
         isLoading.value = false
         isAppLocked.value = true
-        showIntegrityBypassWarning.value = BuildConfig.BYPASS_BUILD
+        showIntegrityBypassWarning.value = false
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
@@ -1159,6 +1173,7 @@ class MainActivity : FragmentActivity() {
         if (!BuildConfig.BYPASS_BUILD || bypassAuthorizationCompleted || bypassAuthorizationInProgress) return
 
         bypassAuthorizationInProgress = true
+        bypassAuthorizationAttemptRejected = false
         showIntegrityBypassWarning.value = false
         isLoading.value = true
 
