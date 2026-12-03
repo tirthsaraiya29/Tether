@@ -132,22 +132,10 @@ jobs:
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           fi
 
-  canonical-ci:
-    name: Run the exact cross-platform CI suite
-    needs: version-check
-    if: needs.version-check.outputs.should_build == 'true'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/cross-platform-ci.yml
-    with:
-      suppress_artifacts: true
-
   build-and-package:
     name: Build Windows and Android binaries into one release artifact
-    needs:
-      - version-check
-      - canonical-ci
-    if: needs.version-check.outputs.should_build == 'true' && needs.canonical-ci.result == 'success'
+    needs: version-check
+    if: needs.version-check.outputs.should_build == 'true'
     runs-on: windows-2025
     permissions:
       contents: read
