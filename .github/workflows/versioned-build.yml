@@ -284,11 +284,47 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Bypass release APK signature verification failed." }
 
           function Get-ApkCertificateSha256([string]$signatureOutput, [string]$variant) {
-            # apksigner versions may render fingerprints as continuous hex or
-            # colon-separated byte pairs. Normalize both forms before comparing.
+            # Accept continuous or colon-separated SHA-256 fingerprints.
             $match = [regex]::Match(
               $signatureOutput,
-              '(?im)^\s*Signer\s+#1\s+certificate\s+SHA-256\s+digest\s*:\s*([0-9a-fA-F: ]+)\s*
+              '(?im)^\s*Signer\s+#1\s+certificate\s+SHA-256\s+digest\s*:\s*([0-9a-fA-F: ]+)\s*$'
+            )
+            if (!$match.Success) {
+              throw "Could not locate the SHA-256 signer certificate fingerprint for the $variant release APK. apksigner output: $signatureOutput"
+            }
+
+            $digest = $match.Groups[1].Value -replace '[:\s]', ''
+            if ($digest -notmatch '^[0-9a-fA-F]{64}$') {
+              throw "The $variant release APK returned an invalid SHA-256 certificate fingerprint (expected 64 hexadecimal characters)."
+            }
+            return $digest.ToUpperInvariant()
+          }
+
+          $normalDigest = Get-ApkCertificateSha256 $normalSignature "normal"
+          $bypassDigest = Get-ApkCertificateSha256 $bypassSignature "bypass"
+
+          # Independently derive the expected fingerprint from the restored PKCS12 keystore.
+          $keytool = Join-Path $env:JAVA_HOME "bin/keytool.exe"
+          $expectedCertificatePath = Join-Path $env:RUNNER_TEMP "tether-release-certificate.der"
+          if (!(Test-Path $keytool)) { throw "JDK keytool was not found at $keytool." }
+          & $keytool -exportcert -keystore $env:TETHER_RELEASE_STORE_FILE -storetype PKCS12 -storepass $env:TETHER_RELEASE_STORE_PASSWORD -alias $env:TETHER_RELEASE_KEY_ALIAS -file $expectedCertificatePath
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $expectedCertificatePath)) {
+            throw "Could not export the configured release certificate from the restored PKCS12 keystore."
+          }
+          $expectedDigest = [Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($expectedCertificatePath))
+          )
+
+          Write-Host "Normal release certificate SHA-256: $normalDigest"
+          Write-Host "Bypass release certificate SHA-256: $bypassDigest"
+          Write-Host "Configured keystore certificate SHA-256: $expectedDigest"
+
+          if ($normalDigest -ne $bypassDigest) {
+            throw "Normal and bypass release APKs are signed by different certificates."
+          }
+          if ($normalDigest -ne $expectedDigest) {
+            throw "Release APK signing certificate does not match the configured GitHub Secrets keystore certificate."
+          }
 
       - name: Install Inno Setup compiler
         shell: pwsh
