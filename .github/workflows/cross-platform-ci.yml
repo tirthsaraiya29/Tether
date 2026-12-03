@@ -298,6 +298,30 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Create ephemeral Android CI release signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          STORE_FILE="$RUNNER_TEMP/tether-ci-release.jks"
+          STORE_PASSWORD="$(openssl rand -hex 24)"
+          KEY_ALIAS="tether-ci-release"
+          keytool -genkeypair -noprompt \
+            -keystore "$STORE_FILE" \
+            -storetype JKS \
+            -storepass "$STORE_PASSWORD" \
+            -keypass "$STORE_PASSWORD" \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA \
+            -keysize 3072 \
+            -validity 2 \
+            -dname "CN=Tether CI, OU=CI, O=Tether, L=CI, ST=CI, C=US"
+          {
+            echo "TETHER_RELEASE_STORE_FILE=$STORE_FILE"
+            echo "TETHER_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "TETHER_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "TETHER_RELEASE_KEY_PASSWORD=$STORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
       - name: Build and test Android companion
         working-directory: apps/android-companion
         run: |
