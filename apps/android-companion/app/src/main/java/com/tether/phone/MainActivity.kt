@@ -872,6 +872,9 @@ class MainActivity : FragmentActivity() {
 
         if (isEnvironmentRestricted.value) return
         if (isIntegrityAssessmentPending.value) return
+        // Bypass distribution must show its warning and complete the two-stage
+        // authorization flow before any ordinary app-unlock prompt can run.
+        if (BuildConfig.BYPASS_BUILD && showIntegrityBypassWarning.value) return
 
         if (isAppLocked.value) {
             if (!unlockPromptActive) authenticateForAppUnlock()
