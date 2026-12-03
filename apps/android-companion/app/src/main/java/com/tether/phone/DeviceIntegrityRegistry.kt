@@ -28,6 +28,8 @@ class DeviceIntegrityRegistry(private val context: Context) {
     companion object {
         private const val TAG = "DeviceIntegrity"
         private const val PREFS = "tether_integrity_prefs"
+        private const val KEY_DEVELOPER_BYPASS_NOTICE_ACKNOWLEDGED =
+            "developer_bypass_notice_acknowledged_v1"
     }
 
     private val keyDeveloperBypassEnabled = "developer_bypass_enabled"
@@ -41,6 +43,27 @@ class DeviceIntegrityRegistry(private val context: Context) {
     fun getDeveloperBypassReason(): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(keyDeveloperBypassReason, "") ?: ""
+
+    /**
+     * The acknowledgement is installation-scoped and survives in-place APK updates.
+     * Existing installations that already completed developer-bypass authorization
+     * are treated as acknowledged for compatibility with the previous implementation.
+     */
+    fun hasAcknowledgedDeveloperBypassNotice(): Boolean {
+        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return preferences.getBoolean(KEY_DEVELOPER_BYPASS_NOTICE_ACKNOWLEDGED, false) ||
+            preferences.getBoolean(keyDeveloperBypassEnabled, false)
+    }
+
+    /**
+     * Persist synchronously before starting device authentication so an Activity
+     * recreation or process death cannot make an already accepted notice reappear.
+     */
+    fun acknowledgeDeveloperBypassNotice(): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DEVELOPER_BYPASS_NOTICE_ACKNOWLEDGED, true)
+            .commit()
 
     fun recordDeveloperBypass(report: IntegrityReport) {
         val failedChecks = buildList {
