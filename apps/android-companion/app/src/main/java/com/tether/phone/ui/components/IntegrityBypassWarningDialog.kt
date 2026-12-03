@@ -86,7 +86,7 @@ fun IntegrityBypassWarningDialog(
                         .fillMaxWidth()
                         .heightIn(min = 160.dp, max = 390.dp)
                         .nestedScroll(scrollConnection)
-                        .verticalScroll(scrollState, flingBehavior = NoFlingBehavior)
+                        .verticalScroll(scrollState)
                         .padding(end = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
