@@ -7,6 +7,19 @@ android {
     namespace = "com.tether.phone"
     compileSdk = 37
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("normal") {
+            dimension = "distribution"
+            buildConfigField("boolean", "BYPASS_BUILD", "false")
+        }
+        create("bypass") {
+            dimension = "distribution"
+            applicationIdSuffix = ".bypass"
+            buildConfigField("boolean", "BYPASS_BUILD", "true")
+        }
+    }
+
     defaultConfig {
         applicationId = "com.tether.phone"
         minSdk = 27
