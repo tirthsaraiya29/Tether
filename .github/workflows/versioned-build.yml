@@ -247,49 +247,82 @@ jobs:
             throw "Normal and bypass release APKs are not signed by the same release certificate."
           }
 
-      - name: Publish Windows x64 Debug and Release executables
+      - name: Install Inno Setup compiler
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          choco install innosetup --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ([string]::IsNullOrWhiteSpace($iscc)) { throw "Inno Setup ISCC.exe was not found after installation." }
+          Add-Content -Path $env:GITHUB_ENV -Value "TETHER_ISCC=$iscc" -Encoding utf8
+
+      - name: Build Windows x64 Debug and Release installers from Tether.iss
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ needs.version-check.outputs.version }}"
+          $numericVersion = $version.TrimStart("v")
           $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
-          New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
-
           $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
           $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
           $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
+          $credentialProviderProject = "TetherCredentialProvider/TetherCredentialProvider.vcxproj"
+          $installerScript = (Resolve-Path "installer/Tether.iss").Path
+          $installerDirectory = Split-Path $installerScript -Parent
+          $iscc = $env:TETHER_ISCC
+          if ([string]::IsNullOrWhiteSpace($iscc) -or !(Test-Path $iscc)) { throw "ISCC.exe is unavailable." }
 
-          foreach ($architecture in @("x64", "arm64")) {
-            $runtimeIdentifier = "win-$architecture"
-            foreach ($configuration in @("Debug", "Release")) {
-              $kind = if ($configuration -eq "Debug") { "d" } else { "r" }
-              $desktopDir = Join-Path $env:RUNNER_TEMP "tether-desktop-$architecture-$configuration"
-              $serviceDir = Join-Path $env:RUNNER_TEMP "tether-service-$architecture-$configuration"
-              $helperDir = Join-Path $env:RUNNER_TEMP "tether-helper-$architecture-$configuration"
-              $targetDir = Join-Path $packageRoot "windows/$architecture/$configuration"
-              New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+          foreach ($configuration in @("Debug", "Release")) {
+            $kind = if ($configuration -eq "Debug") { "d" } else { "r" }
+            $desktopDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-desktop"
+            $serviceDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-service"
+            $helperDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-helper"
+            $credentialProviderDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-credential-provider"
+            $packDir = Join-Path $installerDirectory "pack"
+            $outputDir = Join-Path $packageRoot "windows/x64/$configuration"
+            New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 
-              dotnet publish $desktopProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $desktopDir --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-              if ($LASTEXITCODE -ne 0) { throw "Desktop UI $architecture $configuration publish failed." }
+            dotnet publish $desktopProject --configuration $configuration --runtime win-x64 --self-contained true --output $desktopDir --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+            if ($LASTEXITCODE -ne 0) { throw "Desktop UI publish failed for x64 $configuration." }
 
-              dotnet publish $serviceProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $serviceDir --nologo
-              if ($LASTEXITCODE -ne 0) { throw "Windows service $architecture $configuration publish failed." }
+            dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $serviceDir --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Communication service publish failed for x64 $configuration." }
 
-              dotnet publish $helperProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $helperDir --nologo
-              if ($LASTEXITCODE -ne 0) { throw "Windows session helper $architecture $configuration publish failed." }
+            dotnet publish $helperProject --configuration $configuration --runtime win-x64 --self-contained true --output $helperDir --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Session helper publish failed for x64 $configuration." }
 
-              $desktopExe = Join-Path $desktopDir "Tether.DesktopUI.exe"
-              $serviceExe = Join-Path $serviceDir "Tether.CommunicationService.exe"
-              $helperExe = Join-Path $helperDir "Tether.SessionHelper.exe"
-              if (!(Test-Path $desktopExe) -or (Get-Item $desktopExe).Length -eq 0) { throw "Desktop UI executable missing: $desktopExe" }
-              if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Windows service executable missing: $serviceExe" }
-              if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Windows session helper missing: $helperExe" }
+            New-Item -ItemType Directory -Force -Path $credentialProviderDir | Out-Null
+            msbuild $credentialProviderProject /m "/p:Configuration=$configuration" /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 "/p:OutDir=$credentialProviderDir\"
+            if ($LASTEXITCODE -ne 0) { throw "Credential Provider build failed for x64 $configuration." }
 
-              $namedExe = "Tether-$kind-$version-$architecture.exe"
-              Copy-Item $desktopExe (Join-Path $targetDir $namedExe) -Force
-              # Preserve the service and its same-architecture interactive-session helper beside the UI executable.
-              Copy-Item $serviceExe (Join-Path $targetDir "Tether.CommunicationService.exe") -Force
-              Copy-Item $helperExe (Join-Path $targetDir "Tether.SessionHelper.exe") -Force
+            $desktopExe = Join-Path $desktopDir "Tether.DesktopUI.exe"
+            $serviceExe = Join-Path $serviceDir "Tether.CommunicationService.exe"
+            $helperExe = Join-Path $helperDir "Tether.SessionHelper.exe"
+            $credentialProviderDll = Join-Path $credentialProviderDir "TetherCredentialProvider.dll"
+            foreach ($required in @($desktopExe, $serviceExe, $helperExe, $credentialProviderDll)) {
+              if (!(Test-Path $required) -or (Get-Item $required).Length -eq 0) {
+                throw "Installer payload component missing or empty: $required"
+              }
+            }
+
+            if (Test-Path $packDir) { Remove-Item $packDir -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+            Copy-Item -Path (Join-Path $serviceDir "*") -Destination $packDir -Recurse -Force
+            Copy-Item -Path (Join-Path $helperDir "*") -Destination $packDir -Recurse -Force
+            Copy-Item $desktopExe (Join-Path $packDir "Tether.DesktopUI.exe") -Force
+            Copy-Item $credentialProviderDll (Join-Path $packDir "TetherCredentialProvider.dll") -Force
+
+            $installerName = "Tether-$kind-$version-x64.exe"
+            & $iscc "/DMyAppVersion=$numericVersion" "/DBuildKind=$kind" "/DTargetArchitecture=x64" "/DPackDir=pack" "/O$outputDir" $installerScript
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed for $installerName." }
+
+            $installerPath = Join-Path $outputDir $installerName
+            if (!(Test-Path $installerPath) -or (Get-Item $installerPath).Length -eq 0) {
+              throw "Expected Inno Setup installer was not produced: $installerPath"
             }
           }
 
