@@ -803,6 +803,8 @@ class MainActivity : FragmentActivity() {
                             try {
                                 FileTransferClient.uploadFile(hostIp, uri, "", this@MainActivity, token)
                                 succeeded++
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 // Do not requeue failed uploads. In particular, HTTP 400 is a
                                 // permanent request/content rejection; automatic requeueing
