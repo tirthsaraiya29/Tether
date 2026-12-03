@@ -240,10 +240,12 @@ jobs:
 
               $desktopExe = Join-Path $desktopOut "Tether.DesktopUI.exe"
               $serviceExe = Join-Path $serviceOut "Tether.CommunicationService.exe"
+              $serviceHelperExe = Join-Path $serviceOut "Tether.SessionHelper.exe"
               $helperExe = Join-Path $helperOut "Tether.SessionHelper.exe"
               if (!(Test-Path $desktopExe) -or (Get-Item $desktopExe).Length -eq 0) { throw "Missing desktop UI executable for $rid $configuration." }
               if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Missing service executable for $rid $configuration." }
-              if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Missing session helper for $rid $configuration." }
+              if (!(Test-Path $serviceHelperExe) -or (Get-Item $serviceHelperExe).Length -eq 0) { throw "Service publish is missing its required SessionHelper payload for $rid $configuration." }
+              if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Missing standalone session helper for $rid $configuration." }
             }
           }
 
