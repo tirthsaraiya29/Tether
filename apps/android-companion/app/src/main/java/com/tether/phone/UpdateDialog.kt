@@ -149,7 +149,7 @@ fun UpdateDialog(
         confirmButton = {
             Button(
                 onClick = onDownload,
-                enabled = updateInfo.apkDownloadUrl != null || updateInfo.releaseUrl.isNotBlank(),
+                enabled = !updateInfo.apkDownloadUrl.isNullOrBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LiquidCyan.copy(alpha = 0.15f),
                     disabledContainerColor = SurfaceVeneer,
