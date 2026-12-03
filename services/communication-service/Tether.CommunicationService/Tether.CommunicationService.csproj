@@ -65,6 +65,29 @@
 		  SkipUnchangedFiles="true" />
 	</Target>
 
+	<!--
+	  The normal build output and the publish output are distinct directories.
+	  Keep the helper beside the service for ordinary builds, and explicitly
+	  stage it into PublishDir after the service publish pipeline has completed.
+	  This is required because single-file publishing does not automatically
+	  include an executable produced by the nested helper project.
+	-->
+	<Target Name="CopySessionHelperToPublishDirectory" AfterTargets="Publish">
+		<Error
+		  Condition="'$(PublishDir)' == ''"
+		  Text="PublishDir was not set while publishing Tether.CommunicationService." />
+		<Error
+		  Condition="!Exists('$(SessionHelperPublishDir)Tether.SessionHelper.exe')"
+		  Text="Required SessionHelper payload is missing before publish staging: $(SessionHelperPublishDir)Tether.SessionHelper.exe." />
+		<Copy
+		  SourceFiles="$(SessionHelperPublishDir)Tether.SessionHelper.exe"
+		  DestinationFolder="$(PublishDir)"
+		  SkipUnchangedFiles="true" />
+		<Error
+		  Condition="!Exists('$(PublishDir)Tether.SessionHelper.exe')"
+		  Text="SessionHelper payload was not staged into service publish directory $(PublishDir)." />
+	</Target>
+
 	<ItemGroup>
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 	</ItemGroup>
