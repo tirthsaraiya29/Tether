@@ -1842,7 +1842,13 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun startLanService() {
-        if (isPanicActive.value || isEnvironmentRestricted.value) return
+        if (
+            isPanicActive.value ||
+            isEnvironmentRestricted.value ||
+            isAppLocked.value ||
+            isIntegrityAssessmentPending.value ||
+            isLoading.value
+        ) return
         getSharedPreferences(preferenceName, MODE_PRIVATE).edit {
             putBoolean("has_unlocked_app_once", true)
         }
