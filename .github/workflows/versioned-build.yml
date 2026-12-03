@@ -240,8 +240,8 @@ jobs:
           TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
         run: |
           $ErrorActionPreference = "Stop"
-          $version = "${{ needs.version-check.outputs.version }}"
-          .\gradlew.bat --no-daemon "-PtetherVersion=$version" :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease
+          $version = $env:TETHER_VERSION
+          .\gradlew.bat --no-daemon "-PtetherVersion=$env:TETHER_VERSION_NAME" :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease
           if ($LASTEXITCODE -ne 0) { throw "Android variant assembly failed with exit code $LASTEXITCODE." }
 
           $expectedApks = @(
@@ -273,6 +273,16 @@ jobs:
           $bypassBadging = (& $aapt dump badging $bypassRelease) -join "`n"
           if ($LASTEXITCODE -ne 0 -or $bypassBadging -notmatch "package: name='com\.tether\.phone\.bypass'") {
             throw "Bypass release APK does not declare package com.tether.phone.bypass."
+          }
+          foreach ($apk in $expectedApks) {
+            $badging = (& $aapt dump badging $apk) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw "Could not read APK metadata from $apk." }
+            if ($badging -notmatch ("versionName='" + [regex]::Escape($env:TETHER_VERSION_NAME) + "'")) {
+              throw "APK $apk has a versionName that does not match .version ($env:TETHER_VERSION_NAME)."
+            }
+            if ($badging -notmatch ("versionCode='" + [regex]::Escape($env:TETHER_VERSION_CODE) + "'")) {
+              throw "APK $apk has a versionCode that does not match .version ($env:TETHER_VERSION_CODE)."
+            }
           }
 
           $normalSignature = (& $apksigner verify --verbose --print-certs $normalRelease) -join "`n"
