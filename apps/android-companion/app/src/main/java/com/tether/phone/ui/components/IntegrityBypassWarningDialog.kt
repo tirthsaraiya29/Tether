@@ -92,7 +92,7 @@ fun IntegrityBypassWarningDialog(
                 ) {
                     WarningSection(
                         "1. WHAT THIS OVERRIDE DOES",
-                        "Tether's device-integrity gate normally restricts access when the Android environment does not meet its configured trust threshold. Enabling this developer override allows this installation to continue into the app despite that restriction. It does not repair the device, make the environment trustworthy, or restore a failed integrity check."
+                        "Tether's normal release requires every mandatory Android device-integrity check to pass. Enabling this developer override allows this installation to continue into the app despite that restriction. It does not repair the device, make the environment trustworthy, or restore a failed integrity check."
                     )
                     WarningSection(
                         "2. SECURITY CHECKS ARE STILL FAILED",
@@ -120,7 +120,7 @@ fun IntegrityBypassWarningDialog(
                     )
                     WarningSection(
                         "8. PERSISTENCE AND AUDIT",
-                        "After the two system-authentication steps succeed, the override remains enabled for this installation until the app's data is cleared or the app is reinstalled. The Security screen and integrity report will identify the override and retain the recorded reason and trust score from activation. Integrity checks continue to run; the override changes the access decision only."
+                        "After the two system-authentication steps succeed, the override remains enabled for this installation until the app's data is cleared or the app is reinstalled. The Security screen and integrity report will identify the override and retain the recorded reason from activation. Integrity checks continue to run; the override changes the access decision only."
                     )
                     Text(
                         text = "END OF NOTICE — THE ACKNOWLEDGEMENT IS BELOW",
