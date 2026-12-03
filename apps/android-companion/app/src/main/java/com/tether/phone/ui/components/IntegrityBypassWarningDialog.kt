@@ -25,7 +25,7 @@ private object NoFlingBehavior : FlingBehavior {
 
 /**
  * Release-build developer override consent. The timer uses monotonic elapsed realtime,
- * and reading progress is counted only from slow, direct user scroll gestures.
+ * and reading progress is counted only from manual, non-fling user scroll gestures.
  */
 @Composable
 fun IntegrityBypassWarningDialog(
