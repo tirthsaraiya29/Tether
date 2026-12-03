@@ -111,6 +111,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/cross-platform-ci.yml
+    with:
+      suppress_artifacts: true
 
   build-and-package:
     name: Build Windows and Android binaries into one release artifact
