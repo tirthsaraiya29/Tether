@@ -45,6 +45,8 @@ import androidx.lifecycle.lifecycleScope
 import com.tether.phone.ui.components.*
 import com.tether.phone.ui.screens.*
 import com.tether.phone.ui.theme.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -91,6 +93,7 @@ class MainActivity : FragmentActivity() {
     private var unlockAttemptSequence = 0L
     private var unlockPromptActive = false
     private var bypassAuthorizationCompleted = false
+    private var sharedUriProcessingJob: Job? = null
 
     private var trustState = mutableStateOf(TrustState.UNPAIRED)
     private var phoneFingerprint = mutableStateOf("")
@@ -435,6 +438,8 @@ class MainActivity : FragmentActivity() {
         isBiometricSettingEnabled.value = true
         selectedTimeoutMs.longValue = 60_000L
         isAppLocked.value = true
+        cancelPendingSharedUriProcessing()
+        stopService(Intent(this, TetherLanService::class.java))
 
         isPrivacyMaskEnabled.value = false
         isBlockScreenReadingEnabled.value = false
@@ -672,7 +677,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent)
-        if (!isEnvironmentRestricted.value && !isAppLocked.value) {
+        if (!isEnvironmentRestricted.value && !isAppLocked.value && !isIntegrityAssessmentPending.value && !isLoading.value) {
             handleVoiceIntent(intent)
             processPendingSharedUris()
         }
@@ -734,7 +739,7 @@ class MainActivity : FragmentActivity() {
             synchronized(pendingSharedUris) {
                 pendingSharedUris.addAll(uris.distinctBy { it.toString() })
             }
-            if (!isEnvironmentRestricted.value && !isAppLocked.value) {
+            if (!isEnvironmentRestricted.value && !isAppLocked.value && !isIntegrityAssessmentPending.value && !isLoading.value) {
                 processPendingSharedUris()
             }
         }
@@ -753,6 +758,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun processPendingSharedUris() {
+        if (isAppLocked.value || isIntegrityAssessmentPending.value || isLoading.value || isEnvironmentRestricted.value) return
         // Lifecycle and intent callbacks may overlap for one Android share action.
         // Only one worker may drain the queue, preventing duplicate uploads.
         if (!isProcessingSharedUris.compareAndSet(false, true)) return
@@ -771,7 +777,7 @@ class MainActivity : FragmentActivity() {
             return
         }
 
-        lifecycleScope.launch(Dispatchers.Main) {
+        val processingJob = lifecycleScope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) {
             var deferQueuedSharesUntilConnectionChange = false
             var tokenAcquired = false
             try {
@@ -820,6 +826,12 @@ class MainActivity : FragmentActivity() {
                         Toast.LENGTH_LONG
                     ).show()
                 }
+            } catch (e: CancellationException) {
+                if (!tokenAcquired) {
+                    synchronized(pendingSharedUris) { pendingSharedUris.addAll(toSend) }
+                }
+                deferQueuedSharesUntilConnectionChange = true
+                throw e
             } catch (e: Exception) {
                 // Token acquisition can fail before any upload starts. Preserve the batch,
                 // but wait for the next connection/state callback rather than busy-looping.
@@ -829,6 +841,7 @@ class MainActivity : FragmentActivity() {
                 }
                 Log.e("TetherActivity", "Unable to process queued shares: ${e.message}", e)
             } finally {
+                sharedUriProcessingJob = null
                 val restart = synchronized(pendingSharedUris) {
                     isProcessingSharedUris.set(false)
                     !deferQueuedSharesUntilConnectionChange &&
@@ -839,10 +852,17 @@ class MainActivity : FragmentActivity() {
                 if (restart) processPendingSharedUris()
             }
         }
+        sharedUriProcessingJob = processingJob
+        processingJob.start()
+    }
+
+    private fun cancelPendingSharedUriProcessing() {
+        sharedUriProcessingJob?.cancel()
+        sharedUriProcessingJob = null
     }
 
     private fun handleVoiceIntent(intent: Intent?) {
-        if (intent == null) return
+        if (intent == null || isAppLocked.value || isIntegrityAssessmentPending.value || isLoading.value || isEnvironmentRestricted.value) return
         val commandType = intent.getStringExtra("command_type") ?: intent.getStringExtra("action_command")
         val action = intent.action
 
@@ -894,6 +914,8 @@ class MainActivity : FragmentActivity() {
                 ++unlockAttemptSequence
                 isAppLocked.value = true
                 isLoading.value = false
+                cancelPendingSharedUriProcessing()
+                stopService(Intent(this, TetherLanService::class.java))
                 authenticateForAppUnlock()
                 return
             }
@@ -927,6 +949,7 @@ class MainActivity : FragmentActivity() {
             isLoading.value = false
             isAppLocked.value = true
             unlockPromptActive = false
+            cancelPendingSharedUriProcessing()
             stopService(Intent(this, TetherLanService::class.java))
         }
         if (isBiometricSettingEnabled.value) {
@@ -994,6 +1017,8 @@ class MainActivity : FragmentActivity() {
                 isAppLocked.value = false
                 isIntegrityAssessmentPending.value = true
                 isLoading.value = true
+                cancelPendingSharedUriProcessing()
+                stopService(Intent(this@MainActivity, TetherLanService::class.java))
 
                 lifecycleScope.launch {
                     val registry = DeviceIntegrityRegistry(this@MainActivity)
@@ -1472,7 +1497,7 @@ class MainActivity : FragmentActivity() {
 
     private fun triggerLanAction(action: String, isAuthorizedBiometric: Boolean = false) {
         val isUnlock = action.equals("unlock", ignoreCase = true)
-        if (isEnvironmentRestricted.value || !checkPermissions()) return
+        if (isEnvironmentRestricted.value || isIntegrityAssessmentPending.value || isLoading.value || !checkPermissions()) return
         if (isUnlock && !isAuthorizedBiometric) {
             Log.w("TetherActivity", "Unlock action rejected: biometric authorization required.")
             return
