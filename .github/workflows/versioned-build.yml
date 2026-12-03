@@ -373,7 +373,7 @@ jobs:
             # ProjectReference, so the service restore does not create its assets.
             # Restore it explicitly first so the nested MSBuild Publish has a
             # valid project.assets.json for this configuration and RID.
-            dotnet restore $helperProject --configuration $configuration --runtime win-x64 --nologo
+            dotnet restore $helperProject --runtime win-x64 --nologo
             if ($LASTEXITCODE -ne 0) { throw "Session helper restore failed for x64 $configuration." }
 
             dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $serviceDir --nologo
