@@ -141,7 +141,7 @@ fun IntegrityBypassWarningDialog(
                     progress = {
                         if (scrollState.maxValue > 0) {
                             (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
-                        } else 0f
+                        } else 1f
                     },
                     modifier = Modifier.fillMaxWidth(),
                     color = LiquidCyan,
