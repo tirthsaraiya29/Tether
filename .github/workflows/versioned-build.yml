@@ -52,11 +52,26 @@ jobs:
             exit 1
           fi
 
-          RUNS_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/versioned-build.yml/runs?branch=main&per_page=100")"
+          select_prior_run() {
+            local runs_json="$1"
+            local current_run_number="$2"
+            jq -c --argjson current "$current_run_number" \
+              '([.workflow_runs[] | select(.run_number < $current)] | sort_by(.run_number) | last) // empty' \
+              <<< "$runs_json"
+          }
 
-          # A queued future run may already be visible to the API. It must never
-          # become this run's baseline. Select only run_numbers < current.
-          PREVIOUS_RUN="$(jq -c --argjson current "$CURRENT_RUN_NUMBER" '([.workflow_runs[] | select(.run_number < $current)] | sort_by(.run_number) | last) // empty' <<< "$RUNS_JSON")"
+          # Regression test for the queued-future-run race:
+          # run 11 must choose run 10, never the already-visible queued run 12.
+          SELECTOR_FIXTURE='{"workflow_runs":[{"run_number":10,"id":10},{"run_number":11,"id":11},{"run_number":12,"id":12,"status":"queued"}]}'
+          FIXTURE_BASELINE="$(select_prior_run "$SELECTOR_FIXTURE" 11)"
+          if [[ "$(jq -r '.run_number // 0' <<< "$FIXTURE_BASELINE")" != "10" ]]; then
+            echo "::error::Prior-run selector regression: run 11 did not select run 10."
+            exit 1
+          fi
+
+          RUNS_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/versioned-build.yml/runs?branch=main&per_page=100")"
+          # The helper filters strictly earlier run_numbers before choosing the latest baseline.
+          PREVIOUS_RUN="$(select_prior_run "$RUNS_JSON" "$CURRENT_RUN_NUMBER")"
 
           if [[ -z "$PREVIOUS_RUN" || "$PREVIOUS_RUN" == "null" ]]; then
             echo "No earlier version workflow run exists; allowing the first versioned build."
