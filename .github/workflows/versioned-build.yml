@@ -178,11 +178,13 @@ jobs:
           TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
           TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
           TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
+          TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
         run: |
           $ErrorActionPreference = "Stop"
           if ([string]::IsNullOrWhiteSpace($env:TETHER_RELEASE_KEYSTORE_BASE64)) { throw "Missing TETHER_RELEASE_KEYSTORE_BASE64 secret." }
           if ([string]::IsNullOrWhiteSpace($env:TETHER_RELEASE_STORE_PASSWORD)) { throw "Missing TETHER_RELEASE_STORE_PASSWORD secret." }
           if ([string]::IsNullOrWhiteSpace($env:TETHER_RELEASE_KEY_PASSWORD)) { throw "Missing TETHER_RELEASE_KEY_PASSWORD secret." }
+          if ([string]::IsNullOrWhiteSpace($env:TETHER_RELEASE_KEY_ALIAS)) { throw "Missing TETHER_RELEASE_KEY_ALIAS secret." }
 
           $keyPath = Join-Path $env:RUNNER_TEMP "tether-release-universal.jks"
           $keyBytes = [Convert]::FromBase64String($env:TETHER_RELEASE_KEYSTORE_BASE64)
@@ -196,7 +198,7 @@ jobs:
         env:
           TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
           TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
-          TETHER_RELEASE_KEY_ALIAS: universal
+          TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ needs.version-check.outputs.version }}"
