@@ -941,7 +941,7 @@ class MainActivity : FragmentActivity() {
 
                     lifecycleScope.launch(Dispatchers.IO) {
                         val registry = DeviceIntegrityRegistry(this@MainActivity)
-                        val report = registry.getCachedOrFastReport()
+                        val report = registry.runAttestationPipelineAsync()
                         val bypassEnabled = BuildConfig.BYPASS_BUILD && registry.isDeveloperBypassEnabled()
                         val bypassReason = registry.getDeveloperBypassReason()
                         withContext(Dispatchers.Main) {
