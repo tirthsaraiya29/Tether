@@ -1010,6 +1010,7 @@ class MainActivity : FragmentActivity() {
                         requestPermissions()
                     }
                     handleVoiceIntent(intent)
+                    processPendingSharedUris()
                     return@runOnUiThread
                 }
 
@@ -1071,6 +1072,7 @@ class MainActivity : FragmentActivity() {
                             requestPermissions()
                         }
                         handleVoiceIntent(intent)
+                        processPendingSharedUris()
                     }
                 }
             }
@@ -1128,6 +1130,7 @@ class MainActivity : FragmentActivity() {
                                 requestPermissions()
                             }
                             handleVoiceIntent(intent)
+                            processPendingSharedUris()
                             Toast.makeText(this@MainActivity, "Developer bypass distribution enabled after device authentication.", Toast.LENGTH_LONG).show()
                         } else {
                             lifecycleScope.launch {
@@ -1150,6 +1153,7 @@ class MainActivity : FragmentActivity() {
                                         requestPermissions()
                                     }
                                     handleVoiceIntent(intent)
+                                    processPendingSharedUris()
                                     Toast.makeText(this@MainActivity, "The current integrity assessment meets the access threshold. No bypass was enabled.", Toast.LENGTH_LONG).show()
                                 } else {
                                     withContext(Dispatchers.IO) {
@@ -1165,6 +1169,7 @@ class MainActivity : FragmentActivity() {
                                         requestPermissions()
                                     }
                                     handleVoiceIntent(intent)
+                                    processPendingSharedUris()
                                     Toast.makeText(this@MainActivity, "Developer integrity override enabled. Actual integrity failures remain recorded.", Toast.LENGTH_LONG).show()
                                 }
                             }
