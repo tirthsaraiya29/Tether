@@ -119,8 +119,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Restore release signing keystore
-        env:
-          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
         shell: bash
         run: |
           set -euo pipefail
