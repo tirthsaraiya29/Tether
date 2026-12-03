@@ -140,7 +140,7 @@ fun IntegrityBypassWarningDialog(
                 LinearProgressIndicator(
                     progress = {
                         if (scrollState.maxValue > 0) {
-                            (manuallyReadPixels.floatValue / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+                            (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
                         } else 0f
                     },
                     modifier = Modifier.fillMaxWidth(),
