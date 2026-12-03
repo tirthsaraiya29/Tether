@@ -848,42 +848,30 @@ fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = fa
     val evaluator = remember { DeviceIntegrityRegistry(context = context) }
     val report by produceState(
         initialValue = IntegrityReport(
-            score = 100,
-            tier = TrustTier.TRUSTED,
-            isBootloaderLocked = true,
-            isNotRooted = true,
-            isDevOptionsDisabled = true,
-            isUsbDebuggingDisabled = true,
-            isAppIntegrityValid = true,
-            isSecureLockscreenEnabled = true,
+            isBootloaderLocked = false,
+            isNotRooted = false,
+            isDevOptionsDisabled = false,
+            isUsbDebuggingDisabled = false,
+            isAppIntegrityValid = false,
+            isSecureLockscreenEnabled = false,
         ),
     ) {
-        withContext(Dispatchers.IO) { value = evaluator.runAttestationPipeline() }
+        value = evaluator.runAttestationPipelineAsync()
     }
 
-    ProfessionalGlassSurface(tint = if (report.score >= 85) IntegrityGreen else AlertRed, blur = 20f) {
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column {
-                Text(
-                    text = stringResource(R.string.header_integrity_core),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = LiquidCyan,
-                    letterSpacing = 2.sp
-                )
-                Text(
-                    text = stringResource(report.tier.labelRes),
-                    color = report.tier.color,
-                    style = MaterialTheme.typography.labelMedium
-                )
-            }
+    ProfessionalGlassSurface(tint = if (report.allChecksPassed) IntegrityGreen else AlertRed, blur = 20f) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = report.score.toString(),
-                style = MaterialTheme.typography.headlineLarge,
-                color = report.tier.color
+                text = stringResource(R.string.header_integrity_core),
+                style = MaterialTheme.typography.labelLarge,
+                color = LiquidCyan,
+                letterSpacing = 2.sp,
+            )
+            Text(
+                text = if (report.allChecksPassed) "ALL MANDATORY CHECKS PASSED" else "ACCESS RESTRICTED — MANDATORY CHECK FAILED",
+                color = if (report.allChecksPassed) IntegrityGreen else AlertRed,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
@@ -892,6 +880,8 @@ fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = fa
             MetricRow(label = stringResource(R.string.label_root), pass = report.isNotRooted)
             MetricRow(label = stringResource(R.string.label_dev_module), pass = report.isDevOptionsDisabled)
             MetricRow(label = stringResource(R.string.label_adb), pass = report.isUsbDebuggingDisabled)
+            MetricRow(label = "APK SIGNING IDENTITY", pass = report.isAppIntegrityValid)
+            MetricRow(label = "SECURE DEVICE LOCKSCREEN", pass = report.isSecureLockscreenEnabled)
         }
         if (integrityBypassEnabled) {
             Spacer(modifier = Modifier.height(18.dp))
@@ -909,7 +899,7 @@ fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = fa
                 color = TextPrimary,
             )
             Text(
-                text = "The score and individual check results above remain the actual integrity assessment; failed checks are not treated as passed.",
+                text = "The individual check results above remain the actual assessment; failed checks are not treated as passed.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
             )
