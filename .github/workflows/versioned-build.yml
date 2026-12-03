@@ -1,0 +1,159 @@
+name: Version-gated Android release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".version"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: version-gated-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version-check:
+    name: Validate version increment
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.version.outputs.should_build }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout complete history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate placeholder and monotonic version increment
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # The version file is read only by this workflow at runtime.
+          VERSION="$(tr -d '[:space:]' < .version)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          if [[ "$VERSION" == "vx.x.x" ]]; then
+            echo "Version placeholder detected; no release build is required."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid version '$VERSION'. Expected vx.y.z or the vx.x.x placeholder."
+            exit 1
+          fi
+
+          RUNS_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/versioned-build.yml/runs?branch=main&per_page=100")"
+          PREVIOUS_RUN="$(jq -c --arg current "$CURRENT_RUN_ID" '[.workflow_runs[] | select((.id | tostring) != $current)] | sort_by(.run_number) | last // empty' <<< "$RUNS_JSON")"
+
+          # No previous workflow run (or only the initial placeholder run) means
+          # this is the first real versioned build.
+          if [[ -z "$PREVIOUS_RUN" || "$PREVIOUS_RUN" == "null" ]]; then
+            echo "No previous version-gated run exists; allowing the first versioned build."
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PREVIOUS_SHA="$(jq -r '.head_sha' <<< "$PREVIOUS_RUN")"
+          PREVIOUS_VERSION="$(git show "${PREVIOUS_SHA}:.version" 2>/dev/null | tr -d '[:space:]' || true)"
+
+          if [[ -z "$PREVIOUS_VERSION" || "$PREVIOUS_VERSION" == "vx.x.x" ]]; then
+            echo "Previous run was only the placeholder; allowing the first versioned build."
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ ! "$PREVIOUS_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Previous workflow run has an invalid recorded version: '$PREVIOUS_VERSION'."
+            exit 1
+          fi
+
+          CURRENT_NUMERIC="${VERSION#v}"
+          PREVIOUS_NUMERIC="${PREVIOUS_VERSION#v}"
+          if dpkg --compare-versions "$CURRENT_NUMERIC" gt "$PREVIOUS_NUMERIC"; then
+            echo "Version increment confirmed: $PREVIOUS_VERSION -> $VERSION"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No version increment detected ($PREVIOUS_VERSION -> $VERSION); skipping build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  canonical-ci:
+    name: Run the exact cross-platform CI suite
+    needs: version-check
+    if: needs.version-check.outputs.should_build == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cross-platform-ci.yml
+
+  android-release:
+    name: Build signed normal and bypass release APKs
+    needs:
+      - version-check
+      - canonical-ci
+    if: needs.version-check.outputs.should_build == 'true' && needs.canonical-ci.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore release signing keystore
+        env:
+          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$TETHER_RELEASE_KEYSTORE_BASE64" || { echo "::error::Missing TETHER_RELEASE_KEYSTORE_BASE64 secret."; exit 1; }
+          test -n "$TETHER_RELEASE_STORE_PASSWORD" || { echo "::error::Missing TETHER_RELEASE_STORE_PASSWORD secret."; exit 1; }
+          test -n "$TETHER_RELEASE_KEY_PASSWORD" || { echo "::error::Missing TETHER_RELEASE_KEY_PASSWORD secret."; exit 1; }
+          KEYSTORE_PATH="$RUNNER_TEMP/tether-release-universal.jks"
+          printf '%s' "$TETHER_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "TETHER_RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+        env:
+          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
+          TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
+          TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
+
+      - name: Build both signed release variants
+        working-directory: apps/android-companion
+        env:
+          TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
+          TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
+          TETHER_RELEASE_KEY_ALIAS: universal
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleNormalRelease :app:assembleBypassRelease
+          test -s app/build/outputs/apk/normal/release/app-normal-release.apk
+          test -s app/build/outputs/apk/bypass/release/app-bypass-release.apk
+
+      - name: Upload signed release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tether-Android-${{ needs.version-check.outputs.version }}
+          path: |
+            apps/android-companion/app/build/outputs/apk/normal/release/app-normal-release.apk
+            apps/android-companion/app/build/outputs/apk/bypass/release/app-bypass-release.apk
+          if-no-files-found: error
+          retention-days: 3
