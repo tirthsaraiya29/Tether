@@ -1092,6 +1092,7 @@ class MainActivity : FragmentActivity() {
                         } else if (BuildConfig.BYPASS_BUILD) {
                             // This distribution intentionally performs no device/app integrity assessment.
                             bypassAuthorizationCompleted = true
+                            showIntegrityBypassWarning.value = false
                             isAppLocked.value = false
                             isIntegrityBypassed.value = true
                             integrityBypassReason.value = "Integrity assessment is intentionally disabled in this separately distributed bypass build."
