@@ -482,7 +482,11 @@ class MainActivity : FragmentActivity() {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = LiquidCyan, strokeWidth = 1.dp)
                                 Text(
-                                    getString(R.string.status_verifying_environment),
+                                    if (BuildConfig.BYPASS_BUILD && bypassAuthorizationInProgress) {
+                                        "WAITING FOR DEVICE AUTHENTICATION…"
+                                    } else {
+                                        getString(R.string.status_verifying_environment)
+                                    },
                                     color = TextSecondary,
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.padding(top = 48.dp),
@@ -1142,6 +1146,7 @@ class MainActivity : FragmentActivity() {
             title = getString(R.string.auth_trust_restoration),
             subtitle = getString(R.string.auth_confirm_master_code),
             allowedAuthenticators = BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            timeoutMs = 60_000L,
         ) { credentialVerified ->
             if (!credentialVerified) {
                 rejectBypassAuthorization("Device-credential verification was not completed. Integrity restriction remains active.")
@@ -1155,6 +1160,7 @@ class MainActivity : FragmentActivity() {
                         title = getString(R.string.auth_biometric_validation),
                         subtitle = getString(R.string.auth_scan_fingerprint),
                         allowedAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG,
+                        timeoutMs = 60_000L,
                     ) { biometricVerified ->
                         if (!biometricVerified) {
                             rejectBypassAuthorization("Biometric verification was not completed. Integrity restriction remains active.")
@@ -1318,6 +1324,7 @@ class MainActivity : FragmentActivity() {
         allowedAuthenticators: Int,
         cryptoObject: BiometricPrompt.CryptoObject? = null,
         requireCryptoObject: Boolean = false,
+        timeoutMs: Long? = null,
         callback: (Boolean) -> Unit
     ) {
         if (requireCryptoObject && cryptoObject == null) {
@@ -1342,6 +1349,10 @@ class MainActivity : FragmentActivity() {
                 promptBuilder.setNegativeButtonText(getString(R.string.btn_abort))
             }
 
+            val callbackCompleted = java.util.concurrent.atomic.AtomicBoolean(false)
+            var timeoutJob: Job? = null
+            lateinit var complete: (Boolean) -> Unit
+
             val biometricPrompt = BiometricPrompt(
                 this,
                 ContextCompat.getMainExecutor(this),
@@ -1350,19 +1361,41 @@ class MainActivity : FragmentActivity() {
                         super.onAuthenticationSucceeded(result)
                         if (requireCryptoObject && result.cryptoObject == null) {
                             Log.w("TetherActivity", "Authentication succeeded but CryptoObject is null (fail-closed)")
-                            callback(false)
+                            complete(false)
                             return
                         }
                         Log.i("TetherActivity", "Authenticated via biometric prompt.")
-                        callback(true)
+                        complete(true)
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                         super.onAuthenticationError(errorCode, errString)
-                        callback(false)
+                        complete(false)
                     }
                 },
             )
+
+            complete = { success ->
+                if (callbackCompleted.compareAndSet(false, true)) {
+                    timeoutJob?.cancel()
+                    callback(success)
+                }
+            }
+
+            // Some device/OEM credential and biometric flows can fail to deliver a
+            // terminal callback. Never leave the bypass build on an indefinite loading
+            // surface: time out the individual prompt and return to the authorization
+            // warning without granting access.
+            if (timeoutMs != null && timeoutMs > 0L) {
+                timeoutJob = lifecycleScope.launch {
+                    delay(timeoutMs)
+                    if (callbackCompleted.compareAndSet(false, true)) {
+                        Log.w("TetherActivity", "Authentication prompt timed out after ${timeoutMs}ms.")
+                        runCatching { biometricPrompt.cancelAuthentication() }
+                        callback(false)
+                    }
+                }
+            }
 
             val promptInfo = promptBuilder.build()
             try {
@@ -1371,11 +1404,11 @@ class MainActivity : FragmentActivity() {
                 } else if (!requireCryptoObject) {
                     biometricPrompt.authenticate(promptInfo)
                 } else {
-                    callback(false)
+                    complete(false)
                 }
             } catch (e: Exception) {
                 Log.e("TetherActivity", "Failed launching BiometricPrompt: ${e.message}")
-                callback(false)
+                complete(false)
             }
         }
     }
