@@ -187,6 +187,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Add Visual Studio MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
       - name: Set up JDK 25 (required by the Android Gradle toolchain)
         uses: actions/setup-java@v5
         with:
