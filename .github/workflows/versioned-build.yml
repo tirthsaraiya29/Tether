@@ -191,6 +191,7 @@ jobs:
           $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
           New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
 
+          $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
           $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
           $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
 
@@ -198,25 +199,32 @@ jobs:
             $runtimeIdentifier = "win-$architecture"
             foreach ($configuration in @("Debug", "Release")) {
               $kind = if ($configuration -eq "Debug") { "d" } else { "r" }
-              $publishDir = Join-Path $env:RUNNER_TEMP "tether-windows-$architecture-$configuration"
+              $desktopDir = Join-Path $env:RUNNER_TEMP "tether-desktop-$architecture-$configuration"
+              $serviceDir = Join-Path $env:RUNNER_TEMP "tether-service-$architecture-$configuration"
               $helperDir = Join-Path $env:RUNNER_TEMP "tether-helper-$architecture-$configuration"
               $targetDir = Join-Path $packageRoot "windows/$architecture/$configuration"
               New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
 
-              dotnet publish $serviceProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $publishDir --nologo
+              dotnet publish $desktopProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $desktopDir --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+              if ($LASTEXITCODE -ne 0) { throw "Desktop UI $architecture $configuration publish failed." }
+
+              dotnet publish $serviceProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $serviceDir --nologo
               if ($LASTEXITCODE -ne 0) { throw "Windows service $architecture $configuration publish failed." }
 
               dotnet publish $helperProject --configuration $configuration --runtime $runtimeIdentifier --self-contained true --output $helperDir --nologo
               if ($LASTEXITCODE -ne 0) { throw "Windows session helper $architecture $configuration publish failed." }
 
-              $serviceExe = Join-Path $publishDir "Tether.CommunicationService.exe"
+              $desktopExe = Join-Path $desktopDir "Tether.DesktopUI.exe"
+              $serviceExe = Join-Path $serviceDir "Tether.CommunicationService.exe"
               $helperExe = Join-Path $helperDir "Tether.SessionHelper.exe"
+              if (!(Test-Path $desktopExe) -or (Get-Item $desktopExe).Length -eq 0) { throw "Desktop UI executable missing: $desktopExe" }
               if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Windows service executable missing: $serviceExe" }
               if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Windows session helper missing: $helperExe" }
 
               $namedExe = "Tether-$kind-$version-$architecture.exe"
-              Copy-Item $serviceExe (Join-Path $targetDir $namedExe) -Force
-              # The service launches this same-architecture helper from its own directory.
+              Copy-Item $desktopExe (Join-Path $targetDir $namedExe) -Force
+              # Preserve the service and its same-architecture interactive-session helper beside the UI executable.
+              Copy-Item $serviceExe (Join-Path $targetDir "Tether.CommunicationService.exe") -Force
               Copy-Item $helperExe (Join-Path $targetDir "Tether.SessionHelper.exe") -Force
             }
           }
@@ -241,7 +249,7 @@ jobs:
           @(
             "Tether $version release bundle",
             "",
-            "Windows: x64 and ARM64 Debug and Release service executables. The Tether.SessionHelper.exe beside each service executable is a required same-architecture runtime companion.",
+            "Windows: x64 and ARM64 Debug and Release desktop executables. Each folder also contains the matching communication service and Tether.SessionHelper.exe runtime companion.",
             "Android: normal and bypass Debug APKs, plus signed normal and bypass Release APKs.",
             "APK package IDs: normal=com.tether.phone; bypass=com.tether.phone.bypass."
           ) | Set-Content -Path (Join-Path $packageRoot "README.txt") -Encoding utf8
