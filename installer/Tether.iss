@@ -14,9 +14,6 @@
 #ifndef MyAppVersion
   #define MyAppVersion      "1.2.5"
 #endif
-#ifndef VersionTag
-  #define VersionTag        "v" + MyAppVersion
-#endif
 #ifndef BuildKind
   #define BuildKind         "r"
 #endif
@@ -80,7 +77,7 @@ WizardStyle=dynamic
 WizardSizePercent=110
 
 OutputDir=output
-OutputBaseFilename=Tether-{#BuildKind}-{#VersionTag}-{#TargetArchitecture}
+OutputBaseFilename=Tether-{#BuildKind}-v{#MyAppVersion}-{#TargetArchitecture}
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
