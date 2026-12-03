@@ -301,3 +301,26 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+
+      - name: Verify flavor package IDs and shortcut targets
+        working-directory: apps/android-companion
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$AAPT"
+
+          NORMAL_APK="app/build/outputs/apk/normal/debug/app-normal-debug.apk"
+          BYPASS_APK="app/build/outputs/apk/bypass/debug/app-bypass-debug.apk"
+          "$AAPT" dump badging "$NORMAL_APK" | grep -F "package: name='com.tether.phone'"
+          "$AAPT" dump badging "$BYPASS_APK" | grep -F "package: name='com.tether.phone.bypass'"
+
+          NORMAL_SHORTCUTS="$("$AAPT" dump xmltree "$NORMAL_APK" res/xml/shortcuts.xml)"
+          BYPASS_SHORTCUTS="$("$AAPT" dump xmltree "$BYPASS_APK" res/xml/shortcuts.xml)"
+          grep -F "targetPackage" <<< "$NORMAL_SHORTCUTS" | grep -F "com.tether.phone"
+          if grep -F "com.tether.phone.bypass" <<< "$NORMAL_SHORTCUTS"; then
+            echo "::error::Normal flavor shortcuts target the bypass package."
+            exit 1
+          fi
+          grep -F "targetPackage" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.bypass"
+          grep -F "targetClass" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.MainActivity"
