@@ -119,6 +119,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
 
       - name: Upload Linux x64 release bundle
+        if: github.workflow != 'Version-gated release bundle'
         uses: actions/upload-artifact@v4
         with:
           name: tether-linux-x64-release
@@ -128,7 +129,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload test results
-        if: always()
+        if: always() && github.workflow != 'Version-gated release bundle'
         uses: actions/upload-artifact@v4
         with:
           name: linux-test-results
@@ -174,6 +175,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-arm64.tar.gz" > "$RUNNER_TEMP/tether-linux-arm64.tar.gz.sha256"
 
       - name: Upload Linux ARM64 release bundle
+        if: github.workflow != 'Version-gated release bundle'
         uses: actions/upload-artifact@v4
         with:
           name: tether-linux-arm64-release
