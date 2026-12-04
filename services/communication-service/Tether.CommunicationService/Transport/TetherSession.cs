@@ -324,7 +324,8 @@ public sealed class TetherSession : IDisposable
             return false;
         }
 
-        if (init == null || !string.Equals(init.Type, "HANDSHAKE_INIT", StringComparison.Ordinal) || string.IsNullOrEmpty(init.PublicKey))
+        if (init == null || !string.Equals(init.Type, "HANDSHAKE_INIT", StringComparison.Ordinal) || string.IsNullOrEmpty(init.PublicKey) ||
+            string.IsNullOrWhiteSpace(init.PqcPublicKey) || string.IsNullOrWhiteSpace(init.Nonce))
         {
             _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT (bad type or missing public key).");
             return false;
@@ -340,6 +341,20 @@ public sealed class TetherSession : IDisposable
         if (phoneFingerprint == null)
         {
             _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT (invalid public key base64).");
+            return false;
+        }
+
+        byte[] phonePqcPublicKeyBytes;
+        byte[] clientNonce;
+        try
+        {
+            phonePqcPublicKeyBytes = Convert.FromBase64String(init.PqcPublicKey);
+            clientNonce = Convert.FromBase64String(init.Nonce);
+        }
+        catch (FormatException) { return false; }
+        if (!MlDsa65Signature.IsValidPublicKey(phonePqcPublicKeyBytes) || clientNonce.Length != 32)
+        {
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected invalid PQ identity key or client nonce.");
             return false;
         }
 
@@ -383,7 +398,9 @@ public sealed class TetherSession : IDisposable
         // =========================================================================
         if (isAlreadyPaired && !init.IsPairingRequested && knownDevice != null)
         {
-            if (string.IsNullOrEmpty(knownDevice.PublicKeySpkiBase64))
+            if (string.IsNullOrEmpty(knownDevice.PublicKeySpkiBase64) ||
+                string.IsNullOrWhiteSpace(knownDevice.PqcPublicKeyBase64) ||
+                !string.Equals(knownDevice.PqcPublicKeyBase64, init.PqcPublicKey, StringComparison.Ordinal))
             {
                 _logger.Warning($"TetherSession [{SessionId}]: Paired device record for {phoneFingerprint} is missing stored SPKI. Refusing handshake.");
                 await WriteJsonFrameSafeAsync(new HandshakeResponse
@@ -401,6 +418,12 @@ public sealed class TetherSession : IDisposable
 
             byte[] serverNonce = RandomNumberGenerator.GetBytes(32);
             string serverNonceB64 = Convert.ToBase64String(serverNonce);
+            byte[] hostPqcPublicKeyBytes = _identity.GetPqcPublicKeyBytes();
+            byte[] pqcTranscript = PqcHandshakeTranscript.Build(
+                "reconnect", clientNonce, serverNonce,
+                hostPqcPublicKeyBytes, phonePqcPublicKeyBytes,
+                _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey),
+                Convert.FromBase64String(serverX25519Pub!), Convert.FromBase64String(mlKemCt!), "");
 
             using var proofCts = CancellationTokenSource.CreateLinkedTokenSource(serviceCt);
             proofCts.CancelAfter(ProofTimeout);
@@ -415,6 +438,8 @@ public sealed class TetherSession : IDisposable
                 Pqc = pendingHybridCipher != null,
                 HybridX25519Pub = serverX25519Pub,
                 HybridMlKem768Ct = mlKemCt,
+                PqcPublicKey = Convert.ToBase64String(hostPqcPublicKeyBytes),
+                PqcSignature = Convert.ToBase64String(_identity.SignPqc(pqcTranscript)),
                 ServerNonce = serverNonceB64
             };
             await WriteJsonFrameSafeAsync(resp, proofCts.Token);
@@ -436,13 +461,16 @@ public sealed class TetherSession : IDisposable
                 return false;
             }
 
-            if (!TryVerifyHandshakeProof(proofBytes, storedSpki, serverNonce, init.PublicKey, out string failureReason))
+            if (!TryVerifyHandshakeProof(proofBytes, storedSpki, serverNonce, init.PublicKey, out string failureReason) ||
+                !TryVerifyPqcHandshakeProof(proofBytes, knownDevice.PqcPublicKeyBase64, pqcTranscript, out failureReason))
             {
                 _logger.Warning($"TetherSession [{SessionId}]: HANDSHAKE_PROOF verification failed: {failureReason}. Failing closed.");
                 return false;
             }
 
             CryptographicOperations.ZeroMemory(serverNonce);
+            CryptographicOperations.ZeroMemory(pqcTranscript);
+            CryptographicOperations.ZeroMemory(hostPqcPublicKeyBytes);
             await WriteJsonFrameSafeAsync(new { type = "HANDSHAKE_VERIFIED", status = "OK" }, proofCts.Token);
             _hybridCipher = pendingHybridCipher;
             pendingHybridCipher = null;
@@ -471,7 +499,9 @@ public sealed class TetherSession : IDisposable
                 init.Pake,
                 pqc: pendingHybridCipher != null,
                 hybridX25519Pub: serverX25519Pub,
-                hybridMlKem768Ct: mlKemCt);
+                hybridMlKem768Ct: mlKemCt,
+                phonePqcPublicKeyBase64: init.PqcPublicKey,
+                clientNonce: clientNonce);
 
             if (respPayload.Status == HandshakeStatus.PairingDenied)
             {
@@ -594,6 +624,7 @@ public sealed class TetherSession : IDisposable
                         }
 
                         string signature = root.TryGetProperty("signature", out var sigProp) ? sigProp.GetString() ?? "" : "";
+                        string pqcSignature = root.TryGetProperty("pqcSignature", out var pqcSigProp) ? pqcSigProp.GetString() ?? "" : "";
 
                         if (clientRound2 == null)
                         {
@@ -601,7 +632,7 @@ public sealed class TetherSession : IDisposable
                             return false;
                         }
 
-                        PairingCompletion completion = _pairingManager.CompletePake(reqId, clientRound2, clientRound3, signature);
+                        PairingCompletion completion = _pairingManager.CompletePake(reqId, clientRound2, clientRound3, signature, pqcSignature);
 
                         if (!completion.Success)
                         {
@@ -640,6 +671,7 @@ public sealed class TetherSession : IDisposable
                             type = "PAIRING_COMPLETE",
                             status = "OK",
                             proof = completion.WinProofBase64,
+                            pqcSignature = completion.HostPqcSignatureBase64,
                             round3 = completion.ServerRound3,
                             capabilities = ServerCaps
                         }, pairingCts.Token);
@@ -691,6 +723,41 @@ public sealed class TetherSession : IDisposable
     /// </summary>
     internal static bool ValidateClientCertificateBinding(X509Certificate2? certificate, string expectedSpkiBase64)
         => Tether.Shared.Security.TlsClientCertificateBinding.IsValid(certificate, expectedSpkiBase64);
+
+    private static bool TryVerifyPqcHandshakeProof(byte[] proofBytes, string storedPqcPublicKeyBase64, byte[] transcript, out string failureReason)
+    {
+        failureReason = "";
+        try
+        {
+            using var document = JsonDocument.Parse(proofBytes);
+            if (!document.RootElement.TryGetProperty("pqcSignature", out var signatureElement))
+            {
+                failureReason = "Missing ML-DSA-65 proof";
+                return false;
+            }
+            byte[] publicKey = Convert.FromBase64String(storedPqcPublicKeyBase64);
+            byte[] signature = Convert.FromBase64String(signatureElement.GetString() ?? "");
+            try
+            {
+                if (!MlDsa65Signature.Verify(publicKey, transcript, signature))
+                {
+                    failureReason = "ML-DSA-65 proof verification failed";
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(publicKey);
+                CryptographicOperations.ZeroMemory(signature);
+            }
+        }
+        catch
+        {
+            failureReason = "Malformed ML-DSA-65 proof";
+            return false;
+        }
+    }
 
     private bool TryVerifyHandshakeProof(
         byte[] proofBytes,

@@ -23,6 +23,8 @@ public sealed class PendingPairing
     public string RequestId { get; init; } = "";
     public string PhoneFingerprint { get; init; } = "";
     public string PhoneSpkiBase64 { get; init; } = "";
+    public string PhonePqcPublicKeyBase64 { get; init; } = "";
+    public byte[] PhonePqcPublicKeyBytes { get; init; } = Array.Empty<byte>();
     public byte[] PhoneSpkiDer { get; init; } = Array.Empty<byte>();
     public string DisplayName { get; init; } = "";
     public string Pin { get; init; } = "";
@@ -47,7 +49,8 @@ public sealed record PairingCompletion(
     string WinProofBase64,
     PakeRound3Wire? ServerRound3,
     PakeRound1Wire? RetryRound1,
-    string[] GrantedCapabilities);
+    string[] GrantedCapabilities,
+    string HostPqcSignatureBase64 = "");
 
 public sealed class PairingManager
 {
@@ -125,11 +128,21 @@ public sealed class PairingManager
         string pakeVersion = "",
         bool pqc = false,
         string? hybridX25519Pub = null,
-        string? hybridMlKem768Ct = null)
+        string? hybridMlKem768Ct = null,
+        string phonePqcPublicKeyBase64 = "",
+        byte[]? clientNonce = null,
+        byte[]? serverNonce = null)
     {
         CleanupExpired();
 
         byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
+        byte[] phonePqcPublicKeyBytes = Convert.FromBase64String(phonePqcPublicKeyBase64);
+        if (!MlDsa65Signature.IsValidPublicKey(phonePqcPublicKeyBytes) ||
+            clientNonce is not { Length: 32 } ||
+            string.IsNullOrWhiteSpace(hybridX25519Pub) || string.IsNullOrWhiteSpace(hybridMlKem768Ct))
+            throw new CryptographicException("Pairing requires a valid ML-DSA-65 identity and hybrid KEM transcript.");
+        serverNonce ??= RandomNumberGenerator.GetBytes(32);
+        if (serverNonce.Length != 32) throw new CryptographicException("Invalid server nonce length.");
         string phoneFingerprint = Trust.TrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
             ?? throw new ArgumentException("Invalid phone public key base64.", nameof(phoneSpkiBase64));
         _audit?.PairingAttempt(source, phoneFingerprint);
@@ -203,9 +216,22 @@ public sealed class PairingManager
             Pqc = pqc,
             HybridX25519Pub = hybridX25519Pub,
             HybridMlKem768Ct = hybridMlKem768Ct,
+            PqcPublicKey = Convert.ToBase64String(_identity.GetPqcPublicKeyBytes()),
+            ServerNonce = Convert.ToBase64String(serverNonce),
             PakeRound1 = PakeProtocol.ToWire(serverRound1),
         };
 
+        byte[] pqcTranscript = PqcHandshakeTranscript.Build(
+            "pairing", clientNonce!, serverNonce,
+            _identity.GetPqcPublicKeyBytes(), phonePqcPublicKeyBytes,
+            _identity.GetPublicKeySpkiDer(), phoneSpkiDer,
+            Convert.FromBase64String(hybridX25519Pub!), Convert.FromBase64String(hybridMlKem768Ct!),
+            requestId);
+        byte[] hostPqcSignature = _identity.SignPqc(pqcTranscript);
+        respPayload = respPayload with { PqcSignature = Convert.ToBase64String(hostPqcSignature) };
+        CryptographicOperations.ZeroMemory(pqcTranscript);
+        CryptographicOperations.ZeroMemory(hostPqcSignature);
+        CryptographicOperations.ZeroMemory(serverNonce);
         byte[] respBytes = JsonSerializer.SerializeToUtf8Bytes(respPayload);
 
         byte[] transcriptHash;
@@ -234,6 +260,8 @@ public sealed class PairingManager
             RequestId = requestId,
             PhoneFingerprint = phoneFingerprint,
             PhoneSpkiBase64 = phoneSpkiBase64,
+            PhonePqcPublicKeyBase64 = phonePqcPublicKeyBase64,
+            PhonePqcPublicKeyBytes = (byte[])phonePqcPublicKeyBytes.Clone(),
             PhoneSpkiDer = phoneSpkiDer,
             DisplayName = phoneDisplayName,
             Pin = pin,
@@ -387,7 +415,8 @@ public sealed class PairingManager
         string requestId,
         PakeRound2Wire clientRound2,
         PakeRound3Wire? clientRound3,
-        string phoneSignatureBase64)
+        string phoneSignatureBase64,
+        string phonePqcSignatureBase64)
     {
         if (string.IsNullOrEmpty(requestId) || clientRound2 == null)
         {
@@ -474,6 +503,24 @@ public sealed class PairingManager
                 return Failure("Phone identity signature verification failed", Remaining(pending));
             }
 
+            byte[] pqcSignature;
+            try { pqcSignature = Convert.FromBase64String(phonePqcSignatureBase64); }
+            catch (FormatException)
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "malformed_pqc_signature");
+                return Failure("Malformed phone ML-DSA-65 signature", Remaining(pending));
+            }
+            if (!MlDsa65Signature.Verify(pending.PhonePqcPublicKeyBytes, authKey, pqcSignature))
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                CryptographicOperations.ZeroMemory(pqcSignature);
+                RecordSourceFailure(pending.Source);
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "pqc_signature_verification_failed");
+                return Failure("Phone ML-DSA-65 identity signature verification failed", Remaining(pending));
+            }
+            CryptographicOperations.ZeroMemory(pqcSignature);
+
             string[] granted = _grantedCapabilities.TryGetValue(requestId, out var caps)
                 ? caps
                 : SafeCapabilities.ToArray();
@@ -482,10 +529,14 @@ public sealed class PairingManager
                 pending.PhoneFingerprint,
                 pending.DisplayName,
                 pending.PhoneSpkiBase64,
-                granted);
+                granted,
+                pending.PhonePqcPublicKeyBase64);
 
             byte[] winProof = ComputeServerProof(authKey, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer);
             string winProofBase64 = Convert.ToBase64String(winProof);
+            byte[] hostPqcProof = _identity.SignPqc(authKey);
+            string hostPqcProofBase64 = Convert.ToBase64String(hostPqcProof);
+            CryptographicOperations.ZeroMemory(hostPqcProof);
             CryptographicOperations.ZeroMemory(authKey);
 
             RemovePending(requestId);
@@ -517,7 +568,8 @@ public sealed class PairingManager
                 WinProofBase64: winProofBase64,
                 ServerRound3: PakeProtocol.ToWire(serverRound3),
                 RetryRound1: null,
-                GrantedCapabilities: granted);
+                GrantedCapabilities: granted,
+                HostPqcSignatureBase64: hostPqcProofBase64);
         }
     }
 

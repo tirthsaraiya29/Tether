@@ -20,8 +20,6 @@ public sealed record HandshakeInit
     [JsonPropertyName("deviceName")] public string DeviceName { get; init; } = "";
     [JsonPropertyName("publicKey")] public string PublicKey { get; init; } = "";
     [JsonPropertyName("pqcPublicKey")] public string PqcPublicKey { get; init; } = "";
-    [JsonPropertyName("pqcSignature")] public string PqcSignature { get; init; } = "";
-    [JsonPropertyName("pqcPublicKey")] public string PqcPublicKey { get; init; } = "";
     [JsonPropertyName("nonce")] public string Nonce { get; init; } = "";
     [JsonPropertyName("isPairingRequested")] public bool IsPairingRequested { get; init; }
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
@@ -37,6 +35,8 @@ public sealed record HandshakeResponse
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("deviceName")] public string DeviceName { get; init; } = "";
     [JsonPropertyName("publicKey")] public string PublicKey { get; init; } = "";
+    [JsonPropertyName("pqcPublicKey")] public string PqcPublicKey { get; init; } = "";
+    [JsonPropertyName("pqcSignature")] public string PqcSignature { get; init; } = "";
     [JsonPropertyName("status")] public string Status { get; init; } = HandshakeStatus.Unpaired;
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
     [JsonPropertyName("pqc")] public bool Pqc { get; init; }
