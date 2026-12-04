@@ -421,6 +421,7 @@ class TetherPairingManager(
      * password, so a captured transcript cannot be brute-forced offline.
      */
     fun finalizePairing(
+        context: Context,
         transport: TetherTransport,
         requestId: String,
         userEnteredPin: String,
