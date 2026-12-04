@@ -181,6 +181,50 @@ public static class FallbackCredentialStore
         }
     }
 
+    public static void EnsureVaultRegistryProtection(RegistryKey? rootKey = null)
+    {
+        var hklm = rootKey ?? Registry.LocalMachine;
+        using var root = hklm.CreateSubKey(RootSubKey, true)
+            ?? throw new IOException("Could not create or open the Tether credential-provider root.");
+        root.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
+        var security = CreateSecretsSecurity();
+        using var secrets = root.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
+            ?? throw new IOException("Could not create or open the protected Tether Secrets key.");
+        secrets.SetAccessControl(security);
+        var verified = secrets.GetAccessControl(AccessControlSections.Access);
+        if (!verified.AreAccessRulesProtected)
+            throw new UnauthorizedAccessException("Tether Secrets registry ACL is not protected from inheritance.");
+        var allowed = verified.GetAccessRules(true, true, typeof(SecurityIdentifier))
+            .OfType<RegistryAccessRule>()
+            .Where(rule => rule.AccessControlType == AccessControlType.Allow)
+            .Select(rule => rule.IdentityReference.Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Value;
+        var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null).Value;
+        if (allowed.Any(sid => sid != systemSid && sid != adminsSid) ||
+            !allowed.Contains(systemSid) || !allowed.Contains(adminsSid))
+            throw new UnauthorizedAccessException("Tether Secrets registry ACL contains an unexpected principal.");
+        secrets.Flush();
+        root.Flush();
+    }
+
+    /// <summary>Deletes obsolete root-level credential copies after the protected Secrets vault is active.</summary>
+    public static bool PurgeLegacyVault(RegistryKey? rootKey = null)
+    {
+        var hklm = rootKey ?? Registry.LocalMachine;
+        using var root = hklm.CreateSubKey(RootSubKey, true)
+            ?? throw new IOException("Could not open the Tether credential-provider root.");
+        bool removed = false;
+        foreach (string name in new[] { "EncryptedPassword", "TargetUserSid", "TargetUsername", "FallbackAuthPayload", "MasterAuthPayload" })
+        {
+            if (root.GetValue(name) == null) continue;
+            root.DeleteValue(name, throwOnMissingValue: false);
+            removed = true;
+        }
+        if (removed) root.Flush();
+        return removed;
+    }
+
     private static RegistrySecurity CreateSecretsSecurity()
     {
         var security = new RegistrySecurity();

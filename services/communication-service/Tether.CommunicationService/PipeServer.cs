@@ -14,6 +14,7 @@ using Tether.Shared.Events;
 using Tether.Shared.IPC;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
+using Tether.CommunicationService.Security;
 
 namespace Tether.CommunicationService;
 
@@ -53,23 +54,6 @@ public class PipeServer : IDisposable
         uint TokenInformationLength,
         out uint ReturnLength);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct DATA_BLOB
-    {
-        public int cbData;
-        public IntPtr pbData;
-    }
-
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-    private static extern bool CryptUnprotectData(
-        ref DATA_BLOB pDataIn,
-        StringBuilder? ppszDataDescr,
-        ref DATA_BLOB pOptionalEntropy,
-        IntPtr pvReserved,
-        IntPtr pPromptStruct,
-        uint dwFlags,
-        ref DATA_BLOB pDataOut);
-
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool LogonUser(
         string lpszUsername,
@@ -79,14 +63,6 @@ public class PipeServer : IDisposable
         int dwLogonProvider,
         out IntPtr phToken);
 
-    [DllImport("kernel32.dll", SetLastError = false)]
-    private static extern void RtlZeroMemory(IntPtr dest, IntPtr size);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr LocalFree(IntPtr hMem);
-
-    private const uint CRYPTPROTECT_UI_FORBIDDEN = 0x1;
-    private const uint CRYPTPROTECT_LOCAL_MACHINE = 0x4;
     private const int LOGON32_LOGON_INTERACTIVE = 2;
     private const int LOGON32_PROVIDER_DEFAULT = 0;
 
@@ -428,31 +404,16 @@ public class PipeServer : IDisposable
 
     private static bool ValidateVaultSecretPayload(byte[] protectedPayload, string clientSid, string? username)
     {
-        if (protectedPayload == null || protectedPayload.Length == 0) return false;
+        if (protectedPayload == null || protectedPayload.Length == 0 ||
+            !WindowsTpmCng.IsTpmWrapped(protectedPayload))
+            return false;
 
-        byte[] entropyBytes = Encoding.UTF8.GetBytes("Tether_System_Bound_Vault_v1");
-        IntPtr unmanagedIn = Marshal.AllocHGlobal(protectedPayload.Length);
-        IntPtr unmanagedEntropy = Marshal.AllocHGlobal(entropyBytes.Length);
-        DATA_BLOB dataOut = new DATA_BLOB();
-
+        byte[]? plaintext = null;
         try
         {
-            Marshal.Copy(protectedPayload, 0, unmanagedIn, protectedPayload.Length);
-            Marshal.Copy(entropyBytes, 0, unmanagedEntropy, entropyBytes.Length);
-
-            var dataIn = new DATA_BLOB { cbData = protectedPayload.Length, pbData = unmanagedIn };
-            var entropy = new DATA_BLOB { cbData = entropyBytes.Length, pbData = unmanagedEntropy };
-
-            if (!CryptUnprotectData(ref dataIn, null, ref entropy, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE, ref dataOut) &&
-                !CryptUnprotectData(ref dataIn, null, ref entropy, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, ref dataOut))
-            {
+            plaintext = WindowsTpmCng.UnwrapCredential(protectedPayload);
+            if (plaintext.Length == 0 || (plaintext.Length % sizeof(char)) != 0)
                 return false;
-            }
-
-            if (dataOut.pbData == IntPtr.Zero || dataOut.cbData <= 0)
-            {
-                return false;
-            }
 
             if (!string.IsNullOrEmpty(username))
             {
@@ -461,32 +422,25 @@ public class PipeServer : IDisposable
                     var account = new NTAccount(username);
                     var sid = (SecurityIdentifier)account.Translate(typeof(SecurityIdentifier));
                     if (!sid.Value.Equals(clientSid, StringComparison.OrdinalIgnoreCase))
-                    {
                         return false;
-                    }
                 }
                 catch (IdentityNotMappedException)
                 {
-                    // Translation can fail for local/MS account format; LogonUser token SID check below validates
+                    // LogonUser token SID validation below remains authoritative for account aliases.
                 }
-                catch
-                {
-                    return false;
-                }
+                catch { return false; }
             }
 
             string targetUser = username ?? string.Empty;
             string? targetDomain = null;
-
             if (string.IsNullOrEmpty(targetUser))
             {
                 try
                 {
                     var sidObj = new SecurityIdentifier(clientSid);
-                    var account = (NTAccount)sidObj.Translate(typeof(NTAccount));
-                    targetUser = account.Value;
+                    targetUser = ((NTAccount)sidObj.Translate(typeof(NTAccount))).Value;
                 }
-                catch { }
+                catch { return false; }
             }
 
             if (targetUser.Contains('\\'))
@@ -502,61 +456,32 @@ public class PipeServer : IDisposable
                 targetDomain = parts[1];
             }
 
-            int charCount = dataOut.cbData / sizeof(char);
-            while (charCount > 0 && Marshal.ReadInt16(dataOut.pbData, (charCount - 1) * sizeof(char)) == 0)
-            {
-                charCount--;
-            }
-
-            string password = Marshal.PtrToStringUni(dataOut.pbData, charCount);
-
-            bool logonOk = false;
+            string password = Encoding.Unicode.GetString(plaintext).TrimEnd('\\0');
             IntPtr tokenHandle = IntPtr.Zero;
             try
             {
-                if (LogonUser(targetUser, targetDomain, password, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out tokenHandle) ||
-                    (string.IsNullOrEmpty(targetDomain) && LogonUser(targetUser, ".", password, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out tokenHandle)) ||
-                    (!string.IsNullOrEmpty(targetDomain) && LogonUser(targetUser, null, password, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out tokenHandle)))
-                {
-                    using var tokenIdentity = new WindowsIdentity(tokenHandle);
-                    string? tokenUserSid = tokenIdentity.User?.Value;
-                    if (string.Equals(tokenUserSid, clientSid, StringComparison.OrdinalIgnoreCase))
-                    {
-                        logonOk = true;
-                    }
-                }
+                bool logon = LogonUser(targetUser, targetDomain, password,
+                    LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out tokenHandle);
+                if (!logon && string.IsNullOrEmpty(targetDomain))
+                    logon = LogonUser(targetUser, ".", password,
+                        LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out tokenHandle);
+                if (!logon && !string.IsNullOrEmpty(targetDomain))
+                    logon = LogonUser(targetUser, null, password,
+                        LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out tokenHandle);
+                if (!logon || tokenHandle == IntPtr.Zero) return false;
+
+                using var tokenIdentity = new WindowsIdentity(tokenHandle);
+                return string.Equals(tokenIdentity.User?.Value, clientSid, StringComparison.OrdinalIgnoreCase);
             }
             finally
             {
-                if (tokenHandle != IntPtr.Zero)
-                {
-                    CloseHandle(tokenHandle);
-                }
+                if (tokenHandle != IntPtr.Zero) CloseHandle(tokenHandle);
             }
-
-            return logonOk;
         }
-        catch
-        {
-            return false;
-        }
+        catch { return false; }
         finally
         {
-            if (dataOut.pbData != IntPtr.Zero && dataOut.cbData > 0)
-            {
-                RtlZeroMemory(dataOut.pbData, (IntPtr)dataOut.cbData);
-                LocalFree(dataOut.pbData);
-            }
-            if (unmanagedIn != IntPtr.Zero)
-            {
-                RtlZeroMemory(unmanagedIn, (IntPtr)protectedPayload.Length);
-                Marshal.FreeHGlobal(unmanagedIn);
-            }
-            if (unmanagedEntropy != IntPtr.Zero)
-            {
-                RtlZeroMemory(unmanagedEntropy, (IntPtr)entropyBytes.Length);
-                Marshal.FreeHGlobal(unmanagedEntropy);
-            }
+            if (plaintext != null) CryptographicOperations.ZeroMemory(plaintext);
         }
     }
 
