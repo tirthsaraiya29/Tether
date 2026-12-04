@@ -31,7 +31,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            var store = new TokenStore(dir);
+            var store = new TokenStore(dir, null, FallbackCredentialTestProtector.Wrap, FallbackCredentialTestProtector.Unwrap);
             string token = store.GetOrCreateLocalUiToken();
             string file = Path.Combine(dir, "local_ui_token.dat");
 
@@ -167,13 +167,13 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
 
             File.WriteAllBytes(file, new byte[] { 1, 2, 3, 4, 5 });
 
-            Assert.False(LocalUiTokenFile.TryReadToken(file, out _));
+            Assert.False(LocalUiTokenFile.TryReadTokenForTesting(file, out _, FallbackCredentialTestProtector.Unwrap));
 
             var restarted = new TokenStore(dir);
             string replacement = restarted.GetOrCreateLocalUiToken();
             Assert.NotEqual(first, replacement);
             Assert.True(restarted.ValidateToken(replacement, "LOCAL_UI"));
-            Assert.True(LocalUiTokenFile.TryReadToken(file, out var record));
+            Assert.True(LocalUiTokenFile.TryReadTokenForTesting(file, out var record, FallbackCredentialTestProtector.Unwrap));
             Assert.Equal(replacement, record!.Token);
         }
         finally { Cleanup(dir); }
@@ -188,7 +188,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
             var expired = new LocalUiTokenRecord(new string('a', 64), DateTimeOffset.UtcNow.AddMinutes(-1));
             string file = Path.Combine(dir, "local_ui_token.dat");
             Directory.CreateDirectory(dir);
-            File.WriteAllBytes(file, LocalUiTokenFile.Protect(JsonSerializer.SerializeToUtf8Bytes(expired)));
+            File.WriteAllBytes(file, LocalUiTokenFile.ProtectForTesting(JsonSerializer.SerializeToUtf8Bytes(expired), FallbackCredentialTestProtector.Wrap));
 
             var store = new TokenStore(dir);
             string token = store.GetOrCreateLocalUiToken();
