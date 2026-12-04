@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.IO;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;

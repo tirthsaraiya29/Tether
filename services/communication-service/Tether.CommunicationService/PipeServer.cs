@@ -457,7 +457,7 @@ public class PipeServer : IDisposable
                 targetDomain = parts[1];
             }
 
-            string password = Encoding.Unicode.GetString(plaintext).TrimEnd('\\0');
+            string password = Encoding.Unicode.GetString(plaintext).TrimEnd('\0');
             IntPtr tokenHandle = IntPtr.Zero;
             try
             {
