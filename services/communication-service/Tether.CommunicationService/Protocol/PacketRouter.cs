@@ -13,6 +13,7 @@ using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
 using Tether.PanicEngine;
+using Tether.CommunicationService.Security;
 
 namespace Tether.CommunicationService.Protocol;
 
@@ -28,6 +29,7 @@ public sealed class PacketRouter
     private readonly PanicManager _panicManager;
     private readonly UnlockAuthorizationService _unlockAuthorization;
     private readonly DeviceManager? _deviceManager;
+    private readonly TetherSecurityAudit? _audit;
     private readonly ConcurrentDictionary<string, ReplayGuard> _deviceReplayGuards = new(StringComparer.OrdinalIgnoreCase);
     private const int MaxDeviceReplayGuards = 512;
 
@@ -41,9 +43,11 @@ public sealed class PacketRouter
         SessionManager sessionManager,
         PanicManager? panicManager = null,
         UnlockAuthorizationService? unlockAuthorization = null,
-        DeviceManager? deviceManager = null)
+        DeviceManager? deviceManager = null,
+        TetherSecurityAudit? audit = null)
     {
         _deviceManager = deviceManager;
+        _audit = audit;
         _logger = logger;
         _capabilityManager = capabilityManager;
         _eventBus = eventBus;
@@ -221,6 +225,7 @@ public sealed class PacketRouter
                 if (device.TrustState != DeviceTrustState.Paired ||
                     !_capabilityManager.HasCapability(device, "POWER_ELEVATED"))
                 {
+                    _audit?.UnlockDenied(device.Fingerprint, "challenge_prerequisite_failed");
                     await session.WriteJsonFrameSafeAsync(new
                     {
                         type = "UNLOCK_CHALLENGE_RESPONSE",
@@ -760,6 +765,7 @@ public sealed class PacketRouter
             if (!unlockAuthorized)
             {
                 _logger.Warning($"PacketRouter: Unlock denied for '{device.DisplayName}': {unlockReason}.");
+                _audit?.UnlockDenied(device.Fingerprint, unlockReason);
                 await session.WriteJsonFrameSafeAsync(new
                 {
                     type = "CONFIRM_COMMAND",
@@ -787,13 +793,18 @@ public sealed class PacketRouter
             })
         });
 
+        if (cmdLower == "unlock" && !executed)
+        {
+            _audit?.UnlockDenied(device.Fingerprint, "unlock_execution_failed");
+        }
+
         if (cmdLower == "panic")
         {
             long.TryParse(cmd.RequestId, out long seq);
             string panicSessionId = _panicManager.TriggerPanic(sequenceNumber: seq);
             _logger.Warning($"PacketRouter: Triggered panic lock with session {panicSessionId}");
         }
-        else if (cmdLower == "unlock")
+        else if (cmdLower == "unlock" && executed)
         {
             _eventBus.Publish(new TetherEvent
             {

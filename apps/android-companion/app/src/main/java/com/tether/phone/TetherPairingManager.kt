@@ -218,19 +218,19 @@ class TetherPairingManager(
             Log.i(TAG, "Received HANDSHAKE_RESPONSE from $safeName ($safeDevId), FP=$safeFp, status=$safeStatus")
 
             var localHybridCipher: HybridSessionCipher? = null
-            if (respJson.optBoolean("pqc", false)) {
-                val serverXPub = respJson.optString("hybridX25519Pub", "")
-                val mlKemCt = respJson.optString("hybridMlKem768Ct", "")
-                if (serverXPub.isBlank() || mlKemCt.isBlank()) {
-                    hybridKem.zeroize()
-                    return PairingResult.Error("Host advertised PQC but omitted hybrid KEM parameters")
-                }
-                localHybridCipher = hybridKem.decapsulateAndDerive(
-                    serverXPub, mlKemCt, winPubKeyBytes, phonePubKeyBytes
-                )
-            } else {
+            if (!respJson.optBoolean("pqc", false)) {
                 hybridKem.zeroize()
+                return PairingResult.Error("Host does not support the mandatory X25519 + ML-KEM-768 hybrid security suite")
             }
+            val serverXPub = respJson.optString("hybridX25519Pub", "")
+            val mlKemCt = respJson.optString("hybridMlKem768Ct", "")
+            if (serverXPub.isBlank() || mlKemCt.isBlank()) {
+                hybridKem.zeroize()
+                return PairingResult.Error("Host advertised PQC but omitted hybrid KEM parameters")
+            }
+            localHybridCipher = hybridKem.decapsulateAndDerive(
+                serverXPub, mlKemCt, winPubKeyBytes, phonePubKeyBytes
+            )
 
             val transcriptHash = computeSha512(
                 initJsonStr.toByteArray(StandardCharsets.UTF_8),

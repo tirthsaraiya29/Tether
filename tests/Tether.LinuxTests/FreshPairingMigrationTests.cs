@@ -20,7 +20,8 @@ public sealed class FreshPairingMigrationTests : IDisposable
         {
             DataDir = _testDir,
             RunDir = Path.Combine(_testDir, "run"),
-            LogDir = Path.Combine(_testDir, "log")
+            LogDir = Path.Combine(_testDir, "log"),
+            AllowSoftwareSealingForTests = true,
         };
         _config.EnsureDirectories();
     }
@@ -50,7 +51,7 @@ public sealed class FreshPairingMigrationTests : IDisposable
         Assert.Equal("hybrid-identity", File.ReadAllText(Path.Combine(_config.DataDir, "identity.pfx")));
         Assert.Equal("hybrid-identity-key", File.ReadAllText(Path.Combine(_config.DataDir, "identity.key")));
         Assert.Equal("{\"theme\":\"dark\"}", File.ReadAllText(Path.Combine(_config.DataDir, "user-settings.json")));
-        Assert.Equal("1", File.ReadAllText(Path.Combine(_config.DataDir, "security-migration.version")));
+        Assert.Equal("2", File.ReadAllText(Path.Combine(_config.DataDir, "security-migration.version")));
 
         var afterMigration = new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config);
         afterMigration.AddOrUpdate("phone-2", "New Phone", spki, new[] { "MEDIA" }, "2.0");

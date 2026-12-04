@@ -82,7 +82,8 @@ public class LinuxTerminalTests : IDisposable
             }
         };
 
-        var session = _manager.StartSession("bash", ownerDeviceId: "test-device-1");
+        // Use the runner's current directory; hosted runners can expose an unrelated active-session home that is not accessible to the test process.
+        var session = _manager.StartSession("bash", initialDir: Environment.CurrentDirectory, ownerDeviceId: "test-device-1");
         Assert.NotNull(session);
         Assert.NotEmpty(session.Id);
         Assert.Equal("test-device-1", session.OwnerDeviceId);

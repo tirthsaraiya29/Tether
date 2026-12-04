@@ -50,6 +50,7 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             DataDir = _testDir,
             RunDir = Path.Combine(_testDir, "run"),
             LogDir = Path.Combine(_testDir, "log"),
+            AllowSoftwareSealingForTests = true,
             PamSocketPath = Path.Combine(_testDir, "run", "auth.sock")
         };
         Directory.CreateDirectory(_config.RunDir);

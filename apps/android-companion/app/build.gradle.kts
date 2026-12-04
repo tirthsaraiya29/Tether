@@ -51,7 +51,7 @@ android {
 
     defaultConfig {
         applicationId = "com.tether.phone"
-        minSdk = 27
+        minSdk = 28
         targetSdk = 37
         val tetherVersion = providers.gradleProperty("tetherVersion")
             .orElse("1.2.5")

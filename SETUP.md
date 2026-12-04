@@ -9,6 +9,8 @@ This guide provides complete instructions for setting up, building, installing, 
 Before deploying Tether, verify that your hardware, operating systems, and local network meet the following criteria:
 
 ### Linux Host Requirements
+
+**Hardware requirement (v2.0.0):** Linux hosts must expose a usable TPM 2.0 device and support `systemd-creds` TPM2 sealing. The daemon validates TPM seal/unseal during startup and refuses to run if the hardware-backed path is unavailable. Existing host-file-sealed identity/trust material is migrated to TPM-backed envelopes on a TPM-equipped host.
 * **Operating System**: Fedora 40+, RHEL 9+, CentOS Stream 9+, Ubuntu 22.04+, Debian 12+, Arch Linux.
 * **Architecture**: x64 (AMD64) or ARM64 (aarch64).
 * **Init & Supervisor**: systemd (v245+).
@@ -33,7 +35,7 @@ Before deploying Tether, verify that your hardware, operating systems, and local
 * **Firewall Ports**: The following local inbound ports must be allowed on Windows:
   * `TCP 37123`: Control channel (TLS 1.3).
   * `UDP 37124`: Local device discovery.
-  * `UDP 5353`: mDNS service advertisement (`_tether._tcp.`).
+  * `UDP 5353`: mDNS service advertisement (`_tether._tcp.`); the Windows service starts advertising automatically, and no user-facing opt-in toggle is currently provided.
   * `TCP 37124`: File transfer server (HTTPS).
 
 ---
@@ -129,13 +131,15 @@ reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Crede
 
 ### 3. Add Windows Firewall Rules
 ```powershell
-netsh advfirewall firewall add rule name="Tether Control (TCP-In 37123)" dir=in action=allow protocol=TCP localport=37123 profile=any remoteip=localsubnet
-netsh advfirewall firewall add rule name="Tether Discovery (UDP-In 37124)" dir=in action=allow protocol=UDP localport=37124 profile=any remoteip=localsubnet
-netsh advfirewall firewall add rule name="Tether mDNS (UDP-In 5353)" dir=in action=allow protocol=UDP localport=5353 profile=any remoteip=localsubnet
-netsh advfirewall firewall add rule name="Tether File Transfer (TCP-In 37124)" dir=in action=allow protocol=TCP localport=37124 profile=any remoteip=localsubnet
+netsh advfirewall firewall add rule name="Tether Control (TCP-In 37123)" dir=in action=allow protocol=TCP localport=37123 profile=private,domain,public remoteip=localsubnet
+netsh advfirewall firewall add rule name="Tether Discovery (UDP-In 37124)" dir=in action=allow protocol=UDP localport=37124 profile=private,domain,public remoteip=localsubnet
+netsh advfirewall firewall add rule name="Tether mDNS (UDP-In 5353)" dir=in action=allow protocol=UDP localport=5353 profile=private,domain,public remoteip=localsubnet
+netsh advfirewall firewall add rule name="Tether File Transfer (TCP-In 37124)" dir=in action=allow protocol=TCP localport=37124 profile=private,domain,public remoteip=localsubnet
 ```
 
 ---
+
+The Inno Setup installer initially creates private/domain-profile rules. Runtime firewall reconciliation also adds a public-profile rule for Android hotspot compatibility. All rules remain scoped to `remoteip=localsubnet` and the Tether executable; review this behavior against the host network policy.
 
 ## 4. Linux Environment Setup, Building & Automated Installation
 
@@ -287,7 +291,7 @@ In the Tether Android app, open the **Permissions** screen and grant:
 
 ### 4. Workstation Authentication Configuration
 * **On Linux**: Configure PAM with `pam_tether.so` as described in Section 4. Test unlock by running `sudo tether unlock`.
-* **On Windows**: On Tether Desktop UI, navigate to **Vault Settings**, enter your current Windows password/PIN, and tap **Save to Vault**. The credential payload will be encrypted using DPAPI system-bound entropy (`Tether_System_Bound_Vault_v1`) and written to `HKLM\SOFTWARE\Tether\Secrets`.
+* **On Windows**: Run Tether Desktop UI as administrator. Open **Vault Settings**, enter the current Windows account password, and select **Save to Vault**. The account password is encrypted with AES-256-GCM; its random data key is wrapped by a non-exportable RSA-2048 key in the TPM 2.0 Microsoft Platform Crypto Provider using RSA-OAEP-SHA256. The ciphertext is stored under `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets`. There is no DPAPI or plaintext fallback for this account-password payload. Existing DPAPI-protected account-password blobs must be re-saved after upgrading. The separate fallback-authentication verifier and paired-device trust store continue to use machine-scope DPAPI.
 
 ---
 

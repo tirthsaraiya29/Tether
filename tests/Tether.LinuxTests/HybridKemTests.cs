@@ -54,8 +54,8 @@ public sealed class HybridKemTests
         Buffer.BlockCopy(xShared, 0, ikm, 0, 32);
         Buffer.BlockCopy(kShared, 0, ikm, 32, 32);
 
-        byte[] salt = SHA256.HashData([.. "Tether-Hybrid-X25519-MLKEM768-v1"u8, .. hostSpki, .. phoneSpki]);
-        byte[] okm = HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, 64, salt, "Tether-Hybrid-Session-Keys-v1"u8.ToArray());
+        byte[] salt = SHA512.HashData([.. "Tether-Hybrid-X25519-MLKEM768-SHA512-v2"u8, .. hostSpki, .. phoneSpki]);
+        byte[] okm = HKDF.DeriveKey(HashAlgorithmName.SHA512, ikm, 64, salt, "Tether-Hybrid-Session-Keys-SHA512-v2"u8.ToArray());
 
         using var clientCipher = new HybridSessionCipher(sendKey: okm[..32], recvKey: okm[32..64]);
         using (serverCipher)
@@ -86,8 +86,8 @@ public sealed class HybridKemTests
         byte[]? unsealed = null;
         try
         {
-            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-test", keyPath);
-            unsealed = Tpm2LinuxSealer.UnsealSecret(sealedBlob, "tether-test", keyPath);
+            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-test", keyPath, allowSoftwareFallbackForTests: true);
+            unsealed = Tpm2LinuxSealer.UnsealSecret(sealedBlob, "tether-test", keyPath, allowSoftwareFallbackForTests: true);
             Assert.Equal(secret, unsealed);
             Assert.True(File.Exists(keyPath));
             Assert.Equal(32, new FileInfo(keyPath).Length);
@@ -99,6 +99,29 @@ public sealed class HybridKemTests
             CryptographicOperations.ZeroMemory(secret);
             if (sealedBlob != null) CryptographicOperations.ZeroMemory(sealedBlob);
             if (unsealed != null) CryptographicOperations.ZeroMemory(unsealed);
+            try { Directory.Delete(testDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Tpm2LinuxSealer_RejectsSoftwareSealedSecretsWithoutExplicitTestOptIn()
+    {
+        string testDir = Path.Combine(Path.GetTempPath(), "tether_sealer_policy_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(testDir);
+        string keyPath = Path.Combine(testDir, "secret-sealing.key");
+        byte[] secret = RandomNumberGenerator.GetBytes(32);
+        byte[]? sealedBlob = null;
+        try
+        {
+            sealedBlob = Tpm2LinuxSealer.SealSecret(
+                secret, "tether-policy-test", keyPath, allowSoftwareFallbackForTests: true);
+            Assert.Throws<CryptographicException>(() =>
+                Tpm2LinuxSealer.UnsealSecret(sealedBlob, "tether-policy-test", keyPath));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secret);
+            if (sealedBlob != null) CryptographicOperations.ZeroMemory(sealedBlob);
             try { Directory.Delete(testDir, true); } catch { }
         }
     }
@@ -136,7 +159,7 @@ public sealed class HybridKemTests
         byte[]? sealedBlob = null;
         try
         {
-            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-purpose-a", keyPath);
+            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-purpose-a", keyPath, allowSoftwareFallbackForTests: true);
             Assert.ThrowsAny<CryptographicException>(() => Tpm2LinuxSealer.UnsealSecret(sealedBlob!, "tether-purpose-b", keyPath));
             byte[] tampered = (byte[])sealedBlob.Clone();
             tampered[^1] ^= 0x01;
@@ -176,10 +199,10 @@ public sealed class HybridKemTests
         byte[]? sealedBlob = null;
         try
         {
-            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-missing-key", keyPath);
+            sealedBlob = Tpm2LinuxSealer.SealSecret(secret, "tether-missing-key", keyPath, allowSoftwareFallbackForTests: true);
             File.Delete(keyPath);
             Assert.Throws<CryptographicException>(() =>
-                Tpm2LinuxSealer.UnsealSecret(sealedBlob!, "tether-missing-key", keyPath));
+                Tpm2LinuxSealer.UnsealSecret(sealedBlob!, "tether-missing-key", keyPath, allowSoftwareFallbackForTests: true));
             Assert.False(File.Exists(keyPath));
         }
         finally

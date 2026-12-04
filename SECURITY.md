@@ -13,7 +13,7 @@ Security fixes are prioritized for the latest development version. Feature avail
 
 ## Security Review Status
 
-Tether has undergone repeated security reviews, including AI-assisted security audits and ongoing automated analysis. Findings identified during these reviews have been investigated and addressed through code changes, hardening, and regression coverage. Security review is continuous: new changes are evaluated as the codebase evolves.
+Tether undergoes continuing security review and automated analysis. Findings are tracked against the implementation, addressed through reviewed changes where appropriate, and covered by regression tests. This policy does not claim independent certification or that every possible issue has been eliminated.
 
 ## Reporting a Vulnerability
 
@@ -88,7 +88,7 @@ Tether enforces defense-in-depth across the Android companion app, Windows servi
 ### 2. Privilege Dropping & Session Isolation
 * **Windows Remote Shells:** When the interactive helper runs elevated for input injection across UIPI boundaries, remote terminal sessions (`powershell.exe`, `cmd.exe`) explicitly drop privileges using `CreateProcessWithTokenW` to run under the interactive user's medium-integrity token.
 * **Linux Remote Shells:** When the Linux daemon executes as root, remote terminal sessions drop root privileges using `su -l <user>` or `runuser -u <user>` to execute strictly under the active unprivileged console user's UID/GID resolved from `loginctl`. Process arguments are constructed with `ProcessStartInfo.ArgumentList` to eliminate shell string injection.
-* **Linux Input & Sandboxing:** Input injection is isolated to a dedicated `tether` group (`0660` on `/dev/uinput`). The daemon runs in a hardened systemd sandbox with `ProtectSystem=full`, `ProtectHome=read-only`, `PrivateTmp=true`, `ProtectKernelTunables=true`, and restricted address families.
+* **Linux Input & Sandboxing:** Input injection is isolated to a dedicated `tether` group (`0660` on `/dev/uinput`). The daemon runs with `ProtectSystem=full`, `ProtectHome=no`, `PrivateTmp=true`, `ProtectKernelTunables=true`, and explicit `ReadWritePaths=/var/lib/tether /run/tether /var/log/tether /home`. Home-directory access is intentionally retained for file-transfer operations; this is not read-only home isolation.
 
 ### 3. Native PAM Module Hardening (`pam_tether`)
 * Framed I/O loops (`write_all` and `read_all`) prevent partial read/write desynchronization.
@@ -103,3 +103,17 @@ Tether enforces defense-in-depth across the Android companion app, Windows servi
 
 ### 5. Capability-Based Authorization
 * All command execution and packet routing strictly enforce capability permissions (`MEDIA`, `POWER_ELEVATED`, `TERMINAL`, `FILES`, `APP_LAUNCH`, `ADMIN`, `NOTIFICATIONS`). Commands submitted without required capabilities are rejected with immediate failure responses.
+
+## Windows credential vault and audit events
+
+The v2.0.0 Windows account-password vault requires an elevated Tether Desktop UI for machine-key provisioning and registry writes. It uses a dedicated RSA-2048 machine key created through the Microsoft Platform Crypto Provider. The private key is non-exportable and held by the TPM 2.0 provider. Each saved password is encrypted with a random AES-256-GCM data key; that data key is wrapped with RSA-OAEP-SHA256. The Credential Provider unwraps the data key only when it constructs the Windows logon serialization. If the TPM, key, or authenticated decryption is unavailable, the provider does not fall back to DPAPI or plaintext storage. Existing DPAPI-protected account-password blobs must be re-saved. The separate fallback-authentication verifier remains a salted PBKDF2 verifier protected by machine-scope DPAPI; it is not the account password. The paired-device trust store is a separate machine-scope DPAPI-protected file with filesystem access controls.
+
+### Hybrid application-session cryptography
+
+The v2.0.0 handshake now rejects clients that omit either the X25519 public key or the ML-KEM-768 public key. Windows and Linux hosts perform both key-establishment operations; the client must decapsulate the ML-KEM ciphertext and derive matching session keys. The KDF uses HKDF-SHA-512 with a versioned domain-separation context. Application frames are protected with AES-256-GCM and per-direction sequence counters. There is no classical-only application-frame fallback.
+
+This is not yet a complete post-quantum-authenticated channel. The initial TLS 1.3 connection, TLS certificate signatures, device identity signatures, and pairing signatures remain classical ECDSA. ML-DSA-65/SLH-DSA hybrid signatures and binding of the complete PQC transcript into a PQ-authenticated identity are not implemented. The ML-KEM client private key is currently ephemeral app-process memory, not a StrongBox-resident key. Android identity, unlock, and storage keys now require StrongBox-backed Android Keystore provisioning with no TEE/software fallback. Linux secret sealing now requires a successful TPM 2.0 systemd-creds seal/unseal self-test before the daemon can use the trust store. The former private host-file-key envelope is accepted only as a one-time migration input on a TPM-equipped host and is re-sealed under TPM 2.0; new production writes have no software-key fallback. Test-only software sealing is enabled only by non-serializable test configuration. The ML-KEM-768 ephemeral private key remains process memory; a StrongBox-backed PQ signature-key design is outstanding. Do not market this implementation as fully post-quantum secure or as enforcing hardware-only eligibility until those gaps are closed and hardware-backed end-to-end tests pass.
+
+TPM-backed at-rest protection does not make a running, fully compromised Windows host safe: an attacker with effective SYSTEM-level execution may be able to invoke the credential-use path or inspect process memory while the password is in use. Keep independent Windows sign-in and recovery methods available.
+
+When hosted as a Windows service, Tether writes sanitized security audit events to the Windows Application log using source `TetherCommService`. Event IDs 6100–6104 cover pairing and trust changes, 6201–6203 cover unlock/authentication outcomes, and 6301–6302 cover panic lockdown transitions. Records contain bounded identifiers and reason codes only. Passwords, fallback PINs, pairing PINs, private keys, tokens, signatures, challenges, and raw frames are excluded. Event logs are an audit/monitoring output, never an authorization database or state handler; retention and forwarding are controlled by the host administrator.

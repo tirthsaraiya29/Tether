@@ -24,7 +24,7 @@ Being on the same Wi-Fi network grants **zero trust**. All authentication and au
   - `name`: Display name (e.g., `Tether-Android-Pixel`)
   - `caps`: Capability string (`CLIPBOARD,FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED`)
 
-Discovery packets carry no secrets. An attacker observing or spoofing mDNS can at most advertise an endpoint; they cannot authenticate or obtain session control.
+The Windows service starts mDNS advertisement automatically at service startup; no user-facing opt-in toggle currently exists. Discovery packets carry no secrets. An attacker observing or spoofing mDNS can at most advertise an endpoint; they cannot authenticate or obtain session control.
 
 ---
 
@@ -38,7 +38,8 @@ Discovery packets carry no secrets. An attacker observing or spoofing mDNS can a
   - `FileTransferClient` / `RemoteDesktopScreen` enforce OkHttp `CertificatePinner` and `TetherPinnedTrustManager` for HTTPS file transfer and MJPEG desktop streaming on port `37124`.
   - `network_security_config.xml` restricts base system trust anchors to system CAs only (`<certificates src="system" />`), preventing user-installed CA MITM on standard HTTPS connections.
 - **Cipher Suites:** Enforces TLS 1.3 cipher suites (`TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1805_SHA256`). Disables weak/obsolete TLS versions.
-- **Properties:** End-to-end confidentiality, integrity, replay protection, and forward secrecy.
+- **Application-layer hybrid session protection:** The handshake requires both X25519 and ML-KEM-768. The client encapsulation/decapsulation path and Windows/Linux host derive session keys using HKDF-SHA-512 with a versioned context; application frames use AES-256-GCM and strict per-direction sequence counters. A missing or invalid hybrid KEM response is rejected rather than downgraded.
+- **Post-quantum limitation:** TLS 1.3 certificate authentication and the current device/pairing signatures remain classical ECDSA. ML-DSA/SLH-DSA hybrid signatures are not yet implemented, so the overall connection must not be described as fully post-quantum authenticated.
 
 ---
 
@@ -46,8 +47,8 @@ Discovery packets carry no secrets. An attacker observing or spoofing mDNS can a
 
 - **Windows Identity:** Self-signed ECDSA P-256 X.509 certificate stored in `LocalMachine\My` certificate store. Private key is machine-bound and non-exportable.
 - **Windows Trust Store:** `C:\ProgramData\Tether\trust.json` protected by NTFS Access Control Lists (ACLs) restricted to `NT AUTHORITY\SYSTEM` and `BUILTIN\Administrators`.
-- **Android Identity:** Hardware-backed EC key pair (`secp256r1`) generated in `AndroidKeyStore` (`TetherIdentityKey_v1`).
-- **Android Pinned Keys:** Pinned host keys encrypted using hardware AES-256 GCM key (`TetherStorageKey_v2`) in `AndroidKeyStore` and saved in application SharedPreferences.
+- **Android Identity:** StrongBox-required EC key pair (`secp256r1`) generated in `AndroidKeyStore` (`TetherIdentityKey_v3`). The v2.0.0 migration replaces the previous identity, unlock and storage aliases and clears previous pinned-PC state, so affected devices must pair again. Devices without StrongBox support fail key provisioning.
+- **Android Pinned Keys:** Pinned host keys encrypted using hardware AES-256 GCM key (`TetherStorageKey_v3`) in `AndroidKeyStore` and saved in application SharedPreferences.
 
 ---
 

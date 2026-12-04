@@ -88,6 +88,7 @@ public sealed class PairingManager
     private readonly ITetherLogger _logger;
     private readonly WindowsIdentity _identity;
     private readonly DeviceManager _deviceManager;
+    private readonly TetherSecurityAudit? _audit;
     private readonly ConcurrentDictionary<string, PendingPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _failureTrackingGate = new();
@@ -101,12 +102,13 @@ public sealed class PairingManager
     /// </summary>
     public Func<IReadOnlyList<string>, IReadOnlyList<string>> CapabilityApprover { get; set; }
 
-    public PairingManager(IEventBus eventBus, ITetherLogger logger, WindowsIdentity identity, DeviceManager deviceManager)
+    public PairingManager(IEventBus eventBus, ITetherLogger logger, WindowsIdentity identity, DeviceManager deviceManager, TetherSecurityAudit? audit = null)
     {
         _eventBus = eventBus;
         _logger = logger;
         _identity = identity;
         _deviceManager = deviceManager;
+        _audit = audit;
         CapabilityApprover = PromptForSensitiveCapabilities;
     }
 
@@ -130,12 +132,14 @@ public sealed class PairingManager
         byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
         string phoneFingerprint = Trust.TrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
             ?? throw new ArgumentException("Invalid phone public key base64.", nameof(phoneSpkiBase64));
+        _audit?.PairingAttempt(source, phoneFingerprint);
 
         // Refuse to downgrade to the legacy PBKDF2 PIN proof. Older clients see PAIRING_DENIED
         // with an update message; already-paired devices are unaffected by this path.
         if (!string.Equals(pakeVersion, PakeProtocol.Version, StringComparison.Ordinal))
         {
             _logger.Warning($"PairingManager: Rejecting pairing request without {PakeProtocol.Version} PAKE support.");
+            _audit?.PairingDenied(source, phoneFingerprint, "pake_version_required");
             return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities,
                 "This PC requires a secure PAKE pairing exchange. Update the Tether app and try again.");
         }
@@ -143,6 +147,7 @@ public sealed class PairingManager
         if (IsSourceThrottled(source))
         {
             _logger.Warning($"PairingManager: Source '{source}' is throttled after repeated pairing failures. Rejecting request.");
+            _audit?.PairingDenied(source, phoneFingerprint, "source_throttled");
             return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
         }
 
@@ -156,12 +161,14 @@ public sealed class PairingManager
             if (existingFromSamePhone + phoneReservations >= MaxPendingPerPhone)
             {
                 _logger.Warning($"PairingManager: Client {phoneFingerprint} exceeded max pending pairing requests ({existingFromSamePhone + phoneReservations}/{MaxPendingPerPhone}). Rejecting request.");
+                _audit?.PairingDenied(source, phoneFingerprint, "device_pending_limit");
                 return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
             }
 
             if (_pending.Count + _pendingCreationReservations >= MaxPendingGlobal)
             {
                 _logger.Warning($"PairingManager: Max pending pairing requests reached ({_pending.Count + _pendingCreationReservations}/{MaxPendingGlobal}). Rejecting new request from '{phoneDisplayName}'.");
+                _audit?.PairingDenied(source, phoneFingerprint, "global_pending_limit");
                 return RejectPairing(winDeviceId, winDeviceName, winSpkiBase64, winCapabilities);
             }
 
@@ -329,12 +336,14 @@ public sealed class PairingManager
             if (IsExpired(pending))
             {
                 RemovePending(requestId);
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "request_expired");
                 reason = "Pairing request expired";
                 return false;
             }
 
             if (pending.Pake == null || pending.ServerRound1 == null)
             {
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "pake_state_unavailable");
                 reason = "Pairing PAKE state is unavailable";
                 return false;
             }
@@ -342,6 +351,7 @@ public sealed class PairingManager
             if (!string.Equals(clientRound1.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal))
             {
                 RecordSourceFailure(pending.Source);
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "participant_identity_mismatch");
                 reason = "PAKE participant identity mismatch";
                 return false;
             }
@@ -394,11 +404,13 @@ public sealed class PairingManager
             if (IsExpired(pending))
             {
                 RemovePending(requestId);
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "request_expired");
                 return Failure("Pairing request expired", 0);
             }
 
             if (pending.Pake == null || pending.ServerRound2 == null)
             {
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "pake_state_unavailable");
                 return Failure("Pairing PAKE state is unavailable", Remaining(pending));
             }
 
@@ -406,6 +418,7 @@ public sealed class PairingManager
                 (clientRound3 != null &&
                  !string.Equals(clientRound3.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal)))
             {
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "participant_identity_mismatch");
                 return Failure("PAKE participant identity mismatch", Remaining(pending));
             }
 
@@ -424,6 +437,7 @@ public sealed class PairingManager
 
             if (clientRound3 == null)
             {
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "missing_key_confirmation");
                 return Failure("Missing PAKE key confirmation", Remaining(pending));
             }
 
@@ -449,12 +463,14 @@ public sealed class PairingManager
             try { signature = Convert.FromBase64String(phoneSignatureBase64); }
             catch (FormatException)
             {
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "malformed_signature");
                 return Failure("Malformed phone pairing signature", Remaining(pending));
             }
 
             if (!VerifyPhoneSignature(pending.PhoneSpkiBase64, authKey, signature))
             {
                 RecordSourceFailure(pending.Source);
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "signature_verification_failed");
                 return Failure("Phone identity signature verification failed", Remaining(pending));
             }
 
@@ -474,6 +490,7 @@ public sealed class PairingManager
 
             RemovePending(requestId);
             _logger.Info($"PairingManager: Pairing request '{requestId}' successfully verified with {PakeProtocol.Version}.");
+            _audit?.PairingSucceeded(pending.PhoneFingerprint);
 
             try
             {
@@ -509,6 +526,7 @@ public sealed class PairingManager
         pending.FailedAttempts++;
         RecordSourceFailure(pending.Source);
         _logger.Warning($"PairingManager: PAKE key confirmation failed for '{requestId}' (Attempt {pending.FailedAttempts}/{MaxFailedAttempts}).");
+        _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "pake_confirmation_failed");
 
         if (pending.FailedAttempts >= MaxFailedAttempts)
         {

@@ -8,10 +8,9 @@ using System.Threading.Tasks;
 namespace Tether.Shared.Security;
 
 /// <summary>
-/// Wraps Linux secrets with systemd-creds TPM2 when available. On systems without a usable
-/// TPM2 sealing path, uses a random 256-bit host key stored in a private 0600 file inside the
-/// daemon's 0700 data directory. This fallback is not hardware-backed and is not described as
-/// TPM protection; unlike the previous machine-id derivation, its wrapping key is secret.
+/// Production Linux secret sealing requires systemd-creds with TPM 2.0. Legacy host-file-key
+/// envelopes may be read only during migration on a TPM-equipped host and are re-sealed with
+/// TPM2. Software sealing is exposed solely for tests through an explicit non-serializable flag.
 /// </summary>
 public static class Tpm2LinuxSealer
 {
@@ -19,7 +18,27 @@ public static class Tpm2LinuxSealer
     private static readonly byte[] HostFileMagic = "S3LN"u8.ToArray();
     private static readonly object KeyFileGate = new();
 
-    public static byte[] SealSecret(byte[] plaintext, string label, string? fallbackKeyPath = null)
+    public static void EnsureTpm2Available()
+    {
+        byte[] probe = RandomNumberGenerator.GetBytes(32);
+        byte[]? sealedProbe = null;
+        byte[]? recovered = null;
+        try
+        {
+            sealedProbe = SealSecret(probe, "tether-tpm2-health-check");
+            recovered = UnsealSecret(sealedProbe, "tether-tpm2-health-check");
+            if (!CryptographicOperations.FixedTimeEquals(probe, recovered))
+                throw new CryptographicException("TPM 2.0 sealing self-test returned different plaintext.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(probe);
+            if (sealedProbe != null) CryptographicOperations.ZeroMemory(sealedProbe);
+            if (recovered != null) CryptographicOperations.ZeroMemory(recovered);
+        }
+    }
+
+    public static byte[] SealSecret(byte[] plaintext, string label, string? fallbackKeyPath = null, bool allowSoftwareFallbackForTests = false)
     {
         ArgumentNullException.ThrowIfNull(plaintext);
         ValidateLabel(label);
@@ -32,6 +51,9 @@ public static class Tpm2LinuxSealer
             CryptographicOperations.ZeroMemory(tpmBlob);
             return result;
         }
+
+        if (!allowSoftwareFallbackForTests)
+            throw new CryptographicException("TPM 2.0 sealing is required; software-key fallback is disabled.");
 
         byte[] key = LoadOrCreateFallbackKey(fallbackKeyPath);
         byte[] nonce = RandomNumberGenerator.GetBytes(12);
@@ -58,7 +80,7 @@ public static class Tpm2LinuxSealer
         }
     }
 
-    public static byte[] UnsealSecret(byte[] sealedBlob, string label, string? fallbackKeyPath = null)
+    public static byte[] UnsealSecret(byte[] sealedBlob, string label, string? fallbackKeyPath = null, bool allowSoftwareFallbackForTests = false, bool allowLegacySoftwareUnseal = false)
     {
         ArgumentNullException.ThrowIfNull(sealedBlob);
         ValidateLabel(label);
@@ -81,6 +103,9 @@ public static class Tpm2LinuxSealer
         if (sealedBlob.Length > HostFileMagic.Length + 28 &&
             sealedBlob.AsSpan(0, HostFileMagic.Length).SequenceEqual(HostFileMagic))
         {
+            if (!allowSoftwareFallbackForTests && !allowLegacySoftwareUnseal)
+                throw new CryptographicException("Software-sealed secrets are disabled by policy.");
+
             byte[] key = ReadExistingFallbackKey(fallbackKeyPath);
             var nonce = sealedBlob.AsSpan(HostFileMagic.Length, 12);
             var tag = sealedBlob.AsSpan(HostFileMagic.Length + 12, 16);

@@ -121,7 +121,7 @@ public sealed class DaemonWorker : BackgroundService
             await fileTransferServer.StartAsync(stoppingToken);
             tcpServer.Start();
             udpDiscovery.Start();
-            mdns.Start(config.ControlPort, identity.DeviceId, identity.DeviceName, ServerCapabilities, pqc: false, ftPort: config.FileTransferPort);
+            mdns.Start(config.ControlPort, identity.DeviceId, identity.DeviceName, ServerCapabilities, pqc: true, ftPort: config.FileTransferPort);
 
             _logger.Info("DaemonWorker: All network and IPC services started successfully.");
 

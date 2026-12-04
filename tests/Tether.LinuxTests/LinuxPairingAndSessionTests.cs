@@ -41,7 +41,8 @@ public class LinuxPairingAndSessionTests : IDisposable
         {
             DataDir = _testDir,
             RunDir = Path.Combine(_testDir, "run"),
-            LogDir = Path.Combine(_testDir, "log")
+            LogDir = Path.Combine(_testDir, "log"),
+            AllowSoftwareSealingForTests = true,
         };
         _logger = new SerilogTetherLogger();
         _trustStore = new LinuxTrustStore(_logger, _config);

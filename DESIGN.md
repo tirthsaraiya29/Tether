@@ -10,7 +10,7 @@ Tether is built to provide an adaptive personal trust and security framework lin
 
 ### Key Architectural Pillars
 1. **Local-First & Zero-Cloud Dependency**: Tether operates completely within local Wi-Fi/LAN networks. No cloud services, external identity providers, or third-party relays are used.
-2. **Hardware-Backed Identity Enclaves**: Cryptographic key pairs are generated inside hardware security enclaves (`AndroidKeyStore` with StrongBox / TEE on Android, DPAPI system-bound entropy on Windows).
+2. **Hardware-Backed Identity Enclaves**: Cryptographic key pairs are generated inside hardware security enclaves (`AndroidKeyStore` with StrongBox / TEE on Android, TPM 2.0 CNG ECDSA P-256 machine-key storage on Windows; the account-password vault uses a separate TPM 2.0 CNG wrapping key).
 3. **Session 0 Privileged Isolation**: Windows background services operate in isolated Session 0, delegating interactive user operations to an ephemeral Session Helper inside active user desktop sessions.
 4. **Instant Panic & Trust Revocation**: Workstation trust state can be dynamically downgraded or completely revoked instantly from the mobile companion app or Windows system events.
 
@@ -27,7 +27,7 @@ Tether is designed to defend against network eavesdropping, local workstation ta
 | **Local Network Interception** | Eavesdropping or MitM attacks on local Wi-Fi. | Mandatory **TLS 1.3** transport on direct TCP socket. Public keys pinned after initial pairing. |
 | **Replay Attacks** | Capturing command frames and replaying them later. | Monotonically increasing `requestId`, UTC timestamp drift validation ($\le 30\text{s}$ window), and ephemeral nonces. |
 | **Session 0 Privilege Escalation** | Rogue local processes attempting to hijack service IPC. | Named pipes (`TetherPipe`, `TetherUiPipe`, `Tether.InputPipe`) enforce strict Security Descriptors (ACLs) restricting access to Local System and authenticated user SIDs. |
-| **Local Registry Secret Theft** | Unprivileged local malware reading stored credentials. | Credentials stored in `HKLM\SOFTWARE\Tether\Secrets` with `VaultDaclVersion=2` DACL restriction and encrypted via **DPAPI** using system-bound entropy (`Tether_System_Bound_Vault_v1`). |
+| **Local Registry Secret Theft** | Unprivileged local malware reading stored credentials. | Account-password ciphertext stored in `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets` with `VaultDaclVersion=2` DACL restriction and encrypted using AES-256-GCM with a random data key wrapped by a non-exportable TPM 2.0 CNG RSA-OAEP-SHA256 machine key. Vault writes require an elevated Desktop UI. |
 | **Compromised Mobile Device** | Rooted or modified Android device attempting unauthorized access. | Normal-release access requires every binary integrity check to pass: locked bootloader, no root indicators / engineering build, developer options off, USB debugging off, pinned APK signing identity, and secure device lockscreen. Unlock authentication is a separate system-credential / biometric step. APK identity is pinned for sideloaded GitHub Releases; no Play Store verdict is required. |
 | **Credential Provider Exception Crashing** | Malicious input causing logon UI crashes in Winlogon. | Native C++ COM interface methods (`ICredentialProvider`, `ICredentialProviderCredential2`) catch all exceptions, log diagnostic errors, and clear secrets via `SecureZeroMemory()`. |
 | **Credential Provider Restoration Tampering** | Rogue local processes or race conditions unhiding unauthorized or filtered third-party providers upon panic unlock. | `SafeCredentialFilterManager` captures pre-filter visibility, persists tracked states under `HKLM\SOFTWARE\Tether\State\CredentialFilter` (restricted to LocalSystem/Admin), and restores exclusively Tether-hidden providers while leaving pre-hidden providers suppressed. |
@@ -120,9 +120,9 @@ Tether employs a dual-channel network architecture for control and high-throughp
 ```
 
 ### Protocol Specifications
-* **Control Channel**: TCP Port `37123` (Dual-stack IPv6/IPv4). Enforces TLS 1.3 with mutual public key pinning. Firewall rules scope inbound traffic to `remoteip=localsubnet profile=any`.
+* **Control Channel**: TCP Port `37123` (Dual-stack IPv6/IPv4). Enforces TLS 1.3 with mutual public key pinning. After TLS establishment, the application handshake requires X25519 + ML-KEM-768 hybrid key establishment; session keys are derived with HKDF-SHA-512 and protect application frames with AES-256-GCM. TLS certificate authentication and device identity proofs are still classical ECDSA; this is not yet a fully post-quantum-authenticated transport. Firewall rules scope inbound traffic to `remoteip=localsubnet profile=private,domain,public`. The installer initially creates private/domain rules; runtime reconciliation also adds a public-profile rule for Android hotspot compatibility. All rules remain executable-scoped and local-subnet restricted.
 * **Discovery Channels**:
-  * **mDNS**: Advertises service type `_tether._tcp.` over UDP Port `5353`.
+  * **mDNS**: The Windows service starts the advertiser automatically during service startup; there is currently no user-facing opt-in toggle. It advertises `_tether._tcp.` over UDP port `5353`. TXT metadata includes protocol version, device ID, display name, capability metadata, PQC status, and an optional file-transfer port; discovery metadata is not authentication material.
   * **UDP Broadcast & Gateway Discovery**: Port `37124` for instant peer discovery on local subnets, directed subnet broadcasts, and default gateway/candidate client probing (supporting both standard Wi-Fi LANs and direct Android Mobile Hotspot networks without external routers). Inbound packets undergo strict RFC 1918 private IPv4 validation (rejecting CGNAT `100.64.0.0/10`, loopback, WAN), payload bounds enforcement (10 to 1024 bytes), bounded rate limiting via `DiscoveryRateLimiter` (5 probes/sec per IP, 30/sec global with bounded 256-entry source tracking and inactive entry eviction), strict control port verification (requiring TCP port `37123`), device ID validation, and interface filtering (excluding cellular and VPN adapters). Probing avoids global broadcast (`255.255.255.255`), instead dispatching directed subnet broadcasts and subnet-validated ARP candidates through interface-bound sockets. Android hotspot state is managed by `HotspotStateTracker` to guarantee clean activation/deactivation synchronization across broadcasts and interface lifecycles.
 * **File Transfer Channel**: TCP Port `37124`. Driven by Kestrel HTTPS server with `FileTransferAuthMiddleware`, `TokenStore` short-lived token authorization, active console user profile path confinement (preventing cross-user confused deputy access), strict 4GB size limits, Win32 handle resolution to prevent symlink and reparse-point escape, resumable chunk upload validation, and public key certificate pinning (`TetherPinnedTrustManager`). Inbound firewall rules restrict access strictly to `remoteip=localsubnet`. Loopback `LOCAL_UI` tokens are restricted strictly to remote proxy and desktop preview endpoints.
 
@@ -141,7 +141,7 @@ The JSON payload contains standard routing attributes such as `type` (identifyin
 1. **Discovery**: Android discovers Windows workstation via mDNS, UDP broadcast, or Hotspot gateway discovery.
 2. **Session Initiation**: Android opens TCP TLS connection to Port `37123`.
 3. **Short Authentication String (SAS)**: A 6-digit numeric pairing code is displayed on `Tether.DesktopUI`.
-4. **Key Exchange & Signing**: Android sends its EC public key (`TetherIdentityKey_v1`). Windows verifies the SAS code, verifies its self-signed ECDSA P-256 identity certificate (`CN=Tether Windows Identity`), signs the handshake nonce, and stores the trusted device record in `TrustStore`.
+4. **Key Exchange & Signing**: Android sends its EC public key (`TetherIdentityKey_v3`). Windows verifies the SAS code, verifies its self-signed ECDSA P-256 identity certificate (`CN=Tether Windows Identity`), signs the handshake nonce, and stores the trusted device record in `TrustStore`.
 5. **Fingerprint Verification**: Both devices compute and display a SHA-256 public key fingerprint formatted as `XX:XX:XX:...:XX`.
 
 ---
@@ -153,7 +153,7 @@ The primary background Windows service (`TetherCommService`), running as `NT AUT
 * **`Worker.cs`**: Orchestrates service lifecycle, firewall rule management via `netsh advfirewall`, and system power event integration (`PowerEventWatcher.cs`).
 * **`TetherTcpServer.cs`**: Handles dual-mode TCP sockets, limits concurrent sessions (max 16), and instantiates `TetherSession` objects.
 * **`PacketRouter.cs`**: Validates request sequence IDs, parses JSON packet frames, checks required capabilities (`CapabilityManager.cs`), and routes execution to `HardwareExecutor.cs` or the internal `InMemoryEventBus`.
-* **`TrustStore.cs`**: Persists paired device records, public keys, and trust state to `HKLM\SOFTWARE\Tether\Secrets` with DPAPI system-bound protection (`Tether_System_Bound_Vault_v1`).
+* **`TrustStore.cs`**: Persists paired device records, public keys, and trust state in `%ProgramData%\Tether\trust.json`, protected with machine-scope DPAPI encryption and filesystem access controls. This trust-store protection is separate from the TPM-backed Windows account-password vault.
 
 ### 4.2 Interactive Session Helper (`Tether.SessionHelper`)
 Because Session 0 is isolated from user desktop sessions:
@@ -189,7 +189,9 @@ A native C++ Win32 COM DLL registered in `HKLM\SOFTWARE\Microsoft\Windows\Curren
 * Implements `ICredentialProvider` and `ICredentialProviderCredential2`.
 * Enumerates a custom logon tile on the Windows logon/unlock screen.
 * Listens on secure global synchronization events (`Global\TetherPhoneAppUnlocked`, `Global\TetherUnlockPromptRequested`), verifying LocalSystem and Builtin Administrators object ownership and enforcing strict SDDL DACLs to prevent pre-creation spoofing.
-* When an authenticated unlock command is received from the paired Android device, the provider decrypts the DPAPI-protected user credentials, populates `KERB_INTERACTIVE_UNLOCK_LOGON` structures, and serializes the credential to Winlogon for seamless desktop unlock.
+* When an authenticated unlock command is received from the paired Android device, the provider unwraps the AES data key using the non-exportable TPM 2.0 credential-vault key and decrypts the AES-256-GCM password blob, populates `KERB_INTERACTIVE_UNLOCK_LOGON` structures, and serializes the credential to Winlogon for seamless desktop unlock.
+
+* **Windows audit trail:** The service writes sanitized, stable-ID security records to the Application event log for pairing attempts/outcomes, unlock denials/completions, authentication failures, trust changes, and panic transitions. Audit records are not consumed as application state and exclude authentication material.
 
 ### 4.6 Panic Subsystem & Safe Credential Provider Restoration (`Tether.PanicEngine`)
 The panic engine handles emergency lockdown and safe restoration:
@@ -210,7 +212,7 @@ The primary background Linux daemon supervised by systemd (`tether.service`):
 * **`DaemonWorker.cs`**: Lifecycle host orchestrating TCP, UDP discovery, mDNS advertiser, Kestrel HTTPS file transfer, and PAM auth IPC.
 * **`LinuxTcpServer.cs`**: High-performance dual-stack IPv4/IPv6 asynchronous TCP listener with TLS 1.3 protocol enforcement, connection limits, and per-IP rate limiting (exempting local loopback IPC).
 * **`LinuxPacketRouter.cs`**: Canonical message routing and capability gating for all protocol frames (`PING`, `COMMAND_EXECUTE`, `TERMINAL_*`, `MEDIA_*`, `APP_*`, `ADMIN_TELEMETRY_*`, and binary `0x05` input events).
-* **`LinuxTrustStore.cs`**: AES-256-GCM encrypted local trust vault storing paired device records, ECDSA public keys, and device nicknames at `/var/lib/tether/truststore.json`.
+* **`LinuxTrustStore.cs`**: AES-256-GCM encrypted local trust vault storing paired device records, ECDSA public keys, and device nicknames at `/var/lib/tether/truststore.json`. The wrapping key is sealed with systemd-creds TPM 2.0; daemon startup requires a successful TPM seal/unseal self-test. Legacy host-file-key envelopes are accepted only for migration and re-sealed with TPM; production writes have no software fallback.
 * **`LinuxIdentity.cs`**: Hardware/host-bound ECDSA NIST P-256 identity certificate (`/var/lib/tether/identity.pfx`).
 
 ### 5.2 Native Linux PAM Module (`pam_tether.so` & `LinuxPamAuthServer.cs`)
@@ -295,9 +297,8 @@ The Android companion app follows the modern Android architecture guidance:
 
 ### 5.2 Key Subsystems
 * **`TetherLanService.kt`**: A foreground service with a persistent notification channel. Maintains background Wi-Fi connectivity, TLS TCP connection, keepalive heartbeats, and processes power/lock commands.
-* **`ProductionSecurityEngine.kt`**:
-  * Identity Key: Generates EC 256-bit key pair (`TetherIdentityKey_v1`) in `AndroidKeyStore`.
-  * Storage Key: Generates AES-256-GCM key (`TetherStorageKey_v2`) for local storage encryption.
+* **`ProductionSecurityEngine.kt`**:   * Identity Key: Generates the current EC 256-bit key pair (`TetherIdentityKey_v3`) in `AndroidKeyStore`. The one-time v1.2.5 migration deletes the obsolete `TetherIdentityKey_v1` alias and previous pinned-PC state, requiring fresh pairing.
+  * Storage Key: Generates AES-256-GCM key (`TetherStorageKey_v3`) for local storage encryption.
   * Signing & Verification: Signs handshake nonces using `SHA256withECDSA`.
   * Biometric Authentication: Wraps AES-GCM cipher in `BiometricPrompt.CryptoObject` for biometric-gated workstation unlock.
 * **`DeviceIntegrityRegistry.kt`**: Audits mobile device security status before allowing sensitive operations:

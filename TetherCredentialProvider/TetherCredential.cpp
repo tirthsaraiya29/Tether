@@ -5,6 +5,7 @@
 #include <unknwn.h>
 #include <wincrypt.h>
 #include <bcrypt.h>
+#include <ncrypt.h>
 #include <winreg.h>
 #include <sddl.h>
 #include <aclapi.h>
@@ -18,6 +19,7 @@
 #include "TetherCredentialGlobals.h"
 
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "ncrypt.lib")
 #pragma comment(lib, "crypt32.lib")
 
 // Named event consumed by the communication service, which relays an
@@ -120,6 +122,59 @@ static bool IsHardenedVaultRegistryKey(HKEY key)
     return valid && systemFullControl && adminsFullControl;
 }
 
+
+
+static bool UnwrapTpmCredential(const BYTE* blob, DWORD blobSize, std::vector<BYTE>& plaintext)
+{
+    constexpr BYTE magic[] = { 'T', '2', 'W', 'N' };
+    constexpr DWORD headerSize = 8, wrappedKeySize = 256, nonceSize = 12, tagSize = 16;
+    NCRYPT_PROV_HANDLE provider = 0; NCRYPT_KEY_HANDLE wrappingKey = 0;
+    BCRYPT_ALG_HANDLE aesAlgorithm = nullptr; BCRYPT_KEY_HANDLE aesKey = nullptr;
+    std::vector<BYTE> dek, keyObject; bool success = false;
+    if (!blob || blobSize <= headerSize + wrappedKeySize + nonceSize + tagSize || memcmp(blob, magic, sizeof(magic)) != 0) return false;
+    DWORD encodedWrappedSize = (static_cast<DWORD>(blob[4]) << 24) | (static_cast<DWORD>(blob[5]) << 16) | (static_cast<DWORD>(blob[6]) << 8) | static_cast<DWORD>(blob[7]);
+    if (encodedWrappedSize != wrappedKeySize) return false;
+    const BYTE* wrappedDek = blob + headerSize;
+    const BYTE* nonce = wrappedDek + wrappedKeySize;
+    const BYTE* tag = nonce + nonceSize;
+    const BYTE* cipher = tag + tagSize;
+    DWORD cipherSize = blobSize - headerSize - wrappedKeySize - nonceSize - tagSize;
+    if (NCryptOpenStorageProvider(&provider, MS_PLATFORM_CRYPTO_PROVIDER, 0) != ERROR_SUCCESS) goto cleanup;
+    if (NCryptOpenKey(provider, &wrappingKey, L"TetherCredentialVaultWrappingKey_TPM", 0, NCRYPT_MACHINE_KEY_FLAG) != ERROR_SUCCESS) goto cleanup;
+    {
+        BCRYPT_OAEP_PADDING_INFO oaep = { BCRYPT_SHA256_ALGORITHM, nullptr, 0 };
+        dek.resize(32);
+        DWORD dekSize = static_cast<DWORD>(dek.size());
+        if (NCryptDecrypt(wrappingKey, const_cast<PBYTE>(wrappedDek), wrappedKeySize,
+            &oaep, dek.data(), dekSize, &dekSize, NCRYPT_PAD_OAEP_FLAG) != ERROR_SUCCESS || dekSize != 32) goto cleanup;
+    }
+    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&aesAlgorithm, BCRYPT_AES_ALGORITHM, nullptr, 0))) goto cleanup;
+    if (!BCRYPT_SUCCESS(BCryptSetProperty(aesAlgorithm, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)), sizeof(BCRYPT_CHAIN_MODE_GCM), 0))) goto cleanup;
+    {
+        DWORD objectSize = 0, resultSize = 0;
+        if (!BCRYPT_SUCCESS(BCryptGetProperty(aesAlgorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectSize), sizeof(objectSize), &resultSize, 0))) goto cleanup;
+        keyObject.resize(objectSize);
+        if (!BCRYPT_SUCCESS(BCryptGenerateSymmetricKey(aesAlgorithm, &aesKey, keyObject.data(), objectSize, dek.data(), static_cast<ULONG>(dek.size()), 0))) goto cleanup;
+    }
+    plaintext.resize(cipherSize);
+    {
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO authInfo; BCRYPT_INIT_AUTH_MODE_INFO(authInfo);
+        authInfo.pbNonce = const_cast<PUCHAR>(nonce); authInfo.cbNonce = nonceSize;
+        authInfo.pbTag = const_cast<PUCHAR>(tag); authInfo.cbTag = tagSize;
+        ULONG plainSize = 0;
+        if (!BCRYPT_SUCCESS(BCryptDecrypt(aesKey, const_cast<PUCHAR>(cipher), cipherSize, &authInfo, nullptr, 0, plaintext.data(), cipherSize, &plainSize, 0)) || plainSize != cipherSize || (plainSize % sizeof(WCHAR)) != 0) goto cleanup;
+    }
+    success = !plaintext.empty();
+cleanup:
+    if (aesKey) BCryptDestroyKey(aesKey);
+    if (aesAlgorithm) BCryptCloseAlgorithmProvider(aesAlgorithm, 0);
+    if (wrappingKey) NCryptFreeObject(wrappingKey);
+    if (provider) NCryptFreeObject(provider);
+    if (!dek.empty()) SecureZeroMemory(dek.data(), dek.size());
+    if (!keyObject.empty()) SecureZeroMemory(keyObject.data(), keyObject.size());
+    if (!success && !plaintext.empty()) { SecureZeroMemory(plaintext.data(), plaintext.size()); plaintext.clear(); }
+    return success;
+}
 
 static bool IsTrustedKernelObjectOwner(HANDLE hObject)
 {
@@ -876,37 +931,27 @@ HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SER
             LONG payloadResult = RegQueryValueExW(hKey, L"EncryptedPassword", nullptr, &dwType, encryptedData, &dwSize);
             if (payloadResult == ERROR_SUCCESS && dwType == REG_BINARY && dwSize > 0 && dwSize <= sizeof(encryptedData))
             {
-                DATA_BLOB dataIn = { dwSize, encryptedData };
-                DATA_BLOB dataOut = { 0 };
-
-                BYTE entropyBytes[] = "Tether_System_Bound_Vault_v1";
-                DATA_BLOB entropyBlob = { sizeof(entropyBytes) - 1, entropyBytes };
-
-                if (CryptUnprotectData(&dataIn, nullptr, &entropyBlob, nullptr, nullptr,
-                    CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE, &dataOut))
+                std::vector<BYTE> plaintext;
+                if (UnwrapTpmCredential(encryptedData, dwSize, plaintext))
                 {
                     size_t passwordLen = 0;
-                    const WCHAR* pChars = reinterpret_cast<const WCHAR*>(dataOut.pbData);
-                    size_t maxChars = dataOut.cbData / sizeof(WCHAR);
-
-                    while (passwordLen < maxChars && pChars[passwordLen] != L'\0')
-                    {
-                        passwordLen++;
-                    }
-
+                    const WCHAR* pChars = reinterpret_cast<const WCHAR*>(plaintext.data());
+                    size_t maxChars = plaintext.size() / sizeof(WCHAR);
+                    while (passwordLen < maxChars && pChars[passwordLen] != L'\0') passwordLen++;
                     PWSTR pszDecryptedPassword = (PWSTR)CoTaskMemAlloc((passwordLen + 1) * sizeof(WCHAR));
                     if (pszDecryptedPassword)
                     {
-                        CopyMemory(pszDecryptedPassword, dataOut.pbData, passwordLen * sizeof(WCHAR));
+                        CopyMemory(pszDecryptedPassword, plaintext.data(), passwordLen * sizeof(WCHAR));
                         pszDecryptedPassword[passwordLen] = L'\0';
-
                         hr = _PackActualPasswordCredential(pcpgsr, pcpcs, pszDecryptedPassword);
-
                         SecureZeroMemory(pszDecryptedPassword, (passwordLen + 1) * sizeof(WCHAR));
                         CoTaskMemFree(pszDecryptedPassword);
                     }
-                    SecureZeroMemory(dataOut.pbData, dataOut.cbData);
-                    LocalFree(dataOut.pbData);
+                    SecureZeroMemory(plaintext.data(), plaintext.size());
+                }
+                else
+                {
+                    WriteDebugLog(L"Credential vault TPM unwrap failed; refusing DPAPI or plaintext fallback.");
                 }
             }
             SecureZeroMemory(encryptedData, sizeof(encryptedData));
@@ -1127,6 +1172,7 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
                 BYTE entropyBytes[] = "Tether_System_Bound_Vault_v1";
                 DATA_BLOB entropyBlob = { sizeof(entropyBytes) - 1, entropyBytes };
 
+                // This DPAPI payload is only the salted fallback-authentication verifier, never the Windows account password.
                 if (CryptUnprotectData(&dataIn, nullptr, &entropyBlob, nullptr, nullptr,
                     CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE, &dataOut))
                 {

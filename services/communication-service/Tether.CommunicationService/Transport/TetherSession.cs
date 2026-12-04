@@ -352,19 +352,21 @@ public sealed class TetherSession : IDisposable
         string? serverX25519Pub = null;
         string? mlKemCt = null;
         HybridSessionCipher? pendingHybridCipher = null;
-        if (!string.IsNullOrEmpty(init.HybridX25519Pub) && !string.IsNullOrEmpty(init.HybridMlKem768Pub))
+        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem768Pub))
         {
-            try
-            {
-                (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
-                    init.HybridX25519Pub, init.HybridMlKem768Pub,
-                    _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning($"TetherSession [{SessionId}]: Hybrid X25519+ML-KEM-768 encapsulation failed: {ex.Message}");
-                return false;
-            }
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-768 hybrid key establishment.");
+            return false;
+        }
+        try
+        {
+            (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
+                init.HybridX25519Pub, init.HybridMlKem768Pub,
+                _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"TetherSession [{SessionId}]: Hybrid X25519+ML-KEM-768 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
+            return false;
         }
 
         try

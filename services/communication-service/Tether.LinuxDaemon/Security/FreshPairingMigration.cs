@@ -7,12 +7,11 @@ using Tether.Shared.Logging;
 namespace Tether.LinuxDaemon.Security;
 
 /// <summary>
-/// One-time v1.2.5 migration that revokes old device trust while preserving current
-/// Linux identity and key material used by hybrid-era encrypted stores.
+/// One-time v2.0.0 migration that revokes old device trust while re-sealing legacy host-file-protected secrets with TPM 2.0.
 /// </summary>
 internal static class FreshPairingMigration
 {
-    private const int CurrentVersion = 1;
+    private const int CurrentVersion = 2;
     private static readonly object Gate = new();
 
     public static void Apply(LinuxDaemonConfig config, ITetherLogger logger)

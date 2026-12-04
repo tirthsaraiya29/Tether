@@ -20,6 +20,9 @@ using Tether.LinuxDaemon.Sessions;
 using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Org.BouncyCastle.Crypto.Generators;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Security;
 using Xunit;
 
 namespace Tether.LinuxTests;
@@ -45,6 +48,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             DataDir = _testDir,
             RunDir = Path.Combine(_testDir, "run"),
             LogDir = Path.Combine(_testDir, "log"),
+            AllowSoftwareSealingForTests = true,
             ControlPort = 0 // Ephemeral port
         };
         _logger = new SerilogTetherLogger();
@@ -91,6 +95,20 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         return (Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()), ecdsa);
     }
 
+    private static (string x25519PublicKey, string mlKemPublicKey) GenerateHybridKemPublicKeys()
+    {
+        var rng = new SecureRandom();
+        var xGenerator = new X25519KeyPairGenerator();
+        xGenerator.Init(new X25519KeyGenerationParameters(rng));
+        var xPair = xGenerator.GenerateKeyPair();
+        var kemGenerator = new MLKemKeyPairGenerator();
+        kemGenerator.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_768));
+        var kemPair = kemGenerator.GenerateKeyPair();
+        return (
+            Convert.ToBase64String(((X25519PublicKeyParameters)xPair.Public).GetEncoded()),
+            Convert.ToBase64String(((MLKemPublicKeyParameters)kemPair.Public).GetEncoded()));
+    }
+
     private static X509Certificate2 CreateClientCertificate(ECDsa key)
     {
         var request = new CertificateRequest("CN=TetherInProcessPhone", key, HashAlgorithmName.SHA256);
@@ -133,6 +151,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     public async Task InProcess_HandshakeInit_ReturnsValidPendingPairing()
     {
         var (phoneSpki, phoneKey) = GenerateClientKey();
+        var hybrid = GenerateHybridKemPublicKeys();
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -146,6 +165,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             DeviceId = "TEST_PHONE_INPROC_01",
             DeviceName = "Test Pixel Device",
             PublicKey = phoneSpki,
+            HybridX25519Pub = hybrid.x25519PublicKey,
+            HybridMlKem768Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN",
             Pake = PakeProtocol.Version
@@ -168,6 +189,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     public async Task InProcess_JpakeHandshake_AdvertisesRequiredProtocolAndRejectsLegacyProof()
     {
         var (phoneSpkiBase64, phoneKey) = GenerateClientKey();
+        var hybrid = GenerateHybridKemPublicKeys();
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -181,6 +203,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             DeviceId = "TEST_PHONE_E2E_01",
             DeviceName = "Test Pixel E2E",
             PublicKey = phoneSpkiBase64,
+            HybridX25519Pub = hybrid.x25519PublicKey,
+            HybridMlKem768Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN",
             Pake = PakeProtocol.Version
@@ -216,6 +240,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     public async Task InProcess_LegacyPairingWithoutPake_IsDenied()
     {
         var (phoneSpkiBase64, phoneKey) = GenerateClientKey();
+        var hybrid = GenerateHybridKemPublicKeys();
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -229,6 +254,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             DeviceId = "TEST_PHONE_LEGACY_01",
             DeviceName = "Legacy Test Phone",
             PublicKey = phoneSpkiBase64,
+            HybridX25519Pub = hybrid.x25519PublicKey,
+            HybridMlKem768Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN"
             // Deliberately omit Pake: the server must refuse insecure downgrade.

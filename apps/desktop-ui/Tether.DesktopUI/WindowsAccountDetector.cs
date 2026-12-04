@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Security.Principal;
 using Microsoft.Win32;
 
@@ -72,11 +73,11 @@ namespace Tether.DesktopUI
         [DllImport("netapi32.dll")]
         private static extern int NetApiBufferFree(IntPtr buffer);
 
-        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern bool LogonUser(
+        [DllImport("advapi32.dll", EntryPoint = "LogonUserW", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool LogonUserSecure(
             string lpszUsername,
             string? lpszDomain,
-            string lpszPassword,
+            IntPtr lpszPassword,
             int dwLogonType,
             int dwLogonProvider,
             out IntPtr phToken);
@@ -212,101 +213,100 @@ namespace Tether.DesktopUI
         }
 
         /// <summary>
-        /// Validates entered credentials with pre-save checks and Win32 LogonUser,
-        /// detecting common mistakes such as PINs vs passwords and returning clean, helpful guidance.
+        /// Validates the current Windows account password without creating an immutable managed string.
+        /// The temporary native buffer is zeroed and released before this method returns.
         /// </summary>
-        public static bool ValidateCredentials(string password, WindowsAccountInfo accountInfo, out string errorMessage)
+        public static bool ValidateCredentials(SecureString password, WindowsAccountInfo accountInfo, out string errorMessage)
         {
             errorMessage = string.Empty;
-
-            if (string.IsNullOrEmpty(password))
+            if (password == null || password.Length == 0)
             {
                 errorMessage = "Please enter your password.";
                 return false;
             }
 
-            // Check if the user entered what looks like a Windows Hello PIN (e.g., 4-8 numeric digits)
-            if (password.Length >= 4 && password.Length <= 10 && password.All(char.IsDigit))
+            IntPtr passwordPtr = IntPtr.Zero;
+            try
             {
-                if (accountInfo.IsMicrosoftAccount)
+                passwordPtr = Marshal.SecureStringToGlobalAllocUnicode(password);
+                bool looksLikePin = password.Length >= 4 && password.Length <= 10;
+                if (looksLikePin)
                 {
-                    errorMessage = "Windows Hello PIN detected. Windows auto-unlock requires your full Microsoft Account password, not your PIN.";
+                    for (int i = 0; i < password.Length; i++)
+                    {
+                        char current = (char)Marshal.ReadInt16(passwordPtr, i * sizeof(char));
+                        if (!char.IsDigit(current))
+                        {
+                            looksLikePin = false;
+                            break;
+                        }
+                    }
+                }
+
+                if (looksLikePin)
+                {
+                    errorMessage = accountInfo.IsMicrosoftAccount
+                        ? "Windows Hello PIN detected. Windows auto-unlock requires your full Microsoft Account password, not your PIN."
+                        : "Windows Hello PIN detected. Windows auto-unlock requires your local Windows account password, not your PIN.";
+                    return false;
+                }
+
+                var candidates = new (string username, string? domain)[]
+                {
+                    (accountInfo.InternetPrincipalName ?? "", "MicrosoftAccount"),
+                    (accountInfo.InternetPrincipalName ?? "", null),
+                    (accountInfo.InternetPrincipalName ?? "", ""),
+                    (accountInfo.SamAccountName, accountInfo.DomainName),
+                    (accountInfo.SamAccountName, "."),
+                    (accountInfo.SamAccountName, null)
+                };
+
+                int lastError = 0;
+                foreach (var (user, domain) in candidates)
+                {
+                    if (string.IsNullOrWhiteSpace(user)) continue;
+                    if (LogonUserSecure(user, domain, passwordPtr, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out IntPtr token))
+                    {
+                        CloseHandle(token);
+                        return true;
+                    }
+                    lastError = Marshal.GetLastWin32Error();
+
+                    if (LogonUserSecure(user, domain, passwordPtr, LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, out token))
+                    {
+                        CloseHandle(token);
+                        return true;
+                    }
+                    lastError = Marshal.GetLastWin32Error();
+                }
+
+                if (lastError == 1326)
+                {
+                    errorMessage = accountInfo.IsMicrosoftAccount
+                        ? $"Incorrect Microsoft Account password for {accountInfo.DisplayIdentity}. Please enter your online account password (not your Windows Hello PIN)."
+                        : $"Incorrect Windows password for {accountInfo.DisplayIdentity}. Please enter your valid local Windows account password.";
+                }
+                else if (lastError == 1330)
+                {
+                    errorMessage = "Your Windows account password has expired. Please update it in Windows Settings first.";
+                }
+                else if (lastError == 1331)
+                {
+                    errorMessage = "This Windows account is currently disabled.";
                 }
                 else
                 {
-                    errorMessage = "Windows Hello PIN detected. Windows auto-unlock requires your local Windows account password, not your PIN.";
+                    errorMessage = accountInfo.IsMicrosoftAccount
+                        ? $"Authentication failed (Error {lastError}). Please verify your Microsoft Account password."
+                        : $"Authentication failed (Error {lastError}). Please verify your Windows password.";
                 }
                 return false;
             }
-
-            // Candidate pairs of (username, domain) to validate against Win32 LogonUser
-            var candidates = new (string username, string? domain)[]
+            finally
             {
-                // If Microsoft Account, test MSA principal with "MicrosoftAccount" domain first
-                (accountInfo.InternetPrincipalName ?? "", "MicrosoftAccount"),
-                (accountInfo.InternetPrincipalName ?? "", null),
-                (accountInfo.InternetPrincipalName ?? "", ""),
-                // Test SAM account name with local domain
-                (accountInfo.SamAccountName, accountInfo.DomainName),
-                (accountInfo.SamAccountName, "."),
-                (accountInfo.SamAccountName, null)
-            };
-
-            int lastError = 0;
-            foreach (var (user, domain) in candidates)
-            {
-                if (string.IsNullOrWhiteSpace(user)) continue;
-
-                // Try LOGON32_LOGON_INTERACTIVE (2) first
-                if (LogonUser(user, domain, password, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out IntPtr token))
-                {
-                    CloseHandle(token);
-                    return true;
-                }
-                lastError = Marshal.GetLastWin32Error();
-
-                // Try LOGON32_LOGON_NETWORK (3) as fallback (does not require SE_TCB privileges)
-                if (LogonUser(user, domain, password, LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, out token))
-                {
-                    CloseHandle(token);
-                    return true;
-                }
-                lastError = Marshal.GetLastWin32Error();
+                if (passwordPtr != IntPtr.Zero)
+                    Marshal.ZeroFreeGlobalAllocUnicode(passwordPtr);
             }
-
-            // Format clear, helpful error messages based on account type and error code
-            if (lastError == 1326 /* ERROR_LOGON_FAILURE */)
-            {
-                if (accountInfo.IsMicrosoftAccount)
-                {
-                    errorMessage = $"Incorrect Microsoft Account password for {accountInfo.DisplayIdentity}. Please enter your online account password (not your Windows Hello PIN).";
-                }
-                else
-                {
-                    errorMessage = $"Incorrect Windows password for {accountInfo.DisplayIdentity}. Please enter your valid local Windows account password.";
-                }
-            }
-            else if (lastError == 1330 /* ERROR_PASSWORD_EXPIRED */)
-            {
-                errorMessage = "Your Windows account password has expired. Please update it in Windows Settings first.";
-            }
-            else if (lastError == 1331 /* ERROR_ACCOUNT_DISABLED */)
-            {
-                errorMessage = "This Windows account is currently disabled.";
-            }
-            else
-            {
-                if (accountInfo.IsMicrosoftAccount)
-                {
-                    errorMessage = $"Authentication failed (Error {lastError}). Please verify your Microsoft Account password.";
-                }
-                else
-                {
-                    errorMessage = $"Authentication failed (Error {lastError}). Please verify your Windows password.";
-                }
-            }
-
-            return false;
         }
     }
 }

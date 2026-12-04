@@ -219,7 +219,7 @@ public sealed class Worker : BackgroundService
             id: _identity.DeviceId,
             name: _identity.DeviceName,
             caps: AdvertisedCaps,
-            pqc: false,
+            pqc: true,
             ftPort: NetworkConstants.FileTransferPort);
 
         _tetherLogger.Info($"Transport up. DeviceId={_identity.DeviceId}");
