@@ -264,24 +264,6 @@ public static class FallbackCredentialStore
         return security;
     }
 
-    public static bool IsValidProtectedPayload(byte[]? protectedPayload, FallbackAuthType expectedType)
-    {
-        byte[]? raw = null;
-        try
-        {
-            if (protectedPayload == null || protectedPayload.Length == 0 ||
-                (expectedType != FallbackAuthType.Pin && expectedType != FallbackAuthType.Password))
-                return false;
-            raw = ProtectedData.Unprotect(protectedPayload, SystemBoundEntropy, DataProtectionScope.LocalMachine);
-            if (raw.Length != 59 || !raw.AsSpan(0, 4).SequenceEqual(Magic)) return false;
-            if (raw[4] != (byte)expectedType || raw[5] != 16 || raw[26] != 32) return false;
-            int iterations = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(22, 4));
-            return iterations >= 100_000 && iterations <= 2_000_000;
-        }
-        catch { return false; }
-        finally { if (raw != null) CryptographicOperations.ZeroMemory(raw); }
-    }
-
     public static void SaveFallbackAuth(byte[] protectedPayload, FallbackAuthType type, RegistryKey? rootKey = null) =>
         SaveFallbackAuthCore(protectedPayload, type, rootKey, WindowsTpmCng.UnwrapFallbackAuth);
 
