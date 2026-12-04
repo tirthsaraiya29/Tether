@@ -1717,22 +1717,27 @@ namespace Tether.DesktopUI
             try
             {
                 int authType = 0;
+                bool machineVaultInitialized = false;
 
-                // 1. Check system-wide root config key (accessible by all users)
+                // 1. Check system-wide root config key (accessible by all users).
+                // Once the service has initialized the protected vault, its explicit disabled
+                // state is authoritative and must not be overridden by stale per-user metadata.
                 try
                 {
                     using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
                     using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", false);
                     if (rootKey != null)
                     {
+                        var marker = rootKey.GetValue("VaultDaclVersion");
+                        machineVaultInitialized = marker is int version && version >= 2;
                         var val = rootKey.GetValue("FallbackAuthType") ?? rootKey.GetValue("MasterAuthType");
                         if (val is int i && (i == 1 || i == 2)) authType = i;
                     }
                 }
                 catch { }
 
-                // 2. Check current user hive (accessible without UAC)
-                if (authType == 0)
+                // 2. Use legacy per-user metadata only before the machine vault is initialized.
+                if (authType == 0 && !machineVaultInitialized)
                 {
                     try
                     {

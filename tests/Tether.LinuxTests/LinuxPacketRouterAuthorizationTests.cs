@@ -279,7 +279,7 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.NotNull(response);
         Assert.Equal("UNLOCK_CHALLENGE_RESPONSE", response.RootElement.GetProperty("type").GetString());
         Assert.True(response.RootElement.GetProperty("success").GetBoolean());
-        Assert.NotEmpty(response.RootElement.GetProperty("challenge").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(response.RootElement.GetProperty("challenge").GetString()));
     }
 
     [Fact]

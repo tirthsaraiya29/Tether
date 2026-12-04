@@ -142,6 +142,51 @@ public static class FallbackCredentialStore
         return security;
     }
 
+    public static void EnsureVaultRegistryProtection(RegistryKey? rootKey = null)
+    {
+        var hive = rootKey ?? Registry.LocalMachine;
+        using var cpKey = hive.CreateSubKey(RootSubKey, true)
+            ?? throw new IOException("Could not open the Tether credential-provider registry root.");
+        var security = CreateSecretsSecurity();
+        using var secretsKey = cpKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
+            ?? throw new IOException("Could not create the protected Tether Secrets registry key.");
+        secretsKey.SetAccessControl(security);
+        cpKey.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
+    }
+
+    public static bool PurgeLegacyVault(RegistryKey? rootKey = null)
+    {
+        var hive = rootKey ?? Registry.LocalMachine;
+        const string legacyPath = @"SOFTWARE\Tether\Secrets";
+        bool containedSensitivePayload = false;
+        using (var existing = hive.OpenSubKey(legacyPath, false))
+        {
+            if (existing == null) return false;
+            foreach (string valueName in existing.GetValueNames())
+            {
+                if (string.Equals(valueName, "EncryptedPassword", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(valueName, "FallbackAuthPayload", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(valueName, "MasterAuthPayload", StringComparison.OrdinalIgnoreCase))
+                {
+                    containedSensitivePayload = true;
+                    break;
+                }
+            }
+        }
+
+        // Restrict the legacy key before deletion; never copy machine-scope DPAPI blobs
+        // from this inherited-DACL location into the replacement vault.
+        var security = CreateSecretsSecurity();
+        using (var legacy = hive.CreateSubKey(legacyPath, RegistryKeyPermissionCheck.ReadWriteSubTree, security))
+        {
+            if (legacy == null) return false;
+            legacy.SetAccessControl(security);
+        }
+
+        hive.DeleteSubKeyTree(legacyPath, throwOnMissingSubKey: false);
+        return containedSensitivePayload;
+    }
+
     public static bool IsValidProtectedPayload(byte[]? protectedPayload, FallbackAuthType expectedType)
     {
         byte[]? raw = null;
