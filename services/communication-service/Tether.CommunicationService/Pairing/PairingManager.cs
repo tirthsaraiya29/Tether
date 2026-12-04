@@ -15,6 +15,7 @@ using Tether.CommunicationService.Security;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.Pairing;
 

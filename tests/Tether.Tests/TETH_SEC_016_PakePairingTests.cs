@@ -46,6 +46,8 @@ public class TETH_SEC_016_PakePairingTests
             PhoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             PhoneSpki = Convert.ToBase64String(PhoneKey.ExportSubjectPublicKeyInfo());
             PhoneFingerprint = TrustStore.ComputeFingerprintOrNull(PhoneSpki)!;
+            PhonePqcSeed = MlDsa65Signature.GenerateSeed();
+            PhonePqcPublicKey = MlDsa65Signature.GetPublicKey(PhonePqcSeed);
         }
 
         public (PendingPairing pending, HandshakeResponse response) Begin(string pakeVersion = PakeProtocol.Version)
@@ -102,6 +104,8 @@ public class TETH_SEC_016_PakePairingTests
             Participant.ValidateRound1PayloadReceived(PakeProtocol.FromWire(serverRound1));
             Round2 = Participant.CreateRound2PayloadToSend();
         }
+
+        public string SignPqc() => Convert.ToBase64String(MlDsa65Signature.Sign(_fixture.PhonePqcSeed, AuthKey));
 
         public (PakeRound2Wire round2, PakeRound3Wire round3, string signature) Complete(
             PakeRound2Wire serverRound2,
@@ -180,7 +184,7 @@ public class TETH_SEC_016_PakePairingTests
         phone.ValidateServerRound1AndCreateRound2(response.PakeRound1!);
         var (clientRound2, clientRound3, signature) = phone.Complete(serverRound2!, pending.TranscriptHash, pending.RequestId);
 
-        var completion = fixture.Manager.CompletePake(pending.RequestId, clientRound2, clientRound3, signature);
+        var completion = fixture.Manager.CompletePake(pending.RequestId, clientRound2, clientRound3, signature, phone.SignPqc());
 
         Assert.True(completion.Success, completion.Reason);
         Assert.NotNull(completion.ServerRound3);
@@ -189,6 +193,10 @@ public class TETH_SEC_016_PakePairingTests
         // Client-side key confirmation and mutual server proof.
         phone.Participant.ValidateRound3PayloadReceived(PakeProtocol.FromWire(completion.ServerRound3!), phone.KeyingMaterial);
         Assert.Equal(Convert.ToBase64String(ServerProof(phone.AuthKey, fixture)), completion.WinProofBase64);
+        Assert.True(MlDsa65Signature.Verify(
+            fixture.Identity.GetPqcPublicKeyBytes(),
+            phone.AuthKey,
+            Convert.FromBase64String(completion.HostPqcSignatureBase64)));
 
         Assert.Single(fixture.Trust.All());
         Assert.NotNull(fixture.Devices.GetByFingerprint(fixture.PhoneFingerprint));
@@ -211,7 +219,7 @@ public class TETH_SEC_016_PakePairingTests
         var (wrongR2, wrongR3, wrongSig) = wrongPhone.Complete(
             serverRound2!, pending.TranscriptHash, pending.RequestId);
 
-        var failed = fixture.Manager.CompletePake(pending.RequestId, wrongR2, wrongR3, wrongSig);
+        var failed = fixture.Manager.CompletePake(pending.RequestId, wrongR2, wrongR3, wrongSig, wrongPhone.SignPqc());
         Assert.False(failed.Success);
         Assert.NotNull(failed.RetryRound1);
         Assert.Equal(PairingManager.MaxFailedAttempts - 1, failed.RemainingAttempts);
@@ -225,7 +233,7 @@ public class TETH_SEC_016_PakePairingTests
         correctPhone.ValidateServerRound1AndCreateRound2(failed.RetryRound1!);
         var (r2, r3, sig) = correctPhone.Complete(retryServerRound2!, pending.TranscriptHash, pending.RequestId);
 
-        var success = fixture.Manager.CompletePake(pending.RequestId, r2, r3, sig);
+        var success = fixture.Manager.CompletePake(pending.RequestId, r2, r3, sig, phone.SignPqc());
         Assert.True(success.Success, success.Reason);
         Assert.Single(fixture.Trust.All());
     }
@@ -247,7 +255,7 @@ public class TETH_SEC_016_PakePairingTests
 
             var (wrongR2, wrongR3, wrongSig) = phone.Complete(
                 wrongServerRound2!, pending.TranscriptHash, pending.RequestId);
-            var completion = fixture.Manager.CompletePake(pending.RequestId, wrongR2, wrongR3, wrongSig);
+            var completion = fixture.Manager.CompletePake(pending.RequestId, wrongR2, wrongR3, wrongSig, wrongPhone.SignPqc());
 
             Assert.False(completion.Success);
             if (attempt < PairingManager.MaxFailedAttempts - 1)
@@ -344,7 +352,7 @@ public class TETH_SEC_016_PakePairingTests
         var results = new PairingCompletion[8];
         Parallel.For(0, 8, i =>
         {
-            results[i] = fixture.Manager.CompletePake(pending.RequestId, r2, r3, sig);
+            results[i] = fixture.Manager.CompletePake(pending.RequestId, r2, r3, sig, phone.SignPqc());
         });
 
         int successes = results.Count(r => r.Success);
@@ -363,7 +371,7 @@ public class TETH_SEC_016_PakePairingTests
         Assert.True(fixture.Manager.TryProcessPakeRound1(pending.RequestId, r1, out var serverR2, out _, out _, out _));
         phone.ValidateServerRound1AndCreateRound2(response.PakeRound1!);
         var (r2, r3, sig) = phone.Complete(serverR2!, pending.TranscriptHash, pending.RequestId);
-        Assert.True(fixture.Manager.CompletePake(pending.RequestId, r2, r3, sig).Success);
+        Assert.True(fixture.Manager.CompletePake(pending.RequestId, r2, r3, sig, phone.SignPqc()).Success);
 
         var replayPhone = new PhonePeer(fixture, pending.Pin);
         var replayedR1 = replayPhone.BuildRound1();
