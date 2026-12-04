@@ -31,7 +31,8 @@ public static class FallbackCredentialStore
     public const string SecretSubKey = @"SOFTWARE\Tether\CredentialProvider\Secrets";
     public const string RootSubKey = @"SOFTWARE\Tether\CredentialProvider";
     public static readonly byte[] SystemBoundEntropy = "Tether_System_Bound_Vault_v1"u8.ToArray();
-    public static readonly byte[] Magic = "TMAP"u8.ToArray(); // Tether Mode Auth Payload
+    private static readonly byte[] LegacyMagic = "TMAP"u8.ToArray();
+    public static readonly byte[] Magic = "TMA2"u8.ToArray(); // Version 2: PBKDF2-HMAC-SHA-512
 
     public static byte[] CreatePayload(string credential, FallbackAuthType type) =>
         CreatePayloadCore(credential, type, WindowsTpmCng.WrapFallbackAuth);
@@ -46,21 +47,24 @@ public static class FallbackCredentialStore
         if (type is not (FallbackAuthType.Pin or FallbackAuthType.Password))
             throw new ArgumentOutOfRangeException(nameof(type));
 
+        if (!IsCredentialInputValid(credential, type))
+            throw new ArgumentException("Fallback credential does not meet the required length and character policy.", nameof(credential));
+
         byte[] salt = RandomNumberGenerator.GetBytes(16);
         byte[] credUtf8 = Encoding.UTF8.GetBytes(credential);
         byte[] hash = Array.Empty<byte>();
-        byte[] raw = new byte[59];
+        byte[] raw = new byte[91];
         try
         {
-            const int iterations = 100_000;
-            hash = Rfc2898DeriveBytes.Pbkdf2(credUtf8, salt, iterations, HashAlgorithmName.SHA256, 32);
+            const int iterations = 600_000;
+            hash = Rfc2898DeriveBytes.Pbkdf2(credUtf8, salt, iterations, HashAlgorithmName.SHA512, 64);
             Buffer.BlockCopy(Magic, 0, raw, 0, 4);
             raw[4] = (byte)type;
             raw[5] = 16;
             Buffer.BlockCopy(salt, 0, raw, 6, 16);
             BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(22, 4), iterations);
-            raw[26] = 32;
-            Buffer.BlockCopy(hash, 0, raw, 27, 32);
+            raw[26] = 64;
+            Buffer.BlockCopy(hash, 0, raw, 27, 64);
             return wrap(raw);
         }
         finally
@@ -87,16 +91,21 @@ public static class FallbackCredentialStore
         byte[]? computedHash = null;
         try
         {
-            if (protectedPayload == null || protectedPayload.Length == 0 || string.IsNullOrEmpty(credential))
+            if (protectedPayload == null || protectedPayload.Length == 0 ||
+                !IsCredentialInputValid(credential, expectedType))
                 return false;
             raw = unwrap(protectedPayload);
             if (!IsValidRawPayload(raw, expectedType)) return false;
 
-            salt = raw.AsSpan(6, 16).ToArray();
+            bool legacy = raw.AsSpan(0, 4).SequenceEqual(LegacyMagic);
             int iterations = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(22, 4));
-            storedHash = raw.AsSpan(27, 32).ToArray();
+            int hashLength = raw[26];
+            salt = raw.AsSpan(6, 16).ToArray();
+            storedHash = raw.AsSpan(27, hashLength).ToArray();
             credUtf8 = Encoding.UTF8.GetBytes(credential);
-            computedHash = Rfc2898DeriveBytes.Pbkdf2(credUtf8, salt, iterations, HashAlgorithmName.SHA256, 32);
+            computedHash = legacy
+                ? Rfc2898DeriveBytes.Pbkdf2(credUtf8, salt, iterations, HashAlgorithmName.SHA256, 32)
+                : Rfc2898DeriveBytes.Pbkdf2(credUtf8, salt, iterations, HashAlgorithmName.SHA512, 64);
             return CryptographicOperations.FixedTimeEquals(computedHash, storedHash);
         }
         catch { return false; }
@@ -110,12 +119,29 @@ public static class FallbackCredentialStore
         }
     }
 
+    private static bool IsCredentialInputValid(string? credential, FallbackAuthType type)
+    {
+        if (string.IsNullOrEmpty(credential) || credential.IndexOf('\0') >= 0) return false;
+        if (type == FallbackAuthType.Pin)
+            return credential.Length is >= 8 and <= 32 && credential.All(c => c is >= '0' and <= '9');
+        if (type == FallbackAuthType.Password)
+            return credential.Length is >= 8 and <= 256 && Encoding.UTF8.GetByteCount(credential) <= 512;
+        return false;
+    }
+
     private static bool IsValidRawPayload(byte[]? raw, FallbackAuthType expectedType)
     {
-        if (raw == null || raw.Length != 59 || !raw.AsSpan(0, 4).SequenceEqual(Magic)) return false;
-        if (raw[4] != (byte)expectedType || raw[5] != 16 || raw[26] != 32) return false;
+        if (raw == null || raw.Length < 59) return false;
+        bool legacy = raw.AsSpan(0, 4).SequenceEqual(LegacyMagic);
+        bool current = raw.AsSpan(0, 4).SequenceEqual(Magic);
+        if (!legacy && !current) return false;
+        int expectedLength = legacy ? 59 : 91;
+        int expectedHashLength = legacy ? 32 : 64;
+        if (raw.Length != expectedLength || raw[4] != (byte)expectedType ||
+            raw[5] != 16 || raw[26] != expectedHashLength) return false;
         int iterations = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(22, 4));
-        return iterations >= 100_000 && iterations <= 2_000_000;
+        int minimumIterations = legacy ? 100_000 : 600_000;
+        return iterations >= minimumIterations && iterations <= 2_000_000;
     }
 
     public static bool IsValidProtectedPayload(byte[]? protectedPayload, FallbackAuthType expectedType) =>
