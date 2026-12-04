@@ -108,7 +108,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             byte[] wrapped = File.ReadAllBytes(path);
             try
             {
-                byte[] seed = WindowsTpmCng.UnwrapSecret(wrapped);
+                byte[] seed = WindowsTpmCng.UnwrapPqcIdentitySeed(wrapped);
                 if (seed.Length != MlDsa65Signature.SeedSizeBytes)
                 {
                     CryptographicOperations.ZeroMemory(seed);
@@ -124,7 +124,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            envelope = WindowsTpmCng.WrapSecret(freshSeed);
+            envelope = WindowsTpmCng.WrapPqcIdentitySeed(freshSeed);
             using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 4096, FileOptions.WriteThrough))
             {
@@ -138,7 +138,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             byte[] readBack = File.ReadAllBytes(path);
             try
             {
-                byte[] verified = WindowsTpmCng.UnwrapSecret(readBack);
+                byte[] verified = WindowsTpmCng.UnwrapPqcIdentitySeed(readBack);
                 try
                 {
                     if (!CryptographicOperations.FixedTimeEquals(verified, freshSeed))

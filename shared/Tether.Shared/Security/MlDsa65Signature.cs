@@ -80,7 +80,7 @@ public static class MlDsa65Signature
             verifier.BlockUpdate(message, 0, message.Length);
             return verifier.VerifySignature(signature);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or CryptographicException)
+        catch
         {
             return false;
         }

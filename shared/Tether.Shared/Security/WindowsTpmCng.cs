@@ -11,6 +11,7 @@ public static class WindowsTpmCng
 {
     private const string TrustWrappingKeyName = "TetherTrustWrappingKey_TPM";
     private const string CredentialWrappingKeyName = "TetherCredentialVaultWrappingKey_TPM";
+    private const string PqcIdentityWrappingKeyName = "TetherPqcIdentityWrappingKey_TPM";
     private static readonly byte[] Magic = "T2WN"u8.ToArray();
     private static readonly object KeyGate = new();
 
@@ -18,6 +19,8 @@ public static class WindowsTpmCng
     public static byte[] UnwrapSecret(byte[] blob, bool machineKey = true) => UnwrapSecretWithKey(blob, machineKey, TrustWrappingKeyName);
     public static byte[] WrapCredential(byte[] plaintext) => WrapSecretWithKey(plaintext, true, CredentialWrappingKeyName);
     public static byte[] UnwrapCredential(byte[] blob) => UnwrapSecretWithKey(blob, true, CredentialWrappingKeyName);
+    public static byte[] WrapPqcIdentitySeed(byte[] seed) => WrapSecretWithKey(seed, true, PqcIdentityWrappingKeyName);
+    public static byte[] UnwrapPqcIdentitySeed(byte[] blob) => UnwrapSecretWithKey(blob, true, PqcIdentityWrappingKeyName);
     public static bool IsTpmWrapped(byte[]? blob) => blob is { Length: > 32 } && blob.AsSpan(0, Magic.Length).SequenceEqual(Magic);
 
     private static byte[] WrapSecretWithKey(byte[] plaintext, bool machineKey, string keyName)

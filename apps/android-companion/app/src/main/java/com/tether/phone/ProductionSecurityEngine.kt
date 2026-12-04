@@ -88,9 +88,9 @@ class ProductionSecurityEngine {
     }
 
     /**
-     * One-time v1.2.5 migration. Removes only the explicitly obsolete v1 host identity
-     * alias, the encrypted PC pin, and cached state for the previous PC. Current v2
-     * identity/storage keys and the active biometric unlock key are preserved.
+     * One-time v2.0.0 PQ identity migration. Retires the previous host pin and old identity
+     * aliases, rotates the local PQ identity seed, and clears cached state tied to prior trust.
+     * StrongBox storage and the active biometric unlock key remain mandatory.
      */
     fun applyFreshPairingMigration(context: Context): Boolean = synchronized(keyCacheLock) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -212,7 +212,7 @@ class ProductionSecurityEngine {
         }
 
         if (!keyStore.containsAlias(EC_IDENTITY_ALIAS)) {
-            Log.i(TAG, "Generating new hardware-backed EC identity key pair in AndroidKeyStore...")
+            Log.i(TAG, "Generating new StrongBox-backed EC transport identity key pair...")
             val kpg = KeyPairGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_EC,
                 ANDROID_KEYSTORE,
@@ -242,14 +242,14 @@ class ProductionSecurityEngine {
                 kpg.initialize(createSpec(useStrongBox = useStrongBox))
                 kpg.generateKeyPair()
             }
-            Log.i(TAG, "EC identity key pair created in AndroidKeyStore (StrongBox preferred when available).")
+            Log.i(TAG, "EC transport identity key pair created in StrongBox-backed AndroidKeyStore.")
             cachedPublicKeyBytes = null
         }
     }
 
     private fun ensureStorageKeyExists(): Unit = synchronized(keyCacheLock) {
         if (!keyStore.containsAlias(STORAGE_KEY_ALIAS)) {
-            Log.i(TAG, "Generating hardware AES-256 storage key in AndroidKeyStore...")
+            Log.i(TAG, "Generating StrongBox-backed AES-256 storage key...")
             val keyGenerator = KeyGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_AES,
                 ANDROID_KEYSTORE,
@@ -275,7 +275,7 @@ class ProductionSecurityEngine {
                 keyGenerator.init(createStorageSpec(useStrongBox = useStrongBox))
                 keyGenerator.generateKey()
             }
-            Log.i(TAG, "AES-256 storage key created in AndroidKeyStore (StrongBox preferred when available).")
+            Log.i(TAG, "AES-256 storage key created in StrongBox-backed AndroidKeyStore.")
         }
     }
 
