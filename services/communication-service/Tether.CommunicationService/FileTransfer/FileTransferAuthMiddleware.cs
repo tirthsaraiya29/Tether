@@ -11,12 +11,13 @@ using Tether.CommunicationService.Capabilities;
 using Tether.CommunicationService.Security;
 using Tether.CommunicationService.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.FileTransfer;
 
 public class FileTransferAuthMiddleware
 {
-    private const int MaxProofLength = 2048;
+    private const int MaxProofLength = 8192;
     private const int MaxSpkiHeaderLength = 4096;
     private const int MaxTimestampLength = 32;
     private static readonly TimeSpan ProofFreshness = TimeSpan.FromMinutes(5);
@@ -228,7 +229,7 @@ public class FileTransferAuthMiddleware
                     return;
                 }
 
-                if (!VerifyEcdsaSignature(pairedPhone.PublicKeySpkiBase64, proofData, proofBase64))
+                if (!VerifyPqcSignature(pairedPhone.PqcPublicKeyBase64, proofData, proofBase64))
                 {
                     continue;
                 }
@@ -366,34 +367,14 @@ public class FileTransferAuthMiddleware
         token.Length >= 32 && token.Length <= 128 &&
         token.All(Uri.IsHexDigit);
 
-    public static bool VerifyEcdsaSignature(string spkiBase64, byte[] data, string signatureBase64)
+    internal static bool VerifyPqcSignature(string? publicKeyBase64, byte[] data, string signatureBase64)
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(publicKeyBase64)) return false;
+            byte[] publicKey = Convert.FromBase64String(publicKeyBase64);
             byte[] signature = Convert.FromBase64String(signatureBase64);
-            return VerifyEcdsaSignature(spkiBase64, data, signature);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    internal static bool VerifyEcdsaSignature(string spkiBase64, byte[] data, byte[] signature)
-    {
-        try
-        {
-            byte[] spkiDer = Convert.FromBase64String(spkiBase64);
-
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(spkiDer, out _);
-
-            if (ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
-            {
-                return true;
-            }
-
-            return ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256);
+            return MlDsa65Signature.Verify(publicKey, data, signature);
         }
         catch
         {

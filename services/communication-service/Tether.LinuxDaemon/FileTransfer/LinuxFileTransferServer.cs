@@ -250,7 +250,7 @@ public sealed class LinuxFileTransferServer : IHostedService
 
             byte[] proofData = Encoding.UTF8.GetBytes($"{token}:{tsStr}:{hostSpki}");
             bool signatureVerified = VerifyClientProofSignature(
-                pairedPhone.PublicKeySpkiBase64,
+                pairedPhone.PqcPublicKeyBase64,
                 proofData,
                 proofBase64);
 
@@ -781,32 +781,21 @@ public sealed class LinuxFileTransferServer : IHostedService
         }
     }
 
-    public static bool VerifyClientProofSignature(string phoneSpkiBase64, byte[] data, string signatureBase64)
+    public static bool VerifyClientProofSignature(string? phonePqcPublicKeyBase64, byte[] data, string signatureBase64)
     {
         try
         {
-            byte[] spkiDer = Convert.FromBase64String(phoneSpkiBase64);
-            byte[] sigBytes = Convert.FromBase64String(signatureBase64);
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(spkiDer, out _);
-
-            if (ecdsa.VerifyData(data, sigBytes, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
-            {
-                return true;
-            }
-
-            if (ecdsa.VerifyData(data, sigBytes, HashAlgorithmName.SHA256))
-            {
-                return true;
-            }
-
-            return false;
+            if (string.IsNullOrWhiteSpace(phonePqcPublicKeyBase64)) return false;
+            byte[] publicKey = Convert.FromBase64String(phonePqcPublicKeyBase64);
+            byte[] signature = Convert.FromBase64String(signatureBase64);
+            return MlDsa65Signature.Verify(publicKey, data, signature);
         }
         catch
         {
             return false;
         }
     }
+
 
     private static string GetUserAllowedBaseDirectory()
     {
