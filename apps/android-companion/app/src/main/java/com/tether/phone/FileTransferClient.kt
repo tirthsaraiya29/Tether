@@ -200,7 +200,7 @@ object FileTransferClient {
         val winSpkiBase64 = android.util.Base64.encodeToString(pinnedKey, android.util.Base64.NO_WRAP)
         val proofData = "$token:$timestampMs:$winSpkiBase64".toByteArray(Charsets.UTF_8)
         val signatureBytes = try {
-            ProductionSecurityEngine().signWithIdentityKey(proofData)
+            ProductionSecurityEngine().signWithPqcIdentityKey(context ?: throw IllegalStateException("Android context is required for the PQ identity key."), proofData)
         } catch (e: Exception) {
             throw IllegalStateException("Failed to sign request client proof with device identity key: ${e.message}", e)
         }

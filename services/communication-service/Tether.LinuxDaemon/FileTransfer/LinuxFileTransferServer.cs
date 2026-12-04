@@ -204,7 +204,7 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            if (proofBase64.Length > 4096)
+            if (proofBase64.Length == 0 || proofBase64.Length > 8192)
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Client proof is too large" });
