@@ -385,6 +385,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private var pendingWinEcPubKey: ByteArray? = null
 
     @Volatile
+    private var pendingWinPqcPubKey: ByteArray? = null
+
+    @Volatile
     private var pendingTranscriptHash: ByteArray? = null
 
     @Volatile
@@ -393,16 +396,19 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private fun savePendingPairingState(
         requestId: String,
         winPubKey: ByteArray?,
+        winPqcPubKey: ByteArray?,
         transcriptHash: ByteArray?,
         pakeRound1Json: String,
     ) {
         pendingRequestId = requestId
         pendingWinEcPubKey = winPubKey
+        pendingWinPqcPubKey = winPqcPubKey
         pendingTranscriptHash = transcriptHash
         pendingPakeRound1Json = pakeRound1Json
         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
             putString("pending_pairing_req_id", requestId)
             if (winPubKey != null) putString("pending_win_ec_pub_key", Base64.encodeToString(winPubKey, Base64.NO_WRAP))
+            if (winPqcPubKey != null) putString("pending_win_pqc_pub_key", Base64.encodeToString(winPqcPubKey, Base64.NO_WRAP))
             if (transcriptHash != null) putString("pending_transcript_hash", Base64.encodeToString(transcriptHash, Base64.NO_WRAP))
             putString("pending_pake_round1", pakeRound1Json)
         }
@@ -592,11 +598,13 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private fun clearPendingPairingState() {
         pendingRequestId = null
         pendingWinEcPubKey = null
+        pendingWinPqcPubKey = null
         pendingTranscriptHash = null
         pendingPakeRound1Json = null
         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
             remove("pending_pairing_req_id")
             remove("pending_win_ec_pub_key")
+            remove("pending_win_pqc_pub_key")
             remove("pending_transcript_hash")
             remove("pending_pake_round1")
         }
@@ -1374,6 +1382,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         savePendingPairingState(
                             result.requestId,
                             result.winEcPubKeyBytes,
+                            result.winPqcPubKeyBytes,
                             result.transcriptHash,
                             result.pakeRound1Json,
                         )
@@ -1491,7 +1500,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 transport = transport,
                 requestId = effectiveReqId,
                 userEnteredPin = userPin,
+                context = this@TetherLanService,
                 winEcPubKeyBytes = pendingWinEcPubKey,
+                winPqcPubKeyBytes = pendingWinPqcPubKey,
                 transcriptHash = transcriptHash,
                 pakeRound1Json = pakeRound1Json,
             )
