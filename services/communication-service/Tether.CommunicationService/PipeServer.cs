@@ -631,33 +631,26 @@ public class PipeServer : IDisposable
                                         _logger.Info($"Fallback authentication disabled securely over IPC for client SID: {clientSid}");
                                     }
                                     else if ((authType == FallbackAuthType.Pin || authType == FallbackAuthType.Password) &&
-                                             root.TryGetProperty("fallbackAuthPayloadHex", out var fallbackHexElement))
+                                             root.TryGetProperty("fallbackCredential", out var fallbackCredentialElement))
                                     {
-                                        string? fallbackHex = fallbackHexElement.GetString();
-                                        if (!string.IsNullOrWhiteSpace(fallbackHex) && fallbackHex.Length <= 8192)
+                                        string? fallbackCredential = fallbackCredentialElement.GetString();
+                                        if (!string.IsNullOrWhiteSpace(fallbackCredential) && fallbackCredential.Length <= 256)
                                         {
-                                            byte[] fallbackPayload = Convert.FromHexString(fallbackHex);
+                                            byte[] protectedPayload = FallbackCredentialStore.CreatePayload(fallbackCredential, authType);
                                             try
                                             {
-                                                if (FallbackCredentialStore.IsValidProtectedPayload(fallbackPayload, authType))
-                                                {
-                                                    FallbackCredentialStore.SaveFallbackAuth(fallbackPayload, authType);
-                                                    updateSucceeded = true;
-                                                    _logger.Info($"Fallback authentication updated securely over IPC for client SID: {clientSid}");
-                                                }
-                                                else
-                                                {
-                                                    _logger.Warning($"Security Block: Rejected invalid fallback-auth payload from client SID {clientSid}.");
-                                                }
+                                                FallbackCredentialStore.SaveFallbackAuth(protectedPayload, authType);
+                                                updateSucceeded = true;
+                                                _logger.Info($"Fallback authentication updated with TPM 2.0 protection over authenticated IPC for client SID: {clientSid}");
                                             }
                                             finally
                                             {
-                                                System.Security.Cryptography.CryptographicOperations.ZeroMemory(fallbackPayload);
+                                                System.Security.Cryptography.CryptographicOperations.ZeroMemory(protectedPayload);
                                             }
                                         }
                                         else
                                         {
-                                            _logger.Warning("Security Block: Missing or oversized fallback-auth payload.");
+                                            _logger.Warning("Security Block: Missing or oversized fallback credential.");
                                         }
                                     }
                                 }

@@ -2135,17 +2135,25 @@ namespace Tether.DesktopUI
 
             try
             {
-                byte[] protectedPayload = FallbackCredentialStore.CreatePayload(credential, type);
-                string hex = Convert.ToHexString(protectedPayload);
-
                 bool savedFallback = false;
                 if (IsElevated)
                 {
-                    FallbackCredentialStore.SaveFallbackAuth(protectedPayload, type);
-                    savedFallback = true;
+                    byte[] protectedPayload = FallbackCredentialStore.CreatePayload(credential, type);
+                    try
+                    {
+                        FallbackCredentialStore.SaveFallbackAuth(protectedPayload, type);
+                        savedFallback = true;
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(protectedPayload);
+                    }
                 }
                 else
                 {
+                    // The active-console-user named pipe is authenticated and ACL-restricted.
+                    // The SYSTEM service creates the TPM-wrapped verifier; the desktop process
+                    // never needs access to the TPM private wrapping key.
                     var fallbackEvent = new TetherEvent
                     {
                         EventType = TetherEventType.VAULT_UPDATE,
@@ -2153,7 +2161,7 @@ namespace Tether.DesktopUI
                         PayloadJson = JsonSerializer.Serialize(new
                         {
                             fallbackAuthType = (uint)type,
-                            fallbackAuthPayloadHex = hex
+                            fallbackCredential = credential
                         })
                     };
                     savedFallback = await DispatchServiceBusPipeAsync(fallbackEvent, expectVaultAck: true);
