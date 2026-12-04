@@ -261,7 +261,23 @@ public sealed class LinuxSession : IDisposable
             return false;
         }
 
-        if (init == null || init.Type != "HANDSHAKE_INIT" || string.IsNullOrEmpty(init.PublicKey)) return false;
+        if (init == null || init.Type != "HANDSHAKE_INIT" || string.IsNullOrEmpty(init.PublicKey) ||
+            string.IsNullOrWhiteSpace(init.PqcPublicKey) || string.IsNullOrWhiteSpace(init.Nonce))
+            return false;
+
+        byte[] phonePqcPublicKeyBytes;
+        byte[] clientNonce;
+        try
+        {
+            phonePqcPublicKeyBytes = Convert.FromBase64String(init.PqcPublicKey);
+            clientNonce = Convert.FromBase64String(init.Nonce);
+        }
+        catch (FormatException) { return false; }
+        if (!MlDsa65Signature.IsValidPublicKey(phonePqcPublicKeyBytes) || clientNonce.Length != 32)
+        {
+            _logger.Warning($"LinuxSession [{SessionId}]: Rejected invalid PQ identity key or client nonce.");
+            return false;
+        }
 
         string? phoneFp = LinuxTrustStore.ComputeFingerprintOrNull(init.PublicKey);
         if (phoneFp == null) return false;
