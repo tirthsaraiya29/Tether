@@ -33,6 +33,16 @@ object MlDsa65Identity {
         }
     }
 
+    fun isValidPublicKey(publicKey: ByteArray): Boolean {
+        if (publicKey.size != PUBLIC_KEY_SIZE) return false
+        return try {
+            MLDSAPublicKeyParameters(parameters, publicKey)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun verify(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean {
         if (publicKey.size != PUBLIC_KEY_SIZE || signature.size != SIGNATURE_SIZE) return false
         return try {

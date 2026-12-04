@@ -63,6 +63,18 @@ public static class MlDsa65Signature
         return signature;
     }
 
+    /// <summary>Validates a raw FIPS 204 ML-DSA-65 public-key encoding.</summary>
+    public static bool IsValidPublicKey(byte[]? publicKey)
+    {
+        if (publicKey == null || publicKey.Length != PublicKeySizeBytes) return false;
+        try
+        {
+            _ = MLDsaPublicKeyParameters.FromEncoding(Parameters, publicKey);
+            return true;
+        }
+        catch { return false; }
+    }
+
     /// <summary>Verifies an ML-DSA-65 signature; malformed keys/signatures fail closed.</summary>
     public static bool Verify(byte[] publicKey, byte[] message, byte[] signature)
     {
