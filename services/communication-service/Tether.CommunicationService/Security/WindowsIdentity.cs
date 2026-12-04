@@ -1,13 +1,17 @@
 using System;
 using System.Linq;
+using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.Security;
 
-public sealed class WindowsIdentity : IDisposable
+public sealed class WindowsIdentity : IHostIdentity, IDisposable
 {
     private const string SubjectDn = "CN=Tether Windows Identity";
     private const string FriendlyName = "Tether Windows Identity";
@@ -18,6 +22,8 @@ public sealed class WindowsIdentity : IDisposable
     private readonly X509Certificate2 _certificate;
     private readonly byte[] _spkiDer;
     private readonly string _fingerprint;
+    private readonly byte[] _pqcSeed;
+    private readonly byte[] _pqcPublicKey;
 
     public WindowsIdentity(ITetherLogger logger)
     {
@@ -25,7 +31,9 @@ public sealed class WindowsIdentity : IDisposable
         _certificate = LoadOrCreate();
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
-        _logger.Info($"Tether Windows identity ready. Fingerprint={_fingerprint}");
+        _pqcSeed = LoadOrCreatePqcSeed();
+        _pqcPublicKey = MlDsa65Signature.GetPublicKey(_pqcSeed);
+        _logger.Info($"Tether Windows identity ready. Fingerprint={_fingerprint}; PQ identity=ML-DSA-65.");
     }
 
     // Test-only identity: ordinary unit tests must not depend on a physical TPM.
@@ -53,6 +61,8 @@ public sealed class WindowsIdentity : IDisposable
             throw new ArgumentException("Test identity certificate must contain a private key.", nameof(testCertificate));
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
+        _pqcSeed = MlDsa65Signature.GenerateSeed();
+        _pqcPublicKey = MlDsa65Signature.GetPublicKey(_pqcSeed);
     }
 
     public X509Certificate2 Certificate => _certificate;
@@ -61,6 +71,112 @@ public sealed class WindowsIdentity : IDisposable
     public string DeviceName => Environment.MachineName;
     public byte[] GetPublicKeySpkiDer() => _spkiDer;
     public string GetPublicKeySpkiBase64() => Convert.ToBase64String(_spkiDer);
+    public byte[] GetPqcPublicKeyBytes() => (byte[])_pqcPublicKey.Clone();
+    public byte[] SignPqc(byte[] message) => MlDsa65Signature.Sign(_pqcSeed, message);
+
+    private static byte[] LoadOrCreatePqcSeed()
+    {
+        string directory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
+        Directory.CreateDirectory(directory);
+        var directoryInfo = new DirectoryInfo(directory);
+        if ((directoryInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Tether identity directory is a reparse point; refusing PQ identity storage.");
+
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var directorySecurity = new DirectorySecurity();
+        directorySecurity.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        directorySecurity.SetOwner(systemSid);
+        directorySecurity.AddAccessRule(new FileSystemAccessRule(
+            systemSid, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        directorySecurity.AddAccessRule(new FileSystemAccessRule(
+            adminsSid, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        directoryInfo.SetAccessControl(directorySecurity);
+
+        string path = Path.Combine(directory, "pqc-identity.seed");
+        if (File.Exists(path))
+        {
+            var fileInfo = new FileInfo(path);
+            if ((fileInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Tether PQ identity seed is a reparse point; refusing to read it.");
+            EnsurePqcSeedFileAcl(path, systemSid, adminsSid);
+            byte[] wrapped = File.ReadAllBytes(path);
+            try
+            {
+                byte[] seed = WindowsTpmCng.UnwrapSecret(wrapped);
+                if (seed.Length != MlDsa65Signature.SeedSizeBytes)
+                {
+                    CryptographicOperations.ZeroMemory(seed);
+                    throw new CryptographicException("Stored ML-DSA-65 seed has an invalid length.");
+                }
+                return seed;
+            }
+            finally { CryptographicOperations.ZeroMemory(wrapped); }
+        }
+
+        byte[] freshSeed = MlDsa65Signature.GenerateSeed();
+        byte[] envelope = Array.Empty<byte>();
+        string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            envelope = WindowsTpmCng.WrapSecret(freshSeed);
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                4096, FileOptions.WriteThrough))
+            {
+                stream.Write(envelope);
+                stream.Flush(flushToDisk: true);
+            }
+            EnsurePqcSeedFileAcl(tempPath, systemSid, adminsSid);
+            File.Move(tempPath, path, overwrite: false);
+            EnsurePqcSeedFileAcl(path, systemSid, adminsSid);
+
+            byte[] readBack = File.ReadAllBytes(path);
+            try
+            {
+                byte[] verified = WindowsTpmCng.UnwrapSecret(readBack);
+                try
+                {
+                    if (!CryptographicOperations.FixedTimeEquals(verified, freshSeed))
+                        throw new CryptographicException("TPM-wrapped ML-DSA-65 seed failed read-back verification.");
+                }
+                finally { CryptographicOperations.ZeroMemory(verified); }
+            }
+            finally { CryptographicOperations.ZeroMemory(readBack); }
+            return freshSeed;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(freshSeed);
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            throw;
+        }
+        finally { CryptographicOperations.ZeroMemory(envelope); }
+    }
+
+    private static void EnsurePqcSeedFileAcl(string path, SecurityIdentifier systemSid, SecurityIdentifier adminsSid)
+    {
+        var info = new FileInfo(path);
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Tether PQ identity seed is a reparse point.");
+        var security = new FileSecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.SetOwner(systemSid);
+        security.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        info.SetAccessControl(security);
+        var verified = info.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
+        if (!verified.AreAccessRulesProtected ||
+            !systemSid.Equals(verified.GetOwner(typeof(SecurityIdentifier))) ||
+            verified.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+                .Any(rule => rule.AccessControlType == AccessControlType.Allow &&
+                    !rule.IdentityReference.Equals(systemSid) && !rule.IdentityReference.Equals(adminsSid)))
+            throw new UnauthorizedAccessException("Tether PQ identity seed ACL verification failed.");
+    }
 
     private X509Certificate2 LoadOrCreate()
     {
@@ -249,5 +365,10 @@ public sealed class WindowsIdentity : IDisposable
         return string.Join(":", hash.Select(b => b.ToString("X2")));
     }
 
-    public void Dispose() => _certificate.Dispose();
+    public void Dispose()
+    {
+        CryptographicOperations.ZeroMemory(_pqcSeed);
+        CryptographicOperations.ZeroMemory(_pqcPublicKey);
+        _certificate.Dispose();
+    }
 }

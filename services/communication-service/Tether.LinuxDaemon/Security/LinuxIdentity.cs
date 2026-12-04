@@ -22,6 +22,8 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
     private readonly X509Certificate2 _certificate;
     private readonly byte[] _spkiDer;
     private readonly string _fingerprint;
+    private readonly byte[] _pqcSeed;
+    private readonly byte[] _pqcPublicKey;
 
     public LinuxIdentity(ITetherLogger logger, LinuxDaemonConfig config)
     {
@@ -30,6 +32,8 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         _certificate = LoadOrCreate();
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
+        _pqcSeed = LoadOrCreatePqcSeed();
+        _pqcPublicKey = MlDsa65Signature.GetPublicKey(_pqcSeed);
         if (!_config.AllowSoftwareSealingForTests)
         {
             string legacySealingKey = Path.Combine(_config.DataDir, "secret-sealing.key");
@@ -45,6 +49,78 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
     public string DeviceName => Environment.MachineName;
     public byte[] GetPublicKeySpkiDer() => _spkiDer;
     public string GetPublicKeySpkiBase64() => Convert.ToBase64String(_spkiDer);
+    public byte[] GetPqcPublicKeyBytes() => (byte[])_pqcPublicKey.Clone();
+    public byte[] SignPqc(byte[] message) => MlDsa65Signature.Sign(_pqcSeed, message);
+
+    private byte[] LoadOrCreatePqcSeed()
+    {
+        string path = Path.Combine(_config.DataDir, "pqc-identity.seed");
+        string sealingKeyPath = Path.Combine(_config.DataDir, "secret-sealing.key");
+        if (File.Exists(path))
+        {
+            var info = new FileInfo(path);
+            if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Linux PQ identity seed is a symbolic link or reparse point; refusing to read it.");
+            byte[] envelope = File.ReadAllBytes(path);
+            try
+            {
+                byte[] seed = Tpm2LinuxSealer.UnsealSecret(
+                    envelope, "tether-linux-pqc-identity", sealingKeyPath,
+                    _config.AllowSoftwareSealingForTests);
+                if (seed.Length != MlDsa65Signature.SeedSizeBytes)
+                {
+                    CryptographicOperations.ZeroMemory(seed);
+                    throw new CryptographicException("Stored Linux ML-DSA-65 seed has an invalid length.");
+                }
+                return seed;
+            }
+            finally { CryptographicOperations.ZeroMemory(envelope); }
+        }
+
+        byte[] freshSeed = MlDsa65Signature.GenerateSeed();
+        byte[] sealedSeed = Array.Empty<byte>();
+        string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            sealedSeed = Tpm2LinuxSealer.SealSecret(
+                freshSeed, "tether-linux-pqc-identity", sealingKeyPath,
+                _config.AllowSoftwareSealingForTests);
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                4096, FileOptions.WriteThrough))
+            {
+                stream.Write(sealedSeed);
+                stream.Flush(flushToDisk: true);
+            }
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(tempPath, path, overwrite: false);
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+            byte[] readBack = File.ReadAllBytes(path);
+            try
+            {
+                byte[] verified = Tpm2LinuxSealer.UnsealSecret(
+                    readBack, "tether-linux-pqc-identity", sealingKeyPath,
+                    _config.AllowSoftwareSealingForTests);
+                try
+                {
+                    if (!CryptographicOperations.FixedTimeEquals(verified, freshSeed))
+                        throw new CryptographicException("TPM-sealed ML-DSA-65 seed failed read-back verification.");
+                }
+                finally { CryptographicOperations.ZeroMemory(verified); }
+            }
+            finally { CryptographicOperations.ZeroMemory(readBack); }
+            return freshSeed;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(freshSeed);
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            throw;
+        }
+        finally { CryptographicOperations.ZeroMemory(sealedSeed); }
+    }
 
     private X509Certificate2 LoadOrCreate()
     {
