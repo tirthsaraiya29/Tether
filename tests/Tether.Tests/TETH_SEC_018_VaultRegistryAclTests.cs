@@ -17,13 +17,13 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
         using var root = Registry.CurrentUser.CreateSubKey(rootPath, true);
         Assert.NotNull(root);
 
-        byte[] payload = FallbackCredentialStore.CreatePayload("Test-Fallback-Password-91!", FallbackAuthType.Password);
+        byte[] payload = FallbackCredentialStore.CreatePayloadForTesting("Test-Fallback-Password-91!", FallbackAuthType.Password, FallbackCredentialTestProtector.Wrap);
         try
         {
-            Assert.True(FallbackCredentialStore.IsValidProtectedPayload(payload, FallbackAuthType.Password));
-            Assert.False(FallbackCredentialStore.IsValidProtectedPayload(payload, FallbackAuthType.Pin));
+            Assert.True(FallbackCredentialStore.IsValidProtectedPayloadForTesting(payload, FallbackAuthType.Password, FallbackCredentialTestProtector.Unwrap));
+            Assert.False(FallbackCredentialStore.IsValidProtectedPayloadForTesting(payload, FallbackAuthType.Pin, FallbackCredentialTestProtector.Unwrap));
 
-            FallbackCredentialStore.SaveFallbackAuth(payload, FallbackAuthType.Password, root);
+            FallbackCredentialStore.SaveFallbackAuthForTesting(payload, FallbackAuthType.Password, root, FallbackCredentialTestProtector.Unwrap);
 
             using var secrets = root!.OpenSubKey(FallbackCredentialStore.SecretSubKey, false);
             Assert.NotNull(secrets);
@@ -73,10 +73,10 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
         using var root = Registry.CurrentUser.CreateSubKey(rootPath, true);
         Assert.NotNull(root);
 
-        byte[] payload = FallbackCredentialStore.CreatePayload("Test-Fallback-Pin-7291", FallbackAuthType.Pin);
+        byte[] payload = FallbackCredentialStore.CreatePayloadForTesting("Test-Fallback-Pin-7291", FallbackAuthType.Pin, FallbackCredentialTestProtector.Wrap);
         try
         {
-            FallbackCredentialStore.SaveFallbackAuth(payload, FallbackAuthType.Pin, root);
+            FallbackCredentialStore.SaveFallbackAuthForTesting(payload, FallbackAuthType.Pin, root, FallbackCredentialTestProtector.Unwrap);
             FallbackCredentialStore.DisableFallbackAuth(root);
 
             var loaded = FallbackCredentialStore.LoadFallbackAuth(root);
