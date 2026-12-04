@@ -16,5 +16,7 @@ public static class WindowsTpmCng
     public static byte[] UnwrapFallbackAuth(byte[] blob) => Tether.Shared.Security.WindowsTpmCng.UnwrapFallbackAuth(blob);
     public static byte[] WrapPanicIntegrityKey(byte[] key) => Tether.Shared.Security.WindowsTpmCng.WrapPanicIntegrityKey(key);
     public static byte[] UnwrapPanicIntegrityKey(byte[] blob) => Tether.Shared.Security.WindowsTpmCng.UnwrapPanicIntegrityKey(blob);
+    public static byte[] WrapLocalUiToken(byte[] token) => Tether.Shared.Security.WindowsTpmCng.WrapLocalUiToken(token);
+    public static byte[] UnwrapLocalUiToken(byte[] blob) => Tether.Shared.Security.WindowsTpmCng.UnwrapLocalUiToken(blob);
     public static bool IsTpmWrapped(byte[]? blob) => Tether.Shared.Security.WindowsTpmCng.IsTpmWrapped(blob);
 }
