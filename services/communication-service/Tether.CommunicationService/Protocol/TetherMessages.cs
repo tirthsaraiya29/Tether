@@ -18,6 +18,10 @@ public sealed record HandshakeInit
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("deviceName")] public string DeviceName { get; init; } = "";
     [JsonPropertyName("publicKey")] public string PublicKey { get; init; } = "";
+    [JsonPropertyName("pqcPublicKey")] public string PqcPublicKey { get; init; } = "";
+    [JsonPropertyName("pqcSignature")] public string PqcSignature { get; init; } = "";
+    [JsonPropertyName("pqcPublicKey")] public string PqcPublicKey { get; init; } = "";
+    [JsonPropertyName("nonce")] public string Nonce { get; init; } = "";
     [JsonPropertyName("isPairingRequested")] public bool IsPairingRequested { get; init; }
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
     /// <summary>PAKE version supported by the phone; empty means a legacy client.</summary>
@@ -29,7 +33,7 @@ public sealed record HandshakeInit
 public sealed record HandshakeResponse
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "HANDSHAKE_RESPONSE";
-    [JsonPropertyName("version")] public string Version { get; init; } = "2.0";
+    [JsonPropertyName("version")] public string Version { get; init; } = "3.0";
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("deviceName")] public string DeviceName { get; init; } = "";
     [JsonPropertyName("publicKey")] public string PublicKey { get; init; } = "";
