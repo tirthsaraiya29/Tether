@@ -30,6 +30,12 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         _certificate = LoadOrCreate();
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
+        if (!_config.AllowSoftwareSealingForTests)
+        {
+            string legacySealingKey = Path.Combine(_config.DataDir, "secret-sealing.key");
+            try { if (File.Exists(legacySealingKey)) File.Delete(legacySealingKey); }
+            catch (Exception ex) { throw new IOException("Could not retire the migrated legacy Linux software-sealing key.", ex); }
+        }
         _logger.Info($"Tether Linux identity ready. Fingerprint={_fingerprint}");
     }
 
@@ -57,7 +63,13 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
                     byte[] rawKey = File.ReadAllBytes(keyFile);
                     try
                     {
-                        pwdBytes = Tpm2LinuxSealer.UnsealSecret(rawKey, "tether-linux-identity", Path.Combine(_config.DataDir, "secret-sealing.key"));
+                        pwdBytes = Tpm2LinuxSealer.UnsealSecret(rawKey, "tether-linux-identity", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests, allowLegacySoftwareUnseal: true);
+                        if (rawKey.AsSpan(0, Math.Min(4, rawKey.Length)).SequenceEqual("S3LN"u8))
+                        {
+                            byte[] rewrapped = Tpm2LinuxSealer.SealSecret(pwdBytes, "tether-linux-identity", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests);
+                            try { File.WriteAllBytes(keyFile, rewrapped); }
+                            finally { CryptographicOperations.ZeroMemory(rewrapped); }
+                        }
                         pwd = System.Text.Encoding.UTF8.GetString(pwdBytes);
                     }
                     catch (Exception ex)
@@ -131,7 +143,7 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         byte[] rawPassword = RandomNumberGenerator.GetBytes(32);
         string certPassword = Convert.ToBase64String(rawPassword);
         byte[] certPwdBytes = System.Text.Encoding.UTF8.GetBytes(certPassword);
-        byte[] sealedPwd = Tpm2LinuxSealer.SealSecret(certPwdBytes, "tether-linux-identity", Path.Combine(_config.DataDir, "secret-sealing.key"));
+        byte[] sealedPwd = Tpm2LinuxSealer.SealSecret(certPwdBytes, "tether-linux-identity", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests);
         CryptographicOperations.ZeroMemory(rawPassword);
         CryptographicOperations.ZeroMemory(certPwdBytes);
 

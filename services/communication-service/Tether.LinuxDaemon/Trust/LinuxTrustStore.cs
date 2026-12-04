@@ -50,6 +50,8 @@ public sealed class LinuxTrustStore
         _logger = logger;
         _config = config;
         _config.EnsureDirectories();
+        if (!_config.AllowSoftwareSealingForTests)
+            Tpm2LinuxSealer.EnsureTpm2Available();
         _dataFile = Path.Combine(_config.DataDir, "trust.json");
         _keyFile = Path.Combine(_config.DataDir, "trust.key");
         Load();
@@ -249,7 +251,7 @@ public sealed class LinuxTrustStore
                 byte[] existingKey;
                 try
                 {
-                    existingKey = Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
+                    existingKey = Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests, allowLegacySoftwareUnseal: true);
                 }
                 finally
                 {
@@ -274,7 +276,7 @@ public sealed class LinuxTrustStore
         try
         {
             string tmpKeyFile = _keyFile + ".tmp";
-            byte[] sealedKey = Tpm2LinuxSealer.SealSecret(freshKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
+            byte[] sealedKey = Tpm2LinuxSealer.SealSecret(freshKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests);
             File.WriteAllBytes(tmpKeyFile, sealedKey);
 
             if (OperatingSystem.IsLinux())

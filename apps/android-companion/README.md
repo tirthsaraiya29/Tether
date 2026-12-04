@@ -7,7 +7,7 @@ The Android companion is the phone-side client for Tether's Windows and Linux ho
 - **Control transport:** direct TCP with TLS 1.3 on port `37123`.
 - **Discovery:** local mDNS/DNS-SD (`_tether._tcp`) and UDP discovery on port `37124`.
 - **Pairing:** protocol version `2.0`; first-time pairing requires the J-PAKE exchange identified as `JPAKE-v1`, using a short-lived six-digit code and mutual key confirmation.
-- **Identity:** Android EC P-256 identity keys are managed through Android Keystore. The current identity alias is `TetherIdentityKey_v2`; legacy v1 cleanup is retained for migration.
+- **Identity:** Android EC P-256 identity keys are managed through Android Keystore. The current identity alias is `TetherIdentityKey_v3`; the v2.0.0 migration replaces the previous identity, unlock and storage aliases and clears previous pinned-host state.
 - **Trust:** a previously stored peer key is authoritative. Corrupt or inaccessible stored pin material fails closed; an unpinned first-contact certificate is only a TLS handshake candidate and is not trusted until the application pairing protocol completes.
 - **Data plane:** file transfer and desktop streaming use their own host-side endpoints and authorization mechanisms. Do not assume they share the control listener's port or protocol.
 
@@ -54,7 +54,7 @@ For local Android Studio builds, you can place the four properties in your user-
 
 Then run `./gradlew assembleNormalRelease` or `./gradlew assembleBypassRelease` (use `gradlew.bat` on Windows).
 
-The Android module's current Gradle configuration declares `minSdk 27`, `targetSdk 37`, and `compileSdk 37`. These values are build configuration, not a guarantee that every feature behaves identically on every device. Hardware-backed/StrongBox key support is device-dependent.
+The Android module's current Gradle configuration declares `minSdk 28`, `targetSdk 37`, and `compileSdk 37`. StrongBox is a hard requirement for identity, unlock, and storage keys; devices without usable StrongBox support cannot use Tether.
 
 ## Source map
 

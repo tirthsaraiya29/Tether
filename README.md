@@ -13,7 +13,7 @@
 > [!NOTE]
 > **ACTIVE DEVELOPMENT · SECURITY-REVIEWED**
 >
-> Tether is actively developed and has undergone repeated security reviews, including AI-assisted security audits. Findings identified during these reviews have been investigated and addressed, with automated analysis and regression testing forming part of ongoing engineering. Review the [Security Model](#security-model) and release notes for implementation details and platform-specific availability.
+> Tether is actively developed and undergoes continuing security review. Findings are tracked against implementation and regression tests; security claims in this document describe specific controls and their limits. Review the [Security Model](#security-model) and release notes for implementation details and platform-specific availability.
 
 ## Table of Contents
 
@@ -100,7 +100,7 @@ This automated installation:
 2. Open Tether Desktop UI and the Android companion app.
 3. Initiate pairing from Android and enter the pairing code displayed on the desktop UI.
 4. Verify the generated cryptographic fingerprint.
-5. On Windows, the Tether Credential Provider now offers a single sign-in path: unlock with the phone app. The Credential Provider's available scenarios and fallback behavior are implementation-specific; retain and test a native Windows sign-in/recovery method. Do not assume a TPM-backed password vault or a particular tile layout unless verified against the installed build.
+5. On Windows, the Tether Credential Provider now offers a single sign-in path: unlock with the phone app. The Credential Provider's available scenarios and fallback behavior are implementation-specific; retain and test a native Windows sign-in/recovery method. The v2.0.0 Windows account-password vault uses TPM 2.0-backed CNG key wrapping. Saving requires running Tether Desktop UI as administrator to provision the machine key and write the protected registry value. Existing DPAPI-protected account-password blobs must be re-saved in Vault Settings; if the TPM key is unavailable, save or retrieval fails closed.
 
 ---
 
@@ -128,9 +128,9 @@ This automated installation:
 
 ### Android Trust Anchor and Pairing
 
-- **Android Keystore Integration:** Uses Android Keystore for cryptographic key management, with hardware-backed storage or StrongBox where supported and configured.
-- **ECDSA P-256 Key Material:** Uses hardware-backed ECDSA P-256 (`TetherIdentityKey_v2`) in AndroidKeyStore for signing identity nonces with `SHA256withECDSA`.
-- **Local Device Discovery:** Supports mDNS discovery using `_tether._tcp.` (port 5353) and UDP broadcast discovery on port `37124`.
+- **Android Keystore Integration:** Uses Android Keystore for cryptographic key management, with StrongBox-required Android Keystore keys.
+- **ECDSA P-256 Key Material:** Uses hardware-backed ECDSA P-256 (`TetherIdentityKey_v3`) in AndroidKeyStore for signing identity nonces with `SHA256withECDSA`.
+- **Local Device Discovery:** Supports mDNS discovery using `_tether._tcp.` (port 5353) and UDP broadcast discovery on port `37124`. The Windows service advertises automatically at startup; discovery metadata is not authentication and contains no credentials or private keys.
 - **Device Integrity Checks:** Evaluates selected security signals, including root status, developer settings, and biometric availability.
 - **Persistent Device Identity:** Binds paired devices to cryptographic identities for subsequent connections.
 
@@ -160,7 +160,7 @@ This automated installation:
 
 ### Linux Integration
 
-- **Linux Communication Daemon (`Tether.LinuxDaemon`):** Production-ready background daemon built on .NET 10, supervised by systemd (`tether.service`) with baseline sandboxing (`ProtectSystem=full`, `ProtectHome=no`, `PrivateTmp=yes`). The current unit retains writable home-directory access for file-transfer operations and privileged capabilities for supported device operations; review the shipped unit for the exact security boundary rather than assuming strict filesystem isolation or `NoNewPrivileges`.
+- **Linux Communication Daemon (`Tether.LinuxDaemon`):** Production-ready background daemon built on .NET 10, supervised by systemd (`tether.service`) with baseline sandboxing (`ProtectSystem=full`, `ProtectHome=no`, `PrivateTmp=yes`). Linux trust and identity secrets require systemd-creds TPM 2.0 sealing; daemon startup performs a seal/unseal self-test and refuses to run without a usable TPM. Legacy host-file-sealed material is rewrapped under TPM during migration, and new production writes have no software-key fallback. The current unit retains writable home-directory access for file-transfer operations and privileged capabilities for supported device operations; review the shipped unit for the exact security boundary rather than assuming strict filesystem isolation or `NoNewPrivileges`.
 - **Native PAM Authentication Module (`pam_tether.so`):** Native C PAM module interfacing with Linux Display Managers (GDM, SDDM, LightDM) and screen lockers. Communicates securely with daemon via `/run/tether/auth.sock` UNIX domain socket with `SO_PEERCRED` root UID identity verification.
 - **Synthetic Input Injection (`/dev/uinput`):** Native Linux kernel input subsystem integration via `LinuxUinputInjector`. Creates virtual mouse and keyboard devices for sub-millisecond cursor movement, scrolling, clicks, virtual keys, and Unicode characters without X11/Wayland protocol dependencies.
 - **Pseudoterminal Session Manager:** Multi-session streaming Linux pseudoterminal (`/dev/ptmx` / `runuser`) supporting bash, sh, zsh, and fish with device owner isolation, directory tracking, and built-in command security filters.
@@ -430,14 +430,14 @@ Named pipes must be hardened with strict ACLs, process identity validation, and 
 
 ### Workstation Control Plane
 
-The Windows desktop interface provides IPC diagnostics, system audio and display-brightness controls, and DPAPI-backed local vault integration.
+The Windows desktop interface provides IPC diagnostics, system audio and display-brightness controls, and TPM 2.0-backed account-credential vault integration.
 
 <p align="center">
   <img src="docs/assets/screenshots/desktop-telemetry-control-plane.png" alt="Tether Windows Desktop Telemetry Control Plane" width="100%" />
 </p>
 
 <p align="center">
-  <em><strong>Desktop Telemetry Control Plane</strong> — IPC diagnostic event stream, Core Audio and display-brightness integrations, and DPAPI-backed local vault subsystem.</em>
+  <em><strong>Desktop Telemetry Control Plane</strong> — IPC diagnostic event stream, Core Audio and display-brightness integrations, and TPM 2.0-backed account-credential vault subsystem.</em>
 </p>
 
 ### Mobile Command, Streaming, and Input
@@ -591,10 +591,10 @@ tether logs -f
 ## Security Model
 
 ### 1. TLS 1.3 & Cryptographic Handshake
-All control traffic is encapsulated within TLS over direct TCP (37123). TLS 1.3 is preferred; TLS 1.2 is also accepted for compatibility with clients that do not offer TLS 1.3. File transfers operate over a dedicated HTTPS channel on TCP 37124 with short-lived tokens and certificate pinning. Mutual identity validation relies on hardware-backed ECDSA P-256 public key certificates (`TetherIdentityKey_v1` on Android, `CN=Tether Windows Identity` on Windows) paired with device-unique nonces (`phoneNonce`, `windowsNonce`).
+All control traffic is encapsulated within TLS over direct TCP (37123). The Windows control channel requires TLS 1.3; TLS 1.2 is not accepted. File transfers operate over a dedicated HTTPS channel on TCP 37124 with short-lived tokens and certificate pinning. Mutual identity validation currently relies on classical ECDSA P-256 public key certificates (`TetherIdentityKey_v3` on Android, `CN=Tether Windows Identity` on Windows) paired with device-unique nonces (`phoneNonce`, `windowsNonce`). After TLS setup, the application handshake additionally requires hybrid X25519 + ML-KEM-768 key establishment; the resulting session frames use HKDF-SHA-512-derived AES-256-GCM keys. This application-layer KEM does not make TLS itself post-quantum authenticated: TLS certificate authentication and device identity signatures remain classical ECDSA in this release.
 
 ### 2. Hardware Keystore Binding
-Android private keys are generated inside the Android Keystore with StrongBox hardware protection enabled where supported by hardware. Keys never leave secure enclave boundaries.
+Android identity, unlock, and AES-256 storage keys are provisioned with StrongBox explicitly required; the app does not retry using the default TEE/software Keystore provider. Devices without working StrongBox key generation cannot establish Tether identity or storage keys. The Android app minimum SDK is 28. The ML-KEM-768 exchange key remains ephemeral process memory; hardware-backed custody for PQ signature keys is not yet implemented.
 
 ### 3. Replay Protection & Freshness
 All command payloads require:
@@ -617,9 +617,16 @@ There is no weighted trust score or partial-credit threshold. Any failed or unav
 - **Phone-app unlock only:** The Credential Provider tile (labeled simply **Tether**) offers a focused sign-in path driven by the paired Android app. It monitors phone connection state in real time and presents the "Send unlock prompt to phone" command link only when the phone is actively connected.
 - **Service Management from Logon Screen:** The Credential Provider allows starting or restarting `TetherCommService` directly from the secure logon UI.
 - **Registry Vault Hardening:** Credential secrets are stored only in `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets`, with a protected DACL granting access to Local System and Administrators. Legacy inherited-DACL vault locations are deliberately ignored; existing credentials must be re-saved through Vault Settings.
-- **DPAPI protection:** The stored password payload remains protected with `CryptProtectData` using the `Tether_System_Bound_Vault_v1` entropy string.
+- **TPM 2.0 credential protection:** The account password is encrypted with a fresh AES-256-GCM data key; that key is wrapped with RSA-OAEP-SHA256 by a non-exportable machine key created through the Microsoft Platform Crypto Provider. The account-password vault has no DPAPI or plaintext fallback. Existing DPAPI-protected account-password blobs must be re-saved.
+- **Fallback verifier:** The separate fallback PIN/password verifier is a salted PBKDF2 hash protected at rest with machine-scope DPAPI. It is not the Windows account password and is not reversible into the original input.
 
 ---
+
+### 6. Windows Security Audit Trail
+
+When `TetherCommService` runs as a Windows service, sanitized security events are written to the Windows **Application** event log under source `TetherCommService`. Event IDs 6100–6104 cover pairing and trust changes, 6201–6203 cover unlock and authentication outcomes, and 6301–6302 cover panic lockdown transitions. Records contain bounded identifiers and reason codes only; they never contain passwords, PINs, bearer tokens, private keys, signatures, challenges, or raw protocol payloads.
+
+The audit stream is observational telemetry only. Tether does not read log entries to make authorization decisions or store runtime state in the event log. Retention, access policy, and SIEM forwarding remain administrator-managed.
 
 ## Project Structure
 

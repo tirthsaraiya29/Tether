@@ -21,7 +21,8 @@ public class LinuxIdentityTests : IDisposable
         {
             DataDir = _testDir,
             RunDir = Path.Combine(_testDir, "run"),
-            LogDir = Path.Combine(_testDir, "log")
+            LogDir = Path.Combine(_testDir, "log"),
+            AllowSoftwareSealingForTests = true,
         };
         _logger = new SerilogTetherLogger();
     }

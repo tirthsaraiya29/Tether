@@ -9,10 +9,14 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, v2.0.0]
     paths:
       - "services/communication-service/**"
-      - "apps/android-companion/**"
+      - "apps/android-companion/app/**"
+      - "apps/android-companion/gradle/**"
+      - "apps/android-companion/*.gradle*"
+      - "apps/android-companion/gradle.properties"
+      - "apps/android-companion/gradlew*"
       - "shared/**"
       - "services/event-bus/**"
       - "services/trust-engine/**"
@@ -20,22 +24,26 @@ on:
       - "services/enforcement-engine/**"
       - "services/panic-engine/**"
       - "installer/windows/**"
-      - "tests/**"
-      - ".github/workflows/**"
-      - "tests/Tether.LinuxTests/**"
-      - "tests/Tether.Tests/**"
-      - "tests/Tether.NativeTests/**"
-      - "apps/desktop-ui/**"
-      - "TetherCredentialProvider/**"
-      - "services/pam-tether/**"
-      - "tools/tetherctl/**"
+      - "installer/Tether.iss"
+      - "build_debug.bat"
       - "installer/linux/**"
+      - "tests/**"
+      - "tools/tetherctl/**"
+      - "TetherCredentialProvider/**"
+      - "apps/desktop-ui/**"
       - "scripts/install-linux.sh"
-      - ".github/workflows/cross-platform-ci.yml"
+      - "Tether.slnx"
+      - "Directory.Build.*"
+      - "global.json"
+      - ".github/workflows/**"
   pull_request:
     paths:
       - "services/communication-service/**"
-      - "apps/android-companion/**"
+      - "apps/android-companion/app/**"
+      - "apps/android-companion/gradle/**"
+      - "apps/android-companion/*.gradle*"
+      - "apps/android-companion/gradle.properties"
+      - "apps/android-companion/gradlew*"
       - "shared/**"
       - "services/event-bus/**"
       - "services/trust-engine/**"
@@ -43,18 +51,18 @@ on:
       - "services/enforcement-engine/**"
       - "services/panic-engine/**"
       - "installer/windows/**"
-      - "tests/**"
-      - ".github/workflows/**"
-      - "tests/Tether.LinuxTests/**"
-      - "tests/Tether.Tests/**"
-      - "tests/Tether.NativeTests/**"
-      - "apps/desktop-ui/**"
-      - "TetherCredentialProvider/**"
-      - "services/pam-tether/**"
-      - "tools/tetherctl/**"
+      - "installer/Tether.iss"
+      - "build_debug.bat"
       - "installer/linux/**"
+      - "tests/**"
+      - "tools/tetherctl/**"
+      - "TetherCredentialProvider/**"
+      - "apps/desktop-ui/**"
       - "scripts/install-linux.sh"
-      - ".github/workflows/cross-platform-ci.yml"
+      - "Tether.slnx"
+      - "Directory.Build.*"
+      - "global.json"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
@@ -66,8 +74,74 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect-changes:
+    name: Detect platform changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      linux: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.linux == 'true' }}
+      windows: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true' }}
+      android: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.android == 'true' }}
+    steps:
+      - name: Fetch push history for path comparison
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify changed platform paths
+        id: filter
+        if: github.event_name != 'workflow_call' && github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36 # v3.0.2
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || github.base_ref || 'main' }}
+          filters: |
+            linux:
+              - 'services/communication-service/Tether.LinuxDaemon/**'
+              - 'services/pam-tether/**'
+              - 'installer/linux/**'
+              - 'tools/tetherctl/**'
+              - 'scripts/install-linux.sh'
+              - 'tests/Tether.LinuxTests/**'
+              - 'shared/**'
+              - 'services/event-bus/**'
+              - 'Tether.slnx'
+              - 'Directory.Build.*'
+              - 'global.json'
+              - '.github/workflows/**'
+            windows:
+              - 'services/communication-service/Tether.CommunicationService/**'
+              - 'services/communication-service/Tether.SessionHelper/**'
+              - 'apps/desktop-ui/**'
+              - 'TetherCredentialProvider/**'
+              - 'services/trust-engine/**'
+              - 'services/recovery-engine/**'
+              - 'services/enforcement-engine/**'
+              - 'services/panic-engine/**'
+              - 'installer/windows/**'
+              - 'installer/Tether.iss'
+              - 'build_debug.bat'
+              - 'tests/Tether.Tests/**'
+              - 'tests/Tether.NativeTests/**'
+              - 'shared/**'
+              - 'services/event-bus/**'
+              - 'Tether.slnx'
+              - 'Directory.Build.*'
+              - 'global.json'
+              - '.github/workflows/**'
+            android:
+              - 'apps/android-companion/app/**'
+              - 'apps/android-companion/gradle/**'
+              - 'apps/android-companion/*.gradle*'
+              - 'apps/android-companion/gradle.properties'
+              - 'apps/android-companion/gradlew*'
+              - '.github/workflows/**'
+
   linux-daemon:
     name: Linux daemon build and tests
+    needs: detect-changes
+    if: needs.detect-changes.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -145,6 +219,8 @@ jobs:
 
   linux-arm64-release:
     name: Linux ARM64 self-contained release bundle
+    needs: detect-changes
+    if: needs.detect-changes.outputs.linux == 'true'
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout
@@ -193,6 +269,8 @@ jobs:
 
   windows:
     name: Windows service, desktop, Credential Provider, and tests
+    needs: detect-changes
+    if: needs.detect-changes.outputs.windows == 'true'
     runs-on: windows-2025
     steps:
       - name: Checkout
@@ -269,6 +347,8 @@ jobs:
 
   android:
     name: Android companion build and unit tests
+    needs: detect-changes
+    if: needs.detect-changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout

@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.EventLog;
 using System;
 using System.ServiceProcess;
 using Tether.CommunicationService;
@@ -39,7 +40,9 @@ if (runningAsService)
         logging.AddEventLog(settings =>
         {
             settings.SourceName = "TetherCommService";
+            settings.LogName = "Application";
         });
+        logging.AddFilter<EventLogLoggerProvider>("Tether.CommunicationService.Security.TetherSecurityAudit", LogLevel.Information);
     });
 }
 
@@ -47,6 +50,7 @@ var host = builder
     .ConfigureServices((ctx, services) =>
     {
         services.AddSingleton<ITetherLogger, SerilogTetherLogger>();
+        services.AddSingleton<TetherSecurityAudit>();
         services.AddSingleton<IEventBus>(sp =>
             new InMemoryEventBus(sp.GetRequiredService<ITetherLogger>()));
 

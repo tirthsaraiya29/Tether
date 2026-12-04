@@ -23,7 +23,8 @@ public class LinuxTrustStoreTests : IDisposable
         {
             DataDir = _testDir,
             RunDir = Path.Combine(_testDir, "run"),
-            LogDir = Path.Combine(_testDir, "log")
+            LogDir = Path.Combine(_testDir, "log"),
+            AllowSoftwareSealingForTests = true,
         };
         _logger = new SerilogTetherLogger();
     }
@@ -158,7 +159,7 @@ public class LinuxTrustStoreTests : IDisposable
             sealedKey.AsSpan(0, 4).SequenceEqual("T2LN"u8) ||
             sealedKey.AsSpan(0, 4).SequenceEqual("S3LN"u8));
 
-        byte[] unsealedKey = Tpm2LinuxSealer.UnsealSecret(sealedKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"));
+        byte[] unsealedKey = Tpm2LinuxSealer.UnsealSecret(sealedKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"), allowSoftwareFallbackForTests: true);
         try
         {
             Assert.Equal(32, unsealedKey.Length);

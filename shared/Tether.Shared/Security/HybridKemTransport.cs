@@ -19,8 +19,8 @@ public static class HybridKemExchange
     public const int MlKem768PublicKeyBytes = 1184;
     public const int MlKem768CiphertextBytes = 1088;
 
-    private static readonly byte[] SaltDomain = Encoding.UTF8.GetBytes("Tether-Hybrid-X25519-MLKEM768-v1");
-    private static readonly byte[] InfoBytes = Encoding.UTF8.GetBytes("Tether-Hybrid-Session-Keys-v1");
+    private static readonly byte[] SaltDomain = Encoding.UTF8.GetBytes("Tether-Hybrid-X25519-MLKEM768-SHA512-v2");
+    private static readonly byte[] InfoBytes = Encoding.UTF8.GetBytes("Tether-Hybrid-Session-Keys-SHA512-v2");
 
     public static (string ServerX25519PubB64, string MlKemCiphertextB64, HybridSessionCipher Cipher) ServerEncapsulate(
         string clientX25519PubB64,
@@ -68,7 +68,7 @@ public static class HybridKemExchange
             Buffer.BlockCopy(x25519Shared, 0, ikm, 0, 32);
             Buffer.BlockCopy(mlKemShared, 0, ikm, 32, 32);
 
-            using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA512))
             {
                 sha.AppendData(SaltDomain);
                 sha.AppendData(hostSpkiDer);
@@ -76,7 +76,7 @@ public static class HybridKemExchange
                 salt = sha.GetHashAndReset();
             }
 
-            HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, okm, salt, InfoBytes);
+            HKDF.DeriveKey(HashAlgorithmName.SHA512, ikm, okm, salt, InfoBytes);
             Buffer.BlockCopy(okm, 0, c2sKey, 0, 32);
             Buffer.BlockCopy(okm, 32, s2cKey, 0, 32);
 

@@ -1,7 +1,7 @@
 package com.tether.phone
 
 import org.bouncycastle.crypto.agreement.X25519Agreement
-import org.bouncycastle.crypto.digests.SHA256Digest
+import org.bouncycastle.crypto.digests.SHA512Digest
 import org.bouncycastle.crypto.generators.HKDFBytesGenerator
 import org.bouncycastle.crypto.generators.MLKEMKeyPairGenerator
 import org.bouncycastle.crypto.generators.X25519KeyPairGenerator
@@ -28,8 +28,8 @@ class HybridKemClient {
     companion object {
         private const val X25519_KEY_BYTES = 32
         private const val MLKEM_768_CT_BYTES = 1088
-        private val SALT_DOMAIN = "Tether-Hybrid-X25519-MLKEM768-v1".toByteArray(StandardCharsets.UTF_8)
-        private val INFO_BYTES = "Tether-Hybrid-Session-Keys-v1".toByteArray(StandardCharsets.UTF_8)
+        private val SALT_DOMAIN = "Tether-Hybrid-X25519-MLKEM768-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
+        private val INFO_BYTES = "Tether-Hybrid-Session-Keys-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
     }
 
     private val x25519Priv: X25519PrivateKeyParameters
@@ -89,13 +89,13 @@ class HybridKemClient {
             System.arraycopy(x25519Shared, 0, ikm, 0, 32)
             System.arraycopy(mlKemShared, 0, ikm, 32, 32)
 
-            val sha = MessageDigest.getInstance("SHA-256")
+            val sha = MessageDigest.getInstance("SHA-512")
             sha.update(SALT_DOMAIN)
             sha.update(hostSpkiDer)
             sha.update(phoneSpkiDer)
             salt = sha.digest()
 
-            val hkdf = HKDFBytesGenerator(SHA256Digest())
+            val hkdf = HKDFBytesGenerator(SHA512Digest())
             hkdf.init(HKDFParameters(ikm, salt, INFO_BYTES))
             hkdf.generateBytes(okm, 0, 64)
 

@@ -43,6 +43,11 @@ public sealed class LinuxDaemonConfig
     [JsonPropertyName("autoStartSessionHelper")]
     public bool AutoStartSessionHelper { get; set; } = true;
 
+    // Test-only opt-in. JsonIgnore prevents production configuration files from enabling
+    // software sealing; production services always require TPM 2.0.
+    [JsonIgnore]
+    public bool AllowSoftwareSealingForTests { get; set; } = false;
+
     public static LinuxDaemonConfig Load(string? customPath = null)
     {
         string path = customPath ?? (File.Exists(DefaultSystemConfigPath)

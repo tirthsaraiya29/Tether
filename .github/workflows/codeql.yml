@@ -6,6 +6,7 @@ on:
       - main
       - canary
       - beta
+      - v2.0.0
   pull_request:
     branches:
       - main
@@ -46,13 +47,24 @@ jobs:
               - '**/CMakeLists.txt'
               - '**/*.vcxproj'
               - '**/*.vcxproj.filters'
+              - '**/*.props'
+              - '**/*.targets'
             csharp:
               - '**/*.cs'
               - '**/*.csx'
               - '**/*.csproj'
               - '**/*.sln'
+              - '**/*.slnx'
+              - '**/*.props'
+              - '**/*.targets'
+              - '**/Directory.Build.*'
+              - 'global.json'
             kotlin:
-              - 'apps/android-companion/**'
+              - 'apps/android-companion/app/src/**'
+              - 'apps/android-companion/gradle/**'
+              - 'apps/android-companion/*.gradle*'
+              - 'apps/android-companion/gradle.properties'
+              - 'apps/android-companion/gradlew*'
               - '**/*.kt'
               - '**/*.kts'
               - '**/*.java'

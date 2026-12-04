@@ -40,16 +40,16 @@ class ProductionSecurityEngine {
 
     companion object {
         private const val TAG = "ProductionSecurityEngine"
-        private const val EC_IDENTITY_ALIAS = "TetherIdentityKey_v2"
-        private const val LEGACY_EC_IDENTITY_ALIAS = "TetherIdentityKey_v1"
-        private const val UNLOCK_KEY_ALIAS = "TetherUnlockKey_v1"
-        private const val STORAGE_KEY_ALIAS = "TetherStorageKey_v2"
+        private const val EC_IDENTITY_ALIAS = "TetherIdentityKey_v3"
+        private const val LEGACY_EC_IDENTITY_ALIAS = "TetherIdentityKey_v2"
+        private const val UNLOCK_KEY_ALIAS = "TetherUnlockKey_v2"
+        private const val STORAGE_KEY_ALIAS = "TetherStorageKey_v3"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val PREFS_NAME = "tether_secure_prefs"
         private const val PINNED_WINDOWS_KEY_PREF = "pinned_windows_public_key_enc"
         private const val SECURITY_MIGRATION_VERSION_KEY = "security_migration_version"
         private const val FRESH_PAIRING_REQUIRED_KEY = "fresh_pairing_required"
-        private const val CURRENT_SECURITY_MIGRATION_VERSION = 1
+        private const val CURRENT_SECURITY_MIGRATION_VERSION = 2
 
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
@@ -70,35 +70,14 @@ class ProductionSecurityEngine {
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
     }
 
-    /**
-     * Prefer StrongBox when available, but do not make it a launch requirement. StrongBox
-     * implementations support a smaller set of key authorizations than the regular
-     * AndroidKeyStore provider. In particular, some reject raw ECDSA (DIGEST_NONE), which
-     * TLS 1.3 needs for CertificateVerify. Retry the same key policy in the default
-     * AndroidKeyStore security level only for an explicit StrongBox-unavailable condition
-     * or a provider-reported unsupported-digest failure. All other failures remain fatal.
-     */
-    private fun <T> generateWithStrongBoxFallback(generate: (useStrongBox: Boolean) -> T): T {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return generate(false)
-        return try {
-            generate(true)
-        } catch (strongBoxError: Exception) {
-            // StrongBox is optional. Some vendors report unsupported algorithms or transient
-            // StrongBox failures as generic provider exceptions. Retry the identical key policy
-            // with the default AndroidKeyStore security level; do not weaken key parameters.
-            Log.w(
-                TAG,
-                "StrongBox key provisioning failed; retrying the unchanged policy with the default AndroidKeyStore security level.",
-                strongBoxError,
-            )
-            try {
-                generate(false)
-            } catch (fallbackError: Exception) {
-                fallbackError.addSuppressed(strongBoxError)
-                throw fallbackError
-            }
+    /** StrongBox is mandatory. There is no TEE/software fallback for Tether-managed keys. */
+    private fun <T> generateWithStrongBox(generate: (useStrongBox: Boolean) -> T): T {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            "Tether requires Android 9 or later with StrongBox Keymaster support."
         }
+        return generate(true)
     }
+
     /**
      * One-time v1.2.5 migration. Removes only the explicitly obsolete v1 host identity
      * alias, the encrypted PC pin, and cached state for the previous PC. Current v2
@@ -114,6 +93,9 @@ class ProductionSecurityEngine {
         val hadLegacyIdentity = keyStore.containsAlias(LEGACY_EC_IDENTITY_ALIAS)
         val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || hadLegacyIdentity
         if (hadLegacyIdentity) keyStore.deleteEntry(LEGACY_EC_IDENTITY_ALIAS)
+        if (keyStore.containsAlias("TetherIdentityKey_v1")) keyStore.deleteEntry("TetherIdentityKey_v1")
+        if (keyStore.containsAlias("TetherUnlockKey_v1")) keyStore.deleteEntry("TetherUnlockKey_v1")
+        if (keyStore.containsAlias("TetherStorageKey_v2")) keyStore.deleteEntry("TetherStorageKey_v2")
 
         cachedPublicKeyBytes?.fill(0)
         cachedPinnedKeyBytes?.fill(0)
@@ -162,6 +144,10 @@ class ProductionSecurityEngine {
         try {
             if (keyStore.containsAlias(LEGACY_EC_IDENTITY_ALIAS)) {
                 keyStore.deleteEntry(LEGACY_EC_IDENTITY_ALIAS)
+                cachedPublicKeyBytes = null
+            }
+            if (keyStore.containsAlias("TetherIdentityKey_v1")) {
+                keyStore.deleteEntry("TetherIdentityKey_v1")
                 cachedPublicKeyBytes = null
             }
         } catch (_: Exception) {}
@@ -240,7 +226,7 @@ class ProductionSecurityEngine {
                 return builder.build()
             }
 
-            generateWithStrongBoxFallback { useStrongBox ->
+            generateWithStrongBox { useStrongBox ->
                 kpg.initialize(createSpec(useStrongBox = useStrongBox))
                 kpg.generateKeyPair()
             }
@@ -273,7 +259,7 @@ class ProductionSecurityEngine {
                 return builder.build()
             }
 
-            generateWithStrongBoxFallback { useStrongBox ->
+            generateWithStrongBox { useStrongBox ->
                 keyGenerator.init(createStorageSpec(useStrongBox = useStrongBox))
                 keyGenerator.generateKey()
             }
@@ -341,7 +327,7 @@ class ProductionSecurityEngine {
             return builder.build()
         }
 
-        generateWithStrongBoxFallback { useStrongBox ->
+        generateWithStrongBox { useStrongBox ->
             kpg.initialize(createSpec(useStrongBox = useStrongBox))
             kpg.generateKeyPair()
         }

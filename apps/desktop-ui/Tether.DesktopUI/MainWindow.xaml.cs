@@ -1,5 +1,5 @@
 ﻿using Tether.DesktopUI.Updates;
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -1618,21 +1618,25 @@ namespace Tether.DesktopUI
             }
         }
 
-        private async void BtnCommitVault_Click(object sender, RoutedEventArgs e)
+        private void BtnCommitVault_Click(object sender, RoutedEventArgs e)
         {
+            if (!IsElevated)
+            {
+                if (TxtVaultBadge != null) TxtVaultBadge.Text = "ADMIN REQUIRED";
+                LogTerminal("Run Tether Desktop UI as administrator to save the TPM-backed Windows account password. No credential was saved.");
+                return;
+            }
+
             IntPtr unmanagedPasswordPtr = IntPtr.Zero;
-            IntPtr unmanagedEntropy = IntPtr.Zero;
             try
             {
-                if (TxtPassword.SecurePassword.Length == 0) return;
+                using var securePassword = TxtPassword.SecurePassword;
+                if (securePassword.Length == 0) return;
+                int byteLength = securePassword.Length * 2;
+                unmanagedPasswordPtr = Marshal.SecureStringToGlobalAllocUnicode(securePassword);
 
-                int plainTextLength = TxtPassword.SecurePassword.Length;
-                int byteLength = plainTextLength * 2;
-                unmanagedPasswordPtr = Marshal.SecureStringToGlobalAllocUnicode(TxtPassword.SecurePassword);
-                string plainPassword = Marshal.PtrToStringUni(unmanagedPasswordPtr) ?? "";
-
-                // Pre-save credential validation across candidate username and domain combinations
-                if (!WindowsAccountDetector.ValidateCredentials(plainPassword, _currentAccountInfo, out string validationError))
+                // Validate directly from a temporary unmanaged SecureString buffer; never materialize the password as a managed string.
+                if (!WindowsAccountDetector.ValidateCredentials(securePassword, _currentAccountInfo, out string validationError))
                 {
                     if (TxtVaultBadge != null) TxtVaultBadge.Text = "INCORRECT PASSWORD";
                     if (TxtVaultValidationMsg != null)
@@ -1649,85 +1653,32 @@ namespace Tether.DesktopUI
                     TxtVaultValidationMsg.Visibility = Visibility.Collapsed;
                 }
 
-                byte[] entropyBytes = Encoding.UTF8.GetBytes("Tether_System_Bound_Vault_v1");
-                unmanagedEntropy = Marshal.AllocHGlobal(entropyBytes.Length);
-                Marshal.Copy(entropyBytes, 0, unmanagedEntropy, entropyBytes.Length);
-
-                DATA_BLOB dataIn = new DATA_BLOB { cbData = byteLength, pbData = unmanagedPasswordPtr };
-                DATA_BLOB dataOut = new DATA_BLOB();
-                DATA_BLOB entropy = new DATA_BLOB { cbData = entropyBytes.Length, pbData = unmanagedEntropy };
-
-                if (CryptProtectData(ref dataIn, "TetherCredentialProviderSecret", ref entropy, IntPtr.Zero, IntPtr.Zero, 0x5, ref dataOut))
+                byte[] plaintextBytes = new byte[byteLength];
+                Marshal.Copy(unmanagedPasswordPtr, plaintextBytes, 0, byteLength);
+                byte[] protectedPayload = Array.Empty<byte>();
+                try { protectedPayload = WindowsTpmCng.WrapCredential(plaintextBytes); }
+                finally { CryptographicOperations.ZeroMemory(plaintextBytes); }
+                try
                 {
-                    try
-                    {
-                        byte[] protectedPayload = new byte[dataOut.cbData];
-                        Marshal.Copy(dataOut.pbData, protectedPayload, 0, dataOut.cbData);
-
-                        string hexPayload = Convert.ToHexString(protectedPayload);
-                        bool saved = false;
-
-                        if (IsElevated)
-                        {
-                            WriteVaultToRegistry(protectedPayload);
-                            saved = true;
-                        }
-                        else
-                        {
-                            // Try saving via the background service over authenticated named pipe
-                            var vaultEvt = new TetherEvent
-                            {
-                                EventType = TetherEventType.VAULT_UPDATE,
-                                Source = "DesktopUI",
-                                PayloadJson = JsonSerializer.Serialize(new
-                                {
-                                    hexPayload = hexPayload,
-                                    username = Environment.UserName,
-                                    domain = Environment.UserDomainName
-                                })
-                            };
-                            saved = await DispatchServiceBusPipeAsync(vaultEvt, expectVaultAck: true);
-
-                            if (!saved)
-                            {
-                                LogTerminal("Tether service is unavailable. Start or restart the Tether service, then retry. The credential was not placed on a command line or saved.");
-                                if (TxtVaultBadge != null) TxtVaultBadge.Text = "FAILED TO SAVE";
-                                return;
-                            }
-                        }
-
-                        if (saved)
-                        {
-                            if (TxtVaultBadge != null) TxtVaultBadge.Text = "PASSWORD SAVED";
-                            if (TxtVaultValidationMsg != null) TxtVaultValidationMsg.Visibility = Visibility.Collapsed;
-                            LogTerminal(_currentAccountInfo.IsMicrosoftAccount
-                                ? $"Microsoft Account password saved securely for {_currentAccountInfo.DisplayIdentity}."
-                                : "Windows password saved securely.");
-                            TxtPassword.Clear();
-                        }
-                        else
-                        {
-                            if (TxtVaultBadge != null) TxtVaultBadge.Text = "FAILED TO SAVE";
-                            LogTerminal("Could not save Windows password.");
-                        }
-                    }
-                    finally
-                    {
-                        if (dataOut.pbData != IntPtr.Zero) LocalFree(dataOut.pbData);
-                    }
+                    WriteVaultToRegistry(protectedPayload);
+                    if (TxtVaultBadge != null) TxtVaultBadge.Text = "PASSWORD SAVED";
+                    if (TxtVaultValidationMsg != null) TxtVaultValidationMsg.Visibility = Visibility.Collapsed;
+                    LogTerminal(_currentAccountInfo.IsMicrosoftAccount
+                        ? $"Microsoft Account password saved with TPM 2.0 protection for {_currentAccountInfo.DisplayIdentity}."
+                        : "Windows password saved with TPM 2.0 protection.");
+                    TxtPassword.Clear();
                 }
+                finally { CryptographicOperations.ZeroMemory(protectedPayload); }
             }
-            catch (Exception ex) { LogTerminal($"Could not save password: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                if (TxtVaultBadge != null) TxtVaultBadge.Text = "TPM VAULT ERROR";
+                LogTerminal($"Could not save Windows password using TPM 2.0 protection ({ex.GetType().Name}).");
+            }
             finally
             {
-                if (unmanagedEntropy != IntPtr.Zero)
-                {
-                    Marshal.FreeHGlobal(unmanagedEntropy);
-                }
                 if (unmanagedPasswordPtr != IntPtr.Zero)
                 {
-                    byte[] zeroBuffer = new byte[TxtPassword.SecurePassword.Length * 2];
-                    Marshal.Copy(zeroBuffer, 0, unmanagedPasswordPtr, zeroBuffer.Length);
                     Marshal.ZeroFreeGlobalAllocUnicode(unmanagedPasswordPtr);
                 }
             }
@@ -2006,29 +1957,16 @@ namespace Tether.DesktopUI
                 return;
             }
 
-            IntPtr unmanagedPasswordPtr = IntPtr.Zero;
             bool winPwdOk = false;
             string recoveryError = string.Empty;
             try
             {
-                unmanagedPasswordPtr = Marshal.SecureStringToGlobalAllocUnicode(TxtForgotWindowsPassword.SecurePassword);
-                string pwdStr = Marshal.PtrToStringUni(unmanagedPasswordPtr) ?? "";
-
-                if (WindowsAccountDetector.ValidateCredentials(pwdStr, _currentAccountInfo, out recoveryError))
-                {
-                    winPwdOk = true;
-                }
+                using var securePassword = TxtForgotWindowsPassword.SecurePassword;
+                winPwdOk = WindowsAccountDetector.ValidateCredentials(securePassword, _currentAccountInfo, out recoveryError);
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"Credential verification failed during recovery: {ex.Message}");
-            }
-            finally
-            {
-                if (unmanagedPasswordPtr != IntPtr.Zero)
-                {
-                    Marshal.ZeroFreeGlobalAllocUnicode(unmanagedPasswordPtr);
-                }
+                Debug.WriteLine($"Credential verification failed during recovery: {ex.GetType().Name}");
             }
 
             if (!winPwdOk)
@@ -2829,7 +2767,7 @@ namespace Tether.DesktopUI
                     }
                     if (TxtVaultSecurityNote != null)
                     {
-                        TxtVaultSecurityNote.Text = "Microsoft credentials are encrypted on-device via Windows DPAPI and never transmitted over the network.";
+                        TxtVaultSecurityNote.Text = "Saving requires an elevated Desktop UI. Microsoft credentials are encrypted on-device with the TPM 2.0-backed Windows credential vault and never transmitted over the network.";
                     }
                 }
                 else
@@ -2854,7 +2792,7 @@ namespace Tether.DesktopUI
                     }
                     if (TxtVaultSecurityNote != null)
                     {
-                        TxtVaultSecurityNote.Text = "Credentials are encrypted on-device via Windows DPAPI and never transmitted over the network.";
+                        TxtVaultSecurityNote.Text = "Saving requires an elevated Desktop UI. Credentials are encrypted on-device with the TPM 2.0-backed Windows credential vault and never transmitted over the network.";
                     }
                 }
 
