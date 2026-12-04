@@ -13,6 +13,7 @@ using Tether.CommunicationService.Protocol;
 using Tether.CommunicationService.Security;
 using Tether.CommunicationService.Trust;
 using Tether.EventBus;
+using Tether.Shared.Security;
 using Xunit;
 
 namespace Tether.Tests;
