@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Tether.LinuxDaemon.Discovery;
+using Tether.Shared.Security;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 using Xunit;
@@ -19,6 +20,8 @@ public class DiscoveryTests
         public string DeviceName => "FedoraHost";
         public byte[] GetPublicKeySpkiDer() => Array.Empty<byte>();
         public string GetPublicKeySpkiBase64() => "";
+        public byte[] GetPqcPublicKeyBytes() => new byte[MlDsa65Signature.PublicKeySizeBytes];
+        public byte[] SignPqc(byte[] message) => throw new NotImplementedException();
     }
 
     [Theory]
