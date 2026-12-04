@@ -20,6 +20,7 @@ using Tether.CommunicationService.Trust;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 using Tether.Shared.Network;
 using Tether.TrustEngine;
 using Tether.PanicEngine;
@@ -568,8 +569,6 @@ public sealed class Worker : BackgroundService
         using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
             Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
         FallbackCredentialStore.EnsureVaultRegistryProtection(baseKey);
-        if (FallbackCredentialStore.PurgeLegacyVault(baseKey))
-            _tetherLogger.Warning("Removed obsolete root-level credential copies after securing the TPM-backed Secrets vault.");
     }
 
     private void SyncFallbackAuthRegistry()
@@ -596,5 +595,7 @@ public sealed class Worker : BackgroundService
         rootKey.SetValue("MasterAuthType", (int)type, Microsoft.Win32.RegistryValueKind.DWord);
         rootKey.Flush();
         if (payload != null) CryptographicOperations.ZeroMemory(payload);
+        if (FallbackCredentialStore.PurgeLegacyVault(baseKey))
+            _tetherLogger.Warning("Removed obsolete root-level credential copies after TPM migration.");
     }
 }

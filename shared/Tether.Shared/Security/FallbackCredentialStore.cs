@@ -184,7 +184,8 @@ public static class FallbackCredentialStore
             (typeValue != (int)FallbackAuthType.Pin && typeValue != (int)FallbackAuthType.Password))
             return false;
 
-        byte[]? legacy = (secrets.GetValue("FallbackAuthPayload") ?? secrets.GetValue("MasterAuthPayload")) as byte[];
+        byte[]? legacy = (secrets.GetValue("FallbackAuthPayload") ?? secrets.GetValue("MasterAuthPayload") ??
+                          root.GetValue("FallbackAuthPayload") ?? root.GetValue("MasterAuthPayload")) as byte[];
         if (legacy == null || legacy.Length == 0 || WindowsTpmCng.IsTpmWrapped(legacy)) return false;
 
         byte[]? raw = null;
