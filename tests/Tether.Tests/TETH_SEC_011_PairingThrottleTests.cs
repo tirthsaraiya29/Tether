@@ -10,6 +10,7 @@ using Tether.CommunicationService.Protocol;
 using Tether.CommunicationService.Security;
 using Tether.CommunicationService.Trust;
 using Tether.EventBus;
+using Tether.Shared.Security;
 using Xunit;
 
 namespace Tether.Tests;
@@ -47,6 +48,7 @@ public class TETH_SEC_011_PairingThrottleTests
         }
         finally
         {
+            CryptographicOperations.ZeroMemory(phonePqcSeed);
             identity.Dispose();
             try { Directory.Delete(dir, true); } catch { }
         }
@@ -61,6 +63,8 @@ public class TETH_SEC_011_PairingThrottleTests
         var statuses = new ConcurrentBag<string>();
         string phoneSpki = Convert.ToBase64String(phoneKey.ExportSubjectPublicKeyInfo());
         string hostSpki = identity.GetPublicKeySpkiBase64();
+        byte[] phonePqcSeed = MlDsa65Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(phonePqcSeed));
 
         try
         {
@@ -76,7 +80,12 @@ public class TETH_SEC_011_PairingThrottleTests
                     new byte[] { 1, 2, 3, 4 },
                     phoneCapabilities: "",
                     source: "192.0.2.40",
-                    pakeVersion: PakeProtocol.Version);
+                    pakeVersion: PakeProtocol.Version,
+                    pqc: true,
+                    hybridX25519Pub: Convert.ToBase64String(new byte[32]),
+                    hybridMlKem768Ct: Convert.ToBase64String(new byte[1088]),
+                    phonePqcPublicKeyBase64: phonePqcPublicKey,
+                    clientNonce: new byte[32]);
 
                 statuses.Add(result.response.Status);
             });

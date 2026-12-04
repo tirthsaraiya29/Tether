@@ -233,7 +233,7 @@ public class TETH_SEC_016_PakePairingTests
         correctPhone.ValidateServerRound1AndCreateRound2(failed.RetryRound1!);
         var (r2, r3, sig) = correctPhone.Complete(retryServerRound2!, pending.TranscriptHash, pending.RequestId);
 
-        var success = fixture.Manager.CompletePake(pending.RequestId, r2, r3, sig, phone.SignPqc());
+        var success = fixture.Manager.CompletePake(pending.RequestId, r2, r3, sig, correctPhone.SignPqc());
         Assert.True(success.Success, success.Reason);
         Assert.Single(fixture.Trust.All());
     }
