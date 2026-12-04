@@ -576,6 +576,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             val pubB64 = prefs.getString("pending_win_ec_pub_key", null)
             if (!pubB64.isNullOrBlank()) try { pendingWinEcPubKey = Base64.decode(pubB64, Base64.NO_WRAP) } catch (_: Exception) {}
         }
+        if (pendingWinPqcPubKey == null) {
+            val pqcPubB64 = prefs.getString("pending_win_pqc_pub_key", null)
+            if (!pqcPubB64.isNullOrBlank()) try { pendingWinPqcPubKey = Base64.decode(pqcPubB64, Base64.NO_WRAP) } catch (_: Exception) {}
+        }
         if (pendingTranscriptHash == null) {
             val hashB64 = prefs.getString("pending_transcript_hash", null)
             if (!hashB64.isNullOrBlank()) try { pendingTranscriptHash = Base64.decode(hashB64, Base64.NO_WRAP) } catch (_: Exception) {}
