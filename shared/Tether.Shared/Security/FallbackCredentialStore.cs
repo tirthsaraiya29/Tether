@@ -32,102 +32,152 @@ public static class FallbackCredentialStore
     public static readonly byte[] SystemBoundEntropy = "Tether_System_Bound_Vault_v1"u8.ToArray();
     public static readonly byte[] Magic = "TMAP"u8.ToArray(); // Tether Mode Auth Payload
 
-    public static byte[] CreatePayload(string credential, FallbackAuthType type)
+    public static byte[] CreatePayload(string credential, FallbackAuthType type) =>
+        CreatePayloadCore(credential, type, WindowsTpmCng.WrapFallbackAuth);
+
+    internal static byte[] CreatePayloadForTesting(string credential, FallbackAuthType type, Func<byte[], byte[]> wrap) =>
+        CreatePayloadCore(credential, type, wrap);
+
+    private static byte[] CreatePayloadCore(string credential, FallbackAuthType type, Func<byte[], byte[]> wrap)
     {
+        ArgumentNullException.ThrowIfNull(credential);
+        ArgumentNullException.ThrowIfNull(wrap);
+        if (type is not (FallbackAuthType.Pin or FallbackAuthType.Password))
+            throw new ArgumentOutOfRangeException(nameof(type));
+
         byte[] salt = RandomNumberGenerator.GetBytes(16);
-        const int iterations = 100_000;
         byte[] credUtf8 = Encoding.UTF8.GetBytes(credential);
-
-        byte[] hash = Rfc2898DeriveBytes.Pbkdf2(
-            credUtf8,
-            salt,
-            iterations,
-            HashAlgorithmName.SHA256,
-            32
-        );
-        CryptographicOperations.ZeroMemory(credUtf8);
-
-        // Raw payload layout:
-        // Offset 0..3:  Magic (4 bytes) "TMAP"
-        // Offset 4:     Type (1 byte: 1=Pin, 2=Password)
-        // Offset 5:     SaltLen (1 byte: 16)
-        // Offset 6..21: Salt (16 bytes)
-        // Offset 22..25: Iterations (4 bytes LE: 100,000)
-        // Offset 26:    HashLen (1 byte: 32)
-        // Offset 27..58: Hash (32 bytes)
-        byte[] raw = new byte[4 + 1 + 1 + 16 + 4 + 1 + 32];
-        Buffer.BlockCopy(Magic, 0, raw, 0, 4);
-        raw[4] = (byte)type;
-        raw[5] = 16;
-        Buffer.BlockCopy(salt, 0, raw, 6, 16);
-        BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(22, 4), iterations);
-        raw[26] = 32;
-        Buffer.BlockCopy(hash, 0, raw, 27, 32);
-
-        CryptographicOperations.ZeroMemory(hash);
-
-        // Protect with DPAPI local machine scope using system bound entropy
-        byte[] protectedBlob = ProtectedData.Protect(
-            raw,
-            SystemBoundEntropy,
-            DataProtectionScope.LocalMachine
-        );
-
-        CryptographicOperations.ZeroMemory(raw);
-        return protectedBlob;
+        byte[] hash = Array.Empty<byte>();
+        byte[] raw = new byte[59];
+        try
+        {
+            const int iterations = 100_000;
+            hash = Rfc2898DeriveBytes.Pbkdf2(credUtf8, salt, iterations, HashAlgorithmName.SHA256, 32);
+            Buffer.BlockCopy(Magic, 0, raw, 0, 4);
+            raw[4] = (byte)type;
+            raw[5] = 16;
+            Buffer.BlockCopy(salt, 0, raw, 6, 16);
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(22, 4), iterations);
+            raw[26] = 32;
+            Buffer.BlockCopy(hash, 0, raw, 27, 32);
+            return wrap(raw);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(salt);
+            CryptographicOperations.ZeroMemory(credUtf8);
+            CryptographicOperations.ZeroMemory(hash);
+            CryptographicOperations.ZeroMemory(raw);
+        }
     }
 
-    public static bool VerifyPayload(string credential, byte[] protectedPayload, FallbackAuthType expectedType)
+    public static bool VerifyPayload(string credential, byte[] protectedPayload, FallbackAuthType expectedType) =>
+        VerifyPayloadCore(credential, protectedPayload, expectedType, WindowsTpmCng.UnwrapFallbackAuth);
+
+    internal static bool VerifyPayloadForTesting(string credential, byte[] protectedPayload, FallbackAuthType expectedType, Func<byte[], byte[]> unwrap) =>
+        VerifyPayloadCore(credential, protectedPayload, expectedType, unwrap);
+
+    private static bool VerifyPayloadCore(string credential, byte[] protectedPayload, FallbackAuthType expectedType, Func<byte[], byte[]> unwrap)
+    {
+        byte[]? raw = null;
+        byte[]? salt = null;
+        byte[]? storedHash = null;
+        byte[]? credUtf8 = null;
+        byte[]? computedHash = null;
+        try
+        {
+            if (protectedPayload == null || protectedPayload.Length == 0 || string.IsNullOrEmpty(credential))
+                return false;
+            raw = unwrap(protectedPayload);
+            if (!IsValidRawPayload(raw, expectedType)) return false;
+
+            salt = raw.AsSpan(6, 16).ToArray();
+            int iterations = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(22, 4));
+            storedHash = raw.AsSpan(27, 32).ToArray();
+            credUtf8 = Encoding.UTF8.GetBytes(credential);
+            computedHash = Rfc2898DeriveBytes.Pbkdf2(credUtf8, salt, iterations, HashAlgorithmName.SHA256, 32);
+            return CryptographicOperations.FixedTimeEquals(computedHash, storedHash);
+        }
+        catch { return false; }
+        finally
+        {
+            if (raw != null) CryptographicOperations.ZeroMemory(raw);
+            if (salt != null) CryptographicOperations.ZeroMemory(salt);
+            if (storedHash != null) CryptographicOperations.ZeroMemory(storedHash);
+            if (credUtf8 != null) CryptographicOperations.ZeroMemory(credUtf8);
+            if (computedHash != null) CryptographicOperations.ZeroMemory(computedHash);
+        }
+    }
+
+    private static bool IsValidRawPayload(byte[]? raw, FallbackAuthType expectedType)
+    {
+        if (raw == null || raw.Length != 59 || !raw.AsSpan(0, 4).SequenceEqual(Magic)) return false;
+        if (raw[4] != (byte)expectedType || raw[5] != 16 || raw[26] != 32) return false;
+        int iterations = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(22, 4));
+        return iterations >= 100_000 && iterations <= 2_000_000;
+    }
+
+    public static bool IsValidProtectedPayload(byte[]? protectedPayload, FallbackAuthType expectedType) =>
+        IsValidProtectedPayloadCore(protectedPayload, expectedType, WindowsTpmCng.UnwrapFallbackAuth);
+
+    internal static bool IsValidProtectedPayloadForTesting(byte[]? protectedPayload, FallbackAuthType expectedType, Func<byte[], byte[]> unwrap) =>
+        IsValidProtectedPayloadCore(protectedPayload, expectedType, unwrap);
+
+    private static bool IsValidProtectedPayloadCore(byte[]? protectedPayload, FallbackAuthType expectedType, Func<byte[], byte[]> unwrap)
     {
         byte[]? raw = null;
         try
         {
-            raw = ProtectedData.Unprotect(
-                protectedPayload,
-                SystemBoundEntropy,
-                DataProtectionScope.LocalMachine
-            );
-
-            if (raw.Length < 59) return false;
-            if (!raw.AsSpan(0, 4).SequenceEqual(Magic)) return false;
-
-            byte type = raw[4];
-            if (expectedType != FallbackAuthType.None && type != (byte)expectedType) return false;
-
-            byte saltLen = raw[5];
-            if (saltLen != 16) return false;
-            byte[] salt = raw.AsSpan(6, 16).ToArray();
-
-            int iterations = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(22, 4));
-            if (iterations < 1000 || iterations > 2_000_000) return false;
-
-            byte hashLen = raw[26];
-            if (hashLen != 32) return false;
-            byte[] storedHash = raw.AsSpan(27, 32).ToArray();
-
-            byte[] credUtf8 = Encoding.UTF8.GetBytes(credential);
-            byte[] computedHash = Rfc2898DeriveBytes.Pbkdf2(
-                credUtf8,
-                salt,
-                iterations,
-                HashAlgorithmName.SHA256,
-                32
-            );
-            CryptographicOperations.ZeroMemory(credUtf8);
-
-            bool matches = CryptographicOperations.FixedTimeEquals(computedHash, storedHash);
-
-            CryptographicOperations.ZeroMemory(computedHash);
-            CryptographicOperations.ZeroMemory(storedHash);
-            return matches;
+            if (protectedPayload == null || protectedPayload.Length == 0 ||
+                (expectedType != FallbackAuthType.Pin && expectedType != FallbackAuthType.Password))
+                return false;
+            raw = unwrap(protectedPayload);
+            return IsValidRawPayload(raw, expectedType);
         }
-        catch
-        {
+        catch { return false; }
+        finally { if (raw != null) CryptographicOperations.ZeroMemory(raw); }
+    }
+
+    /// <summary>
+    /// One-time migration of legacy DPAPI fallback verifiers. DPAPI is accepted only as
+    /// migration input; every successful migration rewrites both registry aliases using
+    /// the dedicated TPM 2.0 wrapping key. No software or DPAPI fallback is used for new writes.
+    /// </summary>
+    public static bool MigrateLegacyFallbackPayloads(RegistryKey? rootKey = null)
+    {
+        var hklm = rootKey ?? Registry.LocalMachine;
+        using var root = hklm.OpenSubKey(RootSubKey, writable: true);
+        if (root == null) return false;
+        using var secrets = hklm.OpenSubKey(SecretSubKey, writable: true);
+        if (secrets == null) return false;
+
+        object? typeObject = secrets.GetValue("FallbackAuthType") ?? secrets.GetValue("MasterAuthType") ??
+                             root.GetValue("FallbackAuthType") ?? root.GetValue("MasterAuthType");
+        if (typeObject is not int typeValue ||
+            (typeValue != (int)FallbackAuthType.Pin && typeValue != (int)FallbackAuthType.Password))
             return false;
+
+        byte[]? legacy = (secrets.GetValue("FallbackAuthPayload") ?? secrets.GetValue("MasterAuthPayload")) as byte[];
+        if (legacy == null || legacy.Length == 0 || WindowsTpmCng.IsTpmWrapped(legacy)) return false;
+
+        byte[]? raw = null;
+        byte[]? wrapped = null;
+        try
+        {
+            raw = ProtectedData.Unprotect(legacy, SystemBoundEntropy, DataProtectionScope.LocalMachine);
+            if (!IsValidRawPayload(raw, (FallbackAuthType)typeValue))
+                throw new CryptographicException("Legacy DPAPI fallback verifier has an invalid format.");
+            wrapped = WindowsTpmCng.WrapFallbackAuth(raw);
+            secrets.SetValue("FallbackAuthPayload", wrapped, RegistryValueKind.Binary);
+            secrets.SetValue("MasterAuthPayload", wrapped, RegistryValueKind.Binary);
+            secrets.Flush();
+            return true;
         }
         finally
         {
+            CryptographicOperations.ZeroMemory(legacy);
             if (raw != null) CryptographicOperations.ZeroMemory(raw);
+            if (wrapped != null) CryptographicOperations.ZeroMemory(wrapped);
         }
     }
 
@@ -160,9 +210,15 @@ public static class FallbackCredentialStore
         finally { if (raw != null) CryptographicOperations.ZeroMemory(raw); }
     }
 
-    public static void SaveFallbackAuth(byte[] protectedPayload, FallbackAuthType type, RegistryKey? rootKey = null)
+    public static void SaveFallbackAuth(byte[] protectedPayload, FallbackAuthType type, RegistryKey? rootKey = null) =>
+        SaveFallbackAuthCore(protectedPayload, type, rootKey, WindowsTpmCng.UnwrapFallbackAuth);
+
+    internal static void SaveFallbackAuthForTesting(byte[] protectedPayload, FallbackAuthType type, RegistryKey? rootKey, Func<byte[], byte[]> unwrap) =>
+        SaveFallbackAuthCore(protectedPayload, type, rootKey, unwrap);
+
+    private static void SaveFallbackAuthCore(byte[] protectedPayload, FallbackAuthType type, RegistryKey? rootKey, Func<byte[], byte[]> unwrap)
     {
-        if (type != FallbackAuthType.None && !IsValidProtectedPayload(protectedPayload, type))
+        if (type != FallbackAuthType.None && !IsValidProtectedPayloadCore(protectedPayload, type, unwrap))
             throw new ArgumentException("Fallback authentication payload is invalid or does not match its declared type.", nameof(protectedPayload));
 
         var hklm = rootKey ?? Registry.LocalMachine;

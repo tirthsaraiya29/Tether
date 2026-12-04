@@ -12,6 +12,9 @@ public static class WindowsTpmCng
     private const string TrustWrappingKeyName = "TetherTrustWrappingKey_TPM";
     private const string CredentialWrappingKeyName = "TetherCredentialVaultWrappingKey_TPM";
     private const string PqcIdentityWrappingKeyName = "TetherPqcIdentityWrappingKey_TPM";
+    private const string FallbackAuthWrappingKeyName = "TetherFallbackAuthWrappingKey_TPM";
+    private const string PanicIntegrityWrappingKeyName = "TetherPanicIntegrityWrappingKey_TPM";
+    private const string LocalUiTokenWrappingKeyName = "TetherLocalUiTokenWrappingKey_TPM";
     private static readonly byte[] Magic = "T2WN"u8.ToArray();
     private static readonly object KeyGate = new();
 
@@ -21,6 +24,10 @@ public static class WindowsTpmCng
     public static byte[] UnwrapCredential(byte[] blob) => UnwrapSecretWithKey(blob, true, CredentialWrappingKeyName);
     public static byte[] WrapPqcIdentitySeed(byte[] seed) => WrapSecretWithKey(seed, true, PqcIdentityWrappingKeyName);
     public static byte[] UnwrapPqcIdentitySeed(byte[] blob) => UnwrapSecretWithKey(blob, true, PqcIdentityWrappingKeyName);
+    public static byte[] WrapFallbackAuth(byte[] payload) => WrapSecretWithKey(payload, true, FallbackAuthWrappingKeyName);
+    public static byte[] UnwrapFallbackAuth(byte[] blob) => UnwrapSecretWithKey(blob, true, FallbackAuthWrappingKeyName);
+    public static byte[] WrapPanicIntegrityKey(byte[] key) => WrapSecretWithKey(key, true, PanicIntegrityWrappingKeyName);
+    public static byte[] UnwrapPanicIntegrityKey(byte[] blob) => UnwrapSecretWithKey(blob, true, PanicIntegrityWrappingKeyName);
     public static bool IsTpmWrapped(byte[]? blob) => blob is { Length: > 32 } && blob.AsSpan(0, Magic.Length).SequenceEqual(Magic);
 
     private static byte[] WrapSecretWithKey(byte[] plaintext, bool machineKey, string keyName)
