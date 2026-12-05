@@ -51,18 +51,31 @@ public static class PqcHandshakeTranscript
         if (requestId.Length > 128)
             throw new CryptographicException("PQ handshake request identifier exceeds protocol limits.");
 
+        return EncodeCanonicalFields(
+            Domain,
+            Encoding.UTF8.GetBytes(purpose),
+            clientNonce,
+            serverNonce,
+            hostPqcPublicKey,
+            phonePqcPublicKey,
+            hostEcSpki,
+            phoneEcSpki,
+            serverX25519PublicKey,
+            mlKem1024Ciphertext,
+            Encoding.UTF8.GetBytes(requestId));
+    }
+
+    // Kept internal so the .NET and Android suites can assert the same fixed byte-level
+    // golden vector independently of provider-specific ML-DSA key-generation behavior.
+    internal static byte[] EncodeCanonicalFields(params byte[][] fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
         using var output = new MemoryStream();
-        WriteField(output, Domain);
-        WriteField(output, Encoding.UTF8.GetBytes(purpose));
-        WriteField(output, clientNonce);
-        WriteField(output, serverNonce);
-        WriteField(output, hostPqcPublicKey);
-        WriteField(output, phonePqcPublicKey);
-        WriteField(output, hostEcSpki);
-        WriteField(output, phoneEcSpki);
-        WriteField(output, serverX25519PublicKey);
-        WriteField(output, mlKem1024Ciphertext);
-        WriteField(output, Encoding.UTF8.GetBytes(requestId));
+        foreach (byte[] field in fields)
+        {
+            ArgumentNullException.ThrowIfNull(field);
+            WriteField(output, field);
+        }
         return output.ToArray();
     }
 
