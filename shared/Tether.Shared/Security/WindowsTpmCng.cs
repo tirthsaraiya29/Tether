@@ -137,25 +137,32 @@ public static class WindowsTpmCng
         try
         {
             key.SetProperty(new CngProperty("Security Descr", descriptorBytes, CngPropertyOptions.Persist));
-            byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None).GetValue();
-            var verified = new RawSecurityDescriptor(readBack, 0);
+            byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None).GetValue()
+                ?? throw new CryptographicException("TPM local-UI wrapping key security descriptor could not be read back.");
             bool interactiveAllowed = false;
             bool systemAllowed = false;
             bool adminAllowed = false;
-            if (verified.DiscretionaryAcl != null)
+            try
             {
-                foreach (GenericAce ace in verified.DiscretionaryAcl)
+                var verified = new RawSecurityDescriptor(readBack, 0);
+                if (verified.DiscretionaryAcl != null)
                 {
-                    if (ace is not CommonAce common || common.AceQualifier != AceQualifier.AccessAllowed ||
-                        common.SecurityIdentifier == null) continue;
-                    if (common.SecurityIdentifier.Equals(interactiveSid) &&
-                        (common.AccessMask & (int)FileSystemRights.ReadAndExecute) == (int)FileSystemRights.ReadAndExecute)
-                        interactiveAllowed = true;
-                    if (common.SecurityIdentifier.Equals(systemSid)) systemAllowed = true;
-                    if (common.SecurityIdentifier.Equals(adminSid)) adminAllowed = true;
+                    foreach (GenericAce ace in verified.DiscretionaryAcl)
+                    {
+                        if (ace is not CommonAce common || common.AceQualifier != AceQualifier.AccessAllowed ||
+                            common.SecurityIdentifier == null) continue;
+                        if (common.SecurityIdentifier.Equals(interactiveSid) &&
+                            (common.AccessMask & (int)FileSystemRights.ReadAndExecute) == (int)FileSystemRights.ReadAndExecute)
+                            interactiveAllowed = true;
+                        if (common.SecurityIdentifier.Equals(systemSid)) systemAllowed = true;
+                        if (common.SecurityIdentifier.Equals(adminSid)) adminAllowed = true;
+                    }
                 }
             }
-            CryptographicOperations.ZeroMemory(readBack);
+            finally
+            {
+                CryptographicOperations.ZeroMemory(readBack);
+            }
             if (!interactiveAllowed || !systemAllowed || !adminAllowed)
                 throw new CryptographicException("TPM local-UI wrapping key ACL failed read-back verification.");
         }
