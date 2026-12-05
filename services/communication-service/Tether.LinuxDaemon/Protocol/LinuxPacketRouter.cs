@@ -392,6 +392,7 @@ public sealed class LinuxPacketRouter
                     {
                         string challenge = doc.RootElement.TryGetProperty("unlockChallenge", out var ucProp) ? ucProp.GetString() ?? "" : "";
                         string proof = doc.RootElement.TryGetProperty("unlockProof", out var upProp) ? upProp.GetString() ?? "" : "";
+                        string pqcProof = doc.RootElement.TryGetProperty("pqcUnlockProof", out var pupProp) ? pupProp.GetString() ?? "" : "";
                         long timestamp = doc.RootElement.TryGetProperty("timestamp", out var utsProp) &&
                                          utsProp.TryGetInt64(out long unlockTs) ? unlockTs : 0;
 
@@ -406,6 +407,8 @@ public sealed class LinuxPacketRouter
                                 timestamp,
                                 session.Device.UnlockPublicKeySpkiBase64,
                                 session.Device.PublicKeySpkiBase64,
+                                session.Device.PqcPublicKeyBase64,
+                                pqcProof,
                                 out unlockReason);
 
                         if (!authorized)

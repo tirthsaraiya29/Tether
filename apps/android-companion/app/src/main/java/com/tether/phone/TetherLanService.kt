@@ -2648,8 +2648,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     }
 
     /**
-     * Sends the unlock command carrying the signature produced by the biometric-authorized
-     * CryptoObject. Nothing here signs with the identity or unlock private key.
+     * Sends the biometric-authorized ECDSA proof plus an ML-DSA-65 identity proof over the
+     * same fresh challenge transcript. Both are mandatory on the host.
      */
     suspend fun sendUnlockCommand(prepared: PreparedUnlock, signature: ByteArray): Result<Unit> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -2668,18 +2668,26 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     )
                 }
 
-                val cmdJson = JSONObject().apply {
-                    put("type", "COMMAND_EXECUTE")
-                    put("requestId", prepared.requestId)
-                    put("command", "unlock")
-                    put("timestamp", prepared.timestampMs)
-                    put("unlockChallenge", prepared.challenge)
-                    put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
-                }
+                val engine = ProductionSecurityEngine()
+                val pqcSignature = engine.signWithPqcIdentityKey(applicationContext, prepared.transcript)
+                prepared.transcript.fill(0)
+                try {
+                    val cmdJson = JSONObject().apply {
+                        put("type", "COMMAND_EXECUTE")
+                        put("requestId", prepared.requestId)
+                        put("command", "unlock")
+                        put("timestamp", prepared.timestampMs)
+                        put("unlockChallenge", prepared.challenge)
+                        put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
+                        put("pqcUnlockProof", android.util.Base64.encodeToString(pqcSignature, android.util.Base64.NO_WRAP))
+                    }
 
-                transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
-                Log.i(TAG, "Dispatched biometric-authorized unlock (reqId=${sanitizeLog(prepared.requestId)})")
-                Result.success(Unit)
+                    transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
+                    Log.i(TAG, "Dispatched hybrid biometric/PQC unlock (reqId=${sanitizeLog(prepared.requestId)})")
+                    Result.success(Unit)
+                } finally {
+                    pqcSignature.fill(0)
+                }
             } catch (e: Exception) {
                 pendingUnlockRequests.remove(prepared.requestId)
                 Log.e(TAG, "Failed sending biometric unlock: ${e.message}")
