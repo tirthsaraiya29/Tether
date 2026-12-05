@@ -81,7 +81,11 @@ class HybridKemClient {
         return try {
             val agreement = X25519Agreement()
             agreement.init(x25519Priv)
-            agreement.calculateAgreement(X25519PublicKeyParameters(serverXBytes, 0), x25519Shared, 0)
+            try {
+                agreement.calculateAgreement(X25519PublicKeyParameters(serverXBytes, 0), x25519Shared, 0)
+            } catch (e: IllegalStateException) {
+                throw SecurityException("X25519 agreement rejected an invalid or low-order public key", e)
+            }
             // RFC 7748 requires rejecting an all-zero X25519 shared secret.
             if (MessageDigest.isEqual(x25519Shared, ByteArray(X25519_KEY_BYTES))) {
                 throw SecurityException("X25519 produced an all-zero shared secret")
