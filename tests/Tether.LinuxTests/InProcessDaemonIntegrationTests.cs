@@ -200,8 +200,6 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         var hybrid = GenerateHybridKemPublicKeys();
         byte[] phonePqcSeed = MlDsa65Signature.GenerateSeed();
         string phonePqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(phonePqcSeed));
-        byte[] phonePqcSeed = MlDsa65Signature.GenerateSeed();
-        string phonePqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(phonePqcSeed));
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -255,6 +253,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     {
         var (phoneSpkiBase64, phoneKey) = GenerateClientKey();
         var hybrid = GenerateHybridKemPublicKeys();
+        byte[] phonePqcSeed = MlDsa65Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(phonePqcSeed));
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -284,6 +284,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         Assert.Equal("HANDSHAKE_RESPONSE", response.RootElement.GetProperty("type").GetString());
         Assert.Equal("PAIRING_DENIED", response.RootElement.GetProperty("status").GetString());
         Assert.Contains(PakeProtocol.Version, response.RootElement.GetProperty("reason").GetString());
+        CryptographicOperations.ZeroMemory(phonePqcSeed);
 
         string phoneFp = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)!;
         Assert.Null(_trustStore.FindByFingerprint(phoneFp));
