@@ -336,27 +336,41 @@ public static class AuthenticodeVerifier
     /// Verifies the detached ECDSA signature of update-manifest.json raw bytes against the pinned manifest public key.
     /// Fails closed if manifest bytes or signature bytes are missing, corrupted, or signature verification fails.
     /// </summary>
-    public static bool VerifyManifestSignature(byte[] manifestBytes, byte[] signatureBytes, string? pinnedPublicKeySpki = null)
+    public static bool VerifyManifestSignature(byte[] manifestBytes, byte[] signatureBytes, string? pinnedPublicKeySpki = null) =>
+        VerifyManifestSignatureWithPins(
+            manifestBytes,
+            signatureBytes,
+            pinnedPublicKeySpki,
+            PinnedManifestMlDsa65PublicKey);
+
+    /// <summary>
+    /// Verifies a manifest using the configured signature policy. Once an ML-DSA-65 pin
+    /// exists, PQ verification is mandatory and ECDSA is never accepted as a downgrade.
+    /// Before provisioning, only the legacy pinned ECDSA key is accepted.
+    /// </summary>
+    internal static bool VerifyManifestSignatureWithPins(
+        byte[] manifestBytes,
+        byte[] signatureBytes,
+        string? pinnedEcdsaPublicKeySpki,
+        string? pinnedMlDsa65PublicKeyBase64)
     {
-        if (manifestBytes == null || manifestBytes.Length == 0 || signatureBytes == null || signatureBytes.Length == 0)
-        {
+        if (manifestBytes == null || manifestBytes.Length == 0 ||
+            signatureBytes == null || signatureBytes.Length == 0)
             return false;
-        }
+
+        // A provisioned PQ pin changes the policy to PQ-required. Missing, malformed,
+        // or ECDSA-only signatures must fail closed; there is no classical fallback.
+        if (!string.IsNullOrWhiteSpace(pinnedMlDsa65PublicKeyBase64))
+            return VerifyManifestMlDsa65Signature(
+                manifestBytes, signatureBytes, pinnedMlDsa65PublicKeyBase64);
+
+        // Never treat an unpinned ML-DSA signature as an ECDSA signature.
+        if (signatureBytes.Length == MlDsa65ManifestSignature.SignatureSizeBytes)
+            return false;
 
         try
         {
-            // ML-DSA-65 signatures have a fixed 3309-byte raw encoding. Select the PQ
-            // verifier by the exact encoding length; do not downgrade malformed PQ
-            // signatures to ECDSA. ECDSA remains accepted only for legacy releases
-            // until the production ML-DSA-65 key and signed release artifacts are provisioned.
-            if (pinnedPublicKeySpki == null &&
-                signatureBytes.Length == MlDsa65ManifestSignature.SignatureSizeBytes)
-            {
-                return VerifyManifestMlDsa65Signature(
-                    manifestBytes, signatureBytes, PinnedManifestMlDsa65PublicKey);
-            }
-
-            using var ecdsa = CreatePinnedManifestPublicKey(pinnedPublicKeySpki);
+            using var ecdsa = CreatePinnedManifestPublicKey(pinnedEcdsaPublicKeySpki);
             return VerifyManifestSignature(manifestBytes, signatureBytes, ecdsa);
         }
         catch
