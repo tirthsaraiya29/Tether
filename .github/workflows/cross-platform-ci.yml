@@ -77,9 +77,7 @@ jobs:
   runner-route:
     name: Select trusted Windows runner
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
+    permissions: {}
     outputs:
       windows_runner: ${{ steps.route.outputs.windows_runner }}
     steps:
@@ -87,7 +85,7 @@ jobs:
         id: route
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
