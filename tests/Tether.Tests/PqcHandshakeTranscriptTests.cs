@@ -20,7 +20,7 @@ public sealed class PqcHandshakeTranscriptTests
         byte[] hostPqc = MlDsa87Signature.GetPublicKey(hostSeed);
         byte[] phonePqc = MlDsa87Signature.GetPublicKey(phoneSeed);
         byte[] hostX = new byte[32];
-        byte[] kemCiphertext = new byte[1088];
+        byte[] kemCiphertext = new byte[1568];
         Array.Fill(hostX, (byte)0x33);
         Array.Fill(kemCiphertext, (byte)0x44);
         byte[] hostEc = "host-ec-spki"u8.ToArray();
@@ -70,9 +70,9 @@ public sealed class PqcHandshakeTranscriptTests
         Array.Fill(key, (byte)1);
         Assert.Throws<CryptographicException>(() => PqcHandshakeTranscript.Build(
             "pairing", new byte[31], nonce, key, key, new byte[] { 1 }, new byte[] { 2 },
-            new byte[32], new byte[1088], ""));
+            new byte[32], new byte[1568], ""));
         Assert.Throws<ArgumentException>(() => PqcHandshakeTranscript.Build(
             "unknown", nonce, nonce, key, key, new byte[] { 1 }, new byte[] { 2 },
-            new byte[32], new byte[1088], ""));
+            new byte[32], new byte[1568], ""));
     }
 }

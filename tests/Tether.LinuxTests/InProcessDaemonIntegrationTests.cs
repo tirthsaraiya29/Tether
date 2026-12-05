@@ -103,7 +103,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         xGenerator.Init(new X25519KeyGenerationParameters(rng));
         var xPair = xGenerator.GenerateKeyPair();
         var kemGenerator = new MLKemKeyPairGenerator();
-        kemGenerator.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_768));
+        kemGenerator.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_1024));
         var kemPair = kemGenerator.GenerateKeyPair();
         return (
             Convert.ToBase64String(((X25519PublicKeyParameters)xPair.Public).GetEncoded()),

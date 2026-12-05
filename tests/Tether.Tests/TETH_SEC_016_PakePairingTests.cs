@@ -68,7 +68,7 @@ public class TETH_SEC_016_PakePairingTests
                 pakeVersion,
                 pqc: true,
                 hybridX25519Pub: Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
-                hybridMlKem1024Ct: Convert.ToBase64String(RandomNumberGenerator.GetBytes(1088)),
+                hybridMlKem1024Ct: Convert.ToBase64String(RandomNumberGenerator.GetBytes(1568)),
                 phonePqcPublicKeyBase64: Convert.ToBase64String(PhonePqcPublicKey),
                 clientNonce: RandomNumberGenerator.GetBytes(32));
             return (pending, response);
