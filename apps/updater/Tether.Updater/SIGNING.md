@@ -36,6 +36,17 @@ For official production releases:
 
 The updater now includes a strict raw FIPS 204 ML-DSA-65 detached-signature verifier and selects it for the exact 3309-byte signature encoding. The pinned production ML-DSA-65 public-key constant is intentionally empty until the release key is generated and its private half is placed in approved offline/HSM custody. Consequently, ML-DSA-65 signatures currently fail closed without a provisioned pin, while the existing pinned ECDSA P-256 verifier remains enabled for legacy release compatibility. This branch does not yet have a provisioned production PQ release key or a completed key-rotation ceremony. Do not describe update-manifest signing as post-quantum until the public pin, private-key custody, release pipeline, and signed production artifacts are all in place.
 
+### Migration behavior and release assets
+
+During the migration window, publish both detached assets over the exact same raw manifest bytes:
+
+- `update-manifest.json.sig` — legacy ECDSA P-256 signature for already-installed clients.
+- `update-manifest.json.ml-dsa-65.sig` — raw 3309-byte FIPS 204 ML-DSA-65 signature for clients with the PQ public-key pin provisioned.
+
+The desktop updater selects the legacy asset while `PinnedManifestMlDsa65PublicKey` is empty. Once the ML-DSA-65 public key is pinned in the binary, the PQ asset becomes mandatory; if it is missing or invalid, update verification fails closed and does not fall back to ECDSA. Older clients continue to use the legacy asset. Do not provision the pin until the matching private key is available in the approved signing system and the release pipeline can produce the PQ asset.
+
+The ML-DSA-65 verifier accepts the raw FIPS 204 signature bytes, not Base64 text. The pinned public key is the raw 1952-byte FIPS 204 encoding represented as Base64 in source. Never put the private seed in Git, build artifacts, repository variables, or ordinary environment files.
+
 ### 2.2 Manifest Signing Keypair (ECDSA P-256)
 - **Algorithm:** ECDSA with NIST P-256 curve (`SHA256withECDSA`).
 - **Pinned Public Key (SPKI Base64):**
