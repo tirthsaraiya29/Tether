@@ -8,6 +8,40 @@ namespace Tether.Tests;
 public sealed class MlDsa65ManifestSignatureTests
 {
     [Fact]
+    public void ManifestSignature_ProvisionedPqPinRejectsEcdsaDowngrade()
+    {
+        byte[] seed = MlDsa65ManifestSignature.GenerateSeed();
+        byte[] message = "TETHER-UPDATE-MANIFEST-DOWNGRADE-TEST-v1"u8.ToArray();
+        byte[] pqPublicKey = MlDsa65ManifestSignature.GetPublicKey(seed);
+        byte[] pqSignature = MlDsa65ManifestSignature.Sign(seed, message);
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string ecdsaSpki = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo());
+        byte[] ecdsaSignature = ecdsa.SignData(message, HashAlgorithmName.SHA256);
+        string pqPin = Convert.ToBase64String(pqPublicKey);
+        try
+        {
+            Assert.True(AuthenticodeVerifier.VerifyManifestSignatureWithPins(
+                message, pqSignature, ecdsaSpki, pqPin));
+            Assert.False(AuthenticodeVerifier.VerifyManifestSignatureWithPins(
+                message, ecdsaSignature, ecdsaSpki, pqPin));
+            Assert.False(AuthenticodeVerifier.VerifyManifestSignatureWithPins(
+                message, Array.Empty<byte>(), ecdsaSpki, pqPin));
+            Assert.True(AuthenticodeVerifier.VerifyManifestSignatureWithPins(
+                message, ecdsaSignature, ecdsaSpki, null));
+            Assert.False(AuthenticodeVerifier.VerifyManifestSignatureWithPins(
+                message, pqSignature, ecdsaSpki, null));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(seed);
+            CryptographicOperations.ZeroMemory(message);
+            CryptographicOperations.ZeroMemory(pqPublicKey);
+            CryptographicOperations.ZeroMemory(pqSignature);
+            CryptographicOperations.ZeroMemory(ecdsaSignature);
+        }
+    }
+
+    [Fact]
     public void ManifestSignature_RoundTripsAndRejectsTampering()
     {
         byte[] seed = MlDsa65ManifestSignature.GenerateSeed();
