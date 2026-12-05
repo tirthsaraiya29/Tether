@@ -69,7 +69,7 @@ class PqcHandshakeTranscriptTest {
             assertEquals(6987, transcript.size)
             assertEquals(
                 "67C13F6285851D6FF99BB0E9B15B8D3C2E0A989119F00C6FBE52C6C34FE39342D997D18FA6C1673BB8C089918936898313E85C10F3368D5CC13BB6952EB5DB40",
-                MessageDigest.getInstance("SHA-512").digest(transcript).joinToString("") { "%02X".format(it) }
+                MessageDigest.getInstance("SHA-512").digest(transcript).joinToString("") { "%02X".format(it.toInt() and 0xff) }
             )
         } finally {
             clientNonce.fill(0)
