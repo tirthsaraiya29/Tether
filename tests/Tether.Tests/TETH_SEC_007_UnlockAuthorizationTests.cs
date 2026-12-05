@@ -364,6 +364,19 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         Assert.Equal(0, service.PendingCount);
     }
 
+
+    [Fact]
+    public void ChallengeIssuance_IsBoundedPerDeviceWithoutBlockingOtherDevices()
+    {
+        var service = new UnlockAuthorizationService();
+        for (int i = 0; i < UnlockAuthorizationService.MaxPendingChallengesPerDevice; i++)
+            Assert.NotNull(service.IssueChallenge(SessionId, DeviceFp, $"device-req-{i}"));
+
+        Assert.Null(service.IssueChallenge(SessionId, DeviceFp, "device-req-overflow"));
+        Assert.NotNull(service.IssueChallenge(SessionId, "OTHER:DEVICE", "other-device-req"));
+        Assert.Equal(UnlockAuthorizationService.MaxPendingChallengesPerDevice + 1, service.PendingCount);
+    }
+
     [Fact]
     public void ConcurrentChallengeIssuance_NeverExceedsGlobalCapacity()
     {
@@ -372,7 +385,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
 
         Parallel.For(0, UnlockAuthorizationService.MaxPendingChallenges * 4, i =>
         {
-            if (service.IssueChallenge(SessionId, DeviceFp, $"req-{i}") != null)
+            if (service.IssueChallenge(SessionId, $"DEVICE:{i}", $"req-{i}") != null)
                 Interlocked.Increment(ref issued);
         });
 

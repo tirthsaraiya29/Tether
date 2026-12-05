@@ -18,6 +18,7 @@ public sealed class UnlockAuthorizationService
     public static readonly TimeSpan ChallengeLifetime = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan ProofMaxAge = TimeSpan.FromSeconds(60);
     public const int MaxPendingChallenges = 256;
+    public const int MaxPendingChallengesPerDevice = 4;
 
     // Bumped when unlock moved from the device identity key to a dedicated biometric-gated key.
     internal const string UnlockTranscriptDomain = "TETHER-UNLOCK-v2";
@@ -51,7 +52,9 @@ public sealed class UnlockAuthorizationService
         lock (_challengeCreationGate)
         {
             Cleanup(now);
-            if (_pending.Count >= MaxPendingChallenges)
+            if (_pending.Count >= MaxPendingChallenges ||
+                _pending.Values.Count(p => string.Equals(
+                    p.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase)) >= MaxPendingChallengesPerDevice)
             {
                 return null;
             }
@@ -117,88 +120,95 @@ public sealed class UnlockAuthorizationService
             return false;
         }
 
-        if (pending.ExpiresUtc <= now)
-        {
-            reason = "Unlock challenge expired";
-            return false;
-        }
-
-        if (!string.Equals(pending.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase))
-        {
-            reason = "Unlock challenge belongs to a different device";
-            return false;
-        }
-
-        if (timestampMs <= 0)
-        {
-            reason = "Missing unlock proof timestamp";
-            return false;
-        }
-
-        DateTimeOffset clientTime;
         try
         {
-            clientTime = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+            if (pending.ExpiresUtc <= now)
+            {
+                reason = "Unlock challenge expired";
+                return false;
+            }
+    
+            if (!string.Equals(pending.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase))
+            {
+                reason = "Unlock challenge belongs to a different device";
+                return false;
+            }
+    
+            if (timestampMs <= 0)
+            {
+                reason = "Missing unlock proof timestamp";
+                return false;
+            }
+    
+            DateTimeOffset clientTime;
+            try
+            {
+                clientTime = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                reason = "Unlock proof timestamp is outside the supported range";
+                return false;
+            }
+    
+            if (Math.Abs((now - clientTime).TotalSeconds) > ProofMaxAge.TotalSeconds)
+            {
+                reason = "Unlock proof timestamp outside freshness window";
+                return false;
+            }
+    
+            // A 32-byte nonce encodes to exactly 44 Base64 characters. Bound all attacker-
+            // controlled encodings before allocating decoded buffers.
+            if (challengeBase64.Length != 44 || proofBase64.Length > 1024 ||
+                phonePqcPublicKeyBase64.Length > 4096 || pqcProofBase64.Length > 8192)
+            {
+                reason = "Unlock proof encoding exceeds protocol limits";
+                return false;
+            }
+    
+            byte[] presentedChallenge;
+            byte[] signature;
+            try
+            {
+                presentedChallenge = Convert.FromBase64String(challengeBase64);
+                signature = Convert.FromBase64String(proofBase64);
+            }
+            catch (FormatException)
+            {
+                reason = "Malformed unlock proof encoding";
+                return false;
+            }
+    
+            if (signature.Length == 0 || !CryptographicOperations.FixedTimeEquals(presentedChallenge, pending.Nonce))
+            {
+                reason = "Unlock challenge mismatch";
+                return false;
+            }
+    
+            byte[] transcript = Encoding.UTF8.GetBytes(
+                $"{UnlockTranscriptDomain}:{deviceFingerprint}:{requestId}:{challengeBase64}:{timestampMs}");
+    
+            bool biometricProofValid = VerifyEcdsaSignature(phonePublicKeySpkiBase64, transcript, signature);
+            bool pqcProofValid = VerifyMlDsa65Signature(phonePqcPublicKeyBase64, transcript, pqcProofBase64);
+            CryptographicOperations.ZeroMemory(transcript);
+    
+            if (!biometricProofValid)
+            {
+                reason = "Biometric unlock proof signature verification failed";
+                return false;
+            }
+            if (!pqcProofValid)
+            {
+                reason = "Post-quantum ML-DSA-65 unlock proof verification failed";
+                return false;
+            }
+    
+            return true;
         }
-        catch (ArgumentOutOfRangeException)
+        finally
         {
-            reason = "Unlock proof timestamp is outside the supported range";
-            return false;
+            CryptographicOperations.ZeroMemory(pending.Nonce);
         }
-
-        if (Math.Abs((now - clientTime).TotalSeconds) > ProofMaxAge.TotalSeconds)
-        {
-            reason = "Unlock proof timestamp outside freshness window";
-            return false;
-        }
-
-        // A 32-byte nonce encodes to exactly 44 Base64 characters. Bound all attacker-
-        // controlled encodings before allocating decoded buffers.
-        if (challengeBase64.Length != 44 || proofBase64.Length > 1024 ||
-            phonePqcPublicKeyBase64.Length > 4096 || pqcProofBase64.Length > 8192)
-        {
-            reason = "Unlock proof encoding exceeds protocol limits";
-            return false;
-        }
-
-        byte[] presentedChallenge;
-        byte[] signature;
-        try
-        {
-            presentedChallenge = Convert.FromBase64String(challengeBase64);
-            signature = Convert.FromBase64String(proofBase64);
-        }
-        catch (FormatException)
-        {
-            reason = "Malformed unlock proof encoding";
-            return false;
-        }
-
-        if (signature.Length == 0 || !CryptographicOperations.FixedTimeEquals(presentedChallenge, pending.Nonce))
-        {
-            reason = "Unlock challenge mismatch";
-            return false;
-        }
-
-        byte[] transcript = Encoding.UTF8.GetBytes(
-            $"{UnlockTranscriptDomain}:{deviceFingerprint}:{requestId}:{challengeBase64}:{timestampMs}");
-
-        bool biometricProofValid = VerifyEcdsaSignature(phonePublicKeySpkiBase64, transcript, signature);
-        bool pqcProofValid = VerifyMlDsa65Signature(phonePqcPublicKeyBase64, transcript, pqcProofBase64);
-        CryptographicOperations.ZeroMemory(transcript);
-
-        if (!biometricProofValid)
-        {
-            reason = "Biometric unlock proof signature verification failed";
-            return false;
-        }
-        if (!pqcProofValid)
-        {
-            reason = "Post-quantum ML-DSA-65 unlock proof verification failed";
-            return false;
-        }
-
-        return true;
     }
 
     /// <summary>
@@ -278,9 +288,10 @@ public sealed class UnlockAuthorizationService
     {
         foreach (var kvp in _pending)
         {
-            if (kvp.Value.ExpiresUtc <= now)
+            if (kvp.Value.ExpiresUtc <= now &&
+                _pending.TryRemove(kvp.Key, out var expired))
             {
-                _pending.TryRemove(kvp.Key, out _);
+                CryptographicOperations.ZeroMemory(expired.Nonce);
             }
         }
     }
