@@ -34,7 +34,7 @@ For official production releases:
 
 ### Post-quantum migration status
 
-The current updater still verifies detached update-manifest signatures with the pinned ECDSA P-256 publisher key. This is a remaining classical-signature boundary, not a PQC fallback in the runtime control/pairing protocols. A safe migration requires a new ML-DSA-65 release-signing key, protected CI/CD key custody, a pinned public-key rotation strategy, signed test fixtures, and release pipeline support. Do not remove the existing verifier or accept unsigned manifests until the new signing path is provisioned and validated; do not claim update-manifest signing is post-quantum today.
+The updater now includes a strict raw FIPS 204 ML-DSA-65 detached-signature verifier and selects it for the exact 3309-byte signature encoding. The pinned production ML-DSA-65 public-key constant is intentionally empty until the release key is generated and its private half is placed in approved offline/HSM custody. Consequently, ML-DSA-65 signatures currently fail closed without a provisioned pin, while the existing pinned ECDSA P-256 verifier remains enabled for legacy release compatibility. This branch does not yet have a provisioned production PQ release key or a completed key-rotation ceremony. Do not describe update-manifest signing as post-quantum until the public pin, private-key custody, release pipeline, and signed production artifacts are all in place.
 
 ### 2.2 Manifest Signing Keypair (ECDSA P-256)
 - **Algorithm:** ECDSA with NIST P-256 curve (`SHA256withECDSA`).
