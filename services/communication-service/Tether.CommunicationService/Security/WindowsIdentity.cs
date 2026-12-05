@@ -22,7 +22,8 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
     private readonly X509Certificate2 _certificate;
     private readonly byte[] _spkiDer;
     private readonly string _fingerprint;
-    private readonly byte[] _pqcSeed;
+    private readonly byte[] _pqcSeedEnvelope;
+    private readonly Func<byte[], byte[]> _unwrapPqcSeed;
     private readonly byte[] _pqcPublicKey;
 
     public WindowsIdentity(ITetherLogger logger)
@@ -31,8 +32,11 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         _certificate = LoadOrCreate();
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
-        _pqcSeed = LoadOrCreatePqcSeed();
-        _pqcPublicKey = MlDsa87Signature.GetPublicKey(_pqcSeed);
+        _pqcSeedEnvelope = LoadOrCreatePqcSeedEnvelope();
+        _unwrapPqcSeed = WindowsTpmCng.UnwrapPqcIdentitySeed;
+        byte[] seed = _unwrapPqcSeed(_pqcSeedEnvelope);
+        try { _pqcPublicKey = MlDsa87Signature.GetPublicKey(seed); }
+        finally { CryptographicOperations.ZeroMemory(seed); }
         _logger.Info($"Tether Windows identity ready. Fingerprint={_fingerprint}; PQ identity=ML-DSA-87.");
     }
 
@@ -61,8 +65,10 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             throw new ArgumentException("Test identity certificate must contain a private key.", nameof(testCertificate));
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
-        _pqcSeed = MlDsa87Signature.GenerateSeed();
-        _pqcPublicKey = MlDsa87Signature.GetPublicKey(_pqcSeed);
+        byte[] seed = MlDsa87Signature.GenerateSeed();
+        _pqcSeedEnvelope = seed; // Test-only in-memory envelope; production always uses TPM wrapping.
+        _unwrapPqcSeed = static blob => (byte[])blob.Clone();
+        _pqcPublicKey = MlDsa87Signature.GetPublicKey(seed);
     }
 
     public X509Certificate2 Certificate => _certificate;
@@ -72,9 +78,15 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
     public byte[] GetPublicKeySpkiDer() => _spkiDer;
     public string GetPublicKeySpkiBase64() => Convert.ToBase64String(_spkiDer);
     public byte[] GetPqcPublicKeyBytes() => (byte[])_pqcPublicKey.Clone();
-    public byte[] SignPqc(byte[] message) => MlDsa87Signature.Sign(_pqcSeed, message);
+    public byte[] SignPqc(byte[] message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        byte[] seed = _unwrapPqcSeed(_pqcSeedEnvelope);
+        try { return MlDsa87Signature.Sign(seed, message); }
+        finally { CryptographicOperations.ZeroMemory(seed); }
+    }
 
-    private static byte[] LoadOrCreatePqcSeed()
+    private static byte[] LoadOrCreatePqcSeedEnvelope()
     {
         string directory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
@@ -106,17 +118,21 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 throw new IOException("Tether PQ identity seed is a reparse point; refusing to read it.");
             EnsurePqcSeedFileAcl(path, systemSid, adminsSid);
             byte[] wrapped = File.ReadAllBytes(path);
+            byte[] seed = Array.Empty<byte>();
             try
             {
-                byte[] seed = WindowsTpmCng.UnwrapPqcIdentitySeed(wrapped);
+                seed = WindowsTpmCng.UnwrapPqcIdentitySeed(wrapped);
                 if (seed.Length != MlDsa87Signature.SeedSizeBytes)
-                {
-                    CryptographicOperations.ZeroMemory(seed);
                     throw new CryptographicException("Stored ML-DSA-87 seed has an invalid length.");
-                }
-                return seed;
+                // Keep only the TPM-wrapped envelope in the long-lived identity object.
+                return wrapped;
             }
-            finally { CryptographicOperations.ZeroMemory(wrapped); }
+            catch
+            {
+                CryptographicOperations.ZeroMemory(wrapped);
+                throw;
+            }
+            finally { CryptographicOperations.ZeroMemory(seed); }
         }
 
         byte[] freshSeed = MlDsa87Signature.GenerateSeed();
@@ -147,7 +163,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 finally { CryptographicOperations.ZeroMemory(verified); }
             }
             finally { CryptographicOperations.ZeroMemory(readBack); }
-            return freshSeed;
+            return (byte[])envelope.Clone();
         }
         catch
         {
@@ -383,7 +399,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
 
     public void Dispose()
     {
-        CryptographicOperations.ZeroMemory(_pqcSeed);
+        CryptographicOperations.ZeroMemory(_pqcSeedEnvelope);
         CryptographicOperations.ZeroMemory(_pqcPublicKey);
         _certificate.Dispose();
     }
