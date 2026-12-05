@@ -9,7 +9,7 @@ namespace Tether.LinuxDaemon.Security;
 
 /// <summary>
 /// Session-bound, single-use authorization for phone-triggered Linux unlock.
-/// The phone must sign a fresh challenge with its distinct biometric-gated key.
+/// The phone must provide an ML-DSA-65 identity proof and a fresh signature from its distinct biometric-gated unlock key.
 /// </summary>
 public sealed class LinuxUnlockAuthorizationService
 {

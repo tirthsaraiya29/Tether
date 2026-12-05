@@ -617,7 +617,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
 
     /**
      * A server-issued unlock challenge bound to one request/session. The transcript must be
-     * signed by the biometric unlock key, and only on the original transport generation.
+     * signed by both the biometric unlock key and ML-DSA identity key on the original transport generation.
      */
     data class PreparedUnlock(
         val requestId: String,
@@ -2669,8 +2669,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 }
 
                 val engine = ProductionSecurityEngine()
-                val pqcSignature = engine.signWithPqcIdentityKey(applicationContext, prepared.transcript)
-                prepared.transcript.fill(0)
+                val pqcSignature = try {
+                    engine.signWithPqcIdentityKey(applicationContext, prepared.transcript)
+                } finally {
+                    prepared.transcript.fill(0)
+                }
                 try {
                     val cmdJson = JSONObject().apply {
                         put("type", "COMMAND_EXECUTE")

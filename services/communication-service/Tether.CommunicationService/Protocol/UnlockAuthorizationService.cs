@@ -10,7 +10,7 @@ namespace Tether.CommunicationService.Protocol;
 /// <summary>
 /// Server-side authorization for phone-triggered workstation unlock. A fresh random challenge is
 /// issued per (session, requestId), bound to the authenticated device fingerprint, and consumed
-/// exactly once. The phone must sign the challenge transcript with its enrolled biometric-gated key within
+/// exactly once. The phone must provide both a post-quantum ML-DSA identity signature and a signature from its enrolled biometric-gated key within
 /// a short freshness window. Client-side biometrics are never treated as authorization.
 /// </summary>
 public sealed class UnlockAuthorizationService
