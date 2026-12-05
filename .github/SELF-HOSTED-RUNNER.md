@@ -14,6 +14,10 @@ Configure the MSI with these values:
 
 The workflows specifically require the runner name and the `msi`, `windows`, and `x64` labels. Do not rename it or remove those labels without updating both workflow router jobs.
 
+## Runner-status credential
+
+The GitHub Actions default `GITHUB_TOKEN` cannot list repository self-hosted runners because GitHub requires repository administrator access for that endpoint. Create a **fine-grained personal access token** scoped only to `tirthsaraiya29/Tether`, with **Repository permissions → Administration: Read-only** and no other write permissions. Add it as the repository Actions secret `RUNNER_STATUS_TOKEN` under **Settings → Secrets and variables → Actions**. The token is used only by the small GitHub-hosted routing jobs to read runner status; it is never passed to the MSI job. If the secret is absent, expired, or the API request fails, workflows safely keep the GitHub-hosted fallback. Rotate or revoke the token if it is exposed.
+
 ## Windows prerequisites
 
 Install and keep updated:
@@ -57,7 +61,7 @@ Do not run `run.cmd` interactively at the same time as the Windows service.
 
 ## How workflow routing works
 
-Each applicable workflow has a small GitHub-hosted Ubuntu routing job. It calls the repository runners API using the job-scoped `GITHUB_TOKEN` with `actions: read`, and selects the MSI only when all of these are true:
+Each applicable workflow has a small GitHub-hosted Ubuntu routing job. It calls the repository runners API using the `RUNNER_STATUS_TOKEN` secret with read-only repository Administration permission, and selects the MSI only when all of these are true:
 
 - The registered runner name is exactly `msi-windows-runner`.
 - Its status is `online`.
@@ -65,7 +69,7 @@ Each applicable workflow has a small GitHub-hosted Ubuntu routing job. It calls 
 - It has the `msi`, `windows`, and `x64` labels.
 - The event is not a fork pull request or a reusable release-workflow call.
 
-If any check fails, the workflow uses its original GitHub-hosted runner. The check is a point-in-time availability decision; if the MSI disconnects after routing, GitHub may re-queue the job and the workflow can fail. It does not silently migrate an already-assigned job to another OS.
+If any check fails, the workflow uses its original GitHub-hosted runner. If `RUNNER_STATUS_TOKEN` is not configured or its API request fails, the router also defaults to the hosted runner. The check is a point-in-time availability decision; if the MSI disconnects after routing, GitHub may re-queue the job and the workflow can fail. It does not silently migrate an already-assigned job to another OS.
 
 ### Workload placement
 
