@@ -73,7 +73,7 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
         using var root = Registry.CurrentUser.CreateSubKey(rootPath, true);
         Assert.NotNull(root);
 
-        byte[] payload = FallbackCredentialStore.CreatePayloadForTesting("Test-Fallback-Pin-7291", FallbackAuthType.Pin, FallbackCredentialTestProtector.Wrap);
+        byte[] payload = FallbackCredentialStore.CreatePayloadForTesting("72914582", FallbackAuthType.Pin, FallbackCredentialTestProtector.Wrap);
         try
         {
             FallbackCredentialStore.SaveFallbackAuthForTesting(payload, FallbackAuthType.Pin, root, FallbackCredentialTestProtector.Unwrap);
@@ -100,10 +100,11 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
         using var root = Registry.CurrentUser.CreateSubKey(rootPath, true);
         Assert.NotNull(root);
 
-        byte[] payload = FallbackCredentialStore.CreatePayload("Test-Fallback-Password-91!", FallbackAuthType.Password);
+        byte[] payload = FallbackCredentialStore.CreatePayloadForTesting(
+            "Test-Fallback-Password-91!", FallbackAuthType.Password, FallbackCredentialTestProtector.Wrap);
         try
         {
-            FallbackCredentialStore.SaveFallbackAuth(payload, FallbackAuthType.Password, root);
+            FallbackCredentialStore.SaveFallbackAuthForTesting(payload, FallbackAuthType.Password, root, FallbackCredentialTestProtector.Unwrap);
             using (var secrets = root!.OpenSubKey(FallbackCredentialStore.SecretSubKey, writable: true))
             {
                 Assert.NotNull(secrets);

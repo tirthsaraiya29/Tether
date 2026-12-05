@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Tether.Shared.Security;
 using Tether.CommunicationService.FileTransfer;
 using Tether.CommunicationService.Trust;
 using Xunit;
@@ -16,6 +18,8 @@ public class TETH_SEC_017_HttpProofOrderingTests
     private sealed class Fixture : IDisposable
     {
         public ECDsa PhoneKey { get; }
+        public byte[] PqcSeed { get; } = MlDsa65Signature.GenerateSeed();
+        public string PqcPublicKeyBase64 { get; }
         public string PhoneSpki { get; }
         public string PhoneFingerprint { get; }
         public string Token { get; }
@@ -33,6 +37,7 @@ public class TETH_SEC_017_HttpProofOrderingTests
             PhoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             PhoneSpki = Convert.ToBase64String(PhoneKey.ExportSubjectPublicKeyInfo());
             PhoneFingerprint = TrustStore.ComputeFingerprintOrNull(PhoneSpki)!;
+            PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(PqcSeed));
 
             using (var serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256))
             {
@@ -41,7 +46,7 @@ public class TETH_SEC_017_HttpProofOrderingTests
 
             var trust = new TrustStore(logger, Dir);
             trust.AddOrUpdate(PhoneFingerprint, "Phone", PhoneSpki,
-                grantFiles ? new[] { "FILES" } : Array.Empty<string>(), "2.0");
+                grantFiles ? new[] { "FILES" } : Array.Empty<string>(), "2.0", PqcPublicKeyBase64);
 
             var tokens = new TokenStore(Dir, logger);
             Token = tokens.GenerateToken(TimeSpan.FromMinutes(5), PhoneFingerprint,
@@ -56,22 +61,29 @@ public class TETH_SEC_017_HttpProofOrderingTests
                 serverSpkiBase64: ServerSpki);
         }
 
-        public (DefaultHttpContext context, string proof, string timestamp) Request(ECDsa? signer = null)
+        public (DefaultHttpContext context, string proof, string timestamp) Request(byte[]? signerSeed = null)
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string tsStr = ts.ToString();
-            byte[] data = Encoding.UTF8.GetBytes($"{Token}:{tsStr}:{ServerSpki}");
-            byte[] signature = (signer ?? PhoneKey).SignData(data, HashAlgorithmName.SHA256,
-                DSASignatureFormat.Rfc3279DerSequence);
+            const string rawTarget = "/api/fs/remote/list";
+            byte[] emptyBody = Array.Empty<byte>();
+            string contentSha512 = Convert.ToHexString(SHA512.HashData(emptyBody)).ToLowerInvariant();
+            byte[] data = FileTransferRequestProof.Build(Token, tsStr, ServerSpki, "GET", rawTarget, contentSha512);
+            byte[] signature = MlDsa65Signature.Sign(signerSeed ?? PqcSeed, data);
+            CryptographicOperations.ZeroMemory(data);
 
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.50");
             context.Request.Method = "GET";
-            context.Request.Path = "/api/fs/remote/list";
+            context.Request.Path = rawTarget;
+            context.Features.Get<IHttpRequestFeature>()!.RawTarget = rawTarget;
+            context.Request.Body = new MemoryStream(emptyBody);
+            context.Request.ContentLength = 0;
             context.Request.Headers["Authorization"] = "Bearer " + Token;
             context.Request.Headers["X-Tether-Client-Proof"] = Convert.ToBase64String(signature);
             context.Request.Headers["X-Tether-Client-Timestamp"] = tsStr;
             context.Request.Headers["X-Tether-Client-WinSpki"] = ServerSpki;
+            context.Request.Headers["X-Tether-Content-SHA512"] = contentSha512;
             return (context, Convert.ToBase64String(signature), tsStr);
         }
 
@@ -84,6 +96,7 @@ public class TETH_SEC_017_HttpProofOrderingTests
         public void Dispose()
         {
             PhoneKey.Dispose();
+            CryptographicOperations.ZeroMemory(PqcSeed);
             try { Directory.Delete(Dir, true); } catch { }
         }
     }
@@ -116,16 +129,20 @@ public class TETH_SEC_017_HttpProofOrderingTests
     public async Task InvalidSignatures_DoNotPoisonLaterValidProofs()
     {
         using var fixture = new Fixture();
-        using var attacker = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        byte[] attackerSeed = MlDsa65Signature.GenerateSeed();
 
-        for (int i = 0; i < 50; i++)
+        try
         {
-            var (bad, _, _) = fixture.Request(attacker);
-            Assert.Equal(StatusCodes.Status401Unauthorized, await fixture.InvokeAsync(bad));
-        }
+            for (int i = 0; i < 50; i++)
+            {
+                var (bad, _, _) = fixture.Request(attackerSeed);
+                Assert.Equal(StatusCodes.Status401Unauthorized, await fixture.InvokeAsync(bad));
+            }
 
-        var (good, _, _) = fixture.Request();
-        Assert.Equal(StatusCodes.Status200OK, await fixture.InvokeAsync(good));
+            var (good, _, _) = fixture.Request();
+            Assert.Equal(StatusCodes.Status200OK, await fixture.InvokeAsync(good));
+        }
+        finally { CryptographicOperations.ZeroMemory(attackerSeed); }
     }
 
     [Fact]
@@ -156,8 +173,12 @@ public class TETH_SEC_017_HttpProofOrderingTests
     public async Task WrongDeviceProof_IsRejected()
     {
         using var fixture = new Fixture();
-        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var (context, _, _) = fixture.Request(other);
-        Assert.Equal(StatusCodes.Status401Unauthorized, await fixture.InvokeAsync(context));
+        byte[] otherSeed = MlDsa65Signature.GenerateSeed();
+        try
+        {
+            var (context, _, _) = fixture.Request(otherSeed);
+            Assert.Equal(StatusCodes.Status401Unauthorized, await fixture.InvokeAsync(context));
+        }
+        finally { CryptographicOperations.ZeroMemory(otherSeed); }
     }
 }
