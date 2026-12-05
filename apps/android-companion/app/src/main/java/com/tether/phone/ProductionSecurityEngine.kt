@@ -3,6 +3,7 @@ package com.tether.phone
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
@@ -10,6 +11,7 @@ import android.util.Log
 import java.io.File
 import androidx.biometric.BiometricPrompt
 import java.security.KeyStore
+import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.KeyPairGenerator
@@ -19,6 +21,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKeyFactory
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.bouncycastle.crypto.params.MLDSAParameters
@@ -77,6 +80,30 @@ class ProductionSecurityEngine {
 
     private val keyStore: KeyStore by lazy {
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    }
+
+    /**
+     * Key aliases are not proof of hardware protection. Verify every private/secret key before
+     * use so restored, tampered, or stale software-backed aliases cannot bypass StrongBox policy.
+     * Android 12+ exposes the StrongBox security level explicitly. Older supported releases can
+     * only prove hardware backing through KeyInfo.isInsideSecureHardware; key generation itself
+     * still requests StrongBox with no fallback.
+     */
+    private fun verifyStrongBoxKey(key: java.security.Key, alias: String) {
+        val info = when (key) {
+            is SecretKey -> SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+                .getKeySpec(key, KeyInfo::class.java)
+            is PrivateKey -> KeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+                .getKeySpec(key, KeyInfo::class.java)
+            else -> throw SecurityException("Unsupported AndroidKeyStore key type for $alias.")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (info.securityLevel != KeyProperties.SECURITY_LEVEL_STRONGBOX) {
+                throw SecurityException("$alias is not protected by StrongBox (security level ${info.securityLevel}).")
+            }
+        } else if (!info.isInsideSecureHardware) {
+            throw SecurityException("$alias is not hardware-backed; Tether refuses software key fallback.")
+        }
     }
 
     /** StrongBox is mandatory. There is no TEE/software fallback for Tether-managed keys. */
@@ -283,12 +310,18 @@ class ProductionSecurityEngine {
 
     private fun loadStorageKey(): SecretKey {
         ensureStorageKeyExists()
-        return keyStore.getKey(STORAGE_KEY_ALIAS, null) as SecretKey
+        val key = keyStore.getKey(STORAGE_KEY_ALIAS, null) as? SecretKey
+            ?: throw SecurityException("StrongBox storage key is unavailable.")
+        verifyStrongBoxKey(key, STORAGE_KEY_ALIAS)
+        return key
     }
 
     fun getIdentityPrivateKey(): PrivateKey {
         ensureIdentityKeyPairExists()
-        return keyStore.getKey(EC_IDENTITY_ALIAS, null) as PrivateKey
+        val key = keyStore.getKey(EC_IDENTITY_ALIAS, null) as? PrivateKey
+            ?: throw SecurityException("StrongBox transport identity private key is unavailable.")
+        verifyStrongBoxKey(key, EC_IDENTITY_ALIAS)
+        return key
     }
 
     /**
@@ -347,6 +380,9 @@ class ProductionSecurityEngine {
 
     fun getUnlockPublicKeyBytes(): ByteArray {
         ensureUnlockKeyPairExists()
+        val privateKey = keyStore.getKey(UNLOCK_KEY_ALIAS, null) as? PrivateKey
+            ?: throw SecurityException("StrongBox biometric unlock private key is unavailable.")
+        verifyStrongBoxKey(privateKey, UNLOCK_KEY_ALIAS)
         val cert = keyStore.getCertificate(UNLOCK_KEY_ALIAS) as? X509Certificate
             ?: throw IllegalStateException("Unlock key certificate is unavailable")
         return cert.publicKey.encoded
@@ -368,6 +404,7 @@ class ProductionSecurityEngine {
             ensureUnlockKeyPairExists()
             val privateKey = keyStore.getKey(UNLOCK_KEY_ALIAS, null) as? PrivateKey
                 ?: return null
+            verifyStrongBoxKey(privateKey, UNLOCK_KEY_ALIAS)
 
             val signature = Signature.getInstance("SHA256withECDSA")
             signature.initSign(privateKey)
@@ -423,8 +460,7 @@ class ProductionSecurityEngine {
     fun createSignatureCryptoObject(): BiometricPrompt.CryptoObject? {
         return try {
             ensureIdentityKeyPairExists()
-            val privateKey = keyStore.getKey(EC_IDENTITY_ALIAS, null) as? PrivateKey
-                ?: return null
+            val privateKey = getIdentityPrivateKey()
             val signature = Signature.getInstance("SHA256withECDSA")
             signature.initSign(privateKey)
             BiometricPrompt.CryptoObject(signature)
