@@ -116,7 +116,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         long ts = NowMs();
 
         bool ok = service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge,
-            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki);
+            Sign(key, DeviceFp, RequestId, challenge, ts), ts, spki, PqcPublicKeyBase64, SignPqc(DeviceFp, RequestId, challenge, ts), out _, identityPublicKeySpkiBase64: IdentitySpki);
 
         Assert.False(ok);
     }
@@ -146,7 +146,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         string proof = Sign(key, DeviceFp, RequestId, challenge, ts);
 
         Assert.True(service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, PqcPublicKeyBase64, SignPqc(DeviceFp, RequestId, challenge, ts), out _, identityPublicKeySpkiBase64: IdentitySpki));
-        Assert.False(service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki));
+        Assert.False(service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, PqcPublicKeyBase64, SignPqc(DeviceFp, RequestId, challenge, ts), out _, identityPublicKeySpkiBase64: IdentitySpki));
     }
 
     [Fact]
