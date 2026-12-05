@@ -21,6 +21,7 @@ public static class HybridKemExchange
 
     private static readonly byte[] SaltDomain = Encoding.UTF8.GetBytes("Tether-Hybrid-X25519-MLKEM768-SHA512-v2");
     private static readonly byte[] InfoBytes = Encoding.UTF8.GetBytes("Tether-Hybrid-Session-Keys-SHA512-v2");
+    private static readonly byte[] ZeroX25519Secret = new byte[X25519KeyBytes];
 
     public static (string ServerX25519PubB64, string MlKemCiphertextB64, HybridSessionCipher Cipher) ServerEncapsulate(
         string clientX25519PubB64,
@@ -28,6 +29,11 @@ public static class HybridKemExchange
         byte[] hostSpkiDer,
         byte[] phoneSpkiDer)
     {
+        ArgumentNullException.ThrowIfNull(hostSpkiDer);
+        ArgumentNullException.ThrowIfNull(phoneSpkiDer);
+        if (hostSpkiDer.Length is 0 or > 4096 || phoneSpkiDer.Length is 0 or > 4096)
+            throw new CryptographicException("Hybrid KEM identity SPKI is outside protocol limits.");
+
         byte[] clientX25519Bytes = Convert.FromBase64String(clientX25519PubB64);
         byte[] clientMlKemBytes = Convert.FromBase64String(clientMlKem768PubB64);
         if (clientX25519Bytes.Length != X25519KeyBytes)
@@ -57,6 +63,10 @@ public static class HybridKemExchange
             var agreement = new X25519Agreement();
             agreement.Init(serverXPriv);
             agreement.CalculateAgreement(clientXPub, x25519Shared, 0);
+            // RFC 7748 requires rejecting the all-zero shared secret. Accepting it would
+            // allow low-order public inputs to collapse the classical contribution.
+            if (CryptographicOperations.FixedTimeEquals(x25519Shared, ZeroX25519Secret))
+                throw new CryptographicException("X25519 produced an all-zero shared secret.");
 
             var clientMlKemPub = MLKemPublicKeyParameters.FromEncoding(MLKemParameters.ml_kem_768, clientMlKemBytes);
             var kemEncap = new MLKemEncapsulator(MLKemParameters.ml_kem_768);
@@ -70,9 +80,9 @@ public static class HybridKemExchange
 
             using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA512))
             {
-                sha.AppendData(SaltDomain);
-                sha.AppendData(hostSpkiDer);
-                sha.AppendData(phoneSpkiDer);
+                AppendLengthPrefixed(sha, SaltDomain);
+                AppendLengthPrefixed(sha, hostSpkiDer);
+                AppendLengthPrefixed(sha, phoneSpkiDer);
                 salt = sha.GetHashAndReset();
             }
 
@@ -94,6 +104,14 @@ public static class HybridKemExchange
             CryptographicOperations.ZeroMemory(s2cKey);
             CryptographicOperations.ZeroMemory(serverXPrivEncoded);
         }
+    }
+
+    private static void AppendLengthPrefixed(IncrementalHash hash, byte[] value)
+    {
+        Span<byte> length = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(length, checked((uint)value.Length));
+        hash.AppendData(length);
+        hash.AppendData(value);
     }
 }
 
