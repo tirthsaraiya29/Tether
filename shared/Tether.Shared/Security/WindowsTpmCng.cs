@@ -137,7 +137,7 @@ public static class WindowsTpmCng
         try
         {
             key.SetProperty(new CngProperty("Security Descr", descriptorBytes, CngPropertyOptions.Persist));
-            byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None);
+            byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None).GetValue();
             var verified = new RawSecurityDescriptor(readBack, 0);
             bool interactiveAllowed = false;
             bool systemAllowed = false;
