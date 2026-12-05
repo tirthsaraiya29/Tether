@@ -153,8 +153,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     {
         var (phoneSpki, phoneKey) = GenerateClientKey();
         var hybrid = GenerateHybridKemPublicKeys();
-        byte[] phonePqcSeed = MlDsa65Signature.GenerateSeed();
-        string phonePqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(phonePqcSeed));
+        byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -171,7 +171,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             PqcPublicKey = phonePqcPublicKey,
             Nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
             HybridX25519Pub = hybrid.x25519PublicKey,
-            HybridMlKem768Pub = hybrid.mlKemPublicKey,
+            HybridMlKem1024Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN",
             Pake = PakeProtocol.Version
@@ -198,8 +198,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     {
         var (phoneSpkiBase64, phoneKey) = GenerateClientKey();
         var hybrid = GenerateHybridKemPublicKeys();
-        byte[] phonePqcSeed = MlDsa65Signature.GenerateSeed();
-        string phonePqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(phonePqcSeed));
+        byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -216,7 +216,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             PqcPublicKey = phonePqcPublicKey,
             Nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
             HybridX25519Pub = hybrid.x25519PublicKey,
-            HybridMlKem768Pub = hybrid.mlKemPublicKey,
+            HybridMlKem1024Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN",
             Pake = PakeProtocol.Version
@@ -253,8 +253,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     {
         var (phoneSpkiBase64, phoneKey) = GenerateClientKey();
         var hybrid = GenerateHybridKemPublicKeys();
-        byte[] phonePqcSeed = MlDsa65Signature.GenerateSeed();
-        string phonePqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(phonePqcSeed));
+        byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -271,7 +271,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
             PqcPublicKey = phonePqcPublicKey,
             Nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
             HybridX25519Pub = hybrid.x25519PublicKey,
-            HybridMlKem768Pub = hybrid.mlKemPublicKey,
+            HybridMlKem1024Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN"
             // Deliberately omit Pake: the server must refuse insecure downgrade.
