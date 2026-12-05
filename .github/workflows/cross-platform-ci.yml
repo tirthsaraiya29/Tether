@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main, v2.0.0]
+    branches: [main, v2.0.0, ci/force-validation-v2.0.0]
     paths:
       - "services/communication-service/**"
       - "apps/android-companion/app/**"
