@@ -35,20 +35,27 @@ object PqcHandshakeTranscript {
         }
         require(requestId.length <= 128) { "PQ handshake request ID exceeds protocol limits." }
 
+        return encodeCanonicalFields(
+            listOf(
+                domain,
+                purpose.toByteArray(StandardCharsets.UTF_8),
+                clientNonce,
+                serverNonce,
+                hostPqcPublicKey,
+                phonePqcPublicKey,
+                hostEcSpki,
+                phoneEcSpki,
+                serverX25519PublicKey,
+                mlKem1024Ciphertext,
+                requestId.toByteArray(StandardCharsets.UTF_8),
+            )
+        )
+    }
+
+    // Shared byte-level encoder used by production and fixed cross-platform golden tests.
+    internal fun encodeCanonicalFields(fields: List<ByteArray>): ByteArray {
         val output = ByteArrayOutputStream()
-        listOf(
-            domain,
-            purpose.toByteArray(StandardCharsets.UTF_8),
-            clientNonce,
-            serverNonce,
-            hostPqcPublicKey,
-            phonePqcPublicKey,
-            hostEcSpki,
-            phoneEcSpki,
-            serverX25519PublicKey,
-            mlKem1024Ciphertext,
-            requestId.toByteArray(StandardCharsets.UTF_8),
-        ).forEach { field ->
+        fields.forEach { field ->
             output.write(ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(field.size).array())
             output.write(field)
         }
