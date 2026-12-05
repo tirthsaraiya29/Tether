@@ -6,12 +6,23 @@ using System.Threading.Tasks;
 using Tether.LinuxDaemon.Security;
 using Tether.LinuxDaemon.Devices;
 using Tether.LinuxDaemon.Trust;
+using Tether.Shared.Security;
 using Xunit;
 
 namespace Tether.LinuxTests;
 
 public sealed class LinuxUnlockAuthorizationServiceTests
 {
+    private static readonly byte[] PqcSeed = MlDsa65Signature.GenerateSeed();
+    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(PqcSeed));
+
+    private static string SignPqc(string fingerprint, string requestId, string challenge, long timestamp)
+    {
+        byte[] transcript = Encoding.UTF8.GetBytes(
+            $"TETHER-UNLOCK-v2:{fingerprint}:{requestId}:{challenge}:{timestamp}");
+        try { return Convert.ToBase64String(MlDsa65Signature.Sign(PqcSeed, transcript)); }
+        finally { CryptographicOperations.ZeroMemory(transcript); }
+    }
     [Fact]
     public void BiometricProof_AuthorizesExactlyOnceForTheIssuingSession()
     {
@@ -44,6 +55,8 @@ public sealed class LinuxUnlockAuthorizationServiceTests
             timestamp,
             unlockSpki,
             identitySpki,
+            PqcPublicKeyBase64,
+            SignPqc(fingerprint, requestId, challenge, timestamp),
             out string reason), reason);
 
         Assert.False(service.TryAuthorize(
@@ -55,6 +68,8 @@ public sealed class LinuxUnlockAuthorizationServiceTests
             timestamp,
             unlockSpki,
             identitySpki,
+            PqcPublicKeyBase64,
+            SignPqc(fingerprint, requestId, challenge, timestamp),
             out _));
     }
 
@@ -85,6 +100,8 @@ public sealed class LinuxUnlockAuthorizationServiceTests
             timestamp,
             unlockSpki,
             identitySpki,
+            PqcPublicKeyBase64,
+            SignPqc(fingerprint, requestId, challenge, timestamp),
             out _));
 
         // A wrong-session attempt does not consume another session's pending challenge.
@@ -145,7 +162,8 @@ public sealed class LinuxUnlockAuthorizationServiceTests
 
         bool accepted = service.TryAuthorize(
             "session-a", "AA:BB", "unlock-range", challenge, "AA==", long.MaxValue,
-            unlockSpki, identitySpki, out string reason);
+            unlockSpki, identitySpki, PqcPublicKeyBase64,
+            SignPqc("AA:BB", "unlock-range", challenge, long.MaxValue), out string reason);
 
         Assert.False(accepted);
         Assert.True(reason.Contains("timestamp", StringComparison.OrdinalIgnoreCase));
@@ -196,6 +214,8 @@ public sealed class LinuxUnlockAuthorizationServiceTests
             timestamp,
             unlockSpki,
             identitySpki,
+            PqcPublicKeyBase64,
+            SignPqc(fingerprint, requestId, challenge, timestamp),
             out _));
     }
 }
