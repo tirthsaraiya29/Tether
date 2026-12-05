@@ -90,18 +90,19 @@ class ProductionSecurityEngine {
      * still requests StrongBox with no fallback.
      */
     private fun verifyStrongBoxKey(key: java.security.Key, alias: String) {
-        val info = when (key) {
+        val info: KeyInfo = when (key) {
             is SecretKey -> SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
-                .getKeySpec(key, KeyInfo::class.java)
+                .getKeySpec(key, KeyInfo::class.java) as KeyInfo
             is PrivateKey -> KeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
-                .getKeySpec(key, KeyInfo::class.java)
+                .getKeySpec(key, KeyInfo::class.java) as KeyInfo
             else -> throw SecurityException("Unsupported AndroidKeyStore key type for $alias.")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (info.securityLevel != KeyProperties.SECURITY_LEVEL_STRONGBOX) {
-                throw SecurityException("$alias is not protected by StrongBox (security level ${info.securityLevel}).")
+            val securityLevel = info.getSecurityLevel()
+            if (securityLevel != KeyProperties.SECURITY_LEVEL_STRONGBOX) {
+                throw SecurityException("$alias is not protected by StrongBox (security level $securityLevel).")
             }
-        } else if (!info.isInsideSecureHardware) {
+        } else if (!info.isInsideSecureHardware()) {
             throw SecurityException("$alias is not hardware-backed; Tether refuses software key fallback.")
         }
     }
