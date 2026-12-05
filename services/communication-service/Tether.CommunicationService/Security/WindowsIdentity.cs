@@ -313,25 +313,33 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
     {
         try
         {
-            using var rsa = cert.GetRSAPrivateKey();
-            if (rsa != null)
-            {
-                byte[] testData = new byte[] { 1, 2, 3, 4, 5 };
-                byte[] sig = rsa.SignData(testData, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-                return sig != null && sig.Length > 0;
-            }
-
+            // Existing certificates are reusable only when their private key is backed by
+            // the Microsoft Platform Crypto Provider and explicitly non-exportable.
+            // A working software KSP key is not an acceptable production identity.
             using var ec = cert.GetECDsaPrivateKey();
-            if (ec != null)
+            if (ec is not ECDsaCng cng) return false;
+            CngKey key = cng.Key;
+            if (!key.Provider.Equals(CngProvider.MicrosoftPlatformCryptoProvider) ||
+                key.ExportPolicy != CngExportPolicies.None)
+                return false;
+
+            byte[] testData = "TETHER-TPM-IDENTITY-SELF-TEST-v1"u8.ToArray();
+            byte[]? signature = null;
+            try
             {
-                byte[] testData = new byte[] { 1, 2, 3, 4, 5 };
-                byte[] sig = ec.SignData(testData, HashAlgorithmName.SHA256);
-                return sig != null && sig.Length > 0;
+                signature = ec.SignData(testData, HashAlgorithmName.SHA256);
+                return signature.Length > 0;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(testData);
+                if (signature != null) CryptographicOperations.ZeroMemory(signature);
             }
         }
-        catch { }
-
-        return false;
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool IsAdministrator()
