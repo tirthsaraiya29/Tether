@@ -11,9 +11,9 @@ Before deploying Tether, verify that your hardware, operating systems, and local
 ### Linux Host Requirements
 
 **Hardware requirement (v2.0.0):** Linux hosts must expose a usable TPM 2.0 device and support `systemd-creds` TPM2 sealing. The daemon validates TPM seal/unseal during startup and refuses to run if the hardware-backed path is unavailable. Existing host-file-sealed identity/trust material is migrated to TPM-backed envelopes on a TPM-equipped host.
-* **Operating System**: Fedora 40+, RHEL 9+, CentOS Stream 9+, Ubuntu 22.04+, Debian 12+, Arch Linux.
+* **Operating System**: Fedora 40+, RHEL 9+, CentOS Stream 9+, Ubuntu 24.04+, Debian 12+, Arch Linux.
 * **Architecture**: x64 (AMD64) or ARM64 (aarch64).
-* **Init & Supervisor**: systemd (v245+).
+* **Init & Supervisor**: systemd (v250+; TPM2 support in systemd-creds is required).
 * **Kernel Subsystems**: `/dev/uinput` enabled with read/write access for synthetic mouse and keyboard event injection.
 * **Privileges**: root / sudo access required for service installation, firewall configuration, and PAM module deployment.
 * **PAM Subsystem**: Linux-PAM with PAM development headers (`pam-devel` or `libpam0g-dev`).
