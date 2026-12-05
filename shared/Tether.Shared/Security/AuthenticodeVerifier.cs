@@ -285,6 +285,44 @@ public static class AuthenticodeVerifier
     }
 
     /// <summary>
+    /// Raw FIPS 204 ML-DSA-65 public key (Base64). This remains empty until the
+    /// production release key is generated in approved offline/HSM custody and its
+    /// public half is pinned here. Never accept a key supplied by a manifest or server.
+    /// </summary>
+    public const string PinnedManifestMlDsa65PublicKey = "";
+
+    /// <summary>
+    /// Verifies a raw ML-DSA-65 detached signature using an explicitly pinned raw public key.
+    /// This path is deliberately separate from the legacy ECDSA verifier and fails closed
+    /// when the key is missing, malformed, or the signature is not the exact FIPS 204 size.
+    /// </summary>
+    public static bool VerifyManifestMlDsa65Signature(
+        byte[] manifestBytes,
+        byte[] signatureBytes,
+        string pinnedPublicKeyBase64)
+    {
+        if (manifestBytes == null || manifestBytes.Length == 0 ||
+            signatureBytes == null || signatureBytes.Length != MlDsa65ManifestSignature.SignatureSizeBytes ||
+            string.IsNullOrWhiteSpace(pinnedPublicKeyBase64))
+            return false;
+
+        byte[] publicKey = Array.Empty<byte>();
+        try
+        {
+            publicKey = Convert.FromBase64String(pinnedPublicKeyBase64);
+            return MlDsa65ManifestSignature.Verify(publicKey, manifestBytes, signatureBytes);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(publicKey);
+        }
+    }
+
+    /// <summary>
     /// Creates an ECDsa instance initialized with the pinned manifest public key.
     /// </summary>
     public static ECDsa CreatePinnedManifestPublicKey(string? spkiBase64 = null)
@@ -307,6 +345,17 @@ public static class AuthenticodeVerifier
 
         try
         {
+            // ML-DSA-65 signatures have a fixed 3309-byte raw encoding. Select the PQ
+            // verifier by the exact encoding length; do not downgrade malformed PQ
+            // signatures to ECDSA. ECDSA remains accepted only for legacy releases
+            // until the production ML-DSA-65 key and signed release artifacts are provisioned.
+            if (pinnedPublicKeySpki == null &&
+                signatureBytes.Length == MlDsa65ManifestSignature.SignatureSizeBytes)
+            {
+                return VerifyManifestMlDsa65Signature(
+                    manifestBytes, signatureBytes, PinnedManifestMlDsa65PublicKey);
+            }
+
             using var ecdsa = CreatePinnedManifestPublicKey(pinnedPublicKeySpki);
             return VerifyManifestSignature(manifestBytes, signatureBytes, ecdsa);
         }
