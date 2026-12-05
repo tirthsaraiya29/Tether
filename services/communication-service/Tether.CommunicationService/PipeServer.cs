@@ -16,6 +16,8 @@ using Tether.Shared.IPC;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 using Tether.CommunicationService.Security;
+using WindowsIdentity = System.Security.Principal.WindowsIdentity;
+using WindowsTpmCng = Tether.Shared.Security.WindowsTpmCng;
 
 namespace Tether.CommunicationService;
 
