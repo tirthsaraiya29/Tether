@@ -10,7 +10,7 @@ Tether is built to provide an adaptive personal trust and security framework lin
 
 ### Key Architectural Pillars
 1. **Local-First & Zero-Cloud Dependency**: Tether operates completely within local Wi-Fi/LAN networks. No cloud services, external identity providers, or third-party relays are used.
-2. **Hardware-Backed Secret Protection**: Android identity, unlock, and storage keys require StrongBox-backed Android Keystore provisioning; Windows identity certificates require non-exportable Microsoft Platform Crypto Provider keys and TPM-wrapped ML-DSA seed storage; Linux identity and trust secrets require TPM 2.0 sealing. ML-DSA signing currently executes in application memory after hardware-backed unwrapping; do not describe it as hardware-isolated signing.
+2. **Hardware-Backed Secret Protection**: Android identity, unlock, and storage keys require StrongBox-backed Android Keystore provisioning; Windows identity certificates require non-exportable Microsoft Platform Crypto Provider keys and TPM-wrapped ML-DSA seed storage; note that the current Windows TPM envelope uses RSA-OAEP and is therefore not post-quantum at rest. Linux identity and trust secrets require TPM 2.0 sealing. ML-DSA signing currently executes in application memory after hardware-backed unwrapping; do not describe it as hardware-isolated signing.
 3. **Session 0 Privileged Isolation**: Windows background services operate in isolated Session 0, delegating interactive user operations to an ephemeral Session Helper inside active user desktop sessions.
 4. **Instant Panic & Trust Revocation**: Workstation trust state can be dynamically downgraded or completely revoked instantly from the mobile companion app or Windows system events.
 
