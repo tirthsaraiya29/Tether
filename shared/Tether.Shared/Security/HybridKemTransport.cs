@@ -62,7 +62,14 @@ public static class HybridKemExchange
             var clientXPub = new X25519PublicKeyParameters(clientX25519Bytes, 0);
             var agreement = new X25519Agreement();
             agreement.Init(serverXPriv);
-            agreement.CalculateAgreement(clientXPub, x25519Shared, 0);
+            try
+            {
+                agreement.CalculateAgreement(clientXPub, x25519Shared, 0);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new CryptographicException("X25519 agreement rejected an invalid or low-order public key.", ex);
+            }
             // RFC 7748 requires rejecting the all-zero shared secret. Accepting it would
             // allow low-order public inputs to collapse the classical contribution.
             if (CryptographicOperations.FixedTimeEquals(x25519Shared, ZeroX25519Secret))
