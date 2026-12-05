@@ -79,7 +79,7 @@ public class TETH_SEC_001_FilesCapabilityTests
             context.Request.Headers["X-Tether-File-SHA512"] = contentSha512;
         byte[] proofData = FileTransferRequestProof.Build(
             token, tsStr, TestServerSpki, context.Request.Method, rawTarget, contentSha512);
-        byte[] signature = MlDsa65Signature.Sign(clientPqcSeed, proofData);
+        byte[] signature = MlDsa87Signature.Sign(clientPqcSeed, proofData);
         CryptographicOperations.ZeroMemory(proofData);
         context.Request.Headers["X-Tether-Client-Proof"] = Convert.ToBase64String(signature);
         context.Request.Headers["X-Tether-Client-Timestamp"] = tsStr;
@@ -99,8 +99,8 @@ public class TETH_SEC_001_FilesCapabilityTests
             string spki = Convert.ToBase64String(clientKey.ExportSubjectPublicKeyInfo());
             string fingerprint = TrustStore.ComputeFingerprintOrNull(spki) ?? "test-fp";
 
-            byte[] pqcSeed = MlDsa65Signature.GenerateSeed();
-            string pqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(pqcSeed));
+            byte[] pqcSeed = MlDsa87Signature.GenerateSeed();
+            string pqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(pqcSeed));
             trustStore.AddOrUpdate("dev-1", "TestPhone", spki, new[] { "CLIPBOARD", "NOTIFICATIONS" }, "2.0", pqcPublicKey);
             string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), fingerprint, new[] { "CLIPBOARD", "NOTIFICATIONS" });
 
@@ -150,8 +150,8 @@ public class TETH_SEC_001_FilesCapabilityTests
             string spki = Convert.ToBase64String(clientKey.ExportSubjectPublicKeyInfo());
             string fingerprint = TrustStore.ComputeFingerprintOrNull(spki) ?? "test-fp";
 
-            byte[] pqcSeed = MlDsa65Signature.GenerateSeed();
-            string pqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(pqcSeed));
+            byte[] pqcSeed = MlDsa87Signature.GenerateSeed();
+            string pqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(pqcSeed));
             trustStore.AddOrUpdate("dev-2", "TestPhone", spki, new[] { "FILES" }, "2.0", pqcPublicKey);
             string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), fingerprint, new[] { "FILES" });
 
@@ -197,8 +197,8 @@ public class TETH_SEC_001_FilesCapabilityTests
             string spki = Convert.ToBase64String(clientKey.ExportSubjectPublicKeyInfo());
             string fingerprint = TrustStore.ComputeFingerprintOrNull(spki) ?? "test-fp";
 
-            byte[] pqcSeed = MlDsa65Signature.GenerateSeed();
-            string pqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(pqcSeed));
+            byte[] pqcSeed = MlDsa87Signature.GenerateSeed();
+            string pqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(pqcSeed));
             trustStore.AddOrUpdate("dev-3", "TestPhone", spki, new[] { "*" }, "2.0", pqcPublicKey);
             string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), fingerprint, new[] { "*" });
 

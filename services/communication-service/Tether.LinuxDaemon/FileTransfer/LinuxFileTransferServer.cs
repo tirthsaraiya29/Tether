@@ -868,7 +868,7 @@ public sealed class LinuxFileTransferServer : IHostedService
             if (string.IsNullOrWhiteSpace(phonePqcPublicKeyBase64)) return false;
             byte[] publicKey = Convert.FromBase64String(phonePqcPublicKeyBase64);
             byte[] signature = Convert.FromBase64String(signatureBase64);
-            return MlDsa65Signature.Verify(publicKey, data, signature);
+            return MlDsa87Signature.Verify(publicKey, data, signature);
         }
         catch
         {

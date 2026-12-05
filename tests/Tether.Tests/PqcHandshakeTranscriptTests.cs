@@ -13,12 +13,12 @@ public sealed class PqcHandshakeTranscriptTests
         byte[] clientNonce = new byte[32];
         byte[] serverNonce = new byte[32];
         for (int i = 0; i < 32; i++) { clientNonce[i] = (byte)i; serverNonce[i] = (byte)(i + 32); }
-        byte[] hostSeed = new byte[MlDsa65Signature.SeedSizeBytes];
-        byte[] phoneSeed = new byte[MlDsa65Signature.SeedSizeBytes];
+        byte[] hostSeed = new byte[MlDsa87Signature.SeedSizeBytes];
+        byte[] phoneSeed = new byte[MlDsa87Signature.SeedSizeBytes];
         Array.Fill(hostSeed, (byte)0x11);
         Array.Fill(phoneSeed, (byte)0x22);
-        byte[] hostPqc = MlDsa65Signature.GetPublicKey(hostSeed);
-        byte[] phonePqc = MlDsa65Signature.GetPublicKey(phoneSeed);
+        byte[] hostPqc = MlDsa87Signature.GetPublicKey(hostSeed);
+        byte[] phonePqc = MlDsa87Signature.GetPublicKey(phoneSeed);
         byte[] hostX = new byte[32];
         byte[] kemCiphertext = new byte[1088];
         Array.Fill(hostX, (byte)0x33);
@@ -66,7 +66,7 @@ public sealed class PqcHandshakeTranscriptTests
     public void CanonicalTranscriptRejectsInvalidLengthsAndPurpose()
     {
         byte[] nonce = new byte[32];
-        byte[] key = new byte[MlDsa65Signature.PublicKeySizeBytes];
+        byte[] key = new byte[MlDsa87Signature.PublicKeySizeBytes];
         Array.Fill(key, (byte)1);
         Assert.Throws<CryptographicException>(() => PqcHandshakeTranscript.Build(
             "pairing", new byte[31], nonce, key, key, new byte[] { 1 }, new byte[] { 2 },

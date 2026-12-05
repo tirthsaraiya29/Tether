@@ -27,9 +27,9 @@ import javax.crypto.spec.SecretKeySpec
 class HybridKemClient {
     companion object {
         private const val X25519_KEY_BYTES = 32
-        private const val MLKEM_768_CT_BYTES = 1088
-        private val SALT_DOMAIN = "Tether-Hybrid-X25519-MLKEM768-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
-        private val INFO_BYTES = "Tether-Hybrid-Session-Keys-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
+        private const val MLKEM_1024_CT_BYTES = 1568
+        private val SALT_DOMAIN = "Tether-Hybrid-X25519-MLKEM1024-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
+        private val INFO_BYTES = "Tether-Hybrid-Session-Keys-SHA512-v3".toByteArray(StandardCharsets.UTF_8)
     }
 
     private val x25519Priv: X25519PrivateKeyParameters
@@ -39,7 +39,7 @@ class HybridKemClient {
     private var zeroized = false
 
     val x25519PublicKeyBase64: String
-    val mlKem768PublicKeyBase64: String
+    val mlKem1024PublicKeyBase64: String
 
     init {
         val rng = SecureRandom()
@@ -51,11 +51,11 @@ class HybridKemClient {
         x25519PublicKeyBase64 = Base64.encodeToString(x25519PubBytes, Base64.NO_WRAP)
 
         val kGen = MLKEMKeyPairGenerator()
-        kGen.init(MLKEMKeyGenerationParameters(rng, MLKEMParameters.ml_kem_768))
+        kGen.init(MLKEMKeyGenerationParameters(rng, MLKEMParameters.ml_kem_1024))
         val kPair = kGen.generateKeyPair()
         mlKemPriv = kPair.private as MLKEMPrivateKeyParameters
         mlKemPubBytes = (kPair.public as MLKEMPublicKeyParameters).encoded
-        mlKem768PublicKeyBase64 = Base64.encodeToString(mlKemPubBytes, Base64.NO_WRAP)
+        mlKem1024PublicKeyBase64 = Base64.encodeToString(mlKemPubBytes, Base64.NO_WRAP)
     }
 
     fun decapsulateAndDerive(
@@ -68,7 +68,7 @@ class HybridKemClient {
         val serverXBytes = Base64.decode(serverX25519PubB64, Base64.NO_WRAP)
         val mlKemCtBytes = Base64.decode(mlKemCtB64, Base64.NO_WRAP)
         require(serverXBytes.size == X25519_KEY_BYTES) { "Invalid server X25519 key length" }
-        require(mlKemCtBytes.size == MLKEM_768_CT_BYTES) { "Invalid ML-KEM-768 ciphertext length" }
+        require(mlKemCtBytes.size == MLKEM_1024_CT_BYTES) { "Invalid ML-KEM-1024 ciphertext length" }
 
         val x25519Shared = ByteArray(X25519_KEY_BYTES)
         var mlKemShared = ByteArray(0)

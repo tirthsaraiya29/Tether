@@ -222,7 +222,7 @@ public sealed class LinuxPacketRouter
                                 _seenUnlockEnrollments.TryRemove(expired.Key, out _);
 
                             byte[] transcript = Encoding.UTF8.GetBytes(
-                                $"TETHER-UNLOCK-ENROLL-v1:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
+                                $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
                             bool validSignature = false;
                             try
                             {

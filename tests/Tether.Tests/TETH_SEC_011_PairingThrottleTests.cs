@@ -62,8 +62,8 @@ public class TETH_SEC_011_PairingThrottleTests
         var statuses = new ConcurrentBag<string>();
         string phoneSpki = Convert.ToBase64String(phoneKey.ExportSubjectPublicKeyInfo());
         string hostSpki = identity.GetPublicKeySpkiBase64();
-        byte[] phonePqcSeed = MlDsa65Signature.GenerateSeed();
-        string phonePqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(phonePqcSeed));
+        byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
 
         try
         {
@@ -82,7 +82,7 @@ public class TETH_SEC_011_PairingThrottleTests
                     pakeVersion: PakeProtocol.Version,
                     pqc: true,
                     hybridX25519Pub: Convert.ToBase64String(new byte[32]),
-                    hybridMlKem768Ct: Convert.ToBase64String(new byte[1088]),
+                    hybridMlKem1024Ct: Convert.ToBase64String(new byte[1568]),
                     phonePqcPublicKeyBase64: phonePqcPublicKey,
                     clientNonce: new byte[32]);
 

@@ -43,14 +43,14 @@ public class TETH_SEC_007_UnlockAuthorizationTests
     }
 
     private static readonly string IdentitySpki = CreateIdentitySpki();
-    private static readonly byte[] PqcSeed = MlDsa65Signature.GenerateSeed();
-    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(PqcSeed));
+    private static readonly byte[] PqcSeed = MlDsa87Signature.GenerateSeed();
+    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(PqcSeed));
 
     private static string SignPqc(string deviceFp, string requestId, string challenge, long timestampMs)
     {
         byte[] transcript = Encoding.UTF8.GetBytes(
-            $"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{timestampMs}");
-        try { return Convert.ToBase64String(MlDsa65Signature.Sign(PqcSeed, transcript)); }
+            $"TETHER-UNLOCK-v3-MLDSA87:{deviceFp}:{requestId}:{challenge}:{timestampMs}");
+        try { return Convert.ToBase64String(MlDsa87Signature.Sign(PqcSeed, transcript)); }
         finally { CryptographicOperations.ZeroMemory(transcript); }
     }
 
@@ -58,7 +58,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
     private static string Sign(ECDsa key, string deviceFp, string requestId, string challenge, long timestampMs)
     {
         byte[] transcript = Encoding.UTF8.GetBytes(
-            $"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{timestampMs}");
+            $"TETHER-UNLOCK-v3-MLDSA87:{deviceFp}:{requestId}:{challenge}:{timestampMs}");
         return Convert.ToBase64String(
             key.SignData(transcript, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
     }
@@ -103,12 +103,12 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         var (key, spki) = CreatePhoneKey();
         string challenge = service.IssueChallenge(SessionId, DeviceFp, RequestId)!;
         long ts = NowMs();
-        byte[] attackerSeed = MlDsa65Signature.GenerateSeed();
+        byte[] attackerSeed = MlDsa87Signature.GenerateSeed();
         byte[] transcript = Encoding.UTF8.GetBytes(
-            $"TETHER-UNLOCK-v2:{DeviceFp}:{RequestId}:{challenge}:{ts}");
+            $"TETHER-UNLOCK-v3-MLDSA87:{DeviceFp}:{RequestId}:{challenge}:{ts}");
         try
         {
-            string forgedPqcProof = Convert.ToBase64String(MlDsa65Signature.Sign(attackerSeed, transcript));
+            string forgedPqcProof = Convert.ToBase64String(MlDsa87Signature.Sign(attackerSeed, transcript));
             bool accepted = service.TryAuthorize(
                 SessionId, DeviceFp, RequestId, challenge,
                 Sign(key, DeviceFp, RequestId, challenge, ts), ts,

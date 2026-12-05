@@ -13,14 +13,14 @@ namespace Tether.LinuxTests;
 
 public sealed class LinuxUnlockAuthorizationServiceTests
 {
-    private static readonly byte[] PqcSeed = MlDsa65Signature.GenerateSeed();
-    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(PqcSeed));
+    private static readonly byte[] PqcSeed = MlDsa87Signature.GenerateSeed();
+    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(PqcSeed));
 
     private static string SignPqc(string fingerprint, string requestId, string challenge, long timestamp)
     {
         byte[] transcript = Encoding.UTF8.GetBytes(
-            $"TETHER-UNLOCK-v2:{fingerprint}:{requestId}:{challenge}:{timestamp}");
-        try { return Convert.ToBase64String(MlDsa65Signature.Sign(PqcSeed, transcript)); }
+            $"TETHER-UNLOCK-v3-MLDSA87:{fingerprint}:{requestId}:{challenge}:{timestamp}");
+        try { return Convert.ToBase64String(MlDsa87Signature.Sign(PqcSeed, transcript)); }
         finally { CryptographicOperations.ZeroMemory(transcript); }
     }
     [Fact]
@@ -132,7 +132,7 @@ public sealed class LinuxUnlockAuthorizationServiceTests
         string challenge = service.IssueChallenge("session-a", fingerprint, requestId)!;
         long timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         byte[] transcript = Encoding.UTF8.GetBytes(
-            $"TETHER-UNLOCK-v2:{fingerprint}:{requestId}:{challenge}:{timestamp}");
+            $"TETHER-UNLOCK-v3-MLDSA87:{fingerprint}:{requestId}:{challenge}:{timestamp}");
         string proof = Convert.ToBase64String(unlock.SignData(
             transcript, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
 

@@ -352,7 +352,7 @@ public sealed class TetherSession : IDisposable
             clientNonce = Convert.FromBase64String(init.Nonce);
         }
         catch (FormatException) { return false; }
-        if (!MlDsa65Signature.IsValidPublicKey(phonePqcPublicKeyBytes) || clientNonce.Length != 32)
+        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) || clientNonce.Length != 32)
         {
             _logger.Warning($"TetherSession [{SessionId}]: Rejected invalid PQ identity key or client nonce.");
             return false;
@@ -367,20 +367,20 @@ public sealed class TetherSession : IDisposable
         string? serverX25519Pub = null;
         string? mlKemCt = null;
         HybridSessionCipher? pendingHybridCipher = null;
-        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem768Pub))
+        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem1024Pub))
         {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-768 hybrid key establishment.");
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-1024 hybrid key establishment.");
             return false;
         }
         try
         {
             (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
-                init.HybridX25519Pub, init.HybridMlKem768Pub,
+                init.HybridX25519Pub, init.HybridMlKem1024Pub,
                 _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
         }
         catch (Exception ex)
         {
-            _logger.Warning($"TetherSession [{SessionId}]: Hybrid X25519+ML-KEM-768 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
+            _logger.Warning($"TetherSession [{SessionId}]: Hybrid X25519+ML-KEM-1024 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
             return false;
         }
 
@@ -437,7 +437,7 @@ public sealed class TetherSession : IDisposable
                 Capabilities = ServerCaps,
                 Pqc = pendingHybridCipher != null,
                 HybridX25519Pub = serverX25519Pub,
-                HybridMlKem768Ct = mlKemCt,
+                HybridMlKem1024Ct = mlKemCt,
                 PqcPublicKey = Convert.ToBase64String(hostPqcPublicKeyBytes),
                 PqcSignature = Convert.ToBase64String(_identity.SignPqc(pqcTranscript)),
                 ServerNonce = serverNonceB64
@@ -499,7 +499,7 @@ public sealed class TetherSession : IDisposable
                 init.Pake,
                 pqc: pendingHybridCipher != null,
                 hybridX25519Pub: serverX25519Pub,
-                hybridMlKem768Ct: mlKemCt,
+                hybridMlKem1024Ct: mlKemCt,
                 phonePqcPublicKeyBase64: init.PqcPublicKey,
                 clientNonce: clientNonce);
 
@@ -732,16 +732,16 @@ public sealed class TetherSession : IDisposable
             using var document = JsonDocument.Parse(proofBytes);
             if (!document.RootElement.TryGetProperty("pqcSignature", out var signatureElement))
             {
-                failureReason = "Missing ML-DSA-65 proof";
+                failureReason = "Missing ML-DSA-87 proof";
                 return false;
             }
             byte[] publicKey = Convert.FromBase64String(storedPqcPublicKeyBase64);
             byte[] signature = Convert.FromBase64String(signatureElement.GetString() ?? "");
             try
             {
-                if (!MlDsa65Signature.Verify(publicKey, transcript, signature))
+                if (!MlDsa87Signature.Verify(publicKey, transcript, signature))
                 {
-                    failureReason = "ML-DSA-65 proof verification failed";
+                    failureReason = "ML-DSA-87 proof verification failed";
                     return false;
                 }
                 return true;
@@ -754,7 +754,7 @@ public sealed class TetherSession : IDisposable
         }
         catch
         {
-            failureReason = "Malformed ML-DSA-65 proof";
+            failureReason = "Malformed ML-DSA-87 proof";
             return false;
         }
     }

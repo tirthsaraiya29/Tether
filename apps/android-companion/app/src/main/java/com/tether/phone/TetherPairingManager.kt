@@ -81,7 +81,7 @@ class TetherPairingManager(
         private const val TAG = "TetherPairingManager"
         const val PROTOCOL_VERSION = "3.0"
         const val JPAKE_PROTOCOL_VERSION = "JPAKE-v1"
-        private const val AUTH_KEY_DOMAIN = "TETHER-PAIRING-JPAKE-v4"
+        private const val AUTH_KEY_DOMAIN = "TETHER-PAIRING-JPAKE-v5-CNSA2-MLKEM1024-MLDSA87"
 
         fun sanitizeLog(input: String?): String {
             if (input == null) return "null"
@@ -177,7 +177,7 @@ class TetherPairingManager(
                 put("capabilities", "FILES,NOTIFICATIONS,MEDIA,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
                 put("pake", JPAKE_PROTOCOL_VERSION)
                 put("hybridX25519Pub", hybridKem.x25519PublicKeyBase64)
-                put("hybridMlKem768Pub", hybridKem.mlKem768PublicKeyBase64)
+                put("hybridMlKem1024Pub", hybridKem.mlKem1024PublicKeyBase64)
             }
 
             val initJsonStr = initJson.toString()
@@ -226,37 +226,37 @@ class TetherPairingManager(
             val hostPqcPublicKeyBytes = try {
                 Base64.decode(respJson.optString("pqcPublicKey", ""), Base64.NO_WRAP)
             } catch (_: IllegalArgumentException) {
-                return PairingResult.Error("Host ML-DSA-65 public key is malformed")
+                return PairingResult.Error("Host ML-DSA-87 public key is malformed")
             }
-            if (!MlDsa65Identity.isValidPublicKey(hostPqcPublicKeyBytes)) {
-                return PairingResult.Error("Host did not provide a valid ML-DSA-65 identity key")
+            if (!MlDsa87Identity.isValidPublicKey(hostPqcPublicKeyBytes)) {
+                return PairingResult.Error("Host did not provide a valid ML-DSA-87 identity key")
             }
             val hostPqcSignature = try {
                 Base64.decode(respJson.optString("pqcSignature", ""), Base64.NO_WRAP)
             } catch (_: IllegalArgumentException) {
-                return PairingResult.Error("Host ML-DSA-65 signature is malformed")
+                return PairingResult.Error("Host ML-DSA-87 signature is malformed")
             }
             val serverNonce = try {
                 Base64.decode(respJson.optString("serverNonce", ""), Base64.NO_WRAP)
             } catch (_: IllegalArgumentException) {
                 return PairingResult.Error("Host server nonce is malformed")
             }
-            if (serverNonce.size != 32 || hostPqcSignature.size != MlDsa65Identity.SIGNATURE_SIZE) {
+            if (serverNonce.size != 32 || hostPqcSignature.size != MlDsa87Identity.SIGNATURE_SIZE) {
                 return PairingResult.Error("Host omitted mandatory PQ authentication material")
             }
             if (pairingStatus == "PAIRED" || pairingStatus == "PAIRING_ACCEPTED") {
                 if (pinnedPqcKeyBytes == null || !MessageDigest.isEqual(hostPqcPublicKeyBytes, pinnedPqcKeyBytes)) {
-                    return PairingResult.Error("Host ML-DSA-65 identity does not match the locally pinned key. Interactive re-pairing required.")
+                    return PairingResult.Error("Host ML-DSA-87 identity does not match the locally pinned key. Interactive re-pairing required.")
                 }
             }
 
             var localHybridCipher: HybridSessionCipher? = null
             if (!respJson.optBoolean("pqc", false)) {
                 hybridKem.zeroize()
-                return PairingResult.Error("Host does not support mandatory X25519 + ML-KEM-768 hybrid key establishment")
+                return PairingResult.Error("Host does not support mandatory X25519 + ML-KEM-1024 hybrid key establishment")
             }
             val serverXPub = respJson.optString("hybridX25519Pub", "")
-            val mlKemCt = respJson.optString("hybridMlKem768Ct", "")
+            val mlKemCt = respJson.optString("hybridMlKem1024Ct", "")
             if (serverXPub.isBlank() || mlKemCt.isBlank()) {
                 hybridKem.zeroize()
                 return PairingResult.Error("Host advertised hybrid KEM but omitted its parameters")
@@ -264,7 +264,7 @@ class TetherPairingManager(
             val serverXPubBytes = try { Base64.decode(serverXPub, Base64.NO_WRAP) }
                 catch (_: IllegalArgumentException) { return PairingResult.Error("Malformed server X25519 public key") }
             val mlKemCtBytes = try { Base64.decode(mlKemCt, Base64.NO_WRAP) }
-                catch (_: IllegalArgumentException) { return PairingResult.Error("Malformed ML-KEM-768 ciphertext") }
+                catch (_: IllegalArgumentException) { return PairingResult.Error("Malformed ML-KEM-1024 ciphertext") }
             val requestIdForTranscript = if (pairingStatus == "PAIRING_PENDING") respJson.optString("requestId", "") else ""
             val pqcTranscript = try {
                 PqcHandshakeTranscript.build(
@@ -276,9 +276,9 @@ class TetherPairingManager(
             } catch (e: Exception) {
                 return PairingResult.Error("Host PQ handshake transcript is invalid")
             }
-            if (!MlDsa65Identity.verify(hostPqcPublicKeyBytes, pqcTranscript, hostPqcSignature)) {
+            if (!MlDsa87Identity.verify(hostPqcPublicKeyBytes, pqcTranscript, hostPqcSignature)) {
                 pqcTranscript.fill(0)
-                return PairingResult.Error("Host ML-DSA-65 handshake authentication failed")
+                return PairingResult.Error("Host ML-DSA-87 handshake authentication failed")
             }
 
             val winFingerprint = securityEngine.computePublicKeyFingerprint(winPubKeyBytes)
@@ -353,7 +353,7 @@ class TetherPairingManager(
                     java.util.Arrays.fill(pqcTranscript, 0.toByte())
                     java.util.Arrays.fill(hostPqcSignature, 0.toByte())
                     java.util.Arrays.fill(pqcSignature, 0.toByte())
-                    Log.i(TAG, "ECDSA transport proof and pinned ML-DSA-65 identity proof verified.")
+                    Log.i(TAG, "ECDSA transport proof and pinned ML-DSA-87 identity proof verified.")
                     return PairingResult.Authenticated(
                         peerDeviceId = winDeviceId,
                         peerFingerprint = winFingerprint,
@@ -433,8 +433,8 @@ class TetherPairingManager(
         var pinChars: CharArray? = null
         try {
             if ((winEcPubKeyBytes == null) || winEcPubKeyBytes.isEmpty() ||
-                (winPqcPubKeyBytes == null) || !MlDsa65Identity.isValidPublicKey(winPqcPubKeyBytes)) {
-                return PairingResult.Error("Host transport or ML-DSA-65 identity key is missing for pairing confirmation")
+                (winPqcPubKeyBytes == null) || !MlDsa87Identity.isValidPublicKey(winPqcPubKeyBytes)) {
+                return PairingResult.Error("Host transport or ML-DSA-87 identity key is missing for pairing confirmation")
             }
 
             // Bind the TLS peer certificate to the pairing identity key.
@@ -621,11 +621,11 @@ class TetherPairingManager(
                 val hostPqcProof = try {
                     Base64.decode(completeJson.optString("pqcSignature", ""), Base64.NO_WRAP)
                 } catch (_: IllegalArgumentException) {
-                    return PairingResult.Error("Malformed host ML-DSA-65 proof encoding")
+                    return PairingResult.Error("Malformed host ML-DSA-87 proof encoding")
                 }
-                if (!MlDsa65Identity.verify(winPqcPubKeyBytes, confirmedAuthKey, hostPqcProof)) {
+                if (!MlDsa87Identity.verify(winPqcPubKeyBytes, confirmedAuthKey, hostPqcProof)) {
                     hostPqcProof.fill(0)
-                    return PairingResult.Error("Host ML-DSA-65 mutual pairing proof verification failed")
+                    return PairingResult.Error("Host ML-DSA-87 mutual pairing proof verification failed")
                 }
                 hostPqcProof.fill(0)
 
@@ -636,7 +636,7 @@ class TetherPairingManager(
                 }
 
                 if (!securityEngine.storePinnedPqcKeySecurely(context, winPqcPubKeyBytes)) {
-                    return PairingResult.Error("Failed to securely store the trusted host ML-DSA-65 identity key")
+                    return PairingResult.Error("Failed to securely store the trusted host ML-DSA-87 identity key")
                 }
 
                 pendingHybridCipher?.let {

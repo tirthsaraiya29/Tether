@@ -72,12 +72,12 @@ public class LinuxPairingAndSessionTests : IDisposable
 
     private static (string publicKeyBase64, byte[] seed) GeneratePhonePqcIdentity()
     {
-        byte[] seed = MlDsa65Signature.GenerateSeed();
-        return (Convert.ToBase64String(MlDsa65Signature.GetPublicKey(seed)), seed);
+        byte[] seed = MlDsa87Signature.GenerateSeed();
+        return (Convert.ToBase64String(MlDsa87Signature.GetPublicKey(seed)), seed);
     }
 
     private static string[] HybridTestParameters() =>
-        new[] { Convert.ToBase64String(new byte[32]), Convert.ToBase64String(new byte[1088]) };
+        new[] { Convert.ToBase64String(new byte[32]), Convert.ToBase64String(new byte[1568]) };
 
     [Fact]
     public void LinuxPairing_DefaultGrantsExcludeSensitiveCapabilities()
@@ -147,7 +147,7 @@ public class LinuxPairingAndSessionTests : IDisposable
             PakeProtocol.Version,
             pqc: true,
             hybridX25519Pub: hybrid[0],
-            hybridMlKem768Ct: hybrid[1],
+            hybridMlKem1024Ct: hybrid[1],
             phonePqcPublicKeyBase64: phonePqcPublicKey,
             clientNonce: new byte[32]);
 
@@ -178,19 +178,19 @@ public class LinuxPairingAndSessionTests : IDisposable
                 _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
                 "MEDIA,LOCK", phone1, "Phone 1", "init-1"u8.ToArray(),
                 PakeProtocol.Version, source: "192.0.2.80", pqc: true,
-                hybridX25519Pub: hybrid[0], hybridMlKem768Ct: hybrid[1],
+                hybridX25519Pub: hybrid[0], hybridMlKem1024Ct: hybrid[1],
                 phonePqcPublicKeyBase64: phonePqcPublicKey, clientNonce: new byte[32]);
             var second = _pairingManager.CreatePairingResponse(
                 _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
                 "MEDIA,LOCK", phone2, "Phone 2", "init-2"u8.ToArray(),
                 PakeProtocol.Version, source: "::ffff:192.0.2.80", pqc: true,
-                hybridX25519Pub: hybrid[0], hybridMlKem768Ct: hybrid[1],
+                hybridX25519Pub: hybrid[0], hybridMlKem1024Ct: hybrid[1],
                 phonePqcPublicKeyBase64: phonePqcPublicKey, clientNonce: new byte[32]);
             var third = _pairingManager.CreatePairingResponse(
                 _identity.DeviceId, _identity.DeviceName, _identity.GetPublicKeySpkiBase64(),
                 "MEDIA,LOCK", phone3, "Phone 3", "init-3"u8.ToArray(),
                 PakeProtocol.Version, source: "192.0.2.80", pqc: true,
-                hybridX25519Pub: hybrid[0], hybridMlKem768Ct: hybrid[1],
+                hybridX25519Pub: hybrid[0], hybridMlKem1024Ct: hybrid[1],
                 phonePqcPublicKeyBase64: phonePqcPublicKey, clientNonce: new byte[32]);
 
             Assert.Equal(HandshakeStatus.PairingPending, first.response.Status);
@@ -238,7 +238,7 @@ public class LinuxPairingAndSessionTests : IDisposable
             PakeProtocol.Version,
             pqc: true,
             hybridX25519Pub: hybrid[0],
-            hybridMlKem768Ct: hybrid[1],
+            hybridMlKem1024Ct: hybrid[1],
             phonePqcPublicKeyBase64: phonePqcPublicKey,
             clientNonce: new byte[32]);
 
@@ -274,7 +274,7 @@ public class LinuxPairingAndSessionTests : IDisposable
             authKey,
             HashAlgorithmName.SHA256,
             DSASignatureFormat.Rfc3279DerSequence);
-        byte[] pqcSignature = MlDsa65Signature.Sign(phonePqcSeed, authKey);
+        byte[] pqcSignature = MlDsa87Signature.Sign(phonePqcSeed, authKey);
 
         LinuxPairingCompletion completion = _pairingManager.CompletePake(
             response.RequestId!,
@@ -285,7 +285,7 @@ public class LinuxPairingAndSessionTests : IDisposable
 
         Assert.True(completion.Success, completion.Reason);
         Assert.False(string.IsNullOrWhiteSpace(completion.HostProofBase64));
-        Assert.True(MlDsa65Signature.Verify(_identity.GetPqcPublicKeyBytes(), authKey, Convert.FromBase64String(completion.HostPqcSignatureBase64)));
+        Assert.True(MlDsa87Signature.Verify(_identity.GetPqcPublicKeyBytes(), authKey, Convert.FromBase64String(completion.HostPqcSignatureBase64)));
         CryptographicOperations.ZeroMemory(authKey);
         CryptographicOperations.ZeroMemory(phonePqcSeed);
         CryptographicOperations.ZeroMemory(pqcSignature);
@@ -320,7 +320,7 @@ public class LinuxPairingAndSessionTests : IDisposable
             PakeProtocol.Version,
             pqc: true,
             hybridX25519Pub: hybrid[0],
-            hybridMlKem768Ct: hybrid[1],
+            hybridMlKem1024Ct: hybrid[1],
             phonePqcPublicKeyBase64: phonePqcPublicKey,
             clientNonce: new byte[32]);
 
@@ -360,7 +360,7 @@ public class LinuxPairingAndSessionTests : IDisposable
                 wrongPinAuthKey,
                 HashAlgorithmName.SHA256,
                 DSASignatureFormat.Rfc3279DerSequence);
-            byte[] wrongPinPqcSignature = MlDsa65Signature.Sign(phonePqcSeed, wrongPinAuthKey);
+            byte[] wrongPinPqcSignature = MlDsa87Signature.Sign(phonePqcSeed, wrongPinAuthKey);
             CryptographicOperations.ZeroMemory(wrongPinAuthKey);
 
             // Send a complete but wrong-PIN PAKE proof. The server must reject the

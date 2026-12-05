@@ -32,8 +32,8 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
         _pqcSeed = LoadOrCreatePqcSeed();
-        _pqcPublicKey = MlDsa65Signature.GetPublicKey(_pqcSeed);
-        _logger.Info($"Tether Windows identity ready. Fingerprint={_fingerprint}; PQ identity=ML-DSA-65.");
+        _pqcPublicKey = MlDsa87Signature.GetPublicKey(_pqcSeed);
+        _logger.Info($"Tether Windows identity ready. Fingerprint={_fingerprint}; PQ identity=ML-DSA-87.");
     }
 
     // Test-only identity: ordinary unit tests must not depend on a physical TPM.
@@ -61,8 +61,8 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             throw new ArgumentException("Test identity certificate must contain a private key.", nameof(testCertificate));
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
-        _pqcSeed = MlDsa65Signature.GenerateSeed();
-        _pqcPublicKey = MlDsa65Signature.GetPublicKey(_pqcSeed);
+        _pqcSeed = MlDsa87Signature.GenerateSeed();
+        _pqcPublicKey = MlDsa87Signature.GetPublicKey(_pqcSeed);
     }
 
     public X509Certificate2 Certificate => _certificate;
@@ -72,7 +72,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
     public byte[] GetPublicKeySpkiDer() => _spkiDer;
     public string GetPublicKeySpkiBase64() => Convert.ToBase64String(_spkiDer);
     public byte[] GetPqcPublicKeyBytes() => (byte[])_pqcPublicKey.Clone();
-    public byte[] SignPqc(byte[] message) => MlDsa65Signature.Sign(_pqcSeed, message);
+    public byte[] SignPqc(byte[] message) => MlDsa87Signature.Sign(_pqcSeed, message);
 
     private static byte[] LoadOrCreatePqcSeed()
     {
@@ -109,17 +109,17 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             try
             {
                 byte[] seed = WindowsTpmCng.UnwrapPqcIdentitySeed(wrapped);
-                if (seed.Length != MlDsa65Signature.SeedSizeBytes)
+                if (seed.Length != MlDsa87Signature.SeedSizeBytes)
                 {
                     CryptographicOperations.ZeroMemory(seed);
-                    throw new CryptographicException("Stored ML-DSA-65 seed has an invalid length.");
+                    throw new CryptographicException("Stored ML-DSA-87 seed has an invalid length.");
                 }
                 return seed;
             }
             finally { CryptographicOperations.ZeroMemory(wrapped); }
         }
 
-        byte[] freshSeed = MlDsa65Signature.GenerateSeed();
+        byte[] freshSeed = MlDsa87Signature.GenerateSeed();
         byte[] envelope = Array.Empty<byte>();
         string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -142,7 +142,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 try
                 {
                     if (!CryptographicOperations.FixedTimeEquals(verified, freshSeed))
-                        throw new CryptographicException("TPM-wrapped ML-DSA-65 seed failed read-back verification.");
+                        throw new CryptographicException("TPM-wrapped ML-DSA-87 seed failed read-back verification.");
                 }
                 finally { CryptographicOperations.ZeroMemory(verified); }
             }

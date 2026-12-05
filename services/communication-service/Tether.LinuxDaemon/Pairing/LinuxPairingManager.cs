@@ -111,7 +111,7 @@ public sealed class LinuxPairingManager
         string source = "",
         bool pqc = false,
         string? hybridX25519Pub = null,
-        string? hybridMlKem768Ct = null,
+        string? hybridMlKem1024Ct = null,
         string phonePqcPublicKeyBase64 = "",
         byte[]? clientNonce = null,
         byte[]? serverNonce = null)
@@ -131,10 +131,10 @@ public sealed class LinuxPairingManager
 
         byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
         byte[] phonePqcPublicKeyBytes = Convert.FromBase64String(phonePqcPublicKeyBase64);
-        if (!MlDsa65Signature.IsValidPublicKey(phonePqcPublicKeyBytes) ||
+        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) ||
             clientNonce is not { Length: 32 } ||
-            string.IsNullOrWhiteSpace(hybridX25519Pub) || string.IsNullOrWhiteSpace(hybridMlKem768Ct))
-            throw new CryptographicException("Pairing requires a valid ML-DSA-65 identity and hybrid KEM transcript.");
+            string.IsNullOrWhiteSpace(hybridX25519Pub) || string.IsNullOrWhiteSpace(hybridMlKem1024Ct))
+            throw new CryptographicException("Pairing requires a valid ML-DSA-87 identity and hybrid KEM transcript.");
         serverNonce ??= RandomNumberGenerator.GetBytes(32);
         if (serverNonce.Length != 32) throw new CryptographicException("Invalid server nonce length.");
         string phoneFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
@@ -192,7 +192,7 @@ public sealed class LinuxPairingManager
             PairingProtocol = PakeProtocol.Version,
             Pqc = pqc,
             HybridX25519Pub = hybridX25519Pub,
-            HybridMlKem768Ct = hybridMlKem768Ct,
+            HybridMlKem1024Ct = hybridMlKem1024Ct,
             PqcPublicKey = Convert.ToBase64String(_identity.GetPqcPublicKeyBytes()),
             ServerNonce = Convert.ToBase64String(serverNonce),
             PakeRound1 = PakeProtocol.ToWire(serverRound1)
@@ -202,7 +202,7 @@ public sealed class LinuxPairingManager
             "pairing", clientNonce!, serverNonce,
             _identity.GetPqcPublicKeyBytes(), phonePqcPublicKeyBytes,
             Convert.FromBase64String(hostSpkiBase64), phoneSpkiDer,
-            Convert.FromBase64String(hybridX25519Pub!), Convert.FromBase64String(hybridMlKem768Ct!),
+            Convert.FromBase64String(hybridX25519Pub!), Convert.FromBase64String(hybridMlKem1024Ct!),
             requestId);
         byte[] hostPqcSignature = _identity.SignPqc(pqcTranscript);
         response = response with { PqcSignature = Convert.ToBase64String(hostPqcSignature) };
@@ -438,15 +438,15 @@ public sealed class LinuxPairingManager
             {
                 CryptographicOperations.ZeroMemory(authKey);
                 RecordSourceFailure(pending.Source);
-                return Failure("Malformed phone ML-DSA-65 signature", Remaining(pending));
+                return Failure("Malformed phone ML-DSA-87 signature", Remaining(pending));
             }
-            if (!MlDsa65Signature.Verify(pending.PhonePqcPublicKeyBytes, authKey, pqcSignature))
+            if (!MlDsa87Signature.Verify(pending.PhonePqcPublicKeyBytes, authKey, pqcSignature))
             {
                 CryptographicOperations.ZeroMemory(authKey);
                 CryptographicOperations.ZeroMemory(pqcSignature);
                 RecordSourceFailure(pending.Source);
                 RemovePending(requestId);
-                return Failure("Phone ML-DSA-65 identity signature verification failed", 0);
+                return Failure("Phone ML-DSA-87 identity signature verification failed", 0);
             }
             CryptographicOperations.ZeroMemory(pqcSignature);
 

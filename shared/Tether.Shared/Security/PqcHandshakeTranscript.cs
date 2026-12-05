@@ -12,7 +12,7 @@ namespace Tether.Shared.Security;
 /// </summary>
 public static class PqcHandshakeTranscript
 {
-    private static readonly byte[] Domain = "TETHER-PQC-HANDSHAKE-v3"u8.ToArray();
+    private static readonly byte[] Domain = "TETHER-PQC-HANDSHAKE-CNSA2-MLKEM1024-MLDSA87-v4"u8.ToArray();
 
     public static byte[] Build(
         string purpose,
@@ -23,7 +23,7 @@ public static class PqcHandshakeTranscript
         byte[] hostEcSpki,
         byte[] phoneEcSpki,
         byte[] serverX25519PublicKey,
-        byte[] mlKem768Ciphertext,
+        byte[] mlKem1024Ciphertext,
         string requestId)
     {
         ArgumentNullException.ThrowIfNull(purpose);
@@ -34,19 +34,19 @@ public static class PqcHandshakeTranscript
         ArgumentNullException.ThrowIfNull(hostEcSpki);
         ArgumentNullException.ThrowIfNull(phoneEcSpki);
         ArgumentNullException.ThrowIfNull(serverX25519PublicKey);
-        ArgumentNullException.ThrowIfNull(mlKem768Ciphertext);
+        ArgumentNullException.ThrowIfNull(mlKem1024Ciphertext);
         ArgumentNullException.ThrowIfNull(requestId);
 
         if (purpose is not ("pairing" or "reconnect"))
             throw new ArgumentException("Unsupported PQ handshake purpose.", nameof(purpose));
         if (clientNonce.Length != 32 || serverNonce.Length != 32)
             throw new CryptographicException("PQ handshake nonces must be exactly 32 bytes.");
-        if (!MlDsa65Signature.IsValidPublicKey(hostPqcPublicKey) ||
-            !MlDsa65Signature.IsValidPublicKey(phonePqcPublicKey))
-            throw new CryptographicException("PQ handshake contains an invalid ML-DSA-65 public key.");
+        if (!MlDsa87Signature.IsValidPublicKey(hostPqcPublicKey) ||
+            !MlDsa87Signature.IsValidPublicKey(phonePqcPublicKey))
+            throw new CryptographicException("PQ handshake contains an invalid ML-DSA-87 public key.");
         if (hostEcSpki.Length is 0 or > 4096 || phoneEcSpki.Length is 0 or > 4096)
             throw new CryptographicException("PQ handshake classical transport identity is outside protocol limits.");
-        if (serverX25519PublicKey.Length != 32 || mlKem768Ciphertext.Length != 1088)
+        if (serverX25519PublicKey.Length != 32 || mlKem1024Ciphertext.Length != 1088)
             throw new CryptographicException("PQ handshake hybrid KEM parameters have invalid lengths.");
         if (requestId.Length > 128)
             throw new CryptographicException("PQ handshake request identifier exceeds protocol limits.");
@@ -61,7 +61,7 @@ public static class PqcHandshakeTranscript
         WriteField(output, hostEcSpki);
         WriteField(output, phoneEcSpki);
         WriteField(output, serverX25519PublicKey);
-        WriteField(output, mlKem768Ciphertext);
+        WriteField(output, mlKem1024Ciphertext);
         WriteField(output, Encoding.UTF8.GetBytes(requestId));
         return output.ToArray();
     }

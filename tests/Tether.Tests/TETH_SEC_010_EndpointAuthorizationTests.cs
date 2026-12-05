@@ -23,7 +23,7 @@ public class TETH_SEC_010_EndpointAuthorizationTests
         public TokenStore Tokens { get; } = new();
         public TrustStore Trust { get; }
         public ECDsa ClientKey { get; } = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        public byte[] PqcSeed { get; } = MlDsa65Signature.GenerateSeed();
+        public byte[] PqcSeed { get; } = MlDsa87Signature.GenerateSeed();
         public string PqcPublicKeyBase64 { get; }
         public string Spki { get; }
         public string Fingerprint { get; }
@@ -36,7 +36,7 @@ public class TETH_SEC_010_EndpointAuthorizationTests
             Trust = new TrustStore(Logger, Directory);
             Spki = Convert.ToBase64String(ClientKey.ExportSubjectPublicKeyInfo());
             Fingerprint = TrustStore.ComputeFingerprintOrNull(Spki)!;
-            PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(PqcSeed));
+            PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(PqcSeed));
             Trust.AddOrUpdate("dev-1", "Phone", Spki, deviceCapabilities, "2.0", PqcPublicKeyBase64);
         }
 
@@ -79,7 +79,7 @@ public class TETH_SEC_010_EndpointAuthorizationTests
             string signedSpki = signWithServerSpki && !string.IsNullOrEmpty(serverSpki) ? serverSpki : "OTHER_SERVER_SPKI";
             byte[] proofData = FileTransferRequestProof.Build(
                 token, ts, signedSpki, method, rawTarget, contentSha512);
-            byte[] signature = MlDsa65Signature.Sign(PqcSeed, proofData);
+            byte[] signature = MlDsa87Signature.Sign(PqcSeed, proofData);
             CryptographicOperations.ZeroMemory(proofData);
             context.Request.Headers["X-Tether-Client-Proof"] = Convert.ToBase64String(signature);
             context.Request.Headers["X-Tether-Client-Timestamp"] = ts;

@@ -11,10 +11,10 @@ class PqcHandshakeTranscriptTest {
     fun canonicalTranscriptMatchesDotNetVector() {
         val clientNonce = ByteArray(32) { it.toByte() }
         val serverNonce = ByteArray(32) { (it + 32).toByte() }
-        val hostSeed = ByteArray(MlDsa65Identity.SEED_SIZE) { 0x11.toByte() }
-        val phoneSeed = ByteArray(MlDsa65Identity.SEED_SIZE) { 0x22.toByte() }
-        val hostPqc = MlDsa65Identity.publicKey(hostSeed)
-        val phonePqc = MlDsa65Identity.publicKey(phoneSeed)
+        val hostSeed = ByteArray(MlDsa87Identity.SEED_SIZE) { 0x11.toByte() }
+        val phoneSeed = ByteArray(MlDsa87Identity.SEED_SIZE) { 0x22.toByte() }
+        val hostPqc = MlDsa87Identity.publicKey(hostSeed)
+        val phonePqc = MlDsa87Identity.publicKey(phoneSeed)
         val hostEc = "host-ec-spki".toByteArray()
         val phoneEc = "phone-ec-spki".toByteArray()
         val hostX = ByteArray(32) { 0x33.toByte() }

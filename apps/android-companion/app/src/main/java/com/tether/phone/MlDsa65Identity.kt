@@ -8,28 +8,28 @@ import org.bouncycastle.crypto.params.ParametersWithRandom
 import org.bouncycastle.crypto.signers.MLDSASigner
 
 /**
- * FIPS 204 ML-DSA-65 primitives. Private seed persistence is deliberately owned by
+ * FIPS 204 ML-DSA-87 primitives. Private seed persistence is deliberately owned by
  * ProductionSecurityEngine so every stored seed is wrapped by the StrongBox AES key.
  */
-object MlDsa65Identity {
+object MlDsa87Identity {
     const val SEED_SIZE = 32
-    const val PUBLIC_KEY_SIZE = 1952
-    const val SIGNATURE_SIZE = 3309
-    private val parameters = MLDSAParameters.ml_dsa_65
+    const val PUBLIC_KEY_SIZE = 2592
+    const val SIGNATURE_SIZE = 4627
+    private val parameters = MLDSAParameters.ml_dsa_87
 
     fun publicKey(seed: ByteArray): ByteArray {
-        require(seed.size == SEED_SIZE) { "ML-DSA-65 seed must be 32 bytes." }
+        require(seed.size == SEED_SIZE) { "ML-DSA-87 seed must be 32 bytes." }
         return MLDSAPrivateKeyParameters(parameters, seed).publicKeyParameters.encoded
     }
 
     fun sign(seed: ByteArray, message: ByteArray): ByteArray {
-        require(seed.size == SEED_SIZE) { "ML-DSA-65 seed must be 32 bytes." }
+        require(seed.size == SEED_SIZE) { "ML-DSA-87 seed must be 32 bytes." }
         val privateKey = MLDSAPrivateKeyParameters(parameters, seed)
         val signer = MLDSASigner()
         signer.init(true, ParametersWithRandom(privateKey, SecureRandom()))
         signer.update(message, 0, message.size)
         return signer.generateSignature().also {
-            check(it.size == SIGNATURE_SIZE) { "Unexpected ML-DSA-65 signature length." }
+            check(it.size == SIGNATURE_SIZE) { "Unexpected ML-DSA-87 signature length." }
         }
     }
 

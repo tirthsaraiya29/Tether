@@ -9,15 +9,15 @@ namespace Tether.LinuxDaemon.Security;
 
 /// <summary>
 /// Session-bound, single-use authorization for phone-triggered Linux unlock.
-/// The phone must provide an ML-DSA-65 identity proof and a fresh signature from its distinct biometric-gated unlock key.
+/// The phone must provide an ML-DSA-87 identity proof and a fresh signature from its distinct biometric-gated unlock key.
 /// </summary>
 public sealed class LinuxUnlockAuthorizationService
 {
     public static readonly TimeSpan ChallengeLifetime = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan ProofMaxAge = TimeSpan.FromSeconds(60);
     public const int MaxPendingChallenges = 256;
-    public const string UnlockTranscriptDomain = "TETHER-UNLOCK-v2";
-    public const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v1";
+    public const string UnlockTranscriptDomain = "TETHER-UNLOCK-v3-MLDSA87";
+    public const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v2-MLDSA87";
 
     private sealed record PendingChallenge(
         string DeviceFingerprint,
@@ -140,7 +140,7 @@ public sealed class LinuxUnlockAuthorizationService
             $"{UnlockTranscriptDomain}:{deviceFingerprint}:{requestId}:{challengeBase64}:{timestampMs}");
 
         bool biometricProofValid = VerifyEcdsaSignature(unlockPublicKeySpkiBase64, transcript, signature);
-        bool pqcProofValid = VerifyMlDsa65Signature(phonePqcPublicKeyBase64, transcript, pqcProofBase64);
+        bool pqcProofValid = VerifyMlDsa87Signature(phonePqcPublicKeyBase64, transcript, pqcProofBase64);
         CryptographicOperations.ZeroMemory(transcript);
 
         if (!biometricProofValid)
@@ -150,7 +150,7 @@ public sealed class LinuxUnlockAuthorizationService
         }
         if (!pqcProofValid)
         {
-            reason = "Post-quantum ML-DSA-65 unlock proof verification failed";
+            reason = "Post-quantum ML-DSA-87 unlock proof verification failed";
             return false;
         }
 
@@ -188,13 +188,13 @@ public sealed class LinuxUnlockAuthorizationService
         catch { return false; }
     }
 
-    private static bool VerifyMlDsa65Signature(string publicKeyBase64, byte[] data, string signatureBase64)
+    private static bool VerifyMlDsa87Signature(string publicKeyBase64, byte[] data, string signatureBase64)
     {
         try
         {
             byte[] publicKey = Convert.FromBase64String(publicKeyBase64);
             byte[] signature = Convert.FromBase64String(signatureBase64);
-            return MlDsa65Signature.Verify(publicKey, data, signature);
+            return MlDsa87Signature.Verify(publicKey, data, signature);
         }
         catch
         {

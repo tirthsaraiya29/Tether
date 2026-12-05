@@ -492,7 +492,7 @@ class ProductionSecurityEngine {
         if (encodedSeed.isNullOrBlank() && encodedPublic.isNullOrBlank()) {
             val seed = ByteArray(32).also { SecureRandom().nextBytes(it) }
             try {
-                val publicKey = MlDsa65Identity.publicKey(seed)
+                val publicKey = MlDsa87Identity.publicKey(seed)
                 val encryptedSeed = encryptBytes(seed)
                 val publicB64 = Base64.encodeToString(publicKey, Base64.NO_WRAP)
                 if (!prefs.edit()
@@ -500,15 +500,15 @@ class ProductionSecurityEngine {
                         .putString(PQC_IDENTITY_PUBLIC_PREF, publicB64)
                         .commit()) {
                     publicKey.fill(0)
-                    throw IllegalStateException("Could not persist the StrongBox-protected ML-DSA-65 identity.")
+                    throw IllegalStateException("Could not persist the StrongBox-protected ML-DSA-87 identity.")
                 }
                 val readBackSeed = decryptString(prefs.getString(PQC_IDENTITY_SEED_PREF, null))
-                    ?: throw SecurityException("ML-DSA-65 identity seed failed secure-storage read-back.")
+                    ?: throw SecurityException("ML-DSA-87 identity seed failed secure-storage read-back.")
                 try {
-                    val readBackPublic = MlDsa65Identity.publicKey(readBackSeed)
+                    val readBackPublic = MlDsa87Identity.publicKey(readBackSeed)
                     try {
                         if (!MessageDigest.isEqual(readBackPublic, publicKey))
-                            throw SecurityException("ML-DSA-65 identity read-back did not match its public key.")
+                            throw SecurityException("ML-DSA-87 identity read-back did not match its public key.")
                     } finally { readBackPublic.fill(0) }
                 } finally { readBackSeed.fill(0) }
                 return@synchronized Pair(seed, publicKey)
@@ -519,20 +519,20 @@ class ProductionSecurityEngine {
         }
 
         if (encodedSeed.isNullOrBlank() || encodedPublic.isNullOrBlank())
-            throw SecurityException("Stored ML-DSA-65 identity is incomplete; explicit recovery and re-pairing are required.")
+            throw SecurityException("Stored ML-DSA-87 identity is incomplete; explicit recovery and re-pairing are required.")
 
         val seed = decryptString(encodedSeed)
-            ?: throw SecurityException("StrongBox could not unwrap the stored ML-DSA-65 identity seed.")
+            ?: throw SecurityException("StrongBox could not unwrap the stored ML-DSA-87 identity seed.")
         if (seed.size != 32) {
             seed.fill(0)
-            throw SecurityException("Stored ML-DSA-65 identity seed has an invalid length.")
+            throw SecurityException("Stored ML-DSA-87 identity seed has an invalid length.")
         }
         val storedPublic = try { Base64.decode(encodedPublic, Base64.NO_WRAP) }
             catch (e: IllegalArgumentException) {
                 seed.fill(0)
-                throw SecurityException("Stored ML-DSA-65 public key is malformed.", e)
+                throw SecurityException("Stored ML-DSA-87 public key is malformed.", e)
             }
-        val derivedPublic = try { MlDsa65Identity.publicKey(seed) }
+        val derivedPublic = try { MlDsa87Identity.publicKey(seed) }
             catch (e: Exception) {
                 seed.fill(0)
                 storedPublic.fill(0)
@@ -542,7 +542,7 @@ class ProductionSecurityEngine {
             seed.fill(0)
             derivedPublic.fill(0)
             storedPublic.fill(0)
-            throw SecurityException("Stored ML-DSA-65 public key does not match the hardware-protected private seed.")
+            throw SecurityException("Stored ML-DSA-87 public key does not match the hardware-protected private seed.")
         }
         derivedPublic.fill(0)
         Pair(seed, storedPublic)
@@ -557,7 +557,7 @@ class ProductionSecurityEngine {
     fun signWithPqcIdentityKey(context: Context, data: ByteArray): ByteArray {
         val (seed, publicKey) = loadOrCreatePqcIdentity(context)
         publicKey.fill(0)
-        try { return MlDsa65Identity.sign(seed, data) }
+        try { return MlDsa87Identity.sign(seed, data) }
         finally { seed.fill(0) }
     }
 
@@ -565,16 +565,16 @@ class ProductionSecurityEngine {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val encoded = prefs.getString(PINNED_HOST_PQC_KEY_PREF, null) ?: return@synchronized null
         val key = decryptString(encoded)
-            ?: throw SecurityException("Pinned host ML-DSA-65 key cannot be decrypted.")
-        if (key.size != MlDsa65Identity.PUBLIC_KEY_SIZE) {
+            ?: throw SecurityException("Pinned host ML-DSA-87 key cannot be decrypted.")
+        if (key.size != MlDsa87Identity.PUBLIC_KEY_SIZE) {
             key.fill(0)
-            throw SecurityException("Pinned host ML-DSA-65 key has an invalid length.")
+            throw SecurityException("Pinned host ML-DSA-87 key has an invalid length.")
         }
         key
     }
 
     fun storePinnedPqcKeySecurely(context: Context, publicKey: ByteArray): Boolean = synchronized(keyCacheLock) {
-        if (publicKey.size != MlDsa65Identity.PUBLIC_KEY_SIZE) return@synchronized false
+        if (publicKey.size != MlDsa87Identity.PUBLIC_KEY_SIZE) return@synchronized false
         try {
             val encoded = encryptBytes(publicKey)
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -586,7 +586,7 @@ class ProductionSecurityEngine {
             } finally { readBack.fill(0) }
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to persist pinned host ML-DSA-65 key.", e)
+            Log.e(TAG, "Failed to persist pinned host ML-DSA-87 key.", e)
             false
         }
     }

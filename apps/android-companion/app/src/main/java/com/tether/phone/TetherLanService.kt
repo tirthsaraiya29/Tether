@@ -2628,7 +2628,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             val timestampMs = System.currentTimeMillis()
             val engine = ProductionSecurityEngine()
             val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
-            val transcript = "TETHER-UNLOCK-v2:$fingerprint:$reqId:$challenge:$timestampMs"
+            val transcript = "TETHER-UNLOCK-v3-MLDSA87:$fingerprint:$reqId:$challenge:$timestampMs"
                 .toByteArray(StandardCharsets.UTF_8)
 
             Result.success(
@@ -2648,7 +2648,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     }
 
     /**
-     * Sends the biometric-authorized ECDSA proof plus an ML-DSA-65 identity proof over the
+     * Sends the biometric-authorized ECDSA proof plus an ML-DSA-87 identity proof over the
      * same fresh challenge transcript. Both are mandatory on the host.
      */
     suspend fun sendUnlockCommand(prepared: PreparedUnlock, signature: ByteArray): Result<Unit> =
@@ -2721,7 +2721,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             val reqId = UUID.randomUUID().toString()
             val timestampMs = System.currentTimeMillis()
             val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
-            val transcript = "TETHER-UNLOCK-ENROLL-v1:$fingerprint:$reqId:$unlockSpki:$timestampMs"
+            val transcript = "TETHER-UNLOCK-ENROLL-v2-MLDSA87:$fingerprint:$reqId:$unlockSpki:$timestampMs"
                 .toByteArray(StandardCharsets.UTF_8)
             val signature = engine.signWithIdentityKey(transcript)
 

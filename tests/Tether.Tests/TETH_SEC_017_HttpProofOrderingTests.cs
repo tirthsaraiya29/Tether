@@ -18,7 +18,7 @@ public class TETH_SEC_017_HttpProofOrderingTests
     private sealed class Fixture : IDisposable
     {
         public ECDsa PhoneKey { get; }
-        public byte[] PqcSeed { get; } = MlDsa65Signature.GenerateSeed();
+        public byte[] PqcSeed { get; } = MlDsa87Signature.GenerateSeed();
         public string PqcPublicKeyBase64 { get; }
         public string PhoneSpki { get; }
         public string PhoneFingerprint { get; }
@@ -37,7 +37,7 @@ public class TETH_SEC_017_HttpProofOrderingTests
             PhoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             PhoneSpki = Convert.ToBase64String(PhoneKey.ExportSubjectPublicKeyInfo());
             PhoneFingerprint = TrustStore.ComputeFingerprintOrNull(PhoneSpki)!;
-            PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(PqcSeed));
+            PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(PqcSeed));
 
             using (var serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256))
             {
@@ -69,7 +69,7 @@ public class TETH_SEC_017_HttpProofOrderingTests
             byte[] emptyBody = Array.Empty<byte>();
             string contentSha512 = Convert.ToHexString(SHA512.HashData(emptyBody)).ToLowerInvariant();
             byte[] data = FileTransferRequestProof.Build(Token, tsStr, ServerSpki, "GET", rawTarget, contentSha512);
-            byte[] signature = MlDsa65Signature.Sign(signerSeed ?? PqcSeed, data);
+            byte[] signature = MlDsa87Signature.Sign(signerSeed ?? PqcSeed, data);
             CryptographicOperations.ZeroMemory(data);
 
             var context = new DefaultHttpContext();
@@ -129,7 +129,7 @@ public class TETH_SEC_017_HttpProofOrderingTests
     public async Task InvalidSignatures_DoNotPoisonLaterValidProofs()
     {
         using var fixture = new Fixture();
-        byte[] attackerSeed = MlDsa65Signature.GenerateSeed();
+        byte[] attackerSeed = MlDsa87Signature.GenerateSeed();
 
         try
         {
@@ -173,7 +173,7 @@ public class TETH_SEC_017_HttpProofOrderingTests
     public async Task WrongDeviceProof_IsRejected()
     {
         using var fixture = new Fixture();
-        byte[] otherSeed = MlDsa65Signature.GenerateSeed();
+        byte[] otherSeed = MlDsa87Signature.GenerateSeed();
         try
         {
             var (context, _, _) = fixture.Request(otherSeed);

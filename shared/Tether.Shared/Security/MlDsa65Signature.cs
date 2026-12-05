@@ -7,18 +7,18 @@ using Org.BouncyCastle.Security;
 namespace Tether.Shared.Security;
 
 /// <summary>
-/// FIPS 204 ML-DSA-65 primitives shared by Windows and Linux.
+/// FIPS 204 ML-DSA-87 primitives shared by Windows and Linux.
 /// Public-key encodings are the raw FIPS 204 public-key bytes, not X.509 SubjectPublicKeyInfo.
 /// Private seeds must only be persisted inside the platform hardware-backed secret envelope.
 /// </summary>
-public static class MlDsa65Signature
+public static class MlDsa87Signature
 {
-    public const string Algorithm = "ML-DSA-65";
+    public const string Algorithm = "ML-DSA-87";
     public const int SeedSizeBytes = 32;
-    public const int PublicKeySizeBytes = 1952;
-    public const int SignatureSizeBytes = 3309;
+    public const int PublicKeySizeBytes = 2592;
+    public const int SignatureSizeBytes = 4627;
 
-    private static readonly MLDsaParameters Parameters = MLDsaParameters.ml_dsa_65;
+    private static readonly MLDsaParameters Parameters = MLDsaParameters.ml_dsa_87;
 
     /// <summary>Creates a fresh FIPS 204 key-generation seed using the OS CSPRNG.</summary>
     public static byte[] GenerateSeed()
@@ -28,7 +28,7 @@ public static class MlDsa65Signature
         return seed;
     }
 
-    /// <summary>Derives the raw ML-DSA-65 public key from a 32-byte private seed.</summary>
+    /// <summary>Derives the raw ML-DSA-87 public key from a 32-byte private seed.</summary>
     public static byte[] GetPublicKey(byte[] privateSeed)
     {
         ValidateSeed(privateSeed);
@@ -37,13 +37,13 @@ public static class MlDsa65Signature
         if (publicKey.Length != PublicKeySizeBytes)
         {
             CryptographicOperations.ZeroMemory(publicKey);
-            throw new CryptographicException("Bouncy Castle returned an unexpected ML-DSA-65 public-key length.");
+            throw new CryptographicException("Bouncy Castle returned an unexpected ML-DSA-87 public-key length.");
         }
         return publicKey;
     }
 
     /// <summary>
-    /// Signs the exact supplied message with randomized ML-DSA-65.
+    /// Signs the exact supplied message with randomized ML-DSA-87.
     /// Callers must domain-separate and canonically encode protocol transcripts.
     /// </summary>
     public static byte[] Sign(byte[] privateSeed, byte[] message)
@@ -58,12 +58,12 @@ public static class MlDsa65Signature
         if (signature.Length != SignatureSizeBytes)
         {
             CryptographicOperations.ZeroMemory(signature);
-            throw new CryptographicException("Bouncy Castle returned an unexpected ML-DSA-65 signature length.");
+            throw new CryptographicException("Bouncy Castle returned an unexpected ML-DSA-87 signature length.");
         }
         return signature;
     }
 
-    /// <summary>Validates a raw FIPS 204 ML-DSA-65 public-key encoding.</summary>
+    /// <summary>Validates a raw FIPS 204 ML-DSA-87 public-key encoding.</summary>
     public static bool IsValidPublicKey(byte[]? publicKey)
     {
         if (publicKey == null || publicKey.Length != PublicKeySizeBytes) return false;
@@ -75,7 +75,7 @@ public static class MlDsa65Signature
         catch { return false; }
     }
 
-    /// <summary>Verifies an ML-DSA-65 signature; malformed keys/signatures fail closed.</summary>
+    /// <summary>Verifies an ML-DSA-87 signature; malformed keys/signatures fail closed.</summary>
     public static bool Verify(byte[] publicKey, byte[] message, byte[] signature)
     {
         ArgumentNullException.ThrowIfNull(publicKey);
@@ -102,6 +102,6 @@ public static class MlDsa65Signature
     {
         ArgumentNullException.ThrowIfNull(seed);
         if (seed.Length != SeedSizeBytes)
-            throw new ArgumentException("ML-DSA-65 private seed must be exactly 32 bytes.", nameof(seed));
+            throw new ArgumentException("ML-DSA-87 private seed must be exactly 32 bytes.", nameof(seed));
     }
 }

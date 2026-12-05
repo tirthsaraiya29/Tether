@@ -39,14 +39,14 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             DSASignatureFormat.Rfc3279DerSequence));
 
     private static string SignUnlock(ECDsa key, string deviceFp, string requestId, string challenge, long ts) =>
-        Sign(key, $"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{ts}");
+        Sign(key, $"TETHER-UNLOCK-v3-MLDSA87:{deviceFp}:{requestId}:{challenge}:{ts}");
 
-    private static readonly byte[] PqcSeed = MlDsa65Signature.GenerateSeed();
-    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(PqcSeed));
+    private static readonly byte[] PqcSeed = MlDsa87Signature.GenerateSeed();
+    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(PqcSeed));
     private static string SignPqc(string deviceFp, string requestId, string challenge, long ts)
     {
-        byte[] transcript = Encoding.UTF8.GetBytes($"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{ts}");
-        try { return Convert.ToBase64String(MlDsa65Signature.Sign(PqcSeed, transcript)); }
+        byte[] transcript = Encoding.UTF8.GetBytes($"TETHER-UNLOCK-v3-MLDSA87:{deviceFp}:{requestId}:{challenge}:{ts}");
+        try { return Convert.ToBase64String(MlDsa87Signature.Sign(PqcSeed, transcript)); }
         finally { CryptographicOperations.ZeroMemory(transcript); }
     }
 
@@ -162,7 +162,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             var (attacker, _) = CreateKey();
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string unlockSpki = fixture.UnlockSpki;
-            string transcript = $"TETHER-UNLOCK-ENROLL-v1:{fixture.Fingerprint}:{RequestId}:{unlockSpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{unlockSpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {
@@ -187,7 +187,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         try
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            string transcript = $"TETHER-UNLOCK-ENROLL-v1:{fixture.Fingerprint}:{RequestId}:{fixture.IdentitySpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.IdentitySpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {
@@ -211,7 +211,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         try
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            string transcript = $"TETHER-UNLOCK-ENROLL-v1:{fixture.Fingerprint}:{RequestId}:{fixture.UnlockSpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.UnlockSpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {

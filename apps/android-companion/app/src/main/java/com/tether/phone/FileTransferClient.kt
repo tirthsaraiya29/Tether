@@ -263,7 +263,7 @@ object FileTransferClient {
         contentSha512: String
     ): ByteArray {
         val fields = listOf(
-            "TETHER-HTTP-REQUEST-PROOF-v1",
+            "TETHER-HTTP-REQUEST-PROOF-v2-MLDSA87",
             token,
             timestampMs,
             serverSpki,

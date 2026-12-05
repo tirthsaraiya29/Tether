@@ -5,24 +5,24 @@ using Xunit;
 
 namespace Tether.Tests;
 
-public sealed class MlDsa65SignatureTests
+public sealed class MlDsa87SignatureTests
 {
     [Fact]
-    public void GenerateSignVerify_UsesFips204MlDsa65Sizes()
+    public void GenerateSignVerify_UsesFips204MlDsa87Sizes()
     {
-        byte[] seed = MlDsa65Signature.GenerateSeed();
+        byte[] seed = MlDsa87Signature.GenerateSeed();
         byte[] message = "TETHER-PQC-TEST-v1"u8.ToArray();
         byte[] publicKey = Array.Empty<byte>();
         byte[] signature = Array.Empty<byte>();
         try
         {
-            Assert.Equal(MlDsa65Signature.SeedSizeBytes, seed.Length);
-            publicKey = MlDsa65Signature.GetPublicKey(seed);
-            signature = MlDsa65Signature.Sign(seed, message);
+            Assert.Equal(MlDsa87Signature.SeedSizeBytes, seed.Length);
+            publicKey = MlDsa87Signature.GetPublicKey(seed);
+            signature = MlDsa87Signature.Sign(seed, message);
 
-            Assert.Equal(MlDsa65Signature.PublicKeySizeBytes, publicKey.Length);
-            Assert.Equal(MlDsa65Signature.SignatureSizeBytes, signature.Length);
-            Assert.True(MlDsa65Signature.Verify(publicKey, message, signature));
+            Assert.Equal(MlDsa87Signature.PublicKeySizeBytes, publicKey.Length);
+            Assert.Equal(MlDsa87Signature.SignatureSizeBytes, signature.Length);
+            Assert.True(MlDsa87Signature.Verify(publicKey, message, signature));
         }
         finally
         {
@@ -36,12 +36,12 @@ public sealed class MlDsa65SignatureTests
     [Fact]
     public void Verify_RejectsModifiedMessageSignatureAndWrongPublicKey()
     {
-        byte[] seed = MlDsa65Signature.GenerateSeed();
-        byte[] otherSeed = MlDsa65Signature.GenerateSeed();
+        byte[] seed = MlDsa87Signature.GenerateSeed();
+        byte[] otherSeed = MlDsa87Signature.GenerateSeed();
         byte[] message = "TETHER-TRANSCRIPT-v1"u8.ToArray();
-        byte[] publicKey = MlDsa65Signature.GetPublicKey(seed);
-        byte[] otherPublicKey = MlDsa65Signature.GetPublicKey(otherSeed);
-        byte[] signature = MlDsa65Signature.Sign(seed, message);
+        byte[] publicKey = MlDsa87Signature.GetPublicKey(seed);
+        byte[] otherPublicKey = MlDsa87Signature.GetPublicKey(otherSeed);
+        byte[] signature = MlDsa87Signature.Sign(seed, message);
         try
         {
             byte[] modifiedMessage = (byte[])message.Clone();
@@ -49,11 +49,11 @@ public sealed class MlDsa65SignatureTests
             byte[] modifiedSignature = (byte[])signature.Clone();
             modifiedSignature[^1] ^= 0x01;
 
-            Assert.False(MlDsa65Signature.Verify(publicKey, modifiedMessage, signature));
-            Assert.False(MlDsa65Signature.Verify(publicKey, message, modifiedSignature));
-            Assert.False(MlDsa65Signature.Verify(otherPublicKey, message, signature));
-            Assert.False(MlDsa65Signature.Verify(publicKey[..^1], message, signature));
-            Assert.False(MlDsa65Signature.Verify(publicKey, message, signature[..^1]));
+            Assert.False(MlDsa87Signature.Verify(publicKey, modifiedMessage, signature));
+            Assert.False(MlDsa87Signature.Verify(publicKey, message, modifiedSignature));
+            Assert.False(MlDsa87Signature.Verify(otherPublicKey, message, signature));
+            Assert.False(MlDsa87Signature.Verify(publicKey[..^1], message, signature));
+            Assert.False(MlDsa87Signature.Verify(publicKey, message, signature[..^1]));
 
             CryptographicOperations.ZeroMemory(modifiedMessage);
             CryptographicOperations.ZeroMemory(modifiedSignature);
@@ -72,7 +72,7 @@ public sealed class MlDsa65SignatureTests
     [Fact]
     public void Sign_RejectsIncorrectSeedLength()
     {
-        Assert.Throws<ArgumentException>(() => MlDsa65Signature.Sign(new byte[31], Array.Empty<byte>()));
-        Assert.Throws<ArgumentException>(() => MlDsa65Signature.GetPublicKey(new byte[33]));
+        Assert.Throws<ArgumentException>(() => MlDsa87Signature.Sign(new byte[31], Array.Empty<byte>()));
+        Assert.Throws<ArgumentException>(() => MlDsa87Signature.GetPublicKey(new byte[33]));
     }
 }

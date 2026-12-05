@@ -224,15 +224,15 @@ public class FileTransferTests
     }
 
     [Fact]
-    public void FileTransferServer_VerifyClientProofSignature_ValidatesMlDsa65()
+    public void FileTransferServer_VerifyClientProofSignature_ValidatesMlDsa87()
     {
-        byte[] seed = MlDsa65Signature.GenerateSeed();
-        byte[] publicKey = MlDsa65Signature.GetPublicKey(seed);
+        byte[] seed = MlDsa87Signature.GenerateSeed();
+        byte[] publicKey = MlDsa87Signature.GetPublicKey(seed);
         try
         {
             string publicKeyBase64 = Convert.ToBase64String(publicKey);
             byte[] challenge = System.Text.Encoding.UTF8.GetBytes("TETHER-FILE-PROOF-v1:token_abc123:1700000000:host-pqc-key");
-            byte[] signature = MlDsa65Signature.Sign(seed, challenge);
+            byte[] signature = MlDsa87Signature.Sign(seed, challenge);
             string signatureBase64 = Convert.ToBase64String(signature);
 
             Assert.True(LinuxFileTransferServer.VerifyClientProofSignature(publicKeyBase64, challenge, signatureBase64));
@@ -240,10 +240,10 @@ public class FileTransferTests
             byte[] tampered = System.Text.Encoding.UTF8.GetBytes("TETHER-FILE-PROOF-v1:token_abc123:1700000001:host-pqc-key");
             Assert.False(LinuxFileTransferServer.VerifyClientProofSignature(publicKeyBase64, tampered, signatureBase64));
 
-            byte[] otherSeed = MlDsa65Signature.GenerateSeed();
+            byte[] otherSeed = MlDsa87Signature.GenerateSeed();
             try
             {
-                string otherPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(otherSeed));
+                string otherPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(otherSeed));
                 Assert.False(LinuxFileTransferServer.VerifyClientProofSignature(otherPublicKey, challenge, signatureBase64));
             }
             finally

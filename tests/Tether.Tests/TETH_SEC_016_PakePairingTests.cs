@@ -49,8 +49,8 @@ public class TETH_SEC_016_PakePairingTests
             PhoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             PhoneSpki = Convert.ToBase64String(PhoneKey.ExportSubjectPublicKeyInfo());
             PhoneFingerprint = TrustStore.ComputeFingerprintOrNull(PhoneSpki)!;
-            PhonePqcSeed = MlDsa65Signature.GenerateSeed();
-            PhonePqcPublicKey = MlDsa65Signature.GetPublicKey(PhonePqcSeed);
+            PhonePqcSeed = MlDsa87Signature.GenerateSeed();
+            PhonePqcPublicKey = MlDsa87Signature.GetPublicKey(PhonePqcSeed);
         }
 
         public (PendingPairing pending, HandshakeResponse response) Begin(string pakeVersion = PakeProtocol.Version)
@@ -68,7 +68,7 @@ public class TETH_SEC_016_PakePairingTests
                 pakeVersion,
                 pqc: true,
                 hybridX25519Pub: Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
-                hybridMlKem768Ct: Convert.ToBase64String(RandomNumberGenerator.GetBytes(1088)),
+                hybridMlKem1024Ct: Convert.ToBase64String(RandomNumberGenerator.GetBytes(1088)),
                 phonePqcPublicKeyBase64: Convert.ToBase64String(PhonePqcPublicKey),
                 clientNonce: RandomNumberGenerator.GetBytes(32));
             return (pending, response);
@@ -114,7 +114,7 @@ public class TETH_SEC_016_PakePairingTests
             Round2 = Participant.CreateRound2PayloadToSend();
         }
 
-        public string SignPqc() => Convert.ToBase64String(MlDsa65Signature.Sign(_fixture.PhonePqcSeed, AuthKey));
+        public string SignPqc() => Convert.ToBase64String(MlDsa87Signature.Sign(_fixture.PhonePqcSeed, AuthKey));
 
         public (PakeRound2Wire round2, PakeRound3Wire round3, string signature) Complete(
             PakeRound2Wire serverRound2,
@@ -202,7 +202,7 @@ public class TETH_SEC_016_PakePairingTests
         // Client-side key confirmation and mutual server proof.
         phone.Participant.ValidateRound3PayloadReceived(PakeProtocol.FromWire(completion.ServerRound3!), phone.KeyingMaterial);
         Assert.Equal(Convert.ToBase64String(ServerProof(phone.AuthKey, fixture)), completion.WinProofBase64);
-        Assert.True(MlDsa65Signature.Verify(
+        Assert.True(MlDsa87Signature.Verify(
             fixture.Identity.GetPqcPublicKeyBytes(),
             phone.AuthKey,
             Convert.FromBase64String(completion.HostPqcSignatureBase64)));

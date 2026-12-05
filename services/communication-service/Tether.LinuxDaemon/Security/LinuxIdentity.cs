@@ -33,7 +33,7 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
         _pqcSeed = LoadOrCreatePqcSeed();
-        _pqcPublicKey = MlDsa65Signature.GetPublicKey(_pqcSeed);
+        _pqcPublicKey = MlDsa87Signature.GetPublicKey(_pqcSeed);
         if (!_config.AllowSoftwareSealingForTests)
         {
             string legacySealingKey = Path.Combine(_config.DataDir, "secret-sealing.key");
@@ -50,7 +50,7 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
     public byte[] GetPublicKeySpkiDer() => _spkiDer;
     public string GetPublicKeySpkiBase64() => Convert.ToBase64String(_spkiDer);
     public byte[] GetPqcPublicKeyBytes() => (byte[])_pqcPublicKey.Clone();
-    public byte[] SignPqc(byte[] message) => MlDsa65Signature.Sign(_pqcSeed, message);
+    public byte[] SignPqc(byte[] message) => MlDsa87Signature.Sign(_pqcSeed, message);
 
     private byte[] LoadOrCreatePqcSeed()
     {
@@ -67,17 +67,17 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
                 byte[] seed = Tpm2LinuxSealer.UnsealSecret(
                     envelope, "tether-linux-pqc-identity", sealingKeyPath,
                     _config.AllowSoftwareSealingForTests);
-                if (seed.Length != MlDsa65Signature.SeedSizeBytes)
+                if (seed.Length != MlDsa87Signature.SeedSizeBytes)
                 {
                     CryptographicOperations.ZeroMemory(seed);
-                    throw new CryptographicException("Stored Linux ML-DSA-65 seed has an invalid length.");
+                    throw new CryptographicException("Stored Linux ML-DSA-87 seed has an invalid length.");
                 }
                 return seed;
             }
             finally { CryptographicOperations.ZeroMemory(envelope); }
         }
 
-        byte[] freshSeed = MlDsa65Signature.GenerateSeed();
+        byte[] freshSeed = MlDsa87Signature.GenerateSeed();
         byte[] sealedSeed = Array.Empty<byte>();
         string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -106,7 +106,7 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
                 try
                 {
                     if (!CryptographicOperations.FixedTimeEquals(verified, freshSeed))
-                        throw new CryptographicException("TPM-sealed ML-DSA-65 seed failed read-back verification.");
+                        throw new CryptographicException("TPM-sealed ML-DSA-87 seed failed read-back verification.");
                 }
                 finally { CryptographicOperations.ZeroMemory(verified); }
             }

@@ -12,7 +12,7 @@ namespace Tether.Shared.Security;
 /// </summary>
 public static class FileTransferRequestProof
 {
-    private static readonly byte[] Domain = "TETHER-HTTP-REQUEST-PROOF-v1"u8.ToArray();
+    private static readonly byte[] Domain = "TETHER-HTTP-REQUEST-PROOF-v2-MLDSA87"u8.ToArray();
 
     public static byte[] Build(
         string token,
