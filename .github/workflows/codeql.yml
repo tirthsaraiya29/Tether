@@ -75,7 +75,7 @@ jobs:
         shell: bash
         run: |
           # Full scan on scheduled runs or manual dispatches
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_name }}" = "v2.0.0" ]; }; then
             CPP=true
             CSHARP=true
             KOTLIN=true
