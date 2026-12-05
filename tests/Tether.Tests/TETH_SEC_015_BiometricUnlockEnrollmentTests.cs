@@ -13,6 +13,7 @@ using Tether.CommunicationService.FileTransfer;
 using Tether.CommunicationService.Pairing;
 using Tether.CommunicationService.Protocol;
 using Tether.CommunicationService.Security;
+using Tether.Shared.Security;
 using Tether.CommunicationService.Sessions;
 using Tether.CommunicationService.Transport;
 using Tether.CommunicationService.Trust;
@@ -40,6 +41,15 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
     private static string SignUnlock(ECDsa key, string deviceFp, string requestId, string challenge, long ts) =>
         Sign(key, $"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{ts}");
 
+    private static readonly byte[] PqcSeed = MlDsa65Signature.GenerateSeed();
+    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(PqcSeed));
+    private static string SignPqc(string deviceFp, string requestId, string challenge, long ts)
+    {
+        byte[] transcript = Encoding.UTF8.GetBytes($"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{ts}");
+        try { return Convert.ToBase64String(MlDsa65Signature.Sign(PqcSeed, transcript)); }
+        finally { CryptographicOperations.ZeroMemory(transcript); }
+    }
+
     private static byte[] TestWrap(byte[] plaintext)
     {
         byte[] envelope = new byte[4 + plaintext.Length];
@@ -63,7 +73,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         Assert.True(service.TryAuthorize(SessionId, "AA:BB:CC", RequestId, challenge,
-            SignUnlock(unlock, "AA:BB:CC", RequestId, challenge, ts), ts, unlockSpki, out string reason,
+            SignUnlock(unlock, "AA:BB:CC", RequestId, challenge, ts), ts, unlockSpki, PqcPublicKeyBase64, SignPqc("AA:BB:CC", RequestId, challenge, ts), out string reason,
             identityPublicKeySpkiBase64: identitySpki), reason);
 
         identity.Dispose();
@@ -81,7 +91,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
 
         bool ok = service.TryAuthorize(SessionId, "AA:BB:CC", RequestId, challenge,
             SignUnlock(identity, "AA:BB:CC", RequestId, challenge, ts), ts, identitySpki,
-            out string reason, identityPublicKeySpkiBase64: identitySpki);
+            PqcPublicKeyBase64, SignPqc("AA:BB:CC", RequestId, challenge, ts), out string reason, identityPublicKeySpkiBase64: identitySpki);
 
         Assert.False(ok);
         Assert.Contains("identity key", reason, StringComparison.OrdinalIgnoreCase);
@@ -100,9 +110,9 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         string proof = SignUnlock(unlock, "AA:BB:CC", RequestId, challenge, ts);
 
         Assert.False(service.TryAuthorize(SessionId, "AA:BB:CC", RequestId, challenge, proof, ts, "",
-            out _, identityPublicKeySpkiBase64: identitySpki));
+            PqcPublicKeyBase64, SignPqc("AA:BB:CC", RequestId, challenge, ts), out _, identityPublicKeySpkiBase64: identitySpki));
         Assert.False(service.TryAuthorize(SessionId, "AA:BB:CC", RequestId, challenge, proof, ts, "bm90LWEta2V5",
-            out _, identityPublicKeySpkiBase64: identitySpki));
+            PqcPublicKeyBase64, SignPqc("AA:BB:CC", RequestId, challenge, ts), out _, identityPublicKeySpkiBase64: identitySpki));
 
         identity.Dispose();
         unlock.Dispose();
