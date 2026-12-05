@@ -30,7 +30,7 @@ object PqcHandshakeTranscript {
             MlDsa87Identity.isValidPublicKey(phonePqcPublicKey)) { "Invalid ML-DSA-87 public key." }
         require(hostEcSpki.isNotEmpty() && hostEcSpki.size <= 4096 &&
             phoneEcSpki.isNotEmpty() && phoneEcSpki.size <= 4096) { "Invalid classical identity length." }
-        require(serverX25519PublicKey.size == 32 && mlKem1024Ciphertext.size == 1088) {
+        require(serverX25519PublicKey.size == 32 && mlKem1024Ciphertext.size == HybridKemClient.MLKEM_1024_CT_BYTES) {
             "Invalid hybrid KEM parameter lengths."
         }
         require(requestId.length <= 128) { "PQ handshake request ID exceeds protocol limits." }
