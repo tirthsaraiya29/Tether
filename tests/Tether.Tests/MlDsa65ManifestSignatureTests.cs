@@ -28,6 +28,11 @@ public sealed class MlDsa65ManifestSignatureTests
             Assert.False(MlDsa65ManifestSignature.Verify(otherPublicKey, message, signature));
             Assert.False(MlDsa65ManifestSignature.Verify(publicKey, message, signature.AsSpan(1).ToArray()));
             Assert.False(MlDsa65ManifestSignature.IsValidPublicKey(new byte[1951]));
+            string pinnedKey = Convert.ToBase64String(publicKey);
+            Assert.True(AuthenticodeVerifier.VerifyManifestMlDsa65Signature(message, signature, pinnedKey));
+            Assert.False(AuthenticodeVerifier.VerifyManifestMlDsa65Signature(tampered, signature, pinnedKey));
+            Assert.False(AuthenticodeVerifier.VerifyManifestMlDsa65Signature(message, signature, ""));
+            Assert.False(AuthenticodeVerifier.VerifyManifestMlDsa65Signature(message, signature.AsSpan(1).ToArray(), pinnedKey));
         }
         finally
         {
