@@ -27,7 +27,7 @@ import javax.crypto.spec.SecretKeySpec
 class HybridKemClient {
     companion object {
         private const val X25519_KEY_BYTES = 32
-        private const val MLKEM_1024_CT_BYTES = 1568
+        const val MLKEM_1024_CT_BYTES = 1568
         private val SALT_DOMAIN = "Tether-Hybrid-X25519-MLKEM1024-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
         private val INFO_BYTES = "Tether-Hybrid-Session-Keys-SHA512-v3".toByteArray(StandardCharsets.UTF_8)
     }
