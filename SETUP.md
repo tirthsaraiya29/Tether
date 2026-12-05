@@ -291,7 +291,7 @@ In the Tether Android app, open the **Permissions** screen and grant:
 
 ### 4. Workstation Authentication Configuration
 * **On Linux**: Configure PAM with `pam_tether.so` as described in Section 4. Test unlock by running `sudo tether unlock`.
-* **On Windows**: Run Tether Desktop UI as administrator. Open **Vault Settings**, enter the current Windows account password, and select **Save to Vault**. The account password is encrypted with AES-256-GCM; its random data key is wrapped by a non-exportable RSA-2048 key in the TPM 2.0 Microsoft Platform Crypto Provider using RSA-OAEP-SHA256. The ciphertext is stored under `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets`. There is no DPAPI or plaintext fallback for this account-password payload. Existing DPAPI-protected account-password blobs must be re-saved after upgrading. The separate fallback-authentication verifier and paired-device trust store continue to use machine-scope DPAPI.
+* **On Windows**: Run Tether Desktop UI as administrator. Open **Vault Settings**, enter the current Windows account password, and select **Save to Vault**. The account password is encrypted with AES-256-GCM; its random data key is wrapped by a non-exportable RSA-2048 key in the TPM 2.0 Microsoft Platform Crypto Provider using RSA-OAEP-SHA256. The ciphertext is stored under `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets`. There is no DPAPI or plaintext fallback for this account-password payload. Existing DPAPI-protected account-password blobs must be re-saved after upgrading. The fallback-authentication verifier and paired-device trust store are also TPM 2.0-wrapped; legacy DPAPI material is accepted only for migration and rewritten into TPM-backed envelopes.
 
 ---
 
