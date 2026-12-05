@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.FileTransfer;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 using Xunit;
 
 namespace Tether.LinuxTests;
