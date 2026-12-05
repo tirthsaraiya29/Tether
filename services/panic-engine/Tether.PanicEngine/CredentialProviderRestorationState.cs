@@ -61,15 +61,24 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
     private readonly string _baseRegistryPath;
     private readonly RegistryKey _rootKey;
     private readonly ITetherLogger _logger;
+    private readonly Func<byte[], byte[]> _wrapIntegrityKey;
+    private readonly Func<byte[], byte[]> _unwrapIntegrityKey;
+    private readonly Func<byte[], bool> _isIntegrityKeyWrapped;
 
     public WindowsRegistryPanicStore(
         ITetherLogger logger,
         RegistryKey? rootKey = null,
-        string baseRegistryPath = @"SOFTWARE\Tether\PanicLock")
+        string baseRegistryPath = @"SOFTWARE\Tether\PanicLock",
+        Func<byte[], byte[]>? wrapIntegrityKey = null,
+        Func<byte[], byte[]>? unwrapIntegrityKey = null,
+        Func<byte[], bool>? isIntegrityKeyWrapped = null)
     {
         _logger = logger;
         _rootKey = rootKey ?? Registry.LocalMachine;
         _baseRegistryPath = baseRegistryPath;
+        _wrapIntegrityKey = wrapIntegrityKey ?? WindowsTpmCng.WrapPanicIntegrityKey;
+        _unwrapIntegrityKey = unwrapIntegrityKey ?? WindowsTpmCng.UnwrapPanicIntegrityKey;
+        _isIntegrityKeyWrapped = isIntegrityKeyWrapped ?? WindowsTpmCng.IsTpmWrapped;
     }
 
     private byte[]? GetOrCreateHmacKey(RegistryKey key, bool allowCreate)
@@ -81,15 +90,15 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
             byte[]? wrapped = null;
             try
             {
-                if (WindowsTpmCng.IsTpmWrapped(blob))
+                if (_isIntegrityKeyWrapped(blob))
                 {
-                    raw = WindowsTpmCng.UnwrapPanicIntegrityKey(blob);
+                    raw = _unwrapIntegrityKey(blob);
                 }
                 else
                 {
                     // Legacy DPAPI is accepted only to migrate existing panic state to TPM.
                     raw = ProtectedData.Unprotect(blob, null, DataProtectionScope.LocalMachine);
-                    wrapped = WindowsTpmCng.WrapPanicIntegrityKey(raw);
+                    wrapped = _wrapIntegrityKey(raw);
                     key.SetValue("IntegrityKeyBlob", wrapped, RegistryValueKind.Binary);
                     key.Flush();
                     _logger.Warning("WindowsRegistryPanicStore: Migrated legacy DPAPI integrity key to TPM 2.0.");
@@ -122,7 +131,7 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
         byte[]? wrappedKey = null;
         try
         {
-            wrappedKey = WindowsTpmCng.WrapPanicIntegrityKey(rawKey);
+            wrappedKey = _wrapIntegrityKey(rawKey);
             key.SetValue("IntegrityKeyBlob", wrappedKey, RegistryValueKind.Binary);
             key.Flush();
             return rawKey;

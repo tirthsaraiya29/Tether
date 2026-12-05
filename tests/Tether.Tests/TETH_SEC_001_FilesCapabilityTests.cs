@@ -68,6 +68,7 @@ public class TETH_SEC_001_FilesCapabilityTests
 
     private static void AddClientProofHeaders(HttpContext context, string token, byte[] clientPqcSeed)
     {
+        if (string.IsNullOrWhiteSpace(context.Request.Method)) context.Request.Method = "GET";
         string tsStr = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
         string rawTarget = context.Request.Path.Value + context.Request.QueryString.Value;
         context.Features.Get<IHttpRequestFeature>()!.RawTarget = rawTarget;
