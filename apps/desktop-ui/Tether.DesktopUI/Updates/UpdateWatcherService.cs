@@ -137,7 +137,11 @@ namespace Tether.DesktopUI.Updates
                     ReleaseUrl = release.HtmlUrl
                 };
 
-                // Locate relevant assets
+                // Locate relevant assets. During migration, old clients keep using the
+                // ECDSA .sig asset. Once an ML-DSA-65 pin is provisioned in this binary,
+                // PQ signatures become mandatory; a missing PQ asset must not fall back.
+                string? legacyManifestSignatureUrl = null;
+                string? pqManifestSignatureUrl = null;
                 foreach (var asset in release.Assets)
                 {
                     if (asset.Name.EndsWith("-update.zip", StringComparison.OrdinalIgnoreCase) ||
@@ -153,12 +157,22 @@ namespace Tether.DesktopUI.Updates
                     {
                         result.ManifestDownloadUrl = asset.BrowserDownloadUrl;
                     }
+                    else if (asset.Name.Equals("update-manifest.json.ml-dsa-65.sig", StringComparison.OrdinalIgnoreCase))
+                    {
+                        pqManifestSignatureUrl = asset.BrowserDownloadUrl;
+                    }
                     else if (asset.Name.Equals("update-manifest.json.sig", StringComparison.OrdinalIgnoreCase) ||
                              asset.Name.Equals("update-manifest.sig", StringComparison.OrdinalIgnoreCase))
                     {
-                        result.SignatureDownloadUrl = asset.BrowserDownloadUrl;
+                        legacyManifestSignatureUrl = asset.BrowserDownloadUrl;
                     }
                 }
+
+                bool pqManifestSigningRequired =
+                    !string.IsNullOrWhiteSpace(AuthenticodeVerifier.PinnedManifestMlDsa65PublicKey);
+                result.SignatureDownloadUrl = pqManifestSigningRequired
+                    ? (pqManifestSignatureUrl ?? string.Empty)
+                    : (legacyManifestSignatureUrl ?? pqManifestSignatureUrl ?? string.Empty);
 
                 // If manifest is available, enforce raw detached signature verification before deserialization
                 if (!string.IsNullOrEmpty(result.ManifestDownloadUrl))
