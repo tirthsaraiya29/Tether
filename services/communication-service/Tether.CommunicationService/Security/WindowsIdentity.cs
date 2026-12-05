@@ -167,11 +167,14 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         }
         catch
         {
-            CryptographicOperations.ZeroMemory(freshSeed);
             if (File.Exists(tempPath)) File.Delete(tempPath);
             throw;
         }
-        finally { CryptographicOperations.ZeroMemory(envelope); }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(freshSeed);
+            CryptographicOperations.ZeroMemory(envelope);
+        }
     }
 
     private static void EnsurePqcSeedFileAcl(string path, SecurityIdentifier systemSid, SecurityIdentifier adminsSid)
