@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okio.BufferedSink
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -197,12 +198,44 @@ object FileTransferClient {
         val pinnedKey = resolvePinnedKey(context, customPinnedKey)
             ?: throw IllegalStateException("Cannot execute file transfer request: Host public key is not pinned or resolved.")
 
+        val unsignedRequest = builder.build()
+        val requestTarget = unsignedRequest.url.encodedPath +
+            (unsignedRequest.url.encodedQuery?.let { "?$it" } ?: "")
+        val fileDigest = unsignedRequest.header("X-Tether-File-SHA512")
+        val contentSha512 = if (!fileDigest.isNullOrBlank()) {
+            fileDigest.lowercase(Locale.US)
+        } else {
+            val body = unsignedRequest.body
+            if (body == null) {
+                sha512Hex(ByteArray(0))
+            } else {
+                val declaredLength = body.contentLength()
+                if (declaredLength > 64L * 1024L) {
+                    throw IllegalStateException("Signed control request body exceeds the 64 KiB limit.")
+                }
+                val buffer = Buffer()
+                body.writeTo(buffer)
+                if (buffer.size > 64L * 1024L) {
+                    throw IllegalStateException("Signed control request body exceeds the 64 KiB limit.")
+                }
+                val bytes = buffer.readByteArray()
+                try { sha512Hex(bytes) } finally { bytes.fill(0) }
+            }
+        }
+        if (contentSha512.length != 128 || contentSha512.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+            throw IllegalStateException("Cannot sign request with an invalid SHA-512 content digest.")
+        }
+
         val winSpkiBase64 = android.util.Base64.encodeToString(pinnedKey, android.util.Base64.NO_WRAP)
-        val proofData = "$token:$timestampMs:$winSpkiBase64".toByteArray(Charsets.UTF_8)
+        val proofData = buildRequestProofTranscript(
+            token, timestampMs, winSpkiBase64, unsignedRequest.method, requestTarget, contentSha512
+        )
         val signatureBytes = try {
             ProductionSecurityEngine().signWithPqcIdentityKey(context ?: throw IllegalStateException("Android context is required for the PQ identity key."), proofData)
         } catch (e: Exception) {
             throw IllegalStateException("Failed to sign request client proof with device identity key: ${e.message}", e)
+        } finally {
+            proofData.fill(0)
         }
         val proofBase64 = android.util.Base64.encodeToString(signatureBytes, android.util.Base64.NO_WRAP)
 
@@ -211,6 +244,38 @@ object FileTransferClient {
             .header("X-Tether-Client-Proof", proofBase64)
             .header("X-Tether-Client-Timestamp", timestampMs)
             .header("X-Tether-Client-WinSpki", winSpkiBase64)
+            .header("X-Tether-Content-SHA512", contentSha512)
+    }
+
+
+    private fun sha512Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-512").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    private fun buildRequestProofTranscript(
+        token: String,
+        timestampMs: String,
+        serverSpki: String,
+        method: String,
+        requestTarget: String,
+        contentSha512: String
+    ): ByteArray {
+        val fields = listOf(
+            "TETHER-HTTP-REQUEST-PROOF-v1",
+            token,
+            timestampMs,
+            serverSpki,
+            method.uppercase(Locale.US),
+            requestTarget,
+            contentSha512.lowercase(Locale.US)
+        )
+        val output = ByteArrayOutputStream()
+        fields.forEach { field ->
+            val encoded = field.toByteArray(Charsets.UTF_8)
+            output.write(ByteBuffer.allocate(4).putInt(encoded.size).array())
+            output.write(encoded)
+        }
+        return output.toByteArray()
     }
 
     private fun matchesKeyType(keyType: String?): Boolean {
