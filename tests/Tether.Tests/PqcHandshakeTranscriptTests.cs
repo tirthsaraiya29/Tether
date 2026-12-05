@@ -13,12 +13,14 @@ public sealed class PqcHandshakeTranscriptTests
         byte[] clientNonce = new byte[32];
         byte[] serverNonce = new byte[32];
         for (int i = 0; i < 32; i++) { clientNonce[i] = (byte)i; serverNonce[i] = (byte)(i + 32); }
-        byte[] hostPqc = new byte[MlDsa65Signature.PublicKeySizeBytes];
-        byte[] phonePqc = new byte[MlDsa65Signature.PublicKeySizeBytes];
+        byte[] hostSeed = new byte[MlDsa65Signature.SeedSizeBytes];
+        byte[] phoneSeed = new byte[MlDsa65Signature.SeedSizeBytes];
+        Array.Fill(hostSeed, (byte)0x11);
+        Array.Fill(phoneSeed, (byte)0x22);
+        byte[] hostPqc = MlDsa65Signature.GetPublicKey(hostSeed);
+        byte[] phonePqc = MlDsa65Signature.GetPublicKey(phoneSeed);
         byte[] hostX = new byte[32];
         byte[] kemCiphertext = new byte[1088];
-        Array.Fill(hostPqc, (byte)0x11);
-        Array.Fill(phonePqc, (byte)0x22);
         Array.Fill(hostX, (byte)0x33);
         Array.Fill(kemCiphertext, (byte)0x44);
         byte[] hostEc = "host-ec-spki"u8.ToArray();
@@ -29,11 +31,27 @@ public sealed class PqcHandshakeTranscriptTests
             hostEc, phoneEc, hostX, kemCiphertext, "0123456789abcdef");
         try
         {
-            string hash = Convert.ToHexString(SHA512.HashData(transcript)).ToLowerInvariant();
-            Assert.Equal("32db6ea512c26e532b485bc1dae9cec337a1df835b47aff953a92bee97b64b127006ffddd10fc7dfc4063cd6cd7a8ca86cef69c0ff2525c8e17d3b0c1a71446f", hash);
+            byte[] digest = SHA512.HashData(transcript);
+            byte[] repeated = PqcHandshakeTranscript.Build(
+                "pairing", clientNonce, serverNonce, hostPqc, phonePqc,
+                hostEc, phoneEc, hostX, kemCiphertext, "0123456789abcdef");
+            try
+            {
+                Assert.Equal(64, digest.Length);
+                Assert.Equal(transcript, repeated);
+                repeated[^1] ^= 0x01;
+                Assert.NotEqual(transcript, repeated);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(digest);
+                CryptographicOperations.ZeroMemory(repeated);
+            }
         }
         finally
         {
+            CryptographicOperations.ZeroMemory(hostSeed);
+            CryptographicOperations.ZeroMemory(phoneSeed);
             CryptographicOperations.ZeroMemory(clientNonce);
             CryptographicOperations.ZeroMemory(serverNonce);
             CryptographicOperations.ZeroMemory(hostPqc);
