@@ -3,20 +3,21 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.Security;
 
 /// <summary>
 /// Session-bound, single-use authorization for phone-triggered Linux unlock.
-/// The phone must sign a fresh challenge with its distinct biometric-gated key.
+/// The phone must provide an ML-DSA-87 identity proof and a fresh signature from its distinct biometric-gated unlock key.
 /// </summary>
 public sealed class LinuxUnlockAuthorizationService
 {
     public static readonly TimeSpan ChallengeLifetime = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan ProofMaxAge = TimeSpan.FromSeconds(60);
     public const int MaxPendingChallenges = 256;
-    public const string UnlockTranscriptDomain = "TETHER-UNLOCK-v2";
-    public const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v1";
+    public const string UnlockTranscriptDomain = "TETHER-UNLOCK-v3-MLDSA87";
+    public const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v2-MLDSA87";
 
     private sealed record PendingChallenge(
         string DeviceFingerprint,
@@ -62,9 +63,19 @@ public sealed class LinuxUnlockAuthorizationService
         long timestampMs,
         string unlockPublicKeySpkiBase64,
         string identityPublicKeySpkiBase64,
+        string phonePqcPublicKeyBase64,
+        string pqcProofBase64,
         out string reason)
     {
         reason = "";
+        if (string.IsNullOrWhiteSpace(phonePqcPublicKeyBase64) ||
+            phonePqcPublicKeyBase64.Length > 4096 ||
+            string.IsNullOrWhiteSpace(pqcProofBase64) || pqcProofBase64.Length > 8192)
+        {
+            reason = "Missing or oversized post-quantum unlock proof";
+            return false;
+        }
+
         if (!IsValidUnlockPublicKey(unlockPublicKeySpkiBase64, identityPublicKeySpkiBase64))
         {
             reason = "No enrolled biometric unlock key, or the unlock key is not distinct from the identity key";
@@ -128,9 +139,18 @@ public sealed class LinuxUnlockAuthorizationService
         byte[] transcript = Encoding.UTF8.GetBytes(
             $"{UnlockTranscriptDomain}:{deviceFingerprint}:{requestId}:{challengeBase64}:{timestampMs}");
 
-        if (!VerifyEcdsaSignature(unlockPublicKeySpkiBase64, transcript, signature))
+        bool biometricProofValid = VerifyEcdsaSignature(unlockPublicKeySpkiBase64, transcript, signature);
+        bool pqcProofValid = VerifyMlDsa87Signature(phonePqcPublicKeyBase64, transcript, pqcProofBase64);
+        CryptographicOperations.ZeroMemory(transcript);
+
+        if (!biometricProofValid)
         {
             reason = "Biometric unlock proof signature verification failed";
+            return false;
+        }
+        if (!pqcProofValid)
+        {
+            reason = "Post-quantum ML-DSA-87 unlock proof verification failed";
             return false;
         }
 
@@ -166,6 +186,20 @@ public sealed class LinuxUnlockAuthorizationService
             return !(sameX && sameY);
         }
         catch { return false; }
+    }
+
+    private static bool VerifyMlDsa87Signature(string publicKeyBase64, byte[] data, string signatureBase64)
+    {
+        try
+        {
+            byte[] publicKey = Convert.FromBase64String(publicKeyBase64);
+            byte[] signature = Convert.FromBase64String(signatureBase64);
+            return MlDsa87Signature.Verify(publicKey, data, signature);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static bool VerifyEcdsaSignature(string spkiBase64, byte[] data, byte[] signature)

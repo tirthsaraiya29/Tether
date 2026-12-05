@@ -17,6 +17,7 @@ public sealed record TrustedPhone
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("displayName")] public string DisplayName { get; init; } = "";
     [JsonPropertyName("publicKeySpki")] public string PublicKeySpkiBase64 { get; init; } = "";
+    [JsonPropertyName("pqcPublicKey")] public string PqcPublicKeyBase64 { get; init; } = "";
     /// <summary>
     /// Public half of the phone's biometric-gated unlock key. Empty for paired devices that
     /// predate unlock-key enrollment; those devices cannot authorize unlock until re-enrolled.
@@ -26,7 +27,7 @@ public sealed record TrustedPhone
     [JsonPropertyName("pairedAtUtc")] public DateTime PairedAtUtc { get; init; }
     [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
     [JsonPropertyName("capabilities")] public List<string> Capabilities { get; init; } = new();
-    [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "2.0";
+    [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "3.0";
     [JsonPropertyName("capabilityConsentVersion")] public int CapabilityConsentVersion { get; init; }
 }
 
@@ -94,7 +95,8 @@ public sealed class TrustStore
     }
 
     public TrustedPhone AddOrUpdate(string deviceId, string displayName, string spkiBase64,
-                                    IEnumerable<string> capabilities, string protocolVersion)
+                                    IEnumerable<string> capabilities, string protocolVersion,
+                                    string? pqcPublicKeyBase64 = null)
     {
         var fingerprint = ComputeFingerprintOrNull(spkiBase64)
             ?? throw new ArgumentException("Invalid SPKI in trust store update.", nameof(spkiBase64));
@@ -104,6 +106,7 @@ public sealed class TrustStore
             DeviceId = string.IsNullOrEmpty(deviceId) ? fingerprint : deviceId,
             DisplayName = displayName,
             PublicKeySpkiBase64 = spkiBase64,
+            PqcPublicKeyBase64 = pqcPublicKeyBase64 ?? "",
             Fingerprint = fingerprint,
             PairedAtUtc = DateTime.UtcNow,
             LastSeenUtc = DateTime.UtcNow,
@@ -121,7 +124,8 @@ public sealed class TrustStore
                 entry = entry with
                 {
                     PairedAtUtc = existing.PairedAtUtc,
-                    UnlockPublicKeySpkiBase64 = existing.UnlockPublicKeySpkiBase64
+                    UnlockPublicKeySpkiBase64 = existing.UnlockPublicKeySpkiBase64,
+                    PqcPublicKeyBase64 = pqcPublicKeyBase64 ?? existing.PqcPublicKeyBase64
                 };
             }
             _byFingerprint[fingerprint] = entry;

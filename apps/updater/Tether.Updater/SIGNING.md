@@ -32,6 +32,10 @@ For official production releases:
   - RFC 3161 compliant timestamp server (e.g., `http://timestamp.digicert.com` or `http://timestamp.sectigo.com`).
   - Algorithm: SHA-256 (`/tr http://timestamp.digicert.com /td sha256`).
 
+### Post-quantum migration status
+
+The current updater still verifies detached update-manifest signatures with the pinned ECDSA P-256 publisher key. This is a remaining classical-signature boundary, not a PQC fallback in the runtime control/pairing protocols. A safe migration requires a new ML-DSA-65 release-signing key, protected CI/CD key custody, a pinned public-key rotation strategy, signed test fixtures, and release pipeline support. Do not remove the existing verifier or accept unsigned manifests until the new signing path is provisioned and validated; do not claim update-manifest signing is post-quantum today.
+
 ### 2.2 Manifest Signing Keypair (ECDSA P-256)
 - **Algorithm:** ECDSA with NIST P-256 curve (`SHA256withECDSA`).
 - **Pinned Public Key (SPKI Base64):**

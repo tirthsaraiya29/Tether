@@ -28,6 +28,7 @@ public sealed class TetherDevice
     public string DeviceId { get; init; } = "";
     public string DisplayName { get; set; } = "";
     public string PublicKeySpkiBase64 { get; init; } = "";
+    public string PqcPublicKeyBase64 { get; set; } = "";
     /// <summary>Enrolled biometric-gated unlock key; empty until the phone enrolls one.</summary>
     public string UnlockPublicKeySpkiBase64 { get; set; } = "";
     public string Fingerprint { get; init; } = "";

@@ -19,6 +19,8 @@ public class DiscoveryTests
         public string DeviceName => "FedoraHost";
         public byte[] GetPublicKeySpkiDer() => Array.Empty<byte>();
         public string GetPublicKeySpkiBase64() => "";
+        public byte[] GetPqcPublicKeyBytes() => new byte[MlDsa87Signature.PublicKeySizeBytes];
+        public byte[] SignPqc(byte[] message) => throw new NotImplementedException();
     }
 
     [Theory]

@@ -43,6 +43,7 @@ public sealed class DeviceManager
                 DeviceId = trusted.DeviceId,
                 DisplayName = trusted.DisplayName,
                 PublicKeySpkiBase64 = trusted.PublicKeySpkiBase64,
+                PqcPublicKeyBase64 = trusted.PqcPublicKeyBase64,
                 UnlockPublicKeySpkiBase64 = trusted.UnlockPublicKeySpkiBase64,
                 Fingerprint = trusted.Fingerprint,
                 TrustState = DeviceTrustState.Paired,
@@ -72,7 +73,7 @@ public sealed class DeviceManager
         return _devicesByFingerprint.TryGetValue(fingerprint, out var dev) ? dev : null;
     }
 
-    public TetherDevice GetOrAddUnpairedDevice(string fingerprint, string displayName, string spkiBase64, IEnumerable<string> capabilities)
+    public TetherDevice GetOrAddUnpairedDevice(string fingerprint, string displayName, string spkiBase64, IEnumerable<string> capabilities, string pqcPublicKeyBase64 = "")
     {
         return _devicesByFingerprint.AddOrUpdate(
             fingerprint,
@@ -96,10 +97,10 @@ public sealed class DeviceManager
             });
     }
 
-    public TetherDevice PromoteToPaired(string fingerprint, string displayName, string spkiBase64, IEnumerable<string> capabilities)
+    public TetherDevice PromoteToPaired(string fingerprint, string displayName, string spkiBase64, IEnumerable<string> capabilities, string pqcPublicKeyBase64 = "")
     {
         // Add to TrustStore persistence
-        _trustStore.AddOrUpdate(fingerprint, displayName, spkiBase64, capabilities, "2.0");
+        _trustStore.AddOrUpdate(fingerprint, displayName, spkiBase64, capabilities, "3.0", pqcPublicKeyBase64);
 
         var device = _devicesByFingerprint.AddOrUpdate(
             fingerprint,

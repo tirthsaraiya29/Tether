@@ -11,4 +11,6 @@ public interface IHostIdentity
     string DeviceName { get; }
     byte[] GetPublicKeySpkiDer();
     string GetPublicKeySpkiBase64();
+    byte[] GetPqcPublicKeyBytes();
+    byte[] SignPqc(byte[] message);
 }

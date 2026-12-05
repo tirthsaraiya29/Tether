@@ -27,9 +27,9 @@ import javax.crypto.spec.SecretKeySpec
 class HybridKemClient {
     companion object {
         private const val X25519_KEY_BYTES = 32
-        private const val MLKEM_768_CT_BYTES = 1088
-        private val SALT_DOMAIN = "Tether-Hybrid-X25519-MLKEM768-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
-        private val INFO_BYTES = "Tether-Hybrid-Session-Keys-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
+        private const val MLKEM_1024_CT_BYTES = 1568
+        private val SALT_DOMAIN = "Tether-Hybrid-X25519-MLKEM1024-SHA512-v2".toByteArray(StandardCharsets.UTF_8)
+        private val INFO_BYTES = "Tether-Hybrid-Session-Keys-SHA512-v3".toByteArray(StandardCharsets.UTF_8)
     }
 
     private val x25519Priv: X25519PrivateKeyParameters
@@ -39,7 +39,7 @@ class HybridKemClient {
     private var zeroized = false
 
     val x25519PublicKeyBase64: String
-    val mlKem768PublicKeyBase64: String
+    val mlKem1024PublicKeyBase64: String
 
     init {
         val rng = SecureRandom()
@@ -51,11 +51,11 @@ class HybridKemClient {
         x25519PublicKeyBase64 = Base64.encodeToString(x25519PubBytes, Base64.NO_WRAP)
 
         val kGen = MLKEMKeyPairGenerator()
-        kGen.init(MLKEMKeyGenerationParameters(rng, MLKEMParameters.ml_kem_768))
+        kGen.init(MLKEMKeyGenerationParameters(rng, MLKEMParameters.ml_kem_1024))
         val kPair = kGen.generateKeyPair()
         mlKemPriv = kPair.private as MLKEMPrivateKeyParameters
         mlKemPubBytes = (kPair.public as MLKEMPublicKeyParameters).encoded
-        mlKem768PublicKeyBase64 = Base64.encodeToString(mlKemPubBytes, Base64.NO_WRAP)
+        mlKem1024PublicKeyBase64 = Base64.encodeToString(mlKemPubBytes, Base64.NO_WRAP)
     }
 
     fun decapsulateAndDerive(
@@ -68,7 +68,7 @@ class HybridKemClient {
         val serverXBytes = Base64.decode(serverX25519PubB64, Base64.NO_WRAP)
         val mlKemCtBytes = Base64.decode(mlKemCtB64, Base64.NO_WRAP)
         require(serverXBytes.size == X25519_KEY_BYTES) { "Invalid server X25519 key length" }
-        require(mlKemCtBytes.size == MLKEM_768_CT_BYTES) { "Invalid ML-KEM-768 ciphertext length" }
+        require(mlKemCtBytes.size == MLKEM_1024_CT_BYTES) { "Invalid ML-KEM-1024 ciphertext length" }
 
         val x25519Shared = ByteArray(X25519_KEY_BYTES)
         var mlKemShared = ByteArray(0)
@@ -81,7 +81,15 @@ class HybridKemClient {
         return try {
             val agreement = X25519Agreement()
             agreement.init(x25519Priv)
-            agreement.calculateAgreement(X25519PublicKeyParameters(serverXBytes, 0), x25519Shared, 0)
+            try {
+                agreement.calculateAgreement(X25519PublicKeyParameters(serverXBytes, 0), x25519Shared, 0)
+            } catch (e: IllegalStateException) {
+                throw SecurityException("X25519 agreement rejected an invalid or low-order public key", e)
+            }
+            // RFC 7748 requires rejecting an all-zero X25519 shared secret.
+            if (MessageDigest.isEqual(x25519Shared, ByteArray(X25519_KEY_BYTES))) {
+                throw SecurityException("X25519 produced an all-zero shared secret")
+            }
 
             val extractor = MLKEMExtractor(mlKemPriv)
             mlKemShared = extractor.extractSecret(mlKemCtBytes)
@@ -90,9 +98,9 @@ class HybridKemClient {
             System.arraycopy(mlKemShared, 0, ikm, 32, 32)
 
             val sha = MessageDigest.getInstance("SHA-512")
-            sha.update(SALT_DOMAIN)
-            sha.update(hostSpkiDer)
-            sha.update(phoneSpkiDer)
+            appendLengthPrefixed(sha, SALT_DOMAIN)
+            appendLengthPrefixed(sha, hostSpkiDer)
+            appendLengthPrefixed(sha, phoneSpkiDer)
             salt = sha.digest()
 
             val hkdf = HKDFBytesGenerator(SHA512Digest())
@@ -112,6 +120,11 @@ class HybridKemClient {
             Arrays.fill(s2cKey, 0.toByte())
             zeroize()
         }
+    }
+
+    private fun appendLengthPrefixed(digest: MessageDigest, value: ByteArray) {
+        digest.update(ByteBuffer.allocate(4).putInt(value.size).array())
+        digest.update(value)
     }
 
     fun zeroize() {

@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,10 +31,55 @@ namespace Tether.LinuxDaemon.FileTransfer;
 
 public sealed class LinuxFileTransferServer : IHostedService
 {
+
+    private static bool IsSha512Hex(string value) =>
+        value.Length == 128 && value.All(Uri.IsHexDigit);
+
+    private static bool FixedTimeHexEquals(string left, string right)
+    {
+        if (!IsSha512Hex(left) || !IsSha512Hex(right)) return false;
+        byte[] leftBytes = Encoding.ASCII.GetBytes(left.ToLowerInvariant());
+        byte[] rightBytes = Encoding.ASCII.GetBytes(right.ToLowerInvariant());
+        return CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
+    }
+
+    private static async Task<string?> ComputeRequestContentSha512Async(HttpContext context, string requestPath)
+    {
+        if (string.Equals(requestPath, "/api/fs/upload", StringComparison.OrdinalIgnoreCase))
+        {
+            string fileDigest = context.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
+            return IsSha512Hex(fileDigest) ? fileDigest : null;
+        }
+
+        if (context.Request.ContentLength > MaxSignedControlBodyBytes) return null;
+
+        context.Request.EnableBuffering();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        try
+        {
+            int read;
+            while ((read = await context.Request.Body.ReadAsync(buffer.AsMemory(), context.RequestAborted)) > 0)
+            {
+                total += read;
+                if (total > MaxSignedControlBodyBytes) return null;
+                hash.AppendData(buffer.AsSpan(0, read));
+            }
+            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        }
+        finally
+        {
+            if (context.Request.Body.CanSeek) context.Request.Body.Position = 0;
+            CryptographicOperations.ZeroMemory(buffer);
+        }
+    }
+
     internal static bool IsLoopbackLocalUiRequest(IPAddress? remoteIp) =>
         remoteIp != null && IPAddress.IsLoopback(remoteIp);
 
     private const long MaxUploadSizeBytes = 4L * 1024L * 1024L * 1024L; // 4 GB limit
+    private const int MaxSignedControlBodyBytes = 64 * 1024;
 
     private readonly ITetherLogger _logger;
     private readonly IHostIdentity _identity;
@@ -204,7 +250,7 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            if (proofBase64.Length > 4096)
+            if (proofBase64.Length == 0 || proofBase64.Length > 8192)
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Client proof is too large" });
@@ -248,11 +294,45 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            byte[] proofData = Encoding.UTF8.GetBytes($"{token}:{tsStr}:{hostSpki}");
-            bool signatureVerified = VerifyClientProofSignature(
-                pairedPhone.PublicKeySpkiBase64,
-                proofData,
-                proofBase64);
+            string rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "";
+            if (rawTarget.Length == 0 || rawTarget.Length > 8192 ||
+                !rawTarget.StartsWith("/", StringComparison.Ordinal) || rawTarget.Contains('#'))
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await context.Response.WriteAsJsonAsync(new { error = "Bad Request: Invalid raw request target" });
+                return;
+            }
+
+            string contentSha512 = context.Request.Headers["X-Tether-Content-SHA512"].ToString().Trim().ToLowerInvariant();
+            if (!IsSha512Hex(contentSha512))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Missing or malformed content digest" });
+                return;
+            }
+
+            string? actualContentSha512 = await ComputeRequestContentSha512Async(context, context.Request.Path.Value ?? "");
+            if (actualContentSha512 == null || !FixedTimeHexEquals(contentSha512, actualContentSha512))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Request content digest mismatch" });
+                return;
+            }
+
+            byte[] proofData = FileTransferRequestProof.Build(
+                token, tsStr, hostSpki, context.Request.Method, rawTarget, contentSha512);
+            bool signatureVerified;
+            try
+            {
+                signatureVerified = VerifyClientProofSignature(
+                    pairedPhone.PqcPublicKeyBase64,
+                    proofData,
+                    proofBase64);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(proofData);
+            }
 
             if (!signatureVerified)
             {
@@ -781,32 +861,21 @@ public sealed class LinuxFileTransferServer : IHostedService
         }
     }
 
-    public static bool VerifyClientProofSignature(string phoneSpkiBase64, byte[] data, string signatureBase64)
+    public static bool VerifyClientProofSignature(string? phonePqcPublicKeyBase64, byte[] data, string signatureBase64)
     {
         try
         {
-            byte[] spkiDer = Convert.FromBase64String(phoneSpkiBase64);
-            byte[] sigBytes = Convert.FromBase64String(signatureBase64);
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(spkiDer, out _);
-
-            if (ecdsa.VerifyData(data, sigBytes, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
-            {
-                return true;
-            }
-
-            if (ecdsa.VerifyData(data, sigBytes, HashAlgorithmName.SHA256))
-            {
-                return true;
-            }
-
-            return false;
+            if (string.IsNullOrWhiteSpace(phonePqcPublicKeyBase64)) return false;
+            byte[] publicKey = Convert.FromBase64String(phonePqcPublicKeyBase64);
+            byte[] signature = Convert.FromBase64String(signatureBase64);
+            return MlDsa87Signature.Verify(publicKey, data, signature);
         }
         catch
         {
             return false;
         }
     }
+
 
     private static string GetUserAllowedBaseDirectory()
     {

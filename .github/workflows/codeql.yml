@@ -20,6 +20,59 @@ permissions:
   contents: read
 
 jobs:
+  runner-route:
+    name: Select trusted Windows runner
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      windows_runner: ${{ steps.route.outputs.windows_runner }}
+    steps:
+      - name: Default to original GitHub-hosted Linux runner
+        id: route
+        shell: bash
+        env:
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          echo 'windows_runner=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+
+          # Fork PRs stay on GitHub-hosted infrastructure. Same-repository
+          # PRs and trusted non-PR events may use the MSI for native Windows
+          # CodeQL languages (C/C++ and C#).
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPOSITORY" != "$REPOSITORY" ]; then
+            echo "Fork pull request: keeping CodeQL on GitHub-hosted Linux."
+            exit 0
+          fi
+
+          if [ -z "$RUNNER_STATUS_TOKEN" ]; then
+            echo "RUNNER_STATUS_TOKEN is not configured; keeping the hosted fallback."
+            exit 0
+          fi
+
+          if ! response="$(curl --fail --silent --show-error \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $RUNNER_STATUS_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$REPOSITORY/actions/runners")"; then
+            echo "Runner status API could not be queried; keeping the hosted fallback."
+            exit 0
+          fi
+
+          if echo "$response" | jq -e '
+            [.runners[]?
+              | select(.name == "msi-windows-runner")
+              | select(.status == "online" and .busy == false)
+              | ([.labels[].name] | contains(["msi", "windows", "x64"]))
+            ] | any
+          ' >/dev/null; then
+            echo 'windows_runner=["self-hosted","windows","x64","msi"]' >> "$GITHUB_OUTPUT"
+            echo "MSI runner is online and idle; selecting it for C/C++ and C#."
+          else
+            echo "MSI runner is unavailable or busy; using original GitHub-hosted Linux."
+          fi
+
   detect-changes:
     name: "Detect Changed Languages"
     runs-on: ubuntu-latest
@@ -75,7 +128,7 @@ jobs:
         shell: bash
         run: |
           # Full scan on scheduled runs or manual dispatches
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_name }}" = "v2.0.0" ]; }; then
             CPP=true
             CSHARP=true
             KOTLIN=true
@@ -101,9 +154,9 @@ jobs:
 
   analyze:
     name: "Analyze (${{ matrix.language }})"
-    needs: detect-changes
+    needs: [detect-changes, runner-route]
     if: needs.detect-changes.outputs.has_changes == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.language == 'java-kotlin' && 'ubuntu-latest' || fromJSON(needs.runner-route.outputs.windows_runner) }}
 
     permissions:
       security-events: write

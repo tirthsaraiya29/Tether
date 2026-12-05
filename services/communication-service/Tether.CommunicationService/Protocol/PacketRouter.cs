@@ -758,6 +758,8 @@ public sealed class PacketRouter
                     cmd.UnlockProof,
                     cmd.Timestamp,
                     device.UnlockPublicKeySpkiBase64,
+                    device.PqcPublicKeyBase64,
+                    cmd.PqcUnlockProof,
                     out unlockReason,
                     identityPublicKeySpkiBase64: device.PublicKeySpkiBase64);
             }

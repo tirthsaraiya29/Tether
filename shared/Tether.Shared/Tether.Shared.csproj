@@ -7,6 +7,9 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="Tether.CommunicationService" />
+        <InternalsVisibleTo Include="Tether.Tests" />
+        <InternalsVisibleTo Include="Tether.LinuxTests" />
 		<PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2" />
 		<PackageReference Include="Serilog" Version="4.3.1" />
 		<PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />

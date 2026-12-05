@@ -222,7 +222,7 @@ public sealed class LinuxPacketRouter
                                 _seenUnlockEnrollments.TryRemove(expired.Key, out _);
 
                             byte[] transcript = Encoding.UTF8.GetBytes(
-                                $"TETHER-UNLOCK-ENROLL-v1:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
+                                $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
                             bool validSignature = false;
                             try
                             {
@@ -392,6 +392,7 @@ public sealed class LinuxPacketRouter
                     {
                         string challenge = doc.RootElement.TryGetProperty("unlockChallenge", out var ucProp) ? ucProp.GetString() ?? "" : "";
                         string proof = doc.RootElement.TryGetProperty("unlockProof", out var upProp) ? upProp.GetString() ?? "" : "";
+                        string pqcProof = doc.RootElement.TryGetProperty("pqcUnlockProof", out var pupProp) ? pupProp.GetString() ?? "" : "";
                         long timestamp = doc.RootElement.TryGetProperty("timestamp", out var utsProp) &&
                                          utsProp.TryGetInt64(out long unlockTs) ? unlockTs : 0;
 
@@ -406,6 +407,8 @@ public sealed class LinuxPacketRouter
                                 timestamp,
                                 session.Device.UnlockPublicKeySpkiBase64,
                                 session.Device.PublicKeySpkiBase64,
+                                session.Device.PqcPublicKeyBase64,
+                                pqcProof,
                                 out unlockReason);
 
                         if (!authorized)

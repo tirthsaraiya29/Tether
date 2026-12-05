@@ -20,6 +20,7 @@ using Tether.LinuxDaemon.Sessions;
 using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 using Org.BouncyCastle.Crypto.Generators;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Security;
@@ -102,7 +103,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         xGenerator.Init(new X25519KeyGenerationParameters(rng));
         var xPair = xGenerator.GenerateKeyPair();
         var kemGenerator = new MLKemKeyPairGenerator();
-        kemGenerator.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_768));
+        kemGenerator.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_1024));
         var kemPair = kemGenerator.GenerateKeyPair();
         return (
             Convert.ToBase64String(((X25519PublicKeyParameters)xPair.Public).GetEncoded()),
@@ -152,6 +153,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     {
         var (phoneSpki, phoneKey) = GenerateClientKey();
         var hybrid = GenerateHybridKemPublicKeys();
+        byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -161,12 +164,14 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
 
         var init = new HandshakeInit
         {
-            Version = "2.0",
+            Version = "3.0",
             DeviceId = "TEST_PHONE_INPROC_01",
             DeviceName = "Test Pixel Device",
             PublicKey = phoneSpki,
+            PqcPublicKey = phonePqcPublicKey,
+            Nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
             HybridX25519Pub = hybrid.x25519PublicKey,
-            HybridMlKem768Pub = hybrid.mlKemPublicKey,
+            HybridMlKem1024Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN",
             Pake = PakeProtocol.Version
@@ -183,6 +188,9 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         Assert.Equal("linux", root.GetProperty("os").GetString());
         Assert.False(string.IsNullOrEmpty(root.GetProperty("requestId").GetString()));
         Assert.False(string.IsNullOrEmpty(root.GetProperty("publicKey").GetString()));
+        Assert.False(string.IsNullOrEmpty(root.GetProperty("pqcPublicKey").GetString()));
+        Assert.False(string.IsNullOrEmpty(root.GetProperty("pqcSignature").GetString()));
+        CryptographicOperations.ZeroMemory(phonePqcSeed);
     }
 
     [Fact]
@@ -190,6 +198,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     {
         var (phoneSpkiBase64, phoneKey) = GenerateClientKey();
         var hybrid = GenerateHybridKemPublicKeys();
+        byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -199,12 +209,14 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
 
         var init = new HandshakeInit
         {
-            Version = "2.0",
+            Version = "3.0",
             DeviceId = "TEST_PHONE_E2E_01",
             DeviceName = "Test Pixel E2E",
             PublicKey = phoneSpkiBase64,
+            PqcPublicKey = phonePqcPublicKey,
+            Nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
             HybridX25519Pub = hybrid.x25519PublicKey,
-            HybridMlKem768Pub = hybrid.mlKemPublicKey,
+            HybridMlKem1024Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN",
             Pake = PakeProtocol.Version
@@ -241,6 +253,8 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
     {
         var (phoneSpkiBase64, phoneKey) = GenerateClientKey();
         var hybrid = GenerateHybridKemPublicKeys();
+        byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
 
         using var tcp = new TcpClient();
         await tcp.ConnectAsync("127.0.0.1", _server.BoundPort);
@@ -250,12 +264,14 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
 
         var init = new HandshakeInit
         {
-            Version = "2.0",
+            Version = "3.0",
             DeviceId = "TEST_PHONE_LEGACY_01",
             DeviceName = "Legacy Test Phone",
             PublicKey = phoneSpkiBase64,
+            PqcPublicKey = phonePqcPublicKey,
+            Nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
             HybridX25519Pub = hybrid.x25519PublicKey,
-            HybridMlKem768Pub = hybrid.mlKemPublicKey,
+            HybridMlKem1024Pub = hybrid.mlKemPublicKey,
             IsPairingRequested = true,
             Capabilities = "FILES,MEDIA,TERMINAL,ADMIN"
             // Deliberately omit Pake: the server must refuse insecure downgrade.
@@ -268,6 +284,7 @@ public class InProcessDaemonIntegrationTests : IAsyncLifetime
         Assert.Equal("HANDSHAKE_RESPONSE", response.RootElement.GetProperty("type").GetString());
         Assert.Equal("PAIRING_DENIED", response.RootElement.GetProperty("status").GetString());
         Assert.Contains(PakeProtocol.Version, response.RootElement.GetProperty("reason").GetString());
+        CryptographicOperations.ZeroMemory(phonePqcSeed);
 
         string phoneFp = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)!;
         Assert.Null(_trustStore.FindByFingerprint(phoneFp));

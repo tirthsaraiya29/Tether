@@ -2,6 +2,13 @@
 
 This matrix describes implementation coverage visible in the repository. **Implemented**, **automated-test-covered**, **built in CI**, **published**, and **validated on a real distribution/desktop** are different states. A unit test does not establish end-to-end compatibility on every listed environment.
 
+## Hardware-backed Linux requirements
+
+- **TPM:** a usable TPM 2.0 device exposed as `/dev/tpmrm0` or `/dev/tpm0`.
+- **systemd:** version **250 or later**. `systemd-creds` TPM2 support was introduced in systemd 250; Tether checks this before attempting the TPM self-test.
+- **Failure behavior:** if the TPM, device node, or TPM2-capable `systemd-creds` is unavailable, the daemon refuses to start. There is no production software-key fallback.
+- **Distribution note:** stock Ubuntu 22.04 ships systemd 249 and does not meet this requirement. Use Ubuntu 24.04 or later, or another distribution with systemd 250+.
+
 ## Platform Comparison
 
 | Feature Category | Windows Implementation | Linux Implementation | Android Companion Parity | Status |

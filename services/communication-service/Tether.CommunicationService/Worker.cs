@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System;
+using System.IO;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -18,6 +20,7 @@ using Tether.CommunicationService.Trust;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 using Tether.Shared.Network;
 using Tether.TrustEngine;
 using Tether.PanicEngine;
@@ -563,48 +566,36 @@ public sealed class Worker : BackgroundService
 
     private void EnsureVaultStructure()
     {
-        try
-        {
-            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
-            using var rootKey = baseKey.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-            if (rootKey != null)
-            {
-                var val = rootKey.GetValue("VaultDaclVersion");
-                if (val == null || (val is int v && v < 2))
-                {
-                    rootKey.SetValue("VaultDaclVersion", 2, Microsoft.Win32.RegistryValueKind.DWord);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Failed ensuring CredentialProvider vault structure.");
-        }
+        using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
+            Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
+        FallbackCredentialStore.EnsureVaultRegistryProtection(baseKey);
     }
 
     private void SyncFallbackAuthRegistry()
     {
-        try
+        using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
+            Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
+        if (FallbackCredentialStore.MigrateLegacyFallbackPayloads(baseKey))
+            _tetherLogger.Warning("Migrated legacy DPAPI fallback verifier into the TPM 2.0 protected vault.");
+
+        var (type, payload) = FallbackCredentialStore.LoadFallbackAuth(baseKey);
+        if (type is FallbackAuthType.Pin or FallbackAuthType.Password)
         {
-            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
-            using var secretsKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider\Secrets", false);
-            if (secretsKey != null)
-            {
-                var val = secretsKey.GetValue("FallbackAuthType") ?? secretsKey.GetValue("MasterAuthType");
-                if (val is int authType)
-                {
-                    using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-                    if (rootKey != null)
-                    {
-                        rootKey.SetValue("FallbackAuthType", authType, Microsoft.Win32.RegistryValueKind.DWord);
-                        rootKey.SetValue("MasterAuthType", authType, Microsoft.Win32.RegistryValueKind.DWord);
-                    }
-                }
-            }
+            if (payload == null || !Tether.Shared.Security.WindowsTpmCng.IsTpmWrapped(payload))
+                throw new CryptographicException("Fallback authentication is not protected by the required TPM 2.0 key.");
         }
-        catch (Exception ex)
+        else
         {
-            _logger.LogDebug(ex, "Failed synchronizing FallbackAuthType registry value.");
+            type = FallbackAuthType.None;
         }
+
+        using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true)
+            ?? throw new IOException("Credential-provider registry root is unavailable.");
+        rootKey.SetValue("FallbackAuthType", (int)type, Microsoft.Win32.RegistryValueKind.DWord);
+        rootKey.SetValue("MasterAuthType", (int)type, Microsoft.Win32.RegistryValueKind.DWord);
+        rootKey.Flush();
+        if (payload != null) CryptographicOperations.ZeroMemory(payload);
+        if (FallbackCredentialStore.PurgeLegacyVault(baseKey))
+            _tetherLogger.Warning("Removed obsolete root-level credential copies after TPM migration.");
     }
 }

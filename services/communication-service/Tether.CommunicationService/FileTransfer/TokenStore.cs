@@ -30,6 +30,8 @@ public class TokenStore
     private readonly string _dataDir;
     private readonly string _localTokenFile;
     private readonly ITetherLogger? _logger;
+    private readonly Func<byte[], byte[]> _protectLocalUiToken;
+    private readonly Func<byte[], byte[]> _unprotectLocalUiToken;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WTSGetActiveConsoleSessionId();
@@ -47,8 +49,19 @@ public class TokenStore
     }
 
     public TokenStore(string? customDataDir, ITetherLogger? logger = null)
+        : this(customDataDir, logger, LocalUiTokenFile.Protect, LocalUiTokenFile.Unprotect)
+    {
+    }
+
+    internal TokenStore(
+        string? customDataDir,
+        ITetherLogger? logger,
+        Func<byte[], byte[]> protectLocalUiToken,
+        Func<byte[], byte[]> unprotectLocalUiToken)
     {
         _logger = logger;
+        _protectLocalUiToken = protectLocalUiToken ?? throw new ArgumentNullException(nameof(protectLocalUiToken));
+        _unprotectLocalUiToken = unprotectLocalUiToken ?? throw new ArgumentNullException(nameof(unprotectLocalUiToken));
         _dataDir = customDataDir ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
         _localTokenFile = customDataDir == null
@@ -92,25 +105,13 @@ public class TokenStore
 
             Directory.CreateDirectory(_dataDir);
 
-            // Establish and read back the directory security descriptor before either loading
-            // or creating persisted secret material. If this fails, do not read an existing file
-            // from a directory whose ACL we could not prove safe.
-            bool directorySecured = false;
-            try
-            {
-                EnsureDirectoryAclOrThrow(_dataDir);
-                directorySecured = VerifyDirectoryAcl(_dataDir);
-                if (!directorySecured)
-                {
-                    throw new IOException("Token directory security descriptor failed read-back verification.");
-                }
-            }
-            catch (Exception ex)
-            {
-                Warn($"TokenStore: Could not secure and verify token directory '{_dataDir}'. Persisted LOCAL_UI token access is disabled for this process. {ex.Message}");
-            }
+            // LOCAL_UI is a bearer credential. Do not create an ephemeral or weakly persisted
+            // substitute: both the directory ACL and TPM-backed envelope are mandatory.
+            EnsureDirectoryAclOrThrow(_dataDir);
+            if (!VerifyDirectoryAcl(_dataDir))
+                throw new IOException("Token directory security descriptor failed read-back verification.");
 
-            if (directorySecured && TryLoadPersistedLocalToken(out var persisted))
+            if (TryLoadPersistedLocalToken(out var persisted))
             {
                 _localUiToken = persisted.Token;
                 _tokens[_localUiToken] = new TokenMetaData(
@@ -120,31 +121,14 @@ public class TokenStore
                 return _localUiToken;
             }
 
-            byte[] bytes = new byte[32];
-            RandomNumberGenerator.Fill(bytes);
-            _localUiToken = Convert.ToHexString(bytes).ToLowerInvariant();
+            byte[] bytes = RandomNumberGenerator.GetBytes(32);
+            string token = Convert.ToHexString(bytes).ToLowerInvariant();
+            CryptographicOperations.ZeroMemory(bytes);
             var expiry = DateTimeOffset.UtcNow.Add(LocalUiTokenLifetime);
 
-            if (directorySecured)
-            {
-                try
-                {
-                    PersistLocalToken(_localUiToken, expiry);
-                }
-                catch (Exception ex)
-                {
-                    // Fail closed: the token remains usable only for this process lifetime. It is
-                    // never written anywhere with weaker protections, and the failure is logged.
-                    Warn($"TokenStore: LOCAL_UI token was not persisted because secure storage could not be established. {ex.Message}");
-                }
-            }
-            else
-            {
-                // Do not attempt a best-effort read or write after ACL verification failed.
-                // The in-memory token is process-local and will not survive a restart.
-                Warn("TokenStore: LOCAL_UI token is ephemeral because the token directory ACL could not be verified.");
-            }
-
+            // A TPM/key ACL failure is fatal. No DPAPI or process-only fallback is permitted.
+            PersistLocalToken(token, expiry);
+            _localUiToken = token;
             _tokens[_localUiToken] = new TokenMetaData(
                 expiry,
                 "LOCAL_UI",
@@ -219,7 +203,7 @@ public class TokenStore
                 return false;
             }
 
-            if (!LocalUiTokenFile.TryReadToken(_localTokenFile, out var record) || record == null)
+            if (!LocalUiTokenFile.TryReadTokenForTesting(_localTokenFile, out var record, _unprotectLocalUiToken) || record == null)
             {
                 return false;
             }
@@ -244,7 +228,7 @@ public class TokenStore
             EnsureDirectoryAclOrThrow(_dataDir);
 
             plain = JsonSerializer.SerializeToUtf8Bytes(new LocalUiTokenRecord(token, expiry));
-            protectedBytes = LocalUiTokenFile.Protect(plain);
+            protectedBytes = _protectLocalUiToken(plain);
 
             tempFile = Path.Combine(
                 _dataDir,

@@ -261,7 +261,23 @@ public sealed class LinuxSession : IDisposable
             return false;
         }
 
-        if (init == null || init.Type != "HANDSHAKE_INIT" || string.IsNullOrEmpty(init.PublicKey)) return false;
+        if (init == null || init.Type != "HANDSHAKE_INIT" || string.IsNullOrEmpty(init.PublicKey) ||
+            string.IsNullOrWhiteSpace(init.PqcPublicKey) || string.IsNullOrWhiteSpace(init.Nonce))
+            return false;
+
+        byte[] phonePqcPublicKeyBytes;
+        byte[] clientNonce;
+        try
+        {
+            phonePqcPublicKeyBytes = Convert.FromBase64String(init.PqcPublicKey);
+            clientNonce = Convert.FromBase64String(init.Nonce);
+        }
+        catch (FormatException) { return false; }
+        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) || clientNonce.Length != 32)
+        {
+            _logger.Warning($"LinuxSession [{SessionId}]: Rejected invalid PQ identity key or client nonce.");
+            return false;
+        }
 
         string? phoneFp = LinuxTrustStore.ComputeFingerprintOrNull(init.PublicKey);
         if (phoneFp == null) return false;
@@ -275,20 +291,20 @@ public sealed class LinuxSession : IDisposable
         string? serverX25519Pub = null;
         string? mlKemCt = null;
         HybridSessionCipher? pendingHybridCipher = null;
-        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem768Pub))
+        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem1024Pub))
         {
-            _logger.Warning($"LinuxSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-768 hybrid key establishment.");
+            _logger.Warning($"LinuxSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-1024 hybrid key establishment.");
             return false;
         }
         try
         {
             (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
-                init.HybridX25519Pub, init.HybridMlKem768Pub,
+                init.HybridX25519Pub, init.HybridMlKem1024Pub,
                 _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
         }
         catch (Exception ex)
         {
-            _logger.Warning($"LinuxSession [{SessionId}]: Hybrid X25519+ML-KEM-768 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
+            _logger.Warning($"LinuxSession [{SessionId}]: Hybrid X25519+ML-KEM-1024 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
             return false;
         }
 
@@ -317,8 +333,17 @@ public sealed class LinuxSession : IDisposable
 
             _logger.Info($"LinuxSession [{SessionId}]: Recognized paired phone {phoneFp} ('{trusted.DisplayName}'). Issuing serverNonce challenge.");
 
+            if (string.IsNullOrWhiteSpace(trusted.PqcPublicKeyBase64) ||
+                !string.Equals(trusted.PqcPublicKeyBase64, init.PqcPublicKey, StringComparison.Ordinal))
+                return false;
             byte[] serverNonce = RandomNumberGenerator.GetBytes(32);
             string serverNonceB64 = Convert.ToBase64String(serverNonce);
+            byte[] hostPqcPublicKeyBytes = _identity.GetPqcPublicKeyBytes();
+            byte[] pqcTranscript = PqcHandshakeTranscript.Build(
+                "reconnect", clientNonce, serverNonce,
+                hostPqcPublicKeyBytes, phonePqcPublicKeyBytes,
+                Convert.FromBase64String(_identity.GetPublicKeySpkiBase64()), Convert.FromBase64String(init.PublicKey),
+                Convert.FromBase64String(serverX25519Pub!), Convert.FromBase64String(mlKemCt!), "");
 
             using var proofCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             proofCts.CancelAfter(TimeSpan.FromSeconds(15));
@@ -332,8 +357,10 @@ public sealed class LinuxSession : IDisposable
                 Capabilities = ServerCapabilities,
                 Pqc = pendingHybridCipher != null,
                 HybridX25519Pub = serverX25519Pub,
-                HybridMlKem768Ct = mlKemCt,
+                HybridMlKem1024Ct = mlKemCt,
                 Os = "linux",
+                PqcPublicKey = Convert.ToBase64String(hostPqcPublicKeyBytes),
+                PqcSignature = Convert.ToBase64String(_identity.SignPqc(pqcTranscript)),
                 ServerNonce = serverNonceB64
             };
 
@@ -356,13 +383,16 @@ public sealed class LinuxSession : IDisposable
                 return false;
             }
 
-            if (!TryVerifyReconnectProof(proofBytes, trusted.PublicKeySpkiBase64, serverNonce, init.PublicKey, out string failureReason))
+            if (!TryVerifyReconnectProof(proofBytes, trusted.PublicKeySpkiBase64, serverNonce, init.PublicKey, out string failureReason) ||
+                !TryVerifyPqcReconnectProof(proofBytes, trusted.PqcPublicKeyBase64, pqcTranscript, out failureReason))
             {
                 _logger.Warning($"LinuxSession [{SessionId}]: HANDSHAKE_PROOF verification failed: {failureReason}. Failing closed.");
                 return false;
             }
 
             CryptographicOperations.ZeroMemory(serverNonce);
+            CryptographicOperations.ZeroMemory(pqcTranscript);
+            CryptographicOperations.ZeroMemory(hostPqcPublicKeyBytes);
             await WriteJsonFrameSafeAsync(new { type = "HANDSHAKE_VERIFIED", status = "OK" }, proofCts.Token);
             _hybridCipher = pendingHybridCipher;
             pendingHybridCipher = null;
@@ -389,7 +419,9 @@ public sealed class LinuxSession : IDisposable
             source: RemoteAddress,
             pqc: pendingHybridCipher != null,
             hybridX25519Pub: serverX25519Pub,
-            hybridMlKem768Ct: mlKemCt);
+            hybridMlKem1024Ct: mlKemCt,
+            phonePqcPublicKeyBase64: init.PqcPublicKey,
+            clientNonce: clientNonce);
 
         if (pairResp.Status == HandshakeStatus.PairingDenied)
         {
@@ -516,6 +548,9 @@ public sealed class LinuxSession : IDisposable
                     string phoneSignature = root.TryGetProperty("signature", out var sigProp)
                         ? sigProp.GetString() ?? ""
                         : "";
+                    string phonePqcSignature = root.TryGetProperty("pqcSignature", out var pqcSigProp)
+                        ? pqcSigProp.GetString() ?? ""
+                        : "";
 
                     if (clientRound2 == null)
                     {
@@ -524,7 +559,7 @@ public sealed class LinuxSession : IDisposable
                     }
 
                     LinuxPairingCompletion completion = _pairingManager.CompletePake(
-                        requestId, clientRound2, clientRound3, phoneSignature);
+                        requestId, clientRound2, clientRound3, phoneSignature, phonePqcSignature);
 
                     if (!completion.Success)
                     {
@@ -561,6 +596,7 @@ public sealed class LinuxSession : IDisposable
                         type = "PAIRING_COMPLETE",
                         status = "OK",
                         proof = completion.HostProofBase64,
+                        pqcSignature = completion.HostPqcSignatureBase64,
                         round3 = completion.ServerRound3,
                         capabilities = ServerCapabilities,
                         os = "linux"
@@ -589,6 +625,41 @@ public sealed class LinuxSession : IDisposable
         finally
         {
             pendingHybridCipher?.Dispose();
+        }
+    }
+
+    private static bool TryVerifyPqcReconnectProof(byte[] proofBytes, string storedPqcPublicKeyBase64, byte[] transcript, out string failureReason)
+    {
+        failureReason = "";
+        try
+        {
+            using var document = JsonDocument.Parse(proofBytes);
+            if (!document.RootElement.TryGetProperty("pqcSignature", out var signatureElement))
+            {
+                failureReason = "Missing ML-DSA-87 proof";
+                return false;
+            }
+            byte[] publicKey = Convert.FromBase64String(storedPqcPublicKeyBase64);
+            byte[] signature = Convert.FromBase64String(signatureElement.GetString() ?? "");
+            try
+            {
+                if (!MlDsa87Signature.Verify(publicKey, transcript, signature))
+                {
+                    failureReason = "ML-DSA-87 proof verification failed";
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(publicKey);
+                CryptographicOperations.ZeroMemory(signature);
+            }
+        }
+        catch
+        {
+            failureReason = "Malformed ML-DSA-87 proof";
+            return false;
         }
     }
 

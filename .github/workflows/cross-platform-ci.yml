@@ -69,11 +69,68 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
+  group: cross-platform-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
   # Cancel stale PR runs when a newer commit supersedes the tested tree.
   cancel-in-progress: true
 
 jobs:
+  runner-route:
+    name: Select trusted Windows runner
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      windows_runner: ${{ steps.route.outputs.windows_runner }}
+    steps:
+      - name: Default to GitHub-hosted Windows
+        id: route
+        shell: bash
+        env:
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          echo 'windows_runner=["windows-2025"]' >> "$GITHUB_OUTPUT"
+
+          # Never expose the persistent runner to fork PR code or reusable
+          # release workflows. Only trusted pushes, schedules, and same-repo PRs
+          # may use the MSI.
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPOSITORY" != "$REPOSITORY" ]; then
+            echo "Fork pull request: keeping execution on GitHub-hosted Windows."
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "workflow_call" ]; then
+            echo "Reusable workflow: keeping release execution on GitHub-hosted Windows."
+            exit 0
+          fi
+
+          if [ -z "$RUNNER_STATUS_TOKEN" ]; then
+            echo "RUNNER_STATUS_TOKEN is not configured; keeping the hosted fallback."
+            exit 0
+          fi
+
+          if ! response="$(curl --fail --silent --show-error \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $RUNNER_STATUS_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$REPOSITORY/actions/runners")"; then
+            echo "Runner status API could not be queried; keeping the hosted fallback."
+            exit 0
+          fi
+
+          if echo "$response" | jq -e '
+            [.runners[]?
+              | select(.name == "msi-windows-runner")
+              | select(.status == "online" and .busy == false)
+              | ([.labels[].name] | contains(["msi", "windows", "x64"]))
+            ] | any
+          ' >/dev/null; then
+            echo 'windows_runner=["self-hosted","windows","x64","msi"]' >> "$GITHUB_OUTPUT"
+            echo "MSI runner is online and idle; selecting it."
+          else
+            echo "MSI runner is unavailable or busy; using GitHub-hosted Windows."
+          fi
+
   detect-changes:
     name: Detect platform changes
     runs-on: ubuntu-latest
@@ -81,9 +138,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      linux: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.linux == 'true' }}
-      windows: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true' }}
-      android: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.android == 'true' }}
+      linux: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.linux == 'true' }}
+      windows: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.windows == 'true' }}
+      android: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.android == 'true' }}
     steps:
       - name: Fetch push history for path comparison
         if: github.event_name == 'push'
@@ -269,9 +326,9 @@ jobs:
 
   windows:
     name: Windows service, desktop, Credential Provider, and tests
-    needs: detect-changes
+    needs: [detect-changes, runner-route]
     if: needs.detect-changes.outputs.windows == 'true'
-    runs-on: windows-2025
+    runs-on: ${{ fromJSON(needs.runner-route.outputs.windows_runner) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

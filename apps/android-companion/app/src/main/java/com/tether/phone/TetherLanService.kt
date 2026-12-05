@@ -385,6 +385,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private var pendingWinEcPubKey: ByteArray? = null
 
     @Volatile
+    private var pendingWinPqcPubKey: ByteArray? = null
+
+    @Volatile
     private var pendingTranscriptHash: ByteArray? = null
 
     @Volatile
@@ -393,16 +396,19 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private fun savePendingPairingState(
         requestId: String,
         winPubKey: ByteArray?,
+        winPqcPubKey: ByteArray?,
         transcriptHash: ByteArray?,
         pakeRound1Json: String,
     ) {
         pendingRequestId = requestId
         pendingWinEcPubKey = winPubKey
+        pendingWinPqcPubKey = winPqcPubKey
         pendingTranscriptHash = transcriptHash
         pendingPakeRound1Json = pakeRound1Json
         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
             putString("pending_pairing_req_id", requestId)
             if (winPubKey != null) putString("pending_win_ec_pub_key", Base64.encodeToString(winPubKey, Base64.NO_WRAP))
+            if (winPqcPubKey != null) putString("pending_win_pqc_pub_key", Base64.encodeToString(winPqcPubKey, Base64.NO_WRAP))
             if (transcriptHash != null) putString("pending_transcript_hash", Base64.encodeToString(transcriptHash, Base64.NO_WRAP))
             putString("pending_pake_round1", pakeRound1Json)
         }
@@ -576,6 +582,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             val pubB64 = prefs.getString("pending_win_ec_pub_key", null)
             if (!pubB64.isNullOrBlank()) try { pendingWinEcPubKey = Base64.decode(pubB64, Base64.NO_WRAP) } catch (_: Exception) {}
         }
+        if (pendingWinPqcPubKey == null) {
+            val pqcPubB64 = prefs.getString("pending_win_pqc_pub_key", null)
+            if (!pqcPubB64.isNullOrBlank()) try { pendingWinPqcPubKey = Base64.decode(pqcPubB64, Base64.NO_WRAP) } catch (_: Exception) {}
+        }
         if (pendingTranscriptHash == null) {
             val hashB64 = prefs.getString("pending_transcript_hash", null)
             if (!hashB64.isNullOrBlank()) try { pendingTranscriptHash = Base64.decode(hashB64, Base64.NO_WRAP) } catch (_: Exception) {}
@@ -588,11 +598,13 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private fun clearPendingPairingState() {
         pendingRequestId = null
         pendingWinEcPubKey = null
+        pendingWinPqcPubKey = null
         pendingTranscriptHash = null
         pendingPakeRound1Json = null
         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
             remove("pending_pairing_req_id")
             remove("pending_win_ec_pub_key")
+            remove("pending_win_pqc_pub_key")
             remove("pending_transcript_hash")
             remove("pending_pake_round1")
         }
@@ -605,7 +617,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
 
     /**
      * A server-issued unlock challenge bound to one request/session. The transcript must be
-     * signed by the biometric unlock key, and only on the original transport generation.
+     * signed by both the biometric unlock key and ML-DSA identity key on the original transport generation.
      */
     data class PreparedUnlock(
         val requestId: String,
@@ -1370,6 +1382,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         savePendingPairingState(
                             result.requestId,
                             result.winEcPubKeyBytes,
+                            result.winPqcPubKeyBytes,
                             result.transcriptHash,
                             result.pakeRound1Json,
                         )
@@ -1487,7 +1500,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 transport = transport,
                 requestId = effectiveReqId,
                 userEnteredPin = userPin,
+                context = this@TetherLanService,
                 winEcPubKeyBytes = pendingWinEcPubKey,
+                winPqcPubKeyBytes = pendingWinPqcPubKey,
                 transcriptHash = transcriptHash,
                 pakeRound1Json = pakeRound1Json,
             )
@@ -2613,7 +2628,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             val timestampMs = System.currentTimeMillis()
             val engine = ProductionSecurityEngine()
             val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
-            val transcript = "TETHER-UNLOCK-v2:$fingerprint:$reqId:$challenge:$timestampMs"
+            val transcript = "TETHER-UNLOCK-v3-MLDSA87:$fingerprint:$reqId:$challenge:$timestampMs"
                 .toByteArray(StandardCharsets.UTF_8)
 
             Result.success(
@@ -2633,8 +2648,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     }
 
     /**
-     * Sends the unlock command carrying the signature produced by the biometric-authorized
-     * CryptoObject. Nothing here signs with the identity or unlock private key.
+     * Sends the biometric-authorized ECDSA proof plus an ML-DSA-87 identity proof over the
+     * same fresh challenge transcript. Both are mandatory on the host.
      */
     suspend fun sendUnlockCommand(prepared: PreparedUnlock, signature: ByteArray): Result<Unit> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -2653,18 +2668,29 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     )
                 }
 
-                val cmdJson = JSONObject().apply {
-                    put("type", "COMMAND_EXECUTE")
-                    put("requestId", prepared.requestId)
-                    put("command", "unlock")
-                    put("timestamp", prepared.timestampMs)
-                    put("unlockChallenge", prepared.challenge)
-                    put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
+                val engine = ProductionSecurityEngine()
+                val pqcSignature = try {
+                    engine.signWithPqcIdentityKey(applicationContext, prepared.transcript)
+                } finally {
+                    prepared.transcript.fill(0)
                 }
+                try {
+                    val cmdJson = JSONObject().apply {
+                        put("type", "COMMAND_EXECUTE")
+                        put("requestId", prepared.requestId)
+                        put("command", "unlock")
+                        put("timestamp", prepared.timestampMs)
+                        put("unlockChallenge", prepared.challenge)
+                        put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
+                        put("pqcUnlockProof", android.util.Base64.encodeToString(pqcSignature, android.util.Base64.NO_WRAP))
+                    }
 
-                transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
-                Log.i(TAG, "Dispatched biometric-authorized unlock (reqId=${sanitizeLog(prepared.requestId)})")
-                Result.success(Unit)
+                    transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
+                    Log.i(TAG, "Dispatched hybrid biometric/PQC unlock (reqId=${sanitizeLog(prepared.requestId)})")
+                    Result.success(Unit)
+                } finally {
+                    pqcSignature.fill(0)
+                }
             } catch (e: Exception) {
                 pendingUnlockRequests.remove(prepared.requestId)
                 Log.e(TAG, "Failed sending biometric unlock: ${e.message}")
@@ -2695,7 +2721,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             val reqId = UUID.randomUUID().toString()
             val timestampMs = System.currentTimeMillis()
             val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
-            val transcript = "TETHER-UNLOCK-ENROLL-v1:$fingerprint:$reqId:$unlockSpki:$timestampMs"
+            val transcript = "TETHER-UNLOCK-ENROLL-v2-MLDSA87:$fingerprint:$reqId:$unlockSpki:$timestampMs"
                 .toByteArray(StandardCharsets.UTF_8)
             val signature = engine.signWithIdentityKey(transcript)
 

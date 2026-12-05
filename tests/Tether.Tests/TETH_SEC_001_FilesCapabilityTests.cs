@@ -7,6 +7,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Tether.Shared.Security;
 using Tether.CommunicationService.Capabilities;
 using Tether.CommunicationService.Devices;
 using Tether.CommunicationService.FileTransfer;
@@ -64,12 +66,22 @@ public class TETH_SEC_001_FilesCapabilityTests
 
     private const string TestServerSpki = "SERVER_SPKI_TEST_VALUE";
 
-    private static void AddClientProofHeaders(HttpContext context, string token, ECDsa clientKey)
+    private static void AddClientProofHeaders(HttpContext context, string token, byte[] clientPqcSeed)
     {
+        if (string.IsNullOrWhiteSpace(context.Request.Method)) context.Request.Method = "GET";
         string tsStr = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
-        string pData = $"{token}:{tsStr}:{TestServerSpki}";
-        byte[] sig = clientKey.SignData(Encoding.UTF8.GetBytes(pData), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
-        context.Request.Headers["X-Tether-Client-Proof"] = Convert.ToBase64String(sig);
+        string rawTarget = context.Request.Path.Value + context.Request.QueryString.Value;
+        context.Features.Get<IHttpRequestFeature>()!.RawTarget = rawTarget;
+        string contentSha512 = Convert.ToHexString(SHA512.HashData(Array.Empty<byte>())).ToLowerInvariant();
+        context.Request.Headers["X-Tether-Client-WinSpki"] = TestServerSpki;
+        context.Request.Headers["X-Tether-Content-SHA512"] = contentSha512;
+        if (string.Equals(context.Request.Path.Value, "/api/fs/upload", StringComparison.Ordinal))
+            context.Request.Headers["X-Tether-File-SHA512"] = contentSha512;
+        byte[] proofData = FileTransferRequestProof.Build(
+            token, tsStr, TestServerSpki, context.Request.Method, rawTarget, contentSha512);
+        byte[] signature = MlDsa87Signature.Sign(clientPqcSeed, proofData);
+        CryptographicOperations.ZeroMemory(proofData);
+        context.Request.Headers["X-Tether-Client-Proof"] = Convert.ToBase64String(signature);
         context.Request.Headers["X-Tether-Client-Timestamp"] = tsStr;
     }
 
@@ -87,7 +99,9 @@ public class TETH_SEC_001_FilesCapabilityTests
             string spki = Convert.ToBase64String(clientKey.ExportSubjectPublicKeyInfo());
             string fingerprint = TrustStore.ComputeFingerprintOrNull(spki) ?? "test-fp";
 
-            trustStore.AddOrUpdate("dev-1", "TestPhone", spki, new[] { "CLIPBOARD", "NOTIFICATIONS" }, "2.0");
+            byte[] pqcSeed = MlDsa87Signature.GenerateSeed();
+            string pqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(pqcSeed));
+            trustStore.AddOrUpdate("dev-1", "TestPhone", spki, new[] { "CLIPBOARD", "NOTIFICATIONS" }, "2.0", pqcPublicKey);
             string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), fingerprint, new[] { "CLIPBOARD", "NOTIFICATIONS" });
 
             bool nextCalled = false;
@@ -102,8 +116,8 @@ public class TETH_SEC_001_FilesCapabilityTests
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.100");
             context.Request.Headers["Authorization"] = $"Bearer {token}";
-            AddClientProofHeaders(context, token, clientKey);
             context.Request.Path = "/api/fs/list";
+            AddClientProofHeaders(context, token, pqcSeed);
             context.Response.Body = new MemoryStream();
 
             await middleware.InvokeAsync(context);
@@ -114,6 +128,7 @@ public class TETH_SEC_001_FilesCapabilityTests
             context.Response.Body.Seek(0, SeekOrigin.Begin);
             string responseBody = await new StreamReader(context.Response.Body).ReadToEndAsync();
             Assert.Contains("Token lacks FILES capability", responseBody);
+            CryptographicOperations.ZeroMemory(pqcSeed);
         }
         finally
         {
@@ -135,7 +150,9 @@ public class TETH_SEC_001_FilesCapabilityTests
             string spki = Convert.ToBase64String(clientKey.ExportSubjectPublicKeyInfo());
             string fingerprint = TrustStore.ComputeFingerprintOrNull(spki) ?? "test-fp";
 
-            trustStore.AddOrUpdate("dev-2", "TestPhone", spki, new[] { "FILES" }, "2.0");
+            byte[] pqcSeed = MlDsa87Signature.GenerateSeed();
+            string pqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(pqcSeed));
+            trustStore.AddOrUpdate("dev-2", "TestPhone", spki, new[] { "FILES" }, "2.0", pqcPublicKey);
             string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), fingerprint, new[] { "FILES" });
 
             bool nextCalled = false;
@@ -151,13 +168,14 @@ public class TETH_SEC_001_FilesCapabilityTests
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.100");
             context.Request.Headers["Authorization"] = $"Bearer {token}";
-            AddClientProofHeaders(context, token, clientKey);
             context.Request.Path = "/api/fs/download";
+            AddClientProofHeaders(context, token, pqcSeed);
 
             await middleware.InvokeAsync(context);
 
             Assert.True(nextCalled, "Pipeline must call next when token has FILES capability.");
             Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);
+            CryptographicOperations.ZeroMemory(pqcSeed);
         }
         finally
         {
@@ -179,7 +197,9 @@ public class TETH_SEC_001_FilesCapabilityTests
             string spki = Convert.ToBase64String(clientKey.ExportSubjectPublicKeyInfo());
             string fingerprint = TrustStore.ComputeFingerprintOrNull(spki) ?? "test-fp";
 
-            trustStore.AddOrUpdate("dev-3", "TestPhone", spki, new[] { "*" }, "2.0");
+            byte[] pqcSeed = MlDsa87Signature.GenerateSeed();
+            string pqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(pqcSeed));
+            trustStore.AddOrUpdate("dev-3", "TestPhone", spki, new[] { "*" }, "2.0", pqcPublicKey);
             string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), fingerprint, new[] { "*" });
 
             bool nextCalled = false;
@@ -195,13 +215,14 @@ public class TETH_SEC_001_FilesCapabilityTests
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.100");
             context.Request.Headers["Authorization"] = $"Bearer {token}";
-            AddClientProofHeaders(context, token, clientKey);
             context.Request.Path = "/api/fs/upload";
+            AddClientProofHeaders(context, token, pqcSeed);
 
             await middleware.InvokeAsync(context);
 
             Assert.False(nextCalled, "A wildcard token must not satisfy endpoint capabilities.");
             Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+            CryptographicOperations.ZeroMemory(pqcSeed);
         }
         finally
         {
