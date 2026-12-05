@@ -29,6 +29,9 @@ public sealed class PqcHandshakeTranscriptTests
         byte[] transcript = PqcHandshakeTranscript.Build(
             "pairing", clientNonce, serverNonce, hostPqc, phonePqc,
             hostEc, phoneEc, hostX, kemCiphertext, "0123456789abcdef");
+        Assert.Throws<CryptographicException>(() => PqcHandshakeTranscript.Build(
+            "pairing", clientNonce, serverNonce, hostPqc, phonePqc,
+            hostEc, phoneEc, hostX, new byte[1088], "legacy-length"));
         try
         {
             byte[] digest = SHA512.HashData(transcript);
@@ -74,8 +77,5 @@ public sealed class PqcHandshakeTranscriptTests
         Assert.Throws<ArgumentException>(() => PqcHandshakeTranscript.Build(
             "unknown", nonce, nonce, key, key, new byte[] { 1 }, new byte[] { 2 },
             new byte[32], new byte[1568], ""));
-        Assert.Throws<CryptographicException>(() => PqcHandshakeTranscript.Build(
-            "pairing", nonce, nonce, key, key, new byte[] { 1 }, new byte[] { 2 },
-            new byte[32], new byte[1088], "legacy-length"));
     }
 }
