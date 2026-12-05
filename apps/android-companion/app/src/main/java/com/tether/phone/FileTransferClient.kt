@@ -18,6 +18,8 @@ import java.io.FileOutputStream
 import java.util.UUID
 import java.net.Socket
 import java.security.MessageDigest
+import java.nio.ByteBuffer
+import java.io.ByteArrayOutputStream
 import java.security.Principal
 import java.security.PrivateKey
 import java.security.SecureRandom
