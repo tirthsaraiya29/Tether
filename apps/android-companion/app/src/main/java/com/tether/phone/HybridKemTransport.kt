@@ -82,6 +82,10 @@ class HybridKemClient {
             val agreement = X25519Agreement()
             agreement.init(x25519Priv)
             agreement.calculateAgreement(X25519PublicKeyParameters(serverXBytes, 0), x25519Shared, 0)
+            // RFC 7748 requires rejecting an all-zero X25519 shared secret.
+            if (MessageDigest.isEqual(x25519Shared, ByteArray(X25519_KEY_BYTES))) {
+                throw SecurityException("X25519 produced an all-zero shared secret")
+            }
 
             val extractor = MLKEMExtractor(mlKemPriv)
             mlKemShared = extractor.extractSecret(mlKemCtBytes)
@@ -90,9 +94,9 @@ class HybridKemClient {
             System.arraycopy(mlKemShared, 0, ikm, 32, 32)
 
             val sha = MessageDigest.getInstance("SHA-512")
-            sha.update(SALT_DOMAIN)
-            sha.update(hostSpkiDer)
-            sha.update(phoneSpkiDer)
+            appendLengthPrefixed(sha, SALT_DOMAIN)
+            appendLengthPrefixed(sha, hostSpkiDer)
+            appendLengthPrefixed(sha, phoneSpkiDer)
             salt = sha.digest()
 
             val hkdf = HKDFBytesGenerator(SHA512Digest())
@@ -112,6 +116,11 @@ class HybridKemClient {
             Arrays.fill(s2cKey, 0.toByte())
             zeroize()
         }
+    }
+
+    private fun appendLengthPrefixed(digest: MessageDigest, value: ByteArray) {
+        digest.update(ByteBuffer.allocate(4).putInt(value.size).array())
+        digest.update(value)
     }
 
     fun zeroize() {
