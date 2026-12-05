@@ -18,7 +18,7 @@ class PqcHandshakeTranscriptTest {
         val hostEc = "host-ec-spki".toByteArray()
         val phoneEc = "phone-ec-spki".toByteArray()
         val hostX = ByteArray(32) { 0x33.toByte() }
-        val kem = ByteArray(1088) { 0x44.toByte() }
+        val kem = ByteArray(HybridKemClient.MLKEM_1024_CT_BYTES) { 0x44.toByte() }
         val transcript = PqcHandshakeTranscript.build(
             "pairing", clientNonce, serverNonce, hostPqc, phonePqc,
             hostEc, phoneEc, hostX, kem, "0123456789abcdef"
