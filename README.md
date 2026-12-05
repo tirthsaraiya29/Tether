@@ -597,10 +597,9 @@ All control traffic is encapsulated within TLS over direct TCP (37123). The Wind
 Android identity, unlock, and AES-256 storage keys are provisioned with StrongBox explicitly required; key use verifies hardware security metadata (StrongBox security level on Android 12+, hardware-backed status on earlier supported versions). Devices without StrongBox provisioning fail closed. The Android app minimum SDK is 28. ML-KEM ephemeral secrets and ML-DSA signing seeds are processed in app memory; the persistent ML-DSA seed is wrapped by the StrongBox-backed storage key, but signing is not performed inside StrongBox. Hardware attestation and server-side verification remain pending. Windows TPM-wrapped secret envelopes currently use classical RSA-OAEP, so PQ-safe Windows at-rest wrapping is also outstanding.
 
 ### 3. Replay Protection & Freshness
-All command payloads require:
-- Monotonically increasing `requestId`.
-- UTC timestamp validated against a strict drift window.
-- Ephemeral cryptographic challenge nonces.
+Control-channel state-changing commands use monotonically increasing request IDs, timestamp freshness checks, and one-use cryptographic challenges. Unlock challenges are bounded globally and per paired device; consumed and expired challenge nonces are cleared from memory.
+
+Remote file-transfer requests require an ML-DSA-65 signature over a canonical, length-prefixed transcript binding the bearer token, timestamp, pinned host SPKI, HTTP method, exact encoded request target (including query), and SHA-512 content digest. Windows and Linux verify signed control-body digests before dispatch; upload requests bind the declared file digest, which the streaming endpoint independently checks against the received bytes before committing the file. A bounded replay cache rejects reused proofs.
 
 ### 4. Mandatory Android Device Integrity
 `DeviceIntegrityRegistry` requires every check below to pass before normal-release access is granted:
@@ -618,7 +617,7 @@ There is no weighted trust score or partial-credit threshold. Any failed or unav
 - **Service Management from Logon Screen:** The Credential Provider allows starting or restarting `TetherCommService` directly from the secure logon UI.
 - **Registry Vault Hardening:** Credential secrets are stored only in `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets`, with a protected DACL granting access to Local System and Administrators. Legacy inherited-DACL vault locations are deliberately ignored; existing credentials must be re-saved through Vault Settings.
 - **TPM 2.0 credential protection:** The account password is encrypted with a fresh AES-256-GCM data key; that key is wrapped with RSA-OAEP-SHA256 by a non-exportable machine key created through the Microsoft Platform Crypto Provider. The account-password vault has no DPAPI or plaintext fallback. Existing DPAPI-protected account-password blobs must be re-saved.
-- **Fallback verifier:** The separate fallback PIN/password verifier is a salted PBKDF2 hash protected at rest with machine-scope DPAPI. It is not the Windows account password and is not reversible into the original input.
+- **Fallback verifier:** The separate fallback PIN/password verifier is a salted PBKDF2-HMAC-SHA-512 verifier wrapped by its own TPM 2.0-backed key. It is not the Windows account password and is not reversible into the original input.
 
 ---
 
