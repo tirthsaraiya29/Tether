@@ -69,7 +69,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
+  group: cross-platform-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
   # Cancel stale PR runs when a newer commit supersedes the tested tree.
   cancel-in-progress: true
 
@@ -81,9 +81,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      linux: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.linux == 'true' }}
-      windows: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true' }}
-      android: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.android == 'true' }}
+      linux: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.linux == 'true' }}
+      windows: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.windows == 'true' }}
+      android: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.android == 'true' }}
     steps:
       - name: Fetch push history for path comparison
         if: github.event_name == 'push'
