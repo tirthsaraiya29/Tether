@@ -183,22 +183,16 @@ public sealed class UnlockAuthorizationService
         byte[] transcript = Encoding.UTF8.GetBytes(
             $"{UnlockTranscriptDomain}:{deviceFingerprint}:{requestId}:{challengeBase64}:{timestampMs}");
 
-        if (!VerifyEcdsaSignature(phonePublicKeySpkiBase64, transcript, signature))
+        bool biometricProofValid = VerifyEcdsaSignature(phonePublicKeySpkiBase64, transcript, signature);
+        bool pqcProofValid = VerifyMlDsa65Signature(phonePqcPublicKeyBase64, transcript, pqcProofBase64);
+        CryptographicOperations.ZeroMemory(transcript);
+
+        if (!biometricProofValid)
         {
             reason = "Biometric unlock proof signature verification failed";
             return false;
         }
-
-        byte[] pqcSignature;
-        try { pqcSignature = Convert.FromBase64String(pqcProofBase64); }
-        catch (FormatException)
-        {
-            reason = "Malformed post-quantum unlock proof encoding";
-            return false;
-        }
-
-        if (!MlDsa65Signature.Verify(
-            Convert.FromBase64String(phonePqcPublicKeyBase64), transcript, pqcSignature))
+        if (!pqcProofValid)
         {
             reason = "Post-quantum ML-DSA-65 unlock proof verification failed";
             return false;
@@ -238,6 +232,20 @@ public sealed class UnlockAuthorizationService
             bool sameX = CryptographicOperations.FixedTimeEquals(unlockParameters.Q.X!, identityParameters.Q.X!);
             bool sameY = CryptographicOperations.FixedTimeEquals(unlockParameters.Q.Y!, identityParameters.Q.Y!);
             return !(sameX && sameY);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool VerifyMlDsa65Signature(string publicKeyBase64, byte[] data, string signatureBase64)
+    {
+        try
+        {
+            byte[] publicKey = Convert.FromBase64String(publicKeyBase64);
+            byte[] signature = Convert.FromBase64String(signatureBase64);
+            return MlDsa65Signature.Verify(publicKey, data, signature);
         }
         catch
         {
