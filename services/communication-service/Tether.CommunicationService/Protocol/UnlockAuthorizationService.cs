@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.Protocol;
 
@@ -86,6 +87,8 @@ public sealed class UnlockAuthorizationService
         string proofBase64,
         long timestampMs,
         string phonePublicKeySpkiBase64,
+        string phonePqcPublicKeyBase64,
+        string pqcProofBase64,
         out string reason,
         DateTimeOffset? nowUtc = null,
         string? identityPublicKeySpkiBase64 = null)
@@ -95,7 +98,8 @@ public sealed class UnlockAuthorizationService
 
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(deviceFingerprint) ||
             string.IsNullOrWhiteSpace(requestId) || string.IsNullOrWhiteSpace(challengeBase64) ||
-            string.IsNullOrWhiteSpace(proofBase64) || string.IsNullOrWhiteSpace(phonePublicKeySpkiBase64))
+            string.IsNullOrWhiteSpace(proofBase64) || string.IsNullOrWhiteSpace(phonePublicKeySpkiBase64) ||
+            string.IsNullOrWhiteSpace(phonePqcPublicKeyBase64) || string.IsNullOrWhiteSpace(pqcProofBase64))
         {
             reason = "Missing unlock authorization material";
             return false;
@@ -150,7 +154,8 @@ public sealed class UnlockAuthorizationService
 
         // A 32-byte nonce encodes to exactly 44 Base64 characters. Bound all attacker-
         // controlled encodings before allocating decoded buffers.
-        if (challengeBase64.Length != 44 || proofBase64.Length > 1024)
+        if (challengeBase64.Length != 44 || proofBase64.Length > 1024 ||
+            phonePqcPublicKeyBase64.Length > 4096 || pqcProofBase64.Length > 8192)
         {
             reason = "Unlock proof encoding exceeds protocol limits";
             return false;
@@ -180,7 +185,22 @@ public sealed class UnlockAuthorizationService
 
         if (!VerifyEcdsaSignature(phonePublicKeySpkiBase64, transcript, signature))
         {
-            reason = "Unlock proof signature verification failed";
+            reason = "Biometric unlock proof signature verification failed";
+            return false;
+        }
+
+        byte[] pqcSignature;
+        try { pqcSignature = Convert.FromBase64String(pqcProofBase64); }
+        catch (FormatException)
+        {
+            reason = "Malformed post-quantum unlock proof encoding";
+            return false;
+        }
+
+        if (!MlDsa65Signature.Verify(
+            Convert.FromBase64String(phonePqcPublicKeyBase64), transcript, pqcSignature))
+        {
+            reason = "Post-quantum ML-DSA-65 unlock proof verification failed";
             return false;
         }
 

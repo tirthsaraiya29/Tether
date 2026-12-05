@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.Security;
 
@@ -62,9 +63,19 @@ public sealed class LinuxUnlockAuthorizationService
         long timestampMs,
         string unlockPublicKeySpkiBase64,
         string identityPublicKeySpkiBase64,
+        string phonePqcPublicKeyBase64,
+        string pqcProofBase64,
         out string reason)
     {
         reason = "";
+        if (string.IsNullOrWhiteSpace(phonePqcPublicKeyBase64) ||
+            phonePqcPublicKeyBase64.Length > 4096 ||
+            string.IsNullOrWhiteSpace(pqcProofBase64) || pqcProofBase64.Length > 8192)
+        {
+            reason = "Missing or oversized post-quantum unlock proof";
+            return false;
+        }
+
         if (!IsValidUnlockPublicKey(unlockPublicKeySpkiBase64, identityPublicKeySpkiBase64))
         {
             reason = "No enrolled biometric unlock key, or the unlock key is not distinct from the identity key";
@@ -131,6 +142,21 @@ public sealed class LinuxUnlockAuthorizationService
         if (!VerifyEcdsaSignature(unlockPublicKeySpkiBase64, transcript, signature))
         {
             reason = "Biometric unlock proof signature verification failed";
+            return false;
+        }
+
+        byte[] pqcSignature;
+        try { pqcSignature = Convert.FromBase64String(pqcProofBase64); }
+        catch (FormatException)
+        {
+            reason = "Malformed post-quantum unlock proof encoding";
+            return false;
+        }
+
+        if (!MlDsa65Signature.Verify(
+            Convert.FromBase64String(phonePqcPublicKeyBase64), transcript, pqcSignature))
+        {
+            reason = "Post-quantum ML-DSA-65 unlock proof verification failed";
             return false;
         }
 
