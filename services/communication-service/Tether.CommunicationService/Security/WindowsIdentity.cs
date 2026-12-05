@@ -200,10 +200,8 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 {
                     if (CanSignWithPrivateKey(existing))
                     {
-                        if (IsAdministrator() && storeLocation == StoreLocation.CurrentUser)
-                        {
+                        if (IsAdministrator())
                             TryCleanDivergentMachineCerts(existing.Thumbprint);
-                        }
                         return existing;
                     }
 
@@ -291,22 +289,32 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
 
     private void TryCleanDivergentMachineCerts(string activeThumbprint)
     {
-        try
+        foreach (StoreLocation location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
         {
-            using var store = new X509Store(StoreName, StoreLocation.LocalMachine);
-            store.Open(OpenFlags.ReadWrite);
-            var mismatched = store.Certificates
-                .Find(X509FindType.FindBySubjectDistinguishedName, SubjectDn, validOnly: false)
-                .OfType<X509Certificate2>()
-                .Where(c => !string.Equals(c.Thumbprint, activeThumbprint, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            foreach (var stale in mismatched)
+            try
             {
-                try { store.Remove(stale); } catch { }
+                using var store = new X509Store(StoreName, location);
+                store.Open(OpenFlags.ReadWrite);
+                var mismatched = store.Certificates
+                    .Find(X509FindType.FindBySubjectDistinguishedName, SubjectDn, validOnly: false)
+                    .OfType<X509Certificate2>()
+                    .Where(c => !string.Equals(c.Thumbprint, activeThumbprint, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                foreach (var stale in mismatched)
+                {
+                    try { store.Remove(stale); }
+                    catch (Exception ex)
+                    {
+                        _logger.Warning($"Could not remove stale Tether identity certificate from {location}: {ex.Message}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"Could not inspect Tether identity certificates in {location}: {ex.Message}");
             }
         }
-        catch { }
     }
 
     private static bool CanSignWithPrivateKey(X509Certificate2 cert)
