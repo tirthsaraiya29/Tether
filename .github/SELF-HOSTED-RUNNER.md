@@ -87,6 +87,8 @@ Kotlin/Java CodeQL remains on Linux because that job uses the existing Linux/Gra
 
 ## Security requirements
 
+GitHub recommends self-hosted runners primarily for private repositories because public-repository fork workflows can execute hostile code on a persistent machine. These workflows explicitly keep fork pull requests on GitHub-hosted runners. Since Tether is public, allow MSI execution only for pushes and same-repository pull requests from people who already have trusted write access; do not grant repository write access casually.
+
 - Keep the runner registered at the **repository** level for Tether only.
 - Never use it for fork pull requests or workflows that execute untrusted code.
 - Do not enable `pull_request_target` jobs that check out or execute pull-request head code on this runner.
