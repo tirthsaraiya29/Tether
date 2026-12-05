@@ -29,6 +29,8 @@ public class TETH_SEC_016_PakePairingTests
         public ECDsa PhoneKey { get; }
         public string PhoneSpki { get; }
         public string PhoneFingerprint { get; }
+        public byte[] PhonePqcSeed { get; private set; } = Array.Empty<byte>();
+        public byte[] PhonePqcPublicKey { get; private set; } = Array.Empty<byte>();
         public string Dir { get; }
 
         public Fixture()
@@ -63,13 +65,19 @@ public class TETH_SEC_016_PakePairingTests
                 Encoding.UTF8.GetBytes("HANDSHAKE_INIT"),
                 "FILES",
                 "test-source",
-                pakeVersion);
+                pakeVersion,
+                pqc: true,
+                hybridX25519Pub: Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+                hybridMlKem768Ct: Convert.ToBase64String(RandomNumberGenerator.GetBytes(1088)),
+                phonePqcPublicKeyBase64: Convert.ToBase64String(PhonePqcPublicKey),
+                clientNonce: RandomNumberGenerator.GetBytes(32));
             return (pending, response);
         }
 
         public void Dispose()
         {
             PhoneKey.Dispose();
+            CryptographicOperations.ZeroMemory(PhonePqcSeed);
             Identity.Dispose();
             try { Directory.Delete(Dir, true); } catch { }
         }
@@ -256,7 +264,7 @@ public class TETH_SEC_016_PakePairingTests
 
             var (wrongR2, wrongR3, wrongSig) = phone.Complete(
                 wrongServerRound2!, pending.TranscriptHash, pending.RequestId);
-            var completion = fixture.Manager.CompletePake(pending.RequestId, wrongR2, wrongR3, wrongSig, wrongPhone.SignPqc());
+            var completion = fixture.Manager.CompletePake(pending.RequestId, wrongR2, wrongR3, wrongSig, phone.SignPqc());
 
             Assert.False(completion.Success);
             if (attempt < PairingManager.MaxFailedAttempts - 1)

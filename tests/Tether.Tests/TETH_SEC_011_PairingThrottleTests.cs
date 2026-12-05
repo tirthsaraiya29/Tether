@@ -48,7 +48,6 @@ public class TETH_SEC_011_PairingThrottleTests
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(phonePqcSeed);
             identity.Dispose();
             try { Directory.Delete(dir, true); } catch { }
         }
@@ -97,6 +96,7 @@ public class TETH_SEC_011_PairingThrottleTests
         }
         finally
         {
+            CryptographicOperations.ZeroMemory(phonePqcSeed);
             identity.Dispose();
             try { Directory.Delete(dir, true); } catch { }
         }

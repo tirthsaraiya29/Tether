@@ -326,8 +326,8 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             // A working software KSP key is not an acceptable production identity.
             using var ec = cert.GetECDsaPrivateKey();
             if (ec is not ECDsaCng cng) return false;
-            CngKey key = cng.Key;
-            if (!key.Provider.Equals(CngProvider.MicrosoftPlatformCryptoProvider) ||
+            CngKey? key = cng.Key;
+            if (key == null || !key.Provider.Equals(CngProvider.MicrosoftPlatformCryptoProvider) ||
                 key.ExportPolicy != CngExportPolicies.None)
                 return false;
 
