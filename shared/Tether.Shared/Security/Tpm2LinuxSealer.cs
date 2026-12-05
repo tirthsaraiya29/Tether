@@ -20,6 +20,9 @@ public static class Tpm2LinuxSealer
 
     public static void EnsureTpm2Available()
     {
+        if (!OperatingSystem.IsLinux())
+            throw new PlatformNotSupportedException("TPM 2.0 systemd-creds sealing is supported only on Linux.");
+        EnsureSystemdCredsTpm2Version();
         byte[] probe = RandomNumberGenerator.GetBytes(32);
         byte[]? sealedProbe = null;
         byte[]? recovered = null;
@@ -214,10 +217,50 @@ public static class Tpm2LinuxSealer
         return key;
     }
 
+    private static void EnsureSystemdCredsTpm2Version()
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("systemd-creds")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("--version");
+            using var process = Process.Start(psi)
+                ?? throw new PlatformNotSupportedException("systemd-creds is unavailable.");
+            string versionText = process.StandardOutput.ReadToEnd();
+            if (!process.WaitForExit(3000) || process.ExitCode != 0)
+                throw new PlatformNotSupportedException("Could not determine systemd-creds version.");
+
+            string[] tokens = versionText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            int marker = Array.FindIndex(tokens, token => string.Equals(token, "systemd", StringComparison.OrdinalIgnoreCase));
+            if (marker < 0 || marker + 1 >= tokens.Length)
+                throw new PlatformNotSupportedException("Could not parse systemd-creds version.");
+
+            string majorText = tokens[marker + 1].Split('.')[0];
+            if (!int.TryParse(majorText, out int major) || major < 250)
+                throw new PlatformNotSupportedException(
+                    "Tether requires systemd 250 or later; systemd-creds TPM2 support was introduced in version 250.");
+        }
+        catch (PlatformNotSupportedException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new PlatformNotSupportedException(
+                "Tether requires systemd 250+ with systemd-creds TPM2 support and a usable TPM 2.0 device.", ex);
+        }
+    }
+
     private static bool TrySealWithSystemdTpm2(byte[] plaintext, string label, out byte[]? sealedBytes)
     {
         sealedBytes = null;
-        if (!OperatingSystem.IsLinux() || !File.Exists("/dev/tpmrm0")) return false;
+        if (!OperatingSystem.IsLinux() ||
+            (!File.Exists("/dev/tpmrm0") && !File.Exists("/dev/tpm0"))) return false;
         return TryRunSystemdCreds("encrypt", "tpm2", label, plaintext, out sealedBytes);
     }
 
