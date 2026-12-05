@@ -46,7 +46,7 @@ public static class PqcHandshakeTranscript
             throw new CryptographicException("PQ handshake contains an invalid ML-DSA-87 public key.");
         if (hostEcSpki.Length is 0 or > 4096 || phoneEcSpki.Length is 0 or > 4096)
             throw new CryptographicException("PQ handshake classical transport identity is outside protocol limits.");
-        if (serverX25519PublicKey.Length != 32 || mlKem1024Ciphertext.Length != 1088)
+        if (serverX25519PublicKey.Length != HybridKemExchange.X25519KeyBytes || mlKem1024Ciphertext.Length != HybridKemExchange.MlKem1024CiphertextBytes)
             throw new CryptographicException("PQ handshake hybrid KEM parameters have invalid lengths.");
         if (requestId.Length > 128)
             throw new CryptographicException("PQ handshake request identifier exceeds protocol limits.");
