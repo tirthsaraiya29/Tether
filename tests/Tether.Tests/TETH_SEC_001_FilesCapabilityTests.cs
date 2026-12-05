@@ -149,7 +149,9 @@ public class TETH_SEC_001_FilesCapabilityTests
             string spki = Convert.ToBase64String(clientKey.ExportSubjectPublicKeyInfo());
             string fingerprint = TrustStore.ComputeFingerprintOrNull(spki) ?? "test-fp";
 
-            trustStore.AddOrUpdate("dev-2", "TestPhone", spki, new[] { "FILES" }, "2.0");
+            byte[] pqcSeed = MlDsa65Signature.GenerateSeed();
+            string pqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(pqcSeed));
+            trustStore.AddOrUpdate("dev-2", "TestPhone", spki, new[] { "FILES" }, "2.0", pqcPublicKey);
             string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), fingerprint, new[] { "FILES" });
 
             bool nextCalled = false;
@@ -194,7 +196,9 @@ public class TETH_SEC_001_FilesCapabilityTests
             string spki = Convert.ToBase64String(clientKey.ExportSubjectPublicKeyInfo());
             string fingerprint = TrustStore.ComputeFingerprintOrNull(spki) ?? "test-fp";
 
-            trustStore.AddOrUpdate("dev-3", "TestPhone", spki, new[] { "*" }, "2.0");
+            byte[] pqcSeed = MlDsa65Signature.GenerateSeed();
+            string pqcPublicKey = Convert.ToBase64String(MlDsa65Signature.GetPublicKey(pqcSeed));
+            trustStore.AddOrUpdate("dev-3", "TestPhone", spki, new[] { "*" }, "2.0", pqcPublicKey);
             string token = tokenStore.GenerateToken(TimeSpan.FromHours(1), fingerprint, new[] { "*" });
 
             bool nextCalled = false;
