@@ -78,6 +78,25 @@ public class TETH_SEC_007_UnlockAuthorizationTests
     }
 
     [Fact]
+    public void MissingPqcProof_IsRejectedEvenWithValidBiometricProof()
+    {
+        var service = new UnlockAuthorizationService();
+        var (key, spki) = CreatePhoneKey();
+        string challenge = service.IssueChallenge(SessionId, DeviceFp, RequestId)!;
+        long ts = NowMs();
+
+        bool accepted = service.TryAuthorize(
+            SessionId, DeviceFp, RequestId, challenge,
+            Sign(key, DeviceFp, RequestId, challenge, ts), ts,
+            spki, PqcPublicKeyBase64, "", out string reason,
+            identityPublicKeySpkiBase64: IdentitySpki);
+
+        Assert.False(accepted);
+        Assert.Contains("Missing unlock authorization material", reason);
+        Assert.Equal(1, service.PendingCount);
+    }
+
+    [Fact]
     public void MissingChallenge_IsRejected()
     {
         var service = new UnlockAuthorizationService();
@@ -189,7 +208,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         int successes = 0;
         Parallel.For(0, 16, i =>
         {
-            if (service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, out _, identityPublicKeySpkiBase64: IdentitySpki))
+            if (service.TryAuthorize(SessionId, DeviceFp, RequestId, challenge, proof, ts, spki, PqcPublicKeyBase64, SignPqc(DeviceFp, RequestId, challenge, ts), out _, identityPublicKeySpkiBase64: IdentitySpki))
             {
                 System.Threading.Interlocked.Increment(ref successes);
             }

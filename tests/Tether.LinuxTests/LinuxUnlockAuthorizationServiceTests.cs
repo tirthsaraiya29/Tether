@@ -114,7 +114,33 @@ public sealed class LinuxUnlockAuthorizationServiceTests
             timestamp,
             unlockSpki,
             identitySpki,
+            PqcPublicKeyBase64,
+            SignPqc(fingerprint, requestId, challenge, timestamp),
             out string reason), reason);
+    }
+
+    [Fact]
+    public void MissingPqcProof_IsRejectedEvenWithValidBiometricProof()
+    {
+        using var identity = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var unlock = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string identitySpki = Convert.ToBase64String(identity.ExportSubjectPublicKeyInfo());
+        string unlockSpki = Convert.ToBase64String(unlock.ExportSubjectPublicKeyInfo());
+        const string fingerprint = "AA:BB:CC:DD";
+        const string requestId = "unlock-no-pqc";
+        var service = new LinuxUnlockAuthorizationService();
+        string challenge = service.IssueChallenge("session-a", fingerprint, requestId)!;
+        long timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        byte[] transcript = Encoding.UTF8.GetBytes(
+            $"TETHER-UNLOCK-v2:{fingerprint}:{requestId}:{challenge}:{timestamp}");
+        string proof = Convert.ToBase64String(unlock.SignData(
+            transcript, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
+
+        Assert.False(service.TryAuthorize(
+            "session-a", fingerprint, requestId, challenge, proof, timestamp,
+            unlockSpki, identitySpki, PqcPublicKeyBase64, "", out string reason));
+        Assert.Contains("post-quantum", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, service.PendingCount);
     }
 
     [Fact]
