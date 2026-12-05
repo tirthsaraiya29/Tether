@@ -97,6 +97,35 @@ public class TETH_SEC_007_UnlockAuthorizationTests
     }
 
     [Fact]
+    public void ForgedPqcIdentityProof_IsRejectedEvenWithValidBiometricProof()
+    {
+        var service = new UnlockAuthorizationService();
+        var (key, spki) = CreatePhoneKey();
+        string challenge = service.IssueChallenge(SessionId, DeviceFp, RequestId)!;
+        long ts = NowMs();
+        byte[] attackerSeed = MlDsa65Signature.GenerateSeed();
+        byte[] transcript = Encoding.UTF8.GetBytes(
+            $"TETHER-UNLOCK-v2:{DeviceFp}:{RequestId}:{challenge}:{ts}");
+        try
+        {
+            string forgedPqcProof = Convert.ToBase64String(MlDsa65Signature.Sign(attackerSeed, transcript));
+            bool accepted = service.TryAuthorize(
+                SessionId, DeviceFp, RequestId, challenge,
+                Sign(key, DeviceFp, RequestId, challenge, ts), ts,
+                spki, PqcPublicKeyBase64, forgedPqcProof, out string reason,
+                identityPublicKeySpkiBase64: IdentitySpki);
+
+            Assert.False(accepted);
+            Assert.Contains("Post-quantum", reason, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(attackerSeed);
+            CryptographicOperations.ZeroMemory(transcript);
+        }
+    }
+
+    [Fact]
     public void MissingChallenge_IsRejected()
     {
         var service = new UnlockAuthorizationService();
