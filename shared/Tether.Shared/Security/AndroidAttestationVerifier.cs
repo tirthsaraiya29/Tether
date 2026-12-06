@@ -55,8 +55,8 @@ public sealed record AndroidAttestationPolicy(
             pins = typeof(AndroidAttestationPolicy).Assembly
                 .GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>()
                 .Where(attribute => string.Equals(attribute.Key, "TetherAndroidSigningCertSha256", StringComparison.Ordinal))
-                .Select(attribute => attribute.Value ?? string.Empty)
-                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .SelectMany(attribute => (attribute.Value ?? string.Empty)
+                    .Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .ToArray();
         }
 
