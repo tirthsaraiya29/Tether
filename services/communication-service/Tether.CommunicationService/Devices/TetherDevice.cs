@@ -25,9 +25,9 @@ public enum DeviceOnlineState
 /// </summary>
 public sealed class TetherDevice
 {
-    public string DeviceId { get; init; } = "";
+    public string DeviceId { get; set; } = "";
     public string DisplayName { get; set; } = "";
-    public string PublicKeySpkiBase64 { get; init; } = "";
+    public string PublicKeySpkiBase64 { get; set; } = "";
     public string PqcPublicKeyBase64 { get; set; } = "";
     /// <summary>Enrolled biometric-gated unlock key; empty until the phone enrolls one.</summary>
     public string UnlockPublicKeySpkiBase64 { get; set; } = "";
@@ -35,7 +35,7 @@ public sealed class TetherDevice
     public DeviceTrustState TrustState { get; set; } = DeviceTrustState.Unpaired;
     public DeviceOnlineState OnlineState { get; set; } = DeviceOnlineState.Disconnected;
     public List<string> Capabilities { get; set; } = new();
-    public DateTime PairedAtUtc { get; init; } = DateTime.UtcNow;
+    public DateTime PairedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
 
     /// <summary>
