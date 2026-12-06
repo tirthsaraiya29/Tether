@@ -45,12 +45,12 @@ public sealed class LinuxSecurityHardeningTests
         {
             var now = DateTimeOffset.UtcNow;
             var store1 = new PairingThrottleStore(tempFile);
-            store1.RecordFailure("192.168.1.77", now);
-            store1.RecordFailure("192.168.1.77", now);
-            store1.RecordFailure("192.168.1.77", now);
+            store1.RecordFailure("192.168.1.77", nowUtc: now);
+            store1.RecordFailure("192.168.1.77", nowUtc: now);
+            store1.RecordFailure("192.168.1.77", nowUtc: now);
 
             var store2 = new PairingThrottleStore(tempFile);
-            Assert.True(store2.IsThrottled("192.168.1.77", now.AddSeconds(1)));
+            Assert.True(store2.IsThrottled("192.168.1.77", nowUtc: now.AddSeconds(1)));
         }
         finally
         {
@@ -115,9 +115,24 @@ public sealed class LinuxSecurityHardeningTests
         var policy = new AndroidAttestationPolicy(
             ExpectedPackageName: "com.tether.phone",
             ExpectedSignatureSha256Hex: new[] { Convert.ToHexString(sigDigest) },
-            TrustedRootCertificatesDer: new[] { rootCert.GetEncoded() });
+            TrustedRootCertificatesDer: new[] { rootCert.GetEncoded() },
+            RevokedSerialHexSet: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            RequireRevocationList: true,
+            RevocationListIssuedAtUtc: DateTimeOffset.UtcNow);
 
         var res = AndroidAttestationVerifier.VerifyWithBinding(new List<byte[]> { leafCert.GetEncoded(), rootCert.GetEncoded() }, challenge, phoneSpki, bindingSig, policy);
         Assert.True(res.IsValid, res.Reason);
+
+        var revoked = AndroidAttestationVerifier.ParseGoogleRevocationListJson("{\"entries\":{\"2a\":{\"status\":\"REVOKED\"},\"ff\":{\"status\":\"VALID\"}}}");
+        Assert.Contains("2a", revoked);
+        Assert.DoesNotContain("ff", revoked);
+
+        var state = new SessionAttestationState();
+        Assert.False(state.IsCurrentlyValid());
+        state.RecordResult(res);
+        Assert.True(state.IsCurrentlyValid());
+        state.Invalidate("device_revoked");
+        Assert.False(state.IsCurrentlyValid());
+        Assert.True(state.HasFailed);
     }
 }

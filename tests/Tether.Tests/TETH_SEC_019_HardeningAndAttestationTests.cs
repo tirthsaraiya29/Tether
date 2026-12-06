@@ -27,23 +27,23 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
         {
             var now = DateTimeOffset.UtcNow;
             var store1 = new PairingThrottleStore(tempFile);
-            Assert.False(store1.IsThrottled("192.168.1.50", now));
+            Assert.False(store1.IsThrottled("192.168.1.50", nowUtc: now));
 
-            store1.RecordFailure("192.168.1.50", now);
-            store1.RecordFailure("192.168.1.50", now);
-            Assert.False(store1.IsThrottled("192.168.1.50", now));
+            store1.RecordFailure("192.168.1.50", nowUtc: now);
+            store1.RecordFailure("192.168.1.50", nowUtc: now);
+            Assert.False(store1.IsThrottled("192.168.1.50", nowUtc: now));
 
             // 3rd failure triggers 5-second escalating cooldown.
-            store1.RecordFailure("192.168.1.50", now);
-            Assert.True(store1.IsThrottled("192.168.1.50", now.AddSeconds(2)));
+            store1.RecordFailure("192.168.1.50", nowUtc: now);
+            Assert.True(store1.IsThrottled("192.168.1.50", nowUtc: now.AddSeconds(2)));
 
             // Simulate service restart: new instance loads persisted throttle state.
             var store2 = new PairingThrottleStore(tempFile);
-            Assert.True(store2.IsThrottled("192.168.1.50", now.AddSeconds(2)));
-            Assert.False(store2.IsThrottled("192.168.1.50", now.AddSeconds(6)));
+            Assert.True(store2.IsThrottled("192.168.1.50", nowUtc: now.AddSeconds(2)));
+            Assert.False(store2.IsThrottled("192.168.1.50", nowUtc: now.AddSeconds(6)));
 
             // Never permanently locks out after the failure window expires.
-            Assert.False(store2.IsThrottled("192.168.1.50", now + PairingThrottleStore.SourceFailureWindow + TimeSpan.FromSeconds(1)));
+            Assert.False(store2.IsThrottled("192.168.1.50", nowUtc: now + PairingThrottleStore.SourceFailureWindow + TimeSpan.FromSeconds(1)));
         }
         finally
         {
@@ -59,10 +59,10 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
         var tasks = new List<Task>();
         for (int i = 0; i < 16; i++)
         {
-            tasks.Add(Task.Run(() => store.RecordFailure("10.0.0.99", now)));
+            tasks.Add(Task.Run(() => store.RecordFailure("10.0.0.99", nowUtc: now)));
         }
         await Task.WhenAll(tasks);
-        Assert.True(store.IsThrottled("10.0.0.99", now));
+        Assert.True(store.IsThrottled("10.0.0.99", nowUtc: now));
     }
 
     [Fact]
@@ -114,7 +114,10 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
             var policy = new AndroidAttestationPolicy(
                 ExpectedPackageName: "com.tether.phone",
                 ExpectedSignatureSha256Hex: new[] { sigDigestHex },
-                TrustedRootCertificatesDer: new[] { rootDer });
+                TrustedRootCertificatesDer: new[] { rootDer },
+                RevokedSerialHexSet: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                RequireRevocationList: true,
+                RevocationListIssuedAtUtc: DateTimeOffset.UtcNow);
 
             var result = AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, phoneSpki, bindingSig, policy);
             Assert.True(result.IsValid, result.Reason);
@@ -130,7 +133,10 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
         byte[] sigDigest = SHA256.HashData(Encoding.UTF8.GetBytes("release-apk-cert"));
         var policyBase = new AndroidAttestationPolicy(
             ExpectedPackageName: "com.tether.phone",
-            ExpectedSignatureSha256Hex: new[] { Convert.ToHexString(sigDigest) });
+            ExpectedSignatureSha256Hex: new[] { Convert.ToHexString(sigDigest) },
+            RevokedSerialHexSet: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            RequireRevocationList: true,
+            RevocationListIssuedAtUtc: DateTimeOffset.UtcNow);
 
         // 1. Software security level rejected
         var (swChain, swRoot, swLeaf) = CreateSyntheticAttestationChain(
@@ -158,6 +164,87 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
             var revokedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cafe" };
             var res = AndroidAttestationVerifier.Verify(revChain, challenge, policyBase with { TrustedRootCertificatesDer = new[] { revRoot }, RevokedSerialHexSet = revokedSet });
             Assert.False(res.IsValid);
+        }
+
+        // 4. Missing or malformed application signing pin fails closed
+        var (pinChain, pinRoot, pinLeaf) = CreateSyntheticAttestationChain(
+            challenge, AndroidSecurityLevel.StrongBox, AndroidSecurityLevel.StrongBox, true, AndroidVerifiedBootState.Verified, "com.tether.phone", sigDigest, 1003);
+        using (pinLeaf)
+        {
+            var missingPinRes = AndroidAttestationVerifier.Verify(pinChain, challenge, policyBase with
+            {
+                TrustedRootCertificatesDer = new[] { pinRoot },
+                ExpectedSignatureSha256Hex = Array.Empty<string>()
+            });
+            Assert.False(missingPinRes.IsValid);
+
+            var wrongPinRes = AndroidAttestationVerifier.Verify(pinChain, challenge, policyBase with
+            {
+                TrustedRootCertificatesDer = new[] { pinRoot },
+                ExpectedSignatureSha256Hex = new[] { new string('A', 64) }
+            });
+            Assert.False(wrongPinRes.IsValid);
+
+            // 5. Missing or stale revocation list fails closed
+            var missingCrlRes = AndroidAttestationVerifier.Verify(pinChain, challenge, policyBase with
+            {
+                TrustedRootCertificatesDer = new[] { pinRoot },
+                RevokedSerialHexSet = null,
+                RequireRevocationList = true
+            });
+            Assert.False(missingCrlRes.IsValid);
+
+            var staleCrlRes = AndroidAttestationVerifier.Verify(pinChain, challenge, policyBase with
+            {
+                TrustedRootCertificatesDer = new[] { pinRoot },
+                RevocationListIssuedAtUtc = DateTimeOffset.UtcNow.AddHours(-48)
+            });
+            Assert.False(staleCrlRes.IsValid);
+        }
+    }
+
+    [Fact]
+    public void PairingThrottleStore_CorruptStateFailsClosed_UntilAdminReset_AndBlocksDistributedGuessing()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), $"tether_corrupt_throttle_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tempFile, "{ corrupt json !!!");
+            var corruptStore = new PairingThrottleStore(tempFile);
+            Assert.True(corruptStore.IsInSafeFailureState);
+            Assert.True(corruptStore.IsThrottled("192.168.1.10"));
+
+            corruptStore.ResetByAdministrator();
+            Assert.False(corruptStore.IsInSafeFailureState);
+            Assert.False(corruptStore.IsThrottled("192.168.1.10"));
+
+            // Distributed guessing across distinct IPs hits global budget
+            var now = DateTimeOffset.UtcNow;
+            for (int i = 0; i < PairingThrottleStore.MaxFailuresGlobal; i++)
+            {
+                corruptStore.RecordFailure($"10.1.0.{i}", $"DEV_{i}", now);
+            }
+            Assert.True(corruptStore.IsThrottled("10.2.0.1", "DEV_NEW", now));
+
+            // Per-device throttling across rotating IPs
+            corruptStore.ResetByAdministrator();
+            for (int i = 0; i < 3; i++)
+            {
+                corruptStore.RecordFailure($"10.3.0.{i}", "TARGET_PHONE", now);
+            }
+            Assert.True(corruptStore.IsThrottled("10.3.0.99", "TARGET_PHONE", now.AddSeconds(1)));
+
+            // Missing/empty source is still tracked and throttled
+            corruptStore.ResetByAdministrator();
+            for (int i = 0; i < 3; i++)
+            {
+                corruptStore.RecordFailure("", null, now);
+            }
+            Assert.True(corruptStore.IsThrottled("", null, now.AddSeconds(1)));
+        }
+        finally
+        {
+            try { File.Delete(tempFile); } catch { }
         }
     }
 
