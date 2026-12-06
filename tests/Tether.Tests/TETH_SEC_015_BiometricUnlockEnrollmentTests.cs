@@ -318,6 +318,10 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             var pairingManager = new PairingManager(eventBus, logger, windowsIdentity, deviceManager, throttleStatePath: "");
             var router = new PacketRouter(logger, capManager, eventBus, tokenStore, inputForwarder,
                 adminManager: null!, sessionManager, deviceManager: deviceManager);
+            // This fixture tests biometric enrollment and unlock authorization, not the
+            // remote Android hardware-attestation exchange. Attestation verification is
+            // covered separately by TETH_SEC_019.
+            router.RequireRemoteAttestation = false;
 
             var session = new TetherSession(eventBus, logger, windowsIdentity, deviceManager,
                 sessionManager, pairingManager, router, inputForwarder);

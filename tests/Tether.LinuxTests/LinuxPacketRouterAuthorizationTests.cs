@@ -77,6 +77,11 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             _pamServer,
             _logger,
             _trustStore);
+
+        // These tests exercise command authorization and protocol routing independently
+        // of the remote Android hardware-attestation handshake. Attestation enforcement
+        // is covered by the dedicated TETH_SEC_019 verifier tests.
+        _router.RequireRemoteAttestation = false;
     }
 
     public void Dispose()
