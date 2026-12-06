@@ -118,9 +118,17 @@ public sealed class DeviceManager
             },
             (fp, existing) =>
             {
+                // A device may already exist as an unpaired discovery placeholder. Promotion
+                // must replace all identity material with the values authenticated by PAKE;
+                // retaining placeholder keys can leave a paired device unable to reconnect.
+                existing.DeviceId = string.IsNullOrWhiteSpace(existing.DeviceId) ? fp : existing.DeviceId;
                 existing.DisplayName = displayName;
+                existing.PublicKeySpkiBase64 = spkiBase64;
+                existing.PqcPublicKeyBase64 = pqcPublicKeyBase64;
                 existing.TrustState = DeviceTrustState.Paired;
+                existing.OnlineState = DeviceOnlineState.Connected;
                 existing.Capabilities = capabilities.ToList();
+                existing.PairedAtUtc = existing.PairedAtUtc == default ? DateTime.UtcNow : existing.PairedAtUtc;
                 existing.LastSeenUtc = DateTime.UtcNow;
                 return existing;
             });
