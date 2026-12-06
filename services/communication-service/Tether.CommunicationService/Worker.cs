@@ -213,25 +213,25 @@ public sealed class Worker : BackgroundService
 
         PowerEventHub.Watcher = _powerWatcher;
 
-        EnsureFirewallRulesExist();
-        EnsureVaultStructure();
-        SyncFallbackAuthRegistry();
+        RunStartupStage("firewall-rule synchronization", EnsureFirewallRulesExist);
+        RunStartupStage("TPM vault registry initialization", EnsureVaultStructure);
+        RunStartupStage("fallback-authentication registry synchronization", SyncFallbackAuthRegistry);
 
-        _pipeServer.Start();
-        _tcpServer.Start();
-        _udpDiscovery.Start();
+        RunStartupStage("named-pipe listener initialization", _pipeServer.Start);
+        RunStartupStage("TLS control listener initialization", _tcpServer.Start);
+        RunStartupStage("UDP discovery initialization", _udpDiscovery.Start);
 
-        _mdns.Start(
+        RunStartupStage("mDNS advertisement initialization", () => _mdns.Start(
             port: TetherTcpServer.ListenPort,
             id: _identity.DeviceId,
             name: _identity.DeviceName,
             caps: AdvertisedCaps,
             pqc: true,
-            ftPort: NetworkConstants.FileTransferPort);
+            ftPort: NetworkConstants.FileTransferPort));
 
         _tetherLogger.Info($"Transport up. DeviceId={_identity.DeviceId}");
 
-        _powerWatcher.Start();
+        RunStartupStage("power-event watcher initialization", _powerWatcher.Start);
         _powerWatcher.PowerEventOccurred += evt =>
         {
             try
@@ -255,9 +255,9 @@ public sealed class Worker : BackgroundService
         };
         _tetherLogger.Info("PowerEventWatcher: started (WMI + SystemEvents corroborators).");
 
-        LaptopStateCollector.Initialize(_sessionManager, _tetherLogger);
+        RunStartupStage("laptop-state collector initialization", () => LaptopStateCollector.Initialize(_sessionManager, _tetherLogger));
 
-        InitializeUnlockEvents();
+        RunStartupStage("interactive-session event initialization", InitializeUnlockEvents);
 
         _ = Task.Run(async () =>
         {
@@ -454,6 +454,24 @@ public sealed class Worker : BackgroundService
             null,
             Timeout.Infinite,
             executeOnlyOnce: false);
+    }
+
+    private void RunStartupStage(string stage, Action action)
+    {
+        try
+        {
+            _logger.LogInformation("TetherCommService startup stage: {StartupStage}", stage);
+            action();
+            _logger.LogInformation("TetherCommService startup stage completed: {StartupStage}", stage);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex, "TetherCommService startup stage failed: {StartupStage}", stage);
+            _tetherLogger.Error($"TetherCommService startup stage '{stage}' failed: {ex}", ex);
+            throw new InvalidOperationException(
+                $"TetherCommService startup failed during '{stage}'. See the Application event log for the underlying exception.",
+                ex);
+        }
     }
 
     private void EnsureFirewallRulesExist()

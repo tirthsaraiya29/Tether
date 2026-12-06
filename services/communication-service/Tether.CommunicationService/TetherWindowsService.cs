@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using System.Reflection;
 using System.ServiceProcess;
 using Microsoft.Extensions.DependencyInjection;
@@ -85,7 +87,33 @@ public sealed class TetherWindowsService : ServiceBase
 
     protected override void OnStart(string[] args)
     {
-        _host.Start();
+        try
+        {
+            _host.Start();
+        }
+        catch (Exception ex)
+        {
+            // ServiceBase otherwise reduces hosted-service startup failures to SCM error 1064.
+            // Preserve the complete exception (including inner exceptions and stack) in the
+            // Application log, while never allowing diagnostics to mask the original failure.
+            try
+            {
+                _host.Services.GetService<ILogger<TetherWindowsService>>()?
+                    .LogCritical(ex, "TetherCommService failed during host startup.");
+            }
+            catch { }
+
+            try
+            {
+                EventLog.WriteEntry(
+                    "TetherCommService",
+                    $"TetherCommService failed during OnStart.{Environment.NewLine}{ex}",
+                    EventLogEntryType.Error);
+            }
+            catch { }
+
+            throw;
+        }
     }
 
     protected override void OnStop()
