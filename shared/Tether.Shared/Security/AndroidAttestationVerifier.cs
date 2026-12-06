@@ -383,7 +383,9 @@ public static class AndroidAttestationVerifier
     // Google Hardware Attestation Root CA public key SPKI SHA-256 pins (RSA-4096 & ECDSA P-384 roots).
     private static readonly HashSet<string> DefaultGoogleRootSpkiSha256 = new(StringComparer.OrdinalIgnoreCase)
     {
-        // Google Hardware Attestation Root 1 (RSA-4096, serial f92009e853b6b045)
+        // Google Hardware Attestation Root (RSA-4096, serial f92009e853b6b045, from android.googleapis.com/attestation/root)
+        "FEB2EA7551EE316ED4BB443C8293B884DBFDEA40B603EE3E4F4A897E4580FBAE",
+        // Google Hardware Attestation Root 1 (legacy RSA-4096 pin)
         "939778A86E6F9E0A441F395C5A760A2D4E9AE9D210B9FA541D84C19822974D12",
         // Google Hardware Attestation Root 2 (ECDSA P-384, serial b56a3822e03b25a9)
         "7E238E955A6B4A6D6B3C7A93B2F68F85D30F5F9A4E163B5B5151E6E6A9891F0B",
