@@ -50,6 +50,7 @@ public sealed class TetherSession : IDisposable
     private Stream? _testStream;
     private X509Certificate2? _clientCertificate;
     private long _lastFrameReceivedTicks;
+    private int _initialStateSent;
 
     internal void SetStreamForTesting(Stream stream) => _testStream = stream;
 
@@ -77,6 +78,33 @@ public sealed class TetherSession : IDisposable
         _packetRouter = packetRouter;
         _inputForwarder = inputForwarder;
         _lastFrameReceivedTicks = DateTime.UtcNow.Ticks;
+    }
+
+    public async Task SendInitialLaptopStateAsync(CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref _initialStateSent, 1) != 0) return;
+
+        try
+        {
+            var snapshot = LaptopStateCollector.GetLaptopSnapshot(_logger);
+            await WriteJsonFrameSafeAsync(new LaptopStateFrame
+            {
+                BatteryLevel = snapshot.BatteryLevel,
+                BatteryPercent = snapshot.BatteryLevel,
+                IsCharging = snapshot.IsCharging,
+                LockState = snapshot.LockState,
+                WallpaperB64 = snapshot.WallpaperB64,
+                WallpaperHash = snapshot.WallpaperHash,
+                VolumeLevel = snapshot.VolumeLevel,
+                IsMuted = snapshot.IsMuted,
+                BrightnessLevel = snapshot.BrightnessLevel,
+                Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            }, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"TetherSession [{SessionId}]: Failed sending initial LAPTOP_STATE frame: {ex.Message}");
+        }
     }
 
     public void RecordPongReceived()
@@ -243,28 +271,6 @@ public sealed class TetherSession : IDisposable
                 EventType = TetherEventType.TRUST_RESTORED,
                 Source = nameof(TetherSession)
             });
-
-            try
-            {
-                var initSnap = LaptopStateCollector.GetLaptopSnapshot(_logger);
-                await WriteJsonFrameSafeAsync(new LaptopStateFrame
-                {
-                    BatteryLevel = initSnap.BatteryLevel,
-                    BatteryPercent = initSnap.BatteryLevel,
-                    IsCharging = initSnap.IsCharging,
-                    LockState = initSnap.LockState,
-                    WallpaperB64 = initSnap.WallpaperB64,
-                    WallpaperHash = initSnap.WallpaperHash,
-                    VolumeLevel = initSnap.VolumeLevel,
-                    IsMuted = initSnap.IsMuted,
-                    BrightnessLevel = initSnap.BrightnessLevel,
-                    Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                }, serviceCt);
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning($"TetherSession [{SessionId}]: Failed sending initial LAPTOP_STATE frame: {ex.Message}");
-            }
 
             await CommandAndHeartbeatLoopAsync(serviceCt);
         }
