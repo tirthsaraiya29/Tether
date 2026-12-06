@@ -209,15 +209,18 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 using var store = new X509Store(StoreName, storeLocation);
                 store.Open(OpenFlags.ReadOnly);
 
-                var existing = store.Certificates
+                var existingCandidates = store.Certificates
                     .Find(X509FindType.FindBySubjectDistinguishedName, SubjectDn, validOnly: false)
                     .OfType<X509Certificate2>()
-                    .FirstOrDefault(c => string.Equals(c.FriendlyName, FriendlyName, StringComparison.Ordinal) ||
-                                         string.Equals(c.Subject, SubjectDn, StringComparison.OrdinalIgnoreCase));
+                    .Where(c => string.Equals(c.FriendlyName, FriendlyName, StringComparison.Ordinal) ||
+                                string.Equals(c.Subject, SubjectDn, StringComparison.OrdinalIgnoreCase))
+                    .Where(c => c.HasPrivateKey && c.NotAfter > DateTime.UtcNow.AddDays(30))
+                    .OrderByDescending(c => c.NotBefore)
+                    .ToArray();
 
-                if (existing is { HasPrivateKey: true } && existing.NotAfter > DateTime.UtcNow.AddDays(30))
+                foreach (var existing in existingCandidates)
                 {
-                    if (CanSignWithPrivateKey(existing, storeLocation == StoreLocation.LocalMachine, out string failureReason))
+                    if (CanSignWithPrivateKey(existing, out string failureReason))
                     {
                         if (IsAdministrator())
                             TryCleanDivergentMachineCerts(existing.Thumbprint);
@@ -235,9 +238,12 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
 
         // 2. No valid identity found in any store. Generate a new TPM 2.0 CNG-backed key.
         var targetStoreLocation = IsAdministrator() ? StoreLocation.LocalMachine : StoreLocation.CurrentUser;
+        // Never overwrite a key that may still back an existing certificate. A fresh,
+        // uniquely named TPM key lets us validate the replacement before changing the store.
+        string keyName = $"TetherWindowsIdentity_TPM_{Guid.NewGuid():N}";
         var cngOptions = targetStoreLocation == StoreLocation.LocalMachine
-            ? CngKeyCreationOptions.MachineKey | CngKeyCreationOptions.OverwriteExistingKey
-            : CngKeyCreationOptions.OverwriteExistingKey;
+            ? CngKeyCreationOptions.MachineKey
+            : CngKeyCreationOptions.None;
 
         _logger.Warning($"Generating new Tether identity certificate (TPM 2.0 CNG ECDSA P-256, self-signed, 10y, Store={targetStoreLocation}).");
 
@@ -248,7 +254,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             KeyUsage = CngKeyUsages.Signing,
             KeyCreationOptions = cngOptions
         };
-        using var cngKey = CngKey.Create(CngAlgorithm.ECDsaP256, "TetherWindowsIdentity_TPM", cngParams);
+        using var cngKey = CngKey.Create(CngAlgorithm.ECDsaP256, keyName, cngParams);
         if (targetStoreLocation == StoreLocation.LocalMachine)
             SetMachineIdentityKeyAcl(cngKey);
         using var ecdsa = new ECDsaCng(cngKey);
@@ -289,27 +295,25 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
 
         try
         {
+            // Prove the TPM key works before making the certificate visible in the store.
+            if (!CanSignWithPrivateKey(persisted, out string signingFailureReason))
+                throw new CryptographicException(
+                    $"TPM-backed Windows identity failed its private-key signing self-test: {signingFailureReason}");
+
             using var store = new X509Store(StoreName, targetStoreLocation);
             store.Open(OpenFlags.ReadWrite);
             store.Add(persisted);
+
+            if (IsAdministrator())
+                TryCleanDivergentMachineCerts(persisted.Thumbprint);
+
+            return persisted;
         }
         catch
         {
             persisted.Dispose();
             throw;
         }
-
-        if (!CanSignWithPrivateKey(
-            persisted,
-            targetStoreLocation == StoreLocation.LocalMachine,
-            out string signingFailureReason))
-        {
-            persisted.Dispose();
-            throw new CryptographicException(
-                $"TPM-backed Windows identity failed its private-key signing self-test: {signingFailureReason}");
-        }
-
-        return persisted;
     }
 
     private void TryCleanDivergentMachineCerts(string activeThumbprint)
@@ -344,7 +348,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
 
     private static bool CanSignWithPrivateKey(
         X509Certificate2 cert,
-        bool machineStore,
         out string failureReason)
     {
         try
@@ -362,12 +365,8 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             if (key.ExportPolicy != CngExportPolicies.None)
                 throw new CryptographicException($"The TPM identity key has an unsafe export policy: {key.ExportPolicy}.");
 
-            // Machine keys created by an elevated installer/admin process must also be
-            // usable by the LocalSystem service. Normalize only the machine-key DACL to
-            // LocalSystem + Administrators; never grant access to ordinary users.
-            if (machineStore)
-                SetMachineIdentityKeyAcl(key);
-
+            // Existing key ACLs are not modified through a signing handle. If the
+            // service cannot use an old key, retain it untouched and provision a fresh key.
             byte[] testData = "TETHER-TPM-IDENTITY-SELF-TEST-v1"u8.ToArray();
             byte[]? signature = null;
             try
