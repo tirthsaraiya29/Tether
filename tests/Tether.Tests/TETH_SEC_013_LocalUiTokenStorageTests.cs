@@ -25,13 +25,16 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         try { Directory.Delete(dir, true); } catch { }
     }
 
+    private static TokenStore CreateTestStore(string dir) =>
+        new TokenStore(dir, null, FallbackCredentialTestProtector.Wrap, FallbackCredentialTestProtector.Unwrap);
+
     [Fact]
     public void TokenFile_IsCreatedWithRestrictiveOwnedAcl()
     {
         string dir = NewDir();
         try
         {
-            var store = new TokenStore(dir);
+            var store = CreateTestStore(dir);
             string token = store.GetOrCreateLocalUiToken();
             string file = Path.Combine(dir, "local_ui_token.dat");
 
@@ -64,7 +67,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            var store = new TokenStore(dir);
+            var store = CreateTestStore(dir);
             store.GetOrCreateLocalUiToken();
 
             var dirSec = new DirectoryInfo(dir).GetAccessControl(AccessControlSections.Access);
@@ -148,7 +151,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            new TokenStore(dir).GetOrCreateLocalUiToken();
+            CreateTestStore(dir).GetOrCreateLocalUiToken();
             Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
             Assert.Empty(Directory.GetFiles(dir, ".*.tmp"));
         }
@@ -161,19 +164,19 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            var store = new TokenStore(dir);
+            var store = CreateTestStore(dir);
             string first = store.GetOrCreateLocalUiToken();
             string file = Path.Combine(dir, "local_ui_token.dat");
 
             File.WriteAllBytes(file, new byte[] { 1, 2, 3, 4, 5 });
 
-            Assert.False(LocalUiTokenFile.TryReadToken(file, out _));
+            Assert.False(LocalUiTokenFile.TryReadTokenForTesting(file, out _, FallbackCredentialTestProtector.Unwrap));
 
-            var restarted = new TokenStore(dir);
+            var restarted = CreateTestStore(dir);
             string replacement = restarted.GetOrCreateLocalUiToken();
             Assert.NotEqual(first, replacement);
             Assert.True(restarted.ValidateToken(replacement, "LOCAL_UI"));
-            Assert.True(LocalUiTokenFile.TryReadToken(file, out var record));
+            Assert.True(LocalUiTokenFile.TryReadTokenForTesting(file, out var record, FallbackCredentialTestProtector.Unwrap));
             Assert.Equal(replacement, record!.Token);
         }
         finally { Cleanup(dir); }
@@ -188,9 +191,9 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
             var expired = new LocalUiTokenRecord(new string('a', 64), DateTimeOffset.UtcNow.AddMinutes(-1));
             string file = Path.Combine(dir, "local_ui_token.dat");
             Directory.CreateDirectory(dir);
-            File.WriteAllBytes(file, LocalUiTokenFile.Protect(JsonSerializer.SerializeToUtf8Bytes(expired)));
+            File.WriteAllBytes(file, LocalUiTokenFile.ProtectForTesting(JsonSerializer.SerializeToUtf8Bytes(expired), FallbackCredentialTestProtector.Wrap));
 
-            var store = new TokenStore(dir);
+            var store = CreateTestStore(dir);
             string token = store.GetOrCreateLocalUiToken();
             Assert.NotEqual(expired.Token, token);
         }
@@ -203,8 +206,8 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            string first = new TokenStore(dir).GetOrCreateLocalUiToken();
-            string second = new TokenStore(dir).GetOrCreateLocalUiToken();
+            string first = CreateTestStore(dir).GetOrCreateLocalUiToken();
+            string second = CreateTestStore(dir).GetOrCreateLocalUiToken();
             Assert.Equal(first, second);
         }
         finally { Cleanup(dir); }
@@ -216,7 +219,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            var store = new TokenStore(dir);
+            var store = CreateTestStore(dir);
             string token = store.GetOrCreateLocalUiToken();
             string file = Path.Combine(dir, "local_ui_token.dat");
             Assert.True(File.Exists(file));
@@ -225,7 +228,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
 
             Assert.False(store.ValidateToken(token, "LOCAL_UI"));
             Assert.False(File.Exists(file));
-            Assert.False(LocalUiTokenFile.TryReadToken(file, out _));
+            Assert.False(LocalUiTokenFile.TryReadTokenForTesting(file, out _, FallbackCredentialTestProtector.Unwrap));
         }
         finally { Cleanup(dir); }
     }
@@ -236,7 +239,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            var store = new TokenStore(dir);
+            var store = CreateTestStore(dir);
             string oldToken = store.GetOrCreateLocalUiToken();
             string newToken = store.RotateLocalUiToken();
 
@@ -244,7 +247,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
             Assert.False(store.ValidateToken(oldToken, "LOCAL_UI"));
             Assert.True(store.ValidateToken(newToken, "LOCAL_UI", "FILES"));
 
-            Assert.True(LocalUiTokenFile.TryReadToken(Path.Combine(dir, "local_ui_token.dat"), out var record));
+            Assert.True(LocalUiTokenFile.TryReadTokenForTesting(Path.Combine(dir, "local_ui_token.dat"), out var record, FallbackCredentialTestProtector.Unwrap));
             Assert.Equal(newToken, record!.Token);
         }
         finally { Cleanup(dir); }
@@ -256,7 +259,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            var store = new TokenStore(dir);
+            var store = CreateTestStore(dir);
             var tokens = new string[32];
             Parallel.For(0, tokens.Length, i => tokens[i] = store.GetOrCreateLocalUiToken());
 
@@ -271,7 +274,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
         string dir = NewDir();
         try
         {
-            var store = new TokenStore(dir);
+            var store = CreateTestStore(dir);
             string original = store.GetOrCreateLocalUiToken();
             string file = Path.Combine(dir, "local_ui_token.dat");
 
@@ -281,7 +284,7 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
                 Assert.ThrowsAny<Exception>(() => store.RotateLocalUiToken());
             }
 
-            Assert.True(LocalUiTokenFile.TryReadToken(file, out var record));
+            Assert.True(LocalUiTokenFile.TryReadTokenForTesting(file, out var record, FallbackCredentialTestProtector.Unwrap));
             Assert.Equal(original, record!.Token);
             Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
         }

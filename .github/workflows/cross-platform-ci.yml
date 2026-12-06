@@ -69,11 +69,68 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
+  group: cross-platform-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ github.workflow }}
   # Cancel stale PR runs when a newer commit supersedes the tested tree.
   cancel-in-progress: true
 
 jobs:
+  runner-route:
+    name: Select trusted Windows runner
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      windows_runner: ${{ steps.route.outputs.windows_runner }}
+    steps:
+      - name: Default to GitHub-hosted Windows
+        id: route
+        shell: bash
+        env:
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          echo 'windows_runner=["windows-2025"]' >> "$GITHUB_OUTPUT"
+
+          # Never expose the persistent runner to fork PR code or reusable
+          # release workflows. Only trusted pushes, schedules, and same-repo PRs
+          # may use the MSI.
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPOSITORY" != "$REPOSITORY" ]; then
+            echo "Fork pull request: keeping execution on GitHub-hosted Windows."
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "workflow_call" ]; then
+            echo "Reusable workflow: keeping release execution on GitHub-hosted Windows."
+            exit 0
+          fi
+
+          if [ -z "$RUNNER_STATUS_TOKEN" ]; then
+            echo "RUNNER_STATUS_TOKEN is not configured; keeping the hosted fallback."
+            exit 0
+          fi
+
+          if ! response="$(curl --fail --silent --show-error \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $RUNNER_STATUS_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$REPOSITORY/actions/runners")"; then
+            echo "Runner status API could not be queried; keeping the hosted fallback."
+            exit 0
+          fi
+
+          if echo "$response" | jq -e '
+            [.runners[]?
+              | select(.name == "msi-windows-runner")
+              | select(.status == "online" and .busy == false)
+              | ([.labels[].name] | contains(["msi", "windows", "x64"]))
+            ] | any
+          ' >/dev/null; then
+            echo 'windows_runner=["self-hosted","windows","x64","msi"]' >> "$GITHUB_OUTPUT"
+            echo "MSI runner is online and idle; selecting it."
+          else
+            echo "MSI runner is unavailable or busy; using GitHub-hosted Windows."
+          fi
+
   detect-changes:
     name: Detect platform changes
     runs-on: ubuntu-latest
@@ -81,9 +138,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      linux: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.linux == 'true' }}
-      windows: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true' }}
-      android: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.android == 'true' }}
+      linux: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.linux == 'true' }}
+      windows: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.windows == 'true' }}
+      android: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.android == 'true' }}
     steps:
       - name: Fetch push history for path comparison
         if: github.event_name == 'push'
@@ -146,6 +203,39 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up JDK for trusted Android signer fingerprint
+        if: github.event_name != 'pull_request'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Derive trusted Android release signer fingerprint
+        id: signer
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
+          TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
+          TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
+          TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          for name in TETHER_RELEASE_KEYSTORE_BASE64 TETHER_RELEASE_STORE_PASSWORD TETHER_RELEASE_KEY_PASSWORD TETHER_RELEASE_KEY_ALIAS; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing required release signing secret: $name"; exit 1; fi
+          done
+          KEYSTORE="$RUNNER_TEMP/tether-release.p12"
+          CERT="$RUNNER_TEMP/tether-release-cert.der"
+          printf '%s' "$TETHER_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          # Export the DER certificate, not the PEM text, for the Android signing pin.
+          keytool -exportcert -keystore "$KEYSTORE" -storetype PKCS12 -storepass "$TETHER_RELEASE_STORE_PASSWORD" -alias "$TETHER_RELEASE_KEY_ALIAS" -file "$CERT" >/dev/null
+          test -s "$CERT"
+          PIN="$(sha256sum "$CERT" | awk '{print toupper($1)}')"
+          [[ "$PIN" =~ ^[A-F0-9]{64}$ ]]
+          echo "TETHER_ANDROID_SIGNING_CERT_SHA256=$PIN" >> "$GITHUB_ENV"
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          rm -f "$KEYSTORE" "$CERT"
+
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
@@ -182,7 +272,7 @@ jobs:
       - name: Publish self-contained Linux release binaries (glibc x64 and arm64)
         run: |
           for RID in linux-x64 linux-arm64; do
-            dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/daemon" --nologo
+            dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/daemon" --nologo -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
             dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/cli" --nologo
             test -x "$RUNNER_TEMP/tether-$RID/daemon/Tether.LinuxDaemon"
             test -x "$RUNNER_TEMP/tether-$RID/cli/tetherctl"
@@ -199,7 +289,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
 
       - name: Upload Linux x64 release bundle
-        if: inputs.suppress_artifacts != true
+        if: inputs.suppress_artifacts != true && steps.signer.outputs.pin != ''
         uses: actions/upload-artifact@v4
         with:
           name: tether-linux-x64-release
@@ -226,6 +316,38 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up JDK for trusted Android signer fingerprint
+        if: github.event_name != 'pull_request'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Derive trusted Android release signer fingerprint
+        id: signer
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
+          TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
+          TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
+          TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          for name in TETHER_RELEASE_KEYSTORE_BASE64 TETHER_RELEASE_STORE_PASSWORD TETHER_RELEASE_KEY_PASSWORD TETHER_RELEASE_KEY_ALIAS; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing required release signing secret: $name"; exit 1; fi
+          done
+          KEYSTORE="$RUNNER_TEMP/tether-release.p12"
+          CERT="$RUNNER_TEMP/tether-release-cert.der"
+          printf '%s' "$TETHER_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          keytool -exportcert -keystore "$KEYSTORE" -storetype PKCS12 -storepass "$TETHER_RELEASE_STORE_PASSWORD" -alias "$TETHER_RELEASE_KEY_ALIAS" -file "$CERT" >/dev/null
+          test -s "$CERT"
+          PIN="$(sha256sum "$CERT" | awk '{print toupper($1)}')"
+          [[ "$PIN" =~ ^[A-F0-9]{64}$ ]]
+          echo "TETHER_ANDROID_SIGNING_CERT_SHA256=$PIN" >> "$GITHUB_ENV"
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          rm -f "$KEYSTORE" "$CERT"
+
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
         with:
@@ -246,7 +368,7 @@ jobs:
         run: |
           BUNDLE="$RUNNER_TEMP/tether-linux-arm64"
           mkdir -p "$BUNDLE"
-          dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/daemon" --nologo
+          dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/daemon" --nologo -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
           dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/cli" --nologo
           test -x "$BUNDLE/daemon/Tether.LinuxDaemon"
           test -x "$BUNDLE/cli/tetherctl"
@@ -257,7 +379,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-arm64.tar.gz" > "$RUNNER_TEMP/tether-linux-arm64.tar.gz.sha256"
 
       - name: Upload Linux ARM64 release bundle
-        if: github.workflow != 'Version-gated release bundle'
+        if: github.workflow != 'Version-gated release bundle' && steps.signer.outputs.pin != ''
         uses: actions/upload-artifact@v4
         with:
           name: tether-linux-arm64-release
@@ -269,19 +391,49 @@ jobs:
 
   windows:
     name: Windows service, desktop, Credential Provider, and tests
-    needs: detect-changes
+    needs: [detect-changes, runner-route]
     if: needs.detect-changes.outputs.windows == 'true'
-    runs-on: windows-2025
+    runs-on: ${{ fromJSON(needs.runner-route.outputs.windows_runner) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up JDK for trusted Android signer fingerprint
+        if: github.event_name != 'pull_request'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Derive trusted Android release signer fingerprint
+        id: signer
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
+          TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
+          TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($name in @("TETHER_RELEASE_KEYSTORE_BASE64", "TETHER_RELEASE_STORE_PASSWORD", "TETHER_RELEASE_KEY_ALIAS")) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing required release signing secret: $name" }
+          }
+          $keyPath = Join-Path $env:RUNNER_TEMP "tether-release.p12"
+          $certPath = Join-Path $env:RUNNER_TEMP "tether-release-cert.der"
+          [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:TETHER_RELEASE_KEYSTORE_BASE64))
+          & (Join-Path $env:JAVA_HOME "bin/keytool.exe") -exportcert -keystore $keyPath -storetype PKCS12 -storepass $env:TETHER_RELEASE_STORE_PASSWORD -alias $env:TETHER_RELEASE_KEY_ALIAS -file $certPath
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $certPath)) { throw "Could not export the trusted Android release certificate." }
+          $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($certPath)))
+          if ($pin.Length -ne 64) { throw "Invalid Android release certificate fingerprint." }
+          "pin=$pin" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
+          "TETHER_ANDROID_SIGNING_CERT_SHA256=$pin" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          Remove-Item $keyPath, $certPath -Force
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      # windows-2025 runners do not guarantee MSBuild is on PATH for PowerShell.
       # Resolve the installed Visual Studio Build Tools explicitly before native builds.
       - name: Set up MSBuild
         uses: microsoft/setup-msbuild@v2
@@ -290,7 +442,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet restore tests/Tether.Tests/Tether.Tests.csproj
-          dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release --no-restore
+          dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release --no-restore -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
           dotnet build apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj --configuration Release
           dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release --no-restore --logger "trx;LogFileName=windows-tests.trx"
 
@@ -311,7 +463,7 @@ jobs:
 
               dotnet publish $desktopProject --configuration $configuration --runtime $rid --self-contained true --output $desktopOut --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
               if ($LASTEXITCODE -ne 0) { throw "Desktop UI publish failed for $rid $configuration." }
-              dotnet publish $serviceProject --configuration $configuration --runtime $rid --self-contained true --output $serviceOut --nologo
+              dotnet publish $serviceProject --configuration $configuration --runtime $rid --self-contained true --output $serviceOut --nologo "-p:TetherAndroidSigningCertSha256=${{ steps.signer.outputs.pin }}"
               if ($LASTEXITCODE -ne 0) { throw "Service publish failed for $rid $configuration." }
               dotnet publish $helperProject --configuration $configuration --runtime $rid --self-contained true --output $helperOut --nologo
               if ($LASTEXITCODE -ne 0) { throw "Session helper publish failed for $rid $configuration." }

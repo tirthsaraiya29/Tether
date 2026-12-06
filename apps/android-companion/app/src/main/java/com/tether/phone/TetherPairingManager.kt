@@ -35,6 +35,7 @@ sealed class PairingResult {
         val peerFingerprint: String,
         val peerName: String,
         val winEcPubKeyBytes: ByteArray?,
+        val winPqcPubKeyBytes: ByteArray?,
         val transcriptHash: ByteArray,
         val pakeRound1Json: String,
     ) : PairingResult() {
@@ -45,6 +46,9 @@ sealed class PairingResult {
                     (peerDeviceId == other.peerDeviceId) &&
                     (peerFingerprint == other.peerFingerprint) &&
                     (peerName == other.peerName) &&
+                    ((winPqcPubKeyBytes == null && other.winPqcPubKeyBytes == null) ||
+                        (winPqcPubKeyBytes != null && other.winPqcPubKeyBytes != null &&
+                            winPqcPubKeyBytes.contentEquals(other.winPqcPubKeyBytes))) &&
                     transcriptHash.contentEquals(other.transcriptHash)
         }
 
@@ -53,6 +57,7 @@ sealed class PairingResult {
             result = (31 * result) + peerDeviceId.hashCode()
             result = (31 * result) + peerFingerprint.hashCode()
             result = (31 * result) + peerName.hashCode()
+            result = (31 * result) + (winPqcPubKeyBytes?.contentHashCode() ?: 0)
             result = (31 * result) + transcriptHash.contentHashCode()
             return result
         }
@@ -60,7 +65,11 @@ sealed class PairingResult {
 
     data class PairingDenied(val reason: String) : PairingResult()
     data class KeyMismatch(val presentedFingerprint: String, val pinnedFingerprint: String) : PairingResult()
-    data class InvalidPin(val remainingAttempts: Int, val message: String) : PairingResult()
+    data class InvalidPin(
+        val remainingAttempts: Int,
+        val message: String,
+        val retryPakeRound1Json: String? = null,
+    ) : PairingResult()
     data class Error(val message: String) : PairingResult()
 }
 
@@ -74,9 +83,9 @@ class TetherPairingManager(
 
     companion object {
         private const val TAG = "TetherPairingManager"
-        const val PROTOCOL_VERSION = "2.0"
+        const val PROTOCOL_VERSION = "3.0"
         const val JPAKE_PROTOCOL_VERSION = "JPAKE-v1"
-        private const val AUTH_KEY_DOMAIN = "TETHER-PAIRING-JPAKE-v4"
+        private const val AUTH_KEY_DOMAIN = "TETHER-PAIRING-JPAKE-v5-CNSA2-MLKEM1024-MLDSA87"
 
         fun sanitizeLog(input: String?): String {
             if (input == null) return "null"
@@ -137,6 +146,8 @@ class TetherPairingManager(
             val phonePubKeyBytes = securityEngine.getPublicKeyBytes()
             val phoneFingerprint = securityEngine.computePublicKeyFingerprint(phonePubKeyBytes)
             val phonePubKeyBase64 = Base64.encodeToString(phonePubKeyBytes, Base64.NO_WRAP)
+            val phonePqcPublicKeyBytes = securityEngine.getPqcIdentityPublicKeyBytes(context)
+            val phonePqcPublicKeyBase64 = Base64.encodeToString(phonePqcPublicKeyBytes, Base64.NO_WRAP)
 
             val pinnedResult = securityEngine.getPinnedKeyResult(context)
             val pinnedKeyBytes = when (pinnedResult) {
@@ -148,8 +159,10 @@ class TetherPairingManager(
                 is PinnedKeyResult.Unprovisioned -> null
             }
 
+            val pinnedPqcKeyBytes = securityEngine.getPinnedPqcKey(context)
             val pinnedFingerprint = securityEngine.computePublicKeyFingerprint(pinnedKeyBytes)
-            val isAlreadyPinned = ((pinnedKeyBytes != null) && pinnedKeyBytes.isNotEmpty())
+            val isAlreadyPinned = ((pinnedKeyBytes != null) && pinnedKeyBytes.isNotEmpty() &&
+                (pinnedPqcKeyBytes != null) && pinnedPqcKeyBytes.isNotEmpty())
 
             val clientNonce = ByteArray(32).also { SecureRandom().nextBytes(it) }
             val hybridKem = HybridKemClient()
@@ -162,12 +175,13 @@ class TetherPairingManager(
                 put("deviceId", phoneFingerprint)
                 put("deviceName", Build.MODEL)
                 put("publicKey", phonePubKeyBase64)
+                put("pqcPublicKey", phonePqcPublicKeyBase64)
                 put("nonce", Base64.encodeToString(clientNonce, Base64.NO_WRAP))
                 put("isPairingRequested", isUserInitiatedPairing || !isAlreadyPinned)
                 put("capabilities", "FILES,NOTIFICATIONS,MEDIA,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
                 put("pake", JPAKE_PROTOCOL_VERSION)
                 put("hybridX25519Pub", hybridKem.x25519PublicKeyBase64)
-                put("hybridMlKem768Pub", hybridKem.mlKem768PublicKeyBase64)
+                put("hybridMlKem1024Pub", hybridKem.mlKem1024PublicKeyBase64)
             }
 
             val initJsonStr = initJson.toString()
@@ -191,8 +205,11 @@ class TetherPairingManager(
             val pairingStatus = respJson.optString("status", "UNPAIRED")
             val winCapabilities = respJson.optString("capabilities", "")
 
+            if (pairingStatus == "PAIRING_DENIED") {
+                return PairingResult.PairingDenied(respJson.optString("reason", "Pairing was denied by the host."))
+            }
             if (winPubKeyBase64.isBlank()) {
-                return PairingResult.Error("Windows host returned empty public key")
+                return PairingResult.Error("Host returned empty transport public key")
             }
 
             val winPubKeyBytes = try {
@@ -210,6 +227,64 @@ class TetherPairingManager(
                 return PairingResult.Error("TLS certificate identity mismatch with application handshake SPKI")
             }
 
+            val hostPqcPublicKeyBytes = try {
+                Base64.decode(respJson.optString("pqcPublicKey", ""), Base64.NO_WRAP)
+            } catch (_: IllegalArgumentException) {
+                return PairingResult.Error("Host ML-DSA-87 public key is malformed")
+            }
+            if (!MlDsa87Identity.isValidPublicKey(hostPqcPublicKeyBytes)) {
+                return PairingResult.Error("Host did not provide a valid ML-DSA-87 identity key")
+            }
+            val hostPqcSignature = try {
+                Base64.decode(respJson.optString("pqcSignature", ""), Base64.NO_WRAP)
+            } catch (_: IllegalArgumentException) {
+                return PairingResult.Error("Host ML-DSA-87 signature is malformed")
+            }
+            val serverNonce = try {
+                Base64.decode(respJson.optString("serverNonce", ""), Base64.NO_WRAP)
+            } catch (_: IllegalArgumentException) {
+                return PairingResult.Error("Host server nonce is malformed")
+            }
+            if (serverNonce.size != 32 || hostPqcSignature.size != MlDsa87Identity.SIGNATURE_SIZE) {
+                return PairingResult.Error("Host omitted mandatory PQ authentication material")
+            }
+            if (pairingStatus == "PAIRED" || pairingStatus == "PAIRING_ACCEPTED") {
+                if (pinnedPqcKeyBytes == null || !MessageDigest.isEqual(hostPqcPublicKeyBytes, pinnedPqcKeyBytes)) {
+                    return PairingResult.Error("Host ML-DSA-87 identity does not match the locally pinned key. Interactive re-pairing required.")
+                }
+            }
+
+            var localHybridCipher: HybridSessionCipher? = null
+            if (!respJson.optBoolean("pqc", false)) {
+                hybridKem.zeroize()
+                return PairingResult.Error("Host does not support mandatory X25519 + ML-KEM-1024 hybrid key establishment")
+            }
+            val serverXPub = respJson.optString("hybridX25519Pub", "")
+            val mlKemCt = respJson.optString("hybridMlKem1024Ct", "")
+            if (serverXPub.isBlank() || mlKemCt.isBlank()) {
+                hybridKem.zeroize()
+                return PairingResult.Error("Host advertised hybrid KEM but omitted its parameters")
+            }
+            val serverXPubBytes = try { Base64.decode(serverXPub, Base64.NO_WRAP) }
+                catch (_: IllegalArgumentException) { return PairingResult.Error("Malformed server X25519 public key") }
+            val mlKemCtBytes = try { Base64.decode(mlKemCt, Base64.NO_WRAP) }
+                catch (_: IllegalArgumentException) { return PairingResult.Error("Malformed ML-KEM-1024 ciphertext") }
+            val requestIdForTranscript = if (pairingStatus == "PAIRING_PENDING") respJson.optString("requestId", "") else ""
+            val pqcTranscript = try {
+                PqcHandshakeTranscript.build(
+                    if (pairingStatus == "PAIRING_PENDING") "pairing" else "reconnect",
+                    clientNonce, serverNonce, hostPqcPublicKeyBytes, phonePqcPublicKeyBytes,
+                    winPubKeyBytes, phonePubKeyBytes, serverXPubBytes, mlKemCtBytes,
+                    requestIdForTranscript,
+                )
+            } catch (e: Exception) {
+                return PairingResult.Error("Host PQ handshake transcript is invalid")
+            }
+            if (!MlDsa87Identity.verify(hostPqcPublicKeyBytes, pqcTranscript, hostPqcSignature)) {
+                pqcTranscript.fill(0)
+                return PairingResult.Error("Host ML-DSA-87 handshake authentication failed")
+            }
+
             val winFingerprint = securityEngine.computePublicKeyFingerprint(winPubKeyBytes)
             val safeName = sanitizeLog(winName)
             val safeDevId = sanitizeLog(winDeviceId)
@@ -217,17 +292,6 @@ class TetherPairingManager(
             val safeStatus = sanitizeLog(pairingStatus)
             Log.i(TAG, "Received HANDSHAKE_RESPONSE from $safeName ($safeDevId), FP=$safeFp, status=$safeStatus")
 
-            var localHybridCipher: HybridSessionCipher? = null
-            if (!respJson.optBoolean("pqc", false)) {
-                hybridKem.zeroize()
-                return PairingResult.Error("Host does not support the mandatory X25519 + ML-KEM-768 hybrid security suite")
-            }
-            val serverXPub = respJson.optString("hybridX25519Pub", "")
-            val mlKemCt = respJson.optString("hybridMlKem768Ct", "")
-            if (serverXPub.isBlank() || mlKemCt.isBlank()) {
-                hybridKem.zeroize()
-                return PairingResult.Error("Host advertised PQC but omitted hybrid KEM parameters")
-            }
             localHybridCipher = hybridKem.decapsulateAndDerive(
                 serverXPub, mlKemCt, winPubKeyBytes, phonePubKeyBytes
             )
@@ -253,12 +317,6 @@ class TetherPairingManager(
                         )
                     }
 
-                    val serverNonceB64 = respJson.optString("serverNonce", "")
-                    if (serverNonceB64.isBlank()) {
-                        return PairingResult.Error("Windows host did not provide serverNonce challenge")
-                    }
-                    val serverNonce = Base64.decode(serverNonceB64, Base64.NO_WRAP)
-
                     val transcript = buildHandshakeTranscript(
                         serverNonce,
                         clientNonce,
@@ -268,10 +326,13 @@ class TetherPairingManager(
 
                     val signature = securityEngine.signWithIdentityKey(transcript)
                     val signatureBase64 = Base64.encodeToString(signature, Base64.NO_WRAP)
+                    val pqcSignature = securityEngine.signWithPqcIdentityKey(context, pqcTranscript)
+                    val pqcSignatureBase64 = Base64.encodeToString(pqcSignature, Base64.NO_WRAP)
 
                     val proofJson = JSONObject().apply {
                         put("type", "HANDSHAKE_PROOF")
                         put("signature", signatureBase64)
+                        put("pqcSignature", pqcSignatureBase64)
                         put("clientNonce", Base64.encodeToString(clientNonce, Base64.NO_WRAP))
                     }
                     Log.i(TAG, "Transmitting HANDSHAKE_PROOF cryptographic challenge response...")
@@ -291,9 +352,17 @@ class TetherPairingManager(
                         transport.enableHybridSessionCipher(it)
                         localHybridCipher = null
                     }
+                    val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
+                    if (attestationFailure != null) {
+                        Log.e(TAG, "Remote hardware attestation was rejected; sensitive session access is denied.")
+                        return PairingResult.Error(attestationFailure)
+                    }
                     java.util.Arrays.fill(clientNonce, 0.toByte())
                     java.util.Arrays.fill(serverNonce, 0.toByte())
-                    Log.i(TAG, "Cryptographic proof-of-possession verified against pinned Windows key!")
+                    java.util.Arrays.fill(pqcTranscript, 0.toByte())
+                    java.util.Arrays.fill(hostPqcSignature, 0.toByte())
+                    java.util.Arrays.fill(pqcSignature, 0.toByte())
+                    Log.i(TAG, "ECDSA transport proof and pinned ML-DSA-87 identity proof verified.")
                     return PairingResult.Authenticated(
                         peerDeviceId = winDeviceId,
                         peerFingerprint = winFingerprint,
@@ -320,6 +389,9 @@ class TetherPairingManager(
                     pendingHybridCipher = localHybridCipher
                     localHybridCipher = null
                     java.util.Arrays.fill(clientNonce, 0.toByte())
+                    java.util.Arrays.fill(serverNonce, 0.toByte())
+                    java.util.Arrays.fill(pqcTranscript, 0.toByte())
+                    java.util.Arrays.fill(hostPqcSignature, 0.toByte())
                     Log.i(TAG, "Windows host returned PAIRING_PENDING/$JPAKE_PROTOCOL_VERSION (reqId=$safeReqId). PIN entry required.")
                     return PairingResult.PairingPending(
                         requestId = reqId,
@@ -327,6 +399,7 @@ class TetherPairingManager(
                         peerFingerprint = winFingerprint,
                         peerName = winName,
                         winEcPubKeyBytes = winPubKeyBytes,
+                        winPqcPubKeyBytes = hostPqcPublicKeyBytes,
                         transcriptHash = transcriptHash,
                         pakeRound1Json = pakeRound1.toString(),
                     )
@@ -357,17 +430,20 @@ class TetherPairingManager(
      * password, so a captured transcript cannot be brute-forced offline.
      */
     fun finalizePairing(
+        context: Context,
         transport: TetherTransport,
         requestId: String,
         userEnteredPin: String,
         winEcPubKeyBytes: ByteArray?,
+        winPqcPubKeyBytes: ByteArray?,
         transcriptHash: ByteArray,
         pakeRound1Json: String,
     ): PairingResult {
         var pinChars: CharArray? = null
         try {
-            if ((winEcPubKeyBytes == null) || winEcPubKeyBytes.isEmpty()) {
-                return PairingResult.Error("Windows public key missing for pairing confirmation")
+            if ((winEcPubKeyBytes == null) || winEcPubKeyBytes.isEmpty() ||
+                (winPqcPubKeyBytes == null) || !MlDsa87Identity.isValidPublicKey(winPqcPubKeyBytes)) {
+                return PairingResult.Error("Host transport or ML-DSA-87 identity key is missing for pairing confirmation")
             }
 
             // Bind the TLS peer certificate to the pairing identity key.
@@ -429,14 +505,11 @@ class TetherPairingManager(
 
                 if (round2Type == "PAIRING_INVALID_PIN") {
                     val retryElement = round2Response.optJSONObject("pakeRound1")
-                    if (retryElement != null) {
-                        serverRound1Json = retryElement.toString()
-                        continue
-                    }
                     val remaining = round2Response.optInt("remainingAttempts", 0)
                     return PairingResult.InvalidPin(
-                        remaining,
-                        round2Response.optString("message", "Incorrect PIN. $remaining attempt(s) remaining."),
+                        remainingAttempts = remaining,
+                        message = round2Response.optString("message", "Incorrect PIN. $remaining attempt(s) remaining."),
+                        retryPakeRound1Json = retryElement?.toString(),
                     )
                 }
 
@@ -455,6 +528,7 @@ class TetherPairingManager(
                 var clientRound3: JPAKERound3Payload? = null
                 var authKey: ByteArray? = null
                 var signatureBase64 = ""
+                var pqcSignatureBase64 = ""
                 try {
                     participant.validateRound2PayloadReceived(serverRound2)
                     val km = participant.calculateKeyingMaterial()
@@ -471,6 +545,10 @@ class TetherPairingManager(
                         securityEngine.signWithIdentityKey(authKey),
                         Base64.NO_WRAP,
                     )
+                    pqcSignatureBase64 = Base64.encodeToString(
+                        securityEngine.signWithPqcIdentityKey(context, authKey),
+                        Base64.NO_WRAP,
+                    )
                 } catch (e: Exception) {
                     Log.w(TAG, "PAKE round 2 did not validate (likely incorrect PIN).")
                 }
@@ -482,6 +560,7 @@ class TetherPairingManager(
                     if (clientRound3 != null) {
                         put("round3", round3ToJson(clientRound3))
                         put("signature", signatureBase64)
+                        put("pqcSignature", pqcSignatureBase64)
                     }
                 }
                 transport.sendFrame(finalFrame.toString().toByteArray(StandardCharsets.UTF_8))
@@ -494,16 +573,12 @@ class TetherPairingManager(
 
                 if (type == "PAIRING_INVALID_PIN" || status == "INVALID_PIN") {
                     val retryElement = completeJson.optJSONObject("pakeRound1")
-                    if (retryElement == null) {
-                        val remaining = completeJson.optInt("remainingAttempts", 0)
-                        return PairingResult.InvalidPin(
-                            remaining,
-                            completeJson.optString("message", "Incorrect PIN. $remaining attempt(s) remaining."),
-                        )
-                    }
-                    // Same PIN, fresh PAKE exchange: no new PC prompt and no attempt reset.
-                    serverRound1Json = retryElement.toString()
-                    continue
+                    val remaining = completeJson.optInt("remainingAttempts", 0)
+                    return PairingResult.InvalidPin(
+                        remainingAttempts = remaining,
+                        message = completeJson.optString("message", "Incorrect PIN. $remaining attempt(s) remaining."),
+                        retryPakeRound1Json = retryElement?.toString(),
+                    )
                 }
 
                 if (status != "OK" && status != "PAIRING_COMPLETE") {
@@ -545,15 +620,35 @@ class TetherPairingManager(
                     return PairingResult.Error("Windows proof verification failed: invalid server proof")
                 }
 
+                val hostPqcProof = try {
+                    Base64.decode(completeJson.optString("pqcSignature", ""), Base64.NO_WRAP)
+                } catch (_: IllegalArgumentException) {
+                    return PairingResult.Error("Malformed host ML-DSA-87 proof encoding")
+                }
+                if (!MlDsa87Identity.verify(winPqcPubKeyBytes, confirmedAuthKey, hostPqcProof)) {
+                    hostPqcProof.fill(0)
+                    return PairingResult.Error("Host ML-DSA-87 mutual pairing proof verification failed")
+                }
+                hostPqcProof.fill(0)
+
                 val storeSuccess = securityEngine.storePinnedKeySecurely(context, winEcPubKeyBytes)
                 if (!storeSuccess) {
                     Log.e(TAG, "SECURITY ALERT: Failed to securely persist and verify pinned Windows key!")
                     return PairingResult.Error("Failed to store trusted Windows identity key securely on device")
                 }
 
+                if (!securityEngine.storePinnedPqcKeySecurely(context, winPqcPubKeyBytes)) {
+                    return PairingResult.Error("Failed to securely store the trusted host ML-DSA-87 identity key")
+                }
+
                 pendingHybridCipher?.let {
                     transport.enableHybridSessionCipher(it)
                     pendingHybridCipher = null
+                }
+                val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
+                if (attestationFailure != null) {
+                    Log.e(TAG, "Remote hardware attestation was rejected after pairing; sensitive session access is denied.")
+                    return PairingResult.Error(attestationFailure)
                 }
                 Log.i(TAG, "Successfully pinned Windows public key after $JPAKE_PROTOCOL_VERSION confirmation!")
 
@@ -574,6 +669,76 @@ class TetherPairingManager(
             return PairingResult.Error("Secure pairing finalization failed. Please retry pairing.")
         } finally {
             pinChars?.fill('\u0000')
+        }
+    }
+
+    /**
+     * Performs mandatory server-issued Android hardware attestation after the hybrid
+     * application channel is active. Missing challenges, unsupported StrongBox, malformed
+     * responses, or server rejection are hard authentication failures.
+     */
+    private fun performRemoteAttestation(
+        transport: TetherTransport,
+        deviceIdentitySpkiDer: ByteArray,
+    ): String? {
+        var challenge: ByteArray? = null
+        val requestId = java.util.UUID.randomUUID().toString()
+        return try {
+            val request = JSONObject().apply {
+                put("type", "ATTESTATION_CHALLENGE_REQUEST")
+                put("requestId", requestId)
+            }
+            transport.sendFrame(request.toString().toByteArray(StandardCharsets.UTF_8))
+
+            val challengeBytes = transport.readFrame()
+                ?: return "The host closed the connection before issuing an attestation challenge."
+            val challengeJson = JSONObject(String(challengeBytes, StandardCharsets.UTF_8))
+            if (challengeJson.optString("type") != "ATTESTATION_CHALLENGE" ||
+                challengeJson.optString("requestId") != requestId ||
+                !challengeJson.optBoolean("success", false)) {
+                return "The host did not issue a valid Android attestation challenge."
+            }
+
+            val issuedChallenge = try {
+                Base64.decode(challengeJson.optString("challenge", ""), Base64.NO_WRAP)
+            } catch (_: IllegalArgumentException) {
+                return "The host supplied a malformed Android attestation challenge."
+            }
+            challenge = issuedChallenge
+            if (issuedChallenge.size != 32) {
+                return "The host supplied an invalid-length Android attestation challenge."
+            }
+
+            val evidence = AndroidKeyAttestation.generateAttestationEvidence(issuedChallenge, deviceIdentitySpkiDer)
+            val response = JSONObject().apply {
+                put("type", "ATTESTATION_RESPONSE")
+                put("requestId", requestId)
+                put("challenge", Base64.encodeToString(issuedChallenge, Base64.NO_WRAP))
+                put("signature", evidence.challengeSignatureBase64)
+                put("certificateChain", JSONArray().apply {
+                    evidence.certificateChainBase64.forEach { put(it) }
+                })
+            }
+            transport.sendFrame(response.toString().toByteArray(StandardCharsets.UTF_8))
+
+            val resultBytes = transport.readFrame()
+                ?: return "The host closed the connection before confirming Android attestation."
+            val resultJson = JSONObject(String(resultBytes, StandardCharsets.UTF_8))
+            if (resultJson.optString("type") != "ATTESTATION_RESULT" ||
+                resultJson.optString("requestId") != requestId) {
+                return "The host returned an unexpected Android attestation response."
+            }
+            if (!resultJson.optBoolean("success", false)) {
+                val reason = sanitizeLog(resultJson.optString("reason", "Attestation verification failed"))
+                return "Android hardware attestation was rejected by the host: $reason"
+            }
+            Log.i(TAG, "Server verified Android hardware attestation (${sanitizeLog(resultJson.optString("securityLevel"))}).")
+            null
+        } catch (_: Exception) {
+            Log.e(TAG, "Android hardware attestation could not be completed; refusing authenticated session.")
+            "Android hardware attestation could not be completed on this device."
+        } finally {
+            challenge?.fill(0)
         }
     }
 

@@ -18,6 +18,7 @@ using Tether.LinuxDaemon.Terminal;
 using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.Protocol;
 
@@ -32,7 +33,51 @@ public sealed class LinuxPacketRouter
     private readonly ITetherLogger _logger;
     private readonly LinuxTrustStore? _trustStore;
     private readonly LinuxUnlockAuthorizationService _unlockAuthorization = new();
+    private readonly AttestationChallengeStore _attestationChallenges = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenUnlockEnrollments = new(StringComparer.Ordinal);
+
+    public bool RequireRemoteAttestation { get; set; } = true;
+    private AndroidAttestationPolicy? _attestationPolicyOverride;
+    public AndroidAttestationPolicy AttestationPolicy
+    {
+        // Refresh the cached Google status list when its HTTP cache window expires.
+        // Tests and managed deployments may still inject an explicit policy override.
+        get => _attestationPolicyOverride ?? AndroidAttestationPolicy.LoadFromEnvironment();
+        set => _attestationPolicyOverride = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    private bool IsAttestationSatisfiedForSensitiveOp(LinuxSession session)
+    {
+        if (session.Attestation.HasFailed) return false;
+        return !RequireRemoteAttestation || session.Attestation.IsCurrentlyValid();
+    }
+
+    private static bool RequiresRemoteAttestation(string frameType)
+    {
+        if (frameType is "COMMAND_EXECUTE" or "FILE_TRANSFER_TOKEN_REQUEST" or
+            "TERMINAL_START" or "TERMINAL_INPUT" or "TERMINAL_CLOSE" or "TERMINAL_LIST")
+            return false; // These routes enforce attestation with their protocol-specific response.
+        if (frameType.StartsWith("UNLOCK_", StringComparison.Ordinal) ||
+            frameType.StartsWith("APP_", StringComparison.Ordinal) ||
+            frameType.StartsWith("WINDOW_", StringComparison.Ordinal) ||
+            frameType.StartsWith("ADMIN_", StringComparison.Ordinal) ||
+            frameType.StartsWith("BATTERY_", StringComparison.Ordinal) ||
+            frameType.StartsWith("HARDWARE_SPECS_", StringComparison.Ordinal) ||
+            frameType.StartsWith("POWER_PLANS_", StringComparison.Ordinal) ||
+            frameType.StartsWith("SET_POWER_", StringComparison.Ordinal) ||
+            frameType.StartsWith("PRINTERS_", StringComparison.Ordinal) ||
+            frameType.StartsWith("USB_DEVICES_", StringComparison.Ordinal) ||
+            frameType.StartsWith("SERVICES_", StringComparison.Ordinal) ||
+            frameType.StartsWith("SERVICE_", StringComparison.Ordinal) ||
+            frameType.StartsWith("UPDATES_", StringComparison.Ordinal) ||
+            frameType.StartsWith("AUDIO_", StringComparison.Ordinal) ||
+            frameType.StartsWith("MIC_", StringComparison.Ordinal) ||
+            frameType.StartsWith("SET_", StringComparison.Ordinal) ||
+            frameType.StartsWith("GET_", StringComparison.Ordinal) ||
+            frameType is "GENERATE_BATTERY_REPORT" or "CONTROL_SERVICE" or "CHECK_UPDATES" or "GET_RUNNING_WINDOWS" or "GET_INSTALLED_APPS")
+            return true;
+        return false;
+    }
 
     private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _inputRateLimits = new();
     private readonly ConcurrentDictionary<string, (long TimestampMs, ConfirmCommand Result)> _recentCommandResults = new();
@@ -137,9 +182,9 @@ public sealed class LinuxPacketRouter
                 return;
             }
 
-            if (!HasCapability(session.Device, "INPUT"))
+            if (!HasCapability(session.Device, "INPUT") || !IsAttestationSatisfiedForSensitiveOp(session))
             {
-                _logger.Warning($"LinuxPacketRouter: Rejected binary input: device '{session.Device.Fingerprint}' lacks INPUT capability.");
+                _logger.Warning($"LinuxPacketRouter: Rejected binary input: device '{session.Device.Fingerprint}' lacks INPUT capability or failed attestation.");
                 return;
             }
 
@@ -184,6 +229,18 @@ public sealed class LinuxPacketRouter
 
             string deviceId = session.Device?.DeviceId ?? session.Device?.Fingerprint ?? "unknown-device";
 
+            if (RequiresRemoteAttestation(type) && !IsAttestationSatisfiedForSensitiveOp(session))
+            {
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "CONFIRM_ACTION",
+                    requestId = reqId,
+                    success = false,
+                    reason = "Remote hardware attestation required"
+                }, ct);
+                return;
+            }
+
             switch (type)
             {
                 case "UNLOCK_KEY_ENROLL_REQUEST":
@@ -222,7 +279,7 @@ public sealed class LinuxPacketRouter
                                 _seenUnlockEnrollments.TryRemove(expired.Key, out _);
 
                             byte[] transcript = Encoding.UTF8.GetBytes(
-                                $"TETHER-UNLOCK-ENROLL-v1:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
+                                $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
                             bool validSignature = false;
                             try
                             {
@@ -368,6 +425,24 @@ public sealed class LinuxPacketRouter
                         break;
                     }
 
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new ConfirmCommand
+                        {
+                            Type = "CONFIRM_COMMAND",
+                            RequestId = reqId,
+                            ConfirmedCommand = command,
+                            Success = false,
+                            Reason = "Remote hardware attestation required",
+                            ErrorCode = "ERR_ATTESTATION_REQUIRED",
+                            State = "REJECTED",
+                            VolumeLevel = -1,
+                            IsMuted = false,
+                            BrightnessLevel = -1
+                        }, ct);
+                        break;
+                    }
+
                     if (!IsRecognizedHardwareCommand(command))
                     {
                         _logger.Warning($"LinuxPacketRouter: Unsupported hardware command '{command}'.");
@@ -392,6 +467,7 @@ public sealed class LinuxPacketRouter
                     {
                         string challenge = doc.RootElement.TryGetProperty("unlockChallenge", out var ucProp) ? ucProp.GetString() ?? "" : "";
                         string proof = doc.RootElement.TryGetProperty("unlockProof", out var upProp) ? upProp.GetString() ?? "" : "";
+                        string pqcProof = doc.RootElement.TryGetProperty("pqcUnlockProof", out var pupProp) ? pupProp.GetString() ?? "" : "";
                         long timestamp = doc.RootElement.TryGetProperty("timestamp", out var utsProp) &&
                                          utsProp.TryGetInt64(out long unlockTs) ? unlockTs : 0;
 
@@ -406,6 +482,8 @@ public sealed class LinuxPacketRouter
                                 timestamp,
                                 session.Device.UnlockPublicKeySpkiBase64,
                                 session.Device.PublicKeySpkiBase64,
+                                session.Device.PqcPublicKeyBase64,
+                                pqcProof,
                                 out unlockReason);
 
                         if (!authorized)
@@ -464,14 +542,14 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "FILE_TRANSFER_TOKEN_REQUEST":
-                    if (session.Device == null || !session.Device.Capabilities.Contains("FILES"))
+                    if (session.Device == null || !session.Device.Capabilities.Contains("FILES") || !IsAttestationSatisfiedForSensitiveOp(session))
                     {
                         await session.WriteJsonFrameSafeAsync(new
                         {
                             type = "FILE_TRANSFER_TOKEN_RESPONSE",
                             requestId = reqId,
                             success = false,
-                            reason = "Unauthorized: device lacks FILES capability"
+                            reason = "Unauthorized: device lacks FILES capability or remote attestation"
                         }, ct);
                         break;
                     }
@@ -486,8 +564,52 @@ public sealed class LinuxPacketRouter
                     }, ct);
                     break;
 
+                case "ATTESTATION_CHALLENGE_REQUEST":
+                {
+                    if (session.Device == null)
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = false, reason = "Unauthorized" }, ct);
+                        break;
+                    }
+                    byte[]? challenge = _attestationChallenges.IssueChallenge(session.Device.Fingerprint);
+                    if (challenge == null)
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = false, reason = "Attestation challenge capacity exhausted" }, ct);
+                        break;
+                    }
+                    await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = true, challenge = Convert.ToBase64String(challenge) }, ct);
+                    break;
+                }
+
+                case "ATTESTATION_RESPONSE":
+                {
+                    var result = session.Device == null
+                        ? new AndroidAttestationResult(false, "Unauthorized", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null)
+                        : VerifyRemoteAttestation(doc.RootElement, session.Device.Fingerprint, session.Device.PublicKeySpkiBase64);
+                    session.Attestation.RecordResult(result);
+                    if (!result.IsValid)
+                    {
+                        if (session.Device != null) _tokenStore.RevokeDeviceTokens(session.Device.Fingerprint);
+                        _logger.Warning($"LinuxPacketRouter: Remote attestation failed for '{deviceId}': {result.Reason}");
+                    }
+                    await session.WriteJsonFrameSafeAsync(new
+                    {
+                        type = "ATTESTATION_RESULT",
+                        requestId = reqId,
+                        success = result.IsValid,
+                        reason = result.Reason,
+                        securityLevel = result.AttestationSecurityLevel.ToString()
+                    }, ct);
+                    break;
+                }
+
                 // Terminal Frames
                 case "TERMINAL_START":
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_START_RESPONSE", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
                     if (!HasCapability(session.Device, "TERMINAL"))
                     {
                         _logger.Warning($"LinuxPacketRouter: Rejected terminal request - device '{deviceId}' lacks TERMINAL capability.");
@@ -536,6 +658,11 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "TERMINAL_INPUT":
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_ERROR", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
                     if (!HasCapability(session.Device, "TERMINAL"))
                     {
                         await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_ERROR", requestId = reqId, success = false, reason = "Unauthorized: Device lacks TERMINAL capability", deviceId = deviceId }, ct);
@@ -548,6 +675,11 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "TERMINAL_CLOSE":
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_SESSION_CLOSED", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
                     if (!HasCapability(session.Device, "TERMINAL"))
                     {
                         await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_SESSION_CLOSED", requestId = reqId, success = false, reason = "Unauthorized: Device lacks TERMINAL capability", deviceId = deviceId }, ct);
@@ -567,6 +699,11 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "TERMINAL_LIST":
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_LIST_RESPONSE", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
                     if (!HasCapability(session.Device, "TERMINAL"))
                     {
                         await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_LIST_RESPONSE", requestId = reqId, sessions = Array.Empty<object>(), deviceId = deviceId }, ct);
@@ -1085,5 +1222,39 @@ public sealed class LinuxPacketRouter
         if (cmd is "laptop_state_get" or "get_laptop_state")
             return true;
         return false;
+    }
+
+    private AndroidAttestationResult VerifyRemoteAttestation(JsonElement root, string deviceFingerprint, string deviceSpkiBase64)
+    {
+        try
+        {
+            string challengeB64 = root.TryGetProperty("challenge", out var cProp) ? (cProp.GetString() ?? "") : "";
+            string sigB64 = root.TryGetProperty("signature", out var sProp) ? (sProp.GetString() ?? "") : "";
+            if (string.IsNullOrWhiteSpace(challengeB64) || string.IsNullOrWhiteSpace(sigB64) ||
+                !root.TryGetProperty("certificateChain", out var chainProp) || chainProp.ValueKind != JsonValueKind.Array)
+            {
+                return new AndroidAttestationResult(false, "Missing attestation payload fields", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+            }
+
+            byte[] challenge = Convert.FromBase64String(challengeB64);
+            if (!_attestationChallenges.TryConsumeChallenge(deviceFingerprint, challenge))
+            {
+                return new AndroidAttestationResult(false, "Invalid, expired, or replayed attestation challenge", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+            }
+
+            var chain = new List<byte[]>();
+            foreach (var elem in chainProp.EnumerateArray())
+            {
+                string? certB64 = elem.GetString();
+                if (!string.IsNullOrWhiteSpace(certB64)) chain.Add(Convert.FromBase64String(certB64));
+            }
+            byte[] sigDer = Convert.FromBase64String(sigB64);
+            byte[] spkiDer = Convert.FromBase64String(deviceSpkiBase64);
+            return AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, spkiDer, sigDer, AttestationPolicy);
+        }
+        catch (Exception ex)
+        {
+            return new AndroidAttestationResult(false, $"Malformed attestation payload: {ex.Message}", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+        }
     }
 }

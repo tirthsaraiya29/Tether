@@ -229,6 +229,29 @@ public class TETH_SEC_006_CryptoVaultAndGeneralHardeningTests
     }
 
     [Fact]
+    public void WindowsIdentity_PqcSigningVerifiesAndDoesNotRetainPlaintextSeedField()
+    {
+        using var identity = Tether.CommunicationService.Security.WindowsIdentity.CreateForTesting(new NoOpLogger());
+        byte[] publicKey = identity.GetPqcPublicKeyBytes();
+        byte[] message = "TETHER-WINDOWS-IDENTITY-SIGNING-REGRESSION-v1"u8.ToArray();
+        byte[] signature = identity.SignPqc(message);
+        try
+        {
+            Assert.True(MlDsa87Signature.Verify(publicKey, message, signature));
+            Assert.Null(typeof(Tether.CommunicationService.Security.WindowsIdentity)
+                .GetField("_pqcSeed", BindingFlags.NonPublic | BindingFlags.Instance));
+            Assert.NotNull(typeof(Tether.CommunicationService.Security.WindowsIdentity)
+                .GetField("_pqcSeedEnvelope", BindingFlags.NonPublic | BindingFlags.Instance));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(publicKey);
+            CryptographicOperations.ZeroMemory(message);
+            CryptographicOperations.ZeroMemory(signature);
+        }
+    }
+
+    [Fact]
     public void TetherSession_TryVerifyHandshakeProof_RejectsMismatchedSpkiProofOfPossession()
     {
         var session = (TetherSession)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(TetherSession));

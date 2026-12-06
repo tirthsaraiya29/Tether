@@ -124,15 +124,18 @@ static bool IsHardenedVaultRegistryKey(HKEY key)
 
 
 
-static bool UnwrapTpmCredential(const BYTE* blob, DWORD blobSize, std::vector<BYTE>& plaintext)
+static bool UnwrapTpmBlob(const BYTE* blob, DWORD blobSize, const wchar_t* wrappingKeyName,
+    bool requireUtf16, std::vector<BYTE>& plaintext)
 {
     constexpr BYTE magic[] = { 'T', '2', 'W', 'N' };
     constexpr DWORD headerSize = 8, wrappedKeySize = 256, nonceSize = 12, tagSize = 16;
     NCRYPT_PROV_HANDLE provider = 0; NCRYPT_KEY_HANDLE wrappingKey = 0;
     BCRYPT_ALG_HANDLE aesAlgorithm = nullptr; BCRYPT_KEY_HANDLE aesKey = nullptr;
     std::vector<BYTE> dek, keyObject; bool success = false;
-    if (!blob || blobSize <= headerSize + wrappedKeySize + nonceSize + tagSize || memcmp(blob, magic, sizeof(magic)) != 0) return false;
-    DWORD encodedWrappedSize = (static_cast<DWORD>(blob[4]) << 24) | (static_cast<DWORD>(blob[5]) << 16) | (static_cast<DWORD>(blob[6]) << 8) | static_cast<DWORD>(blob[7]);
+    if (!blob || !wrappingKeyName || blobSize <= headerSize + wrappedKeySize + nonceSize + tagSize ||
+        memcmp(blob, magic, sizeof(magic)) != 0) return false;
+    DWORD encodedWrappedSize = (static_cast<DWORD>(blob[4]) << 24) | (static_cast<DWORD>(blob[5]) << 16) |
+        (static_cast<DWORD>(blob[6]) << 8) | static_cast<DWORD>(blob[7]);
     if (encodedWrappedSize != wrappedKeySize) return false;
     const BYTE* wrappedDek = blob + headerSize;
     const BYTE* nonce = wrappedDek + wrappedKeySize;
@@ -140,7 +143,7 @@ static bool UnwrapTpmCredential(const BYTE* blob, DWORD blobSize, std::vector<BY
     const BYTE* cipher = tag + tagSize;
     DWORD cipherSize = blobSize - headerSize - wrappedKeySize - nonceSize - tagSize;
     if (NCryptOpenStorageProvider(&provider, MS_PLATFORM_CRYPTO_PROVIDER, 0) != ERROR_SUCCESS) goto cleanup;
-    if (NCryptOpenKey(provider, &wrappingKey, L"TetherCredentialVaultWrappingKey_TPM", 0, NCRYPT_MACHINE_KEY_FLAG) != ERROR_SUCCESS) goto cleanup;
+    if (NCryptOpenKey(provider, &wrappingKey, wrappingKeyName, 0, NCRYPT_MACHINE_KEY_FLAG) != ERROR_SUCCESS) goto cleanup;
     {
         BCRYPT_OAEP_PADDING_INFO oaep = { BCRYPT_SHA256_ALGORITHM, nullptr, 0 };
         dek.resize(32);
@@ -149,12 +152,16 @@ static bool UnwrapTpmCredential(const BYTE* blob, DWORD blobSize, std::vector<BY
             &oaep, dek.data(), dekSize, &dekSize, NCRYPT_PAD_OAEP_FLAG) != ERROR_SUCCESS || dekSize != 32) goto cleanup;
     }
     if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&aesAlgorithm, BCRYPT_AES_ALGORITHM, nullptr, 0))) goto cleanup;
-    if (!BCRYPT_SUCCESS(BCryptSetProperty(aesAlgorithm, BCRYPT_CHAINING_MODE, reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)), sizeof(BCRYPT_CHAIN_MODE_GCM), 0))) goto cleanup;
+    if (!BCRYPT_SUCCESS(BCryptSetProperty(aesAlgorithm, BCRYPT_CHAINING_MODE,
+        reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)),
+        sizeof(BCRYPT_CHAIN_MODE_GCM), 0))) goto cleanup;
     {
         DWORD objectSize = 0, resultSize = 0;
-        if (!BCRYPT_SUCCESS(BCryptGetProperty(aesAlgorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectSize), sizeof(objectSize), &resultSize, 0))) goto cleanup;
+        if (!BCRYPT_SUCCESS(BCryptGetProperty(aesAlgorithm, BCRYPT_OBJECT_LENGTH,
+            reinterpret_cast<PUCHAR>(&objectSize), sizeof(objectSize), &resultSize, 0))) goto cleanup;
         keyObject.resize(objectSize);
-        if (!BCRYPT_SUCCESS(BCryptGenerateSymmetricKey(aesAlgorithm, &aesKey, keyObject.data(), objectSize, dek.data(), static_cast<ULONG>(dek.size()), 0))) goto cleanup;
+        if (!BCRYPT_SUCCESS(BCryptGenerateSymmetricKey(aesAlgorithm, &aesKey, keyObject.data(),
+            objectSize, dek.data(), static_cast<ULONG>(dek.size()), 0))) goto cleanup;
     }
     plaintext.resize(cipherSize);
     {
@@ -162,7 +169,9 @@ static bool UnwrapTpmCredential(const BYTE* blob, DWORD blobSize, std::vector<BY
         authInfo.pbNonce = const_cast<PUCHAR>(nonce); authInfo.cbNonce = nonceSize;
         authInfo.pbTag = const_cast<PUCHAR>(tag); authInfo.cbTag = tagSize;
         ULONG plainSize = 0;
-        if (!BCRYPT_SUCCESS(BCryptDecrypt(aesKey, const_cast<PUCHAR>(cipher), cipherSize, &authInfo, nullptr, 0, plaintext.data(), cipherSize, &plainSize, 0)) || plainSize != cipherSize || (plainSize % sizeof(WCHAR)) != 0) goto cleanup;
+        if (!BCRYPT_SUCCESS(BCryptDecrypt(aesKey, const_cast<PUCHAR>(cipher), cipherSize,
+            &authInfo, nullptr, 0, plaintext.data(), cipherSize, &plainSize, 0)) ||
+            plainSize != cipherSize || (requireUtf16 && (plainSize % sizeof(WCHAR)) != 0)) goto cleanup;
     }
     success = !plaintext.empty();
 cleanup:
@@ -174,6 +183,16 @@ cleanup:
     if (!keyObject.empty()) SecureZeroMemory(keyObject.data(), keyObject.size());
     if (!success && !plaintext.empty()) { SecureZeroMemory(plaintext.data(), plaintext.size()); plaintext.clear(); }
     return success;
+}
+
+static bool UnwrapTpmCredential(const BYTE* blob, DWORD blobSize, std::vector<BYTE>& plaintext)
+{
+    return UnwrapTpmBlob(blob, blobSize, L"TetherCredentialVaultWrappingKey_TPM", true, plaintext);
+}
+
+static bool UnwrapTpmFallbackAuth(const BYTE* blob, DWORD blobSize, std::vector<BYTE>& plaintext)
+{
+    return UnwrapTpmBlob(blob, blobSize, L"TetherFallbackAuthWrappingKey_TPM", false, plaintext);
 }
 
 static bool IsTrustedKernelObjectOwner(HANDLE hObject)
@@ -359,7 +378,7 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     _rgFieldStatePairs[SFI_SUBMIT_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     _rgFieldStatePairs[SFI_LOGONSTATUS_TEXT].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_HIDDEN;
-    _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
+    _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
 
     // Determine initial service and phone connection status synchronously
     bool isServiceRunning = false;
@@ -409,7 +428,12 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Unlock", &_rgFieldStrings[SFI_SUBMIT_BUTTON]);
     if (SUCCEEDED(hr)) hr = SHStrDupW(pszInitialStatus, &_rgFieldStrings[SFI_LOGONSTATUS_TEXT]);
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Send unlock prompt to phone", &_rgFieldStrings[SFI_UNLOCK_PROMPT_BUTTON]);
-    if (SUCCEEDED(hr)) hr = SHStrDupW(!isServiceRunning ? L"Start Tether Service" : L"Restart Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
+    if (SUCCEEDED(hr)) hr = SHStrDupW(L"Start Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
+
+    if (!isServiceRunning)
+    {
+        _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
+    }
 
     if (isPhoneConnected)
     {
@@ -1165,21 +1189,13 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
                 RegQueryValueExW(hKeySecrets, L"MasterAuthPayload", nullptr, &dwType, encryptedPayload, &dwEncSize);
             }
 
-            if (dwEncSize > 0)
+            if (dwEncSize > 0 && dwEncSize <= sizeof(encryptedPayload))
             {
-                DATA_BLOB dataIn = { dwEncSize, encryptedPayload };
-                DATA_BLOB dataOut = { 0 };
-                BYTE entropyBytes[] = "Tether_System_Bound_Vault_v1";
-                DATA_BLOB entropyBlob = { sizeof(entropyBytes) - 1, entropyBytes };
-
-                // This DPAPI payload is only the salted fallback-authentication verifier, never the Windows account password.
-                if (CryptUnprotectData(&dataIn, nullptr, &entropyBlob, nullptr, nullptr,
-                    CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE, &dataOut))
-                {
-                    verified = VerifyFallbackCredentialPBKDF2(pszEntered, dataOut.pbData, dataOut.cbData, selectedMethod);
-                    SecureZeroMemory(dataOut.pbData, dataOut.cbData);
-                    LocalFree(dataOut.pbData);
-                }
+                std::vector<BYTE> verifier;
+                if (UnwrapTpmFallbackAuth(encryptedPayload, dwEncSize, verifier))
+                    verified = VerifyFallbackCredentialPBKDF2(pszEntered, verifier.data(),
+                        static_cast<DWORD>(verifier.size()), selectedMethod);
+                if (!verifier.empty()) SecureZeroMemory(verifier.data(), verifier.size());
                 SecureZeroMemory(encryptedPayload, sizeof(encryptedPayload));
             }
             RegCloseKey(hKeySecrets);
@@ -1385,14 +1401,8 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
         else if (!isPhoneConnected)
         {
             _SetStatusText(L"Phone: Disconnected");
-            CoTaskMemFree(_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-            SHStrDupW(L"Restart Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-            pEvents->SetFieldString(this, SFI_SERVICE_ACTION_BUTTON, L"Restart Tether Service");
-            pEvents->SetFieldInteractiveState(this, SFI_SERVICE_ACTION_BUTTON, CPFIS_NONE);
-            if (currentMethod == TAM_PHONE_APP)
-            {
-                pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
-            }
+            _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
+            pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_HIDDEN);
 
             _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_HIDDEN;
             pEvents->SetFieldState(this, SFI_UNLOCK_PROMPT_BUTTON, CPFS_HIDDEN);
@@ -1400,13 +1410,10 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
         else
         {
             _SetStatusText(L"Phone: Connected");
-            CoTaskMemFree(_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-            SHStrDupW(L"Restart Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-            pEvents->SetFieldString(this, SFI_SERVICE_ACTION_BUTTON, L"Restart Tether Service");
-            pEvents->SetFieldInteractiveState(this, SFI_SERVICE_ACTION_BUTTON, CPFIS_NONE);
+            _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
+            pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_HIDDEN);
             if (currentMethod == TAM_PHONE_APP)
             {
-                pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
                 _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
                 pEvents->SetFieldState(this, SFI_UNLOCK_PROMPT_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
             }
@@ -1455,30 +1462,16 @@ void CTetherCredential::_PerformServiceActionAsync()
                     SC_HANDLE hSCM = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
                     if (hSCM)
                     {
-                        SC_HANDLE hSvc = OpenServiceW(hSCM, L"TetherCommService", SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP);
+                        // Never stop or restart a running SYSTEM service from the unauthenticated logon desktop.
+                        // Only allow starting TetherCommService if it is currently stopped.
+                        SC_HANDLE hSvc = OpenServiceW(hSCM, L"TetherCommService", SERVICE_QUERY_STATUS | SERVICE_START);
                         if (hSvc)
                         {
                             SERVICE_STATUS_PROCESS ssp = {};
                             DWORD bytesNeeded = 0;
-                            if (QueryServiceStatusEx(hSvc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &bytesNeeded))
-                            {
-                                if (ssp.dwCurrentState != SERVICE_STOPPED && ssp.dwCurrentState != SERVICE_STOP_PENDING)
-                                {
-                                    SERVICE_STATUS stopStatus = {};
-                                    ControlService(hSvc, SERVICE_CONTROL_STOP, &stopStatus);
-                                    for (int i = 0; i < 20; i++)
-                                    {
-                                        if (!pThis->_isValid.load()) break;
-                                        Sleep(250);
-                                        if (QueryServiceStatusEx(hSvc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &bytesNeeded))
-                                        {
-                                            if (ssp.dwCurrentState == SERVICE_STOPPED) break;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (pThis->_isValid.load())
+                            if (QueryServiceStatusEx(hSvc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &bytesNeeded) &&
+                                ssp.dwCurrentState == SERVICE_STOPPED &&
+                                pThis->_isValid.load())
                             {
                                 StartServiceW(hSvc, 0, nullptr);
                                 for (int i = 0; i < 20; i++)
@@ -1519,6 +1512,7 @@ void CTetherCredential::_PerformServiceActionAsync()
 
     if (!queued)
     {
+        _fServiceActionInProgress.store(false);
         this->Release();
         delete ctx;
     }
@@ -1537,11 +1531,12 @@ HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
     {
         if (dwFieldID == SFI_SERVICE_ACTION_BUTTON)
         {
+            if (_fServiceRunning.load())
+                return S_OK;
             if (_fServiceActionInProgress.exchange(true))
                 return S_OK;
 
-            bool isRestart = _fServiceRunning.load();
-            _SetStatusText(isRestart ? L"Restarting Tether service..." : L"Starting Tether service...");
+            _SetStatusText(L"Starting Tether service...");
             if (_pCredProvCredentialEvents)
             {
                 _pCredProvCredentialEvents->SetFieldInteractiveState(this, SFI_SERVICE_ACTION_BUTTON, CPFIS_DISABLED);

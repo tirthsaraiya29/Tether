@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.FileTransfer;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 using Xunit;
 
 namespace Tether.LinuxTests;
@@ -223,49 +224,50 @@ public class FileTransferTests
     }
 
     [Fact]
-    public void FileTransferServer_VerifyClientProofSignature_ValidatesEcdsaP256()
+    public void FileTransferServer_VerifyClientProofSignature_ValidatesMlDsa87()
     {
-        using var phoneKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
-        byte[] phoneSpki = phoneKey.ExportSubjectPublicKeyInfo();
-        string phoneSpkiBase64 = Convert.ToBase64String(phoneSpki);
+        byte[] seed = MlDsa87Signature.GenerateSeed();
+        byte[] publicKey = MlDsa87Signature.GetPublicKey(seed);
+        try
+        {
+            string publicKeyBase64 = Convert.ToBase64String(publicKey);
+            byte[] challenge = System.Text.Encoding.UTF8.GetBytes("TETHER-FILE-PROOF-v1:token_abc123:1700000000:host-pqc-key");
+            byte[] signature = MlDsa87Signature.Sign(seed, challenge);
+            string signatureBase64 = Convert.ToBase64String(signature);
 
-        string challenge = "token_abc123:1700000000:win_spki_base64";
-        byte[] challengeBytes = System.Text.Encoding.UTF8.GetBytes(challenge);
+            Assert.True(LinuxFileTransferServer.VerifyClientProofSignature(publicKeyBase64, challenge, signatureBase64));
 
-        byte[] signature = phoneKey.SignData(challengeBytes, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.Rfc3279DerSequence);
-        string sigBase64 = Convert.ToBase64String(signature);
+            byte[] tampered = System.Text.Encoding.UTF8.GetBytes("TETHER-FILE-PROOF-v1:token_abc123:1700000001:host-pqc-key");
+            Assert.False(LinuxFileTransferServer.VerifyClientProofSignature(publicKeyBase64, tampered, signatureBase64));
 
-        // Production method LinuxFileTransferServer.VerifyClientProofSignature must succeed with matching key
-        bool verified = LinuxFileTransferServer.VerifyClientProofSignature(phoneSpkiBase64, challengeBytes, sigBase64);
-        Assert.True(verified);
-
-        // Production method must reject tampered data
-        byte[] tamperedData = System.Text.Encoding.UTF8.GetBytes(challenge + "_tampered");
-        bool tamperedVerified = LinuxFileTransferServer.VerifyClientProofSignature(phoneSpkiBase64, tamperedData, sigBase64);
-        Assert.False(tamperedVerified);
-
-        // Production method must reject signature with mismatched key
-        using var otherKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
-        string otherSpkiBase64 = Convert.ToBase64String(otherKey.ExportSubjectPublicKeyInfo());
-        bool wrongKeyVerified = LinuxFileTransferServer.VerifyClientProofSignature(otherSpkiBase64, challengeBytes, sigBase64);
-        Assert.False(wrongKeyVerified);
+            byte[] otherSeed = MlDsa87Signature.GenerateSeed();
+            try
+            {
+                string otherPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(otherSeed));
+                Assert.False(LinuxFileTransferServer.VerifyClientProofSignature(otherPublicKey, challenge, signatureBase64));
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(otherSeed);
+            }
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(signature);
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(seed);
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(publicKey);
+        }
     }
 
     [Fact]
-    public void FileTransferServer_VerifyClientProofSignature_AcceptsIeeeP1363Format()
+    public void FileTransferServer_VerifyClientProofSignature_RejectsLegacyEcdsaProof()
     {
-        using var phoneKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
-        byte[] phoneSpki = phoneKey.ExportSubjectPublicKeyInfo();
-        string phoneSpkiBase64 = Convert.ToBase64String(phoneSpki);
+        using var legacyKey = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        string legacySpki = Convert.ToBase64String(legacyKey.ExportSubjectPublicKeyInfo());
+        byte[] challenge = System.Text.Encoding.UTF8.GetBytes("TETHER-FILE-PROOF-v1:legacy");
+        byte[] legacySignature = legacyKey.SignData(challenge, System.Security.Cryptography.HashAlgorithmName.SHA256,
+            System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
-        string challenge = "token_xyz789:1700000000:win_spki_base64";
-        byte[] challengeBytes = System.Text.Encoding.UTF8.GetBytes(challenge);
-
-        // Sign using IEEE P1363 format (raw r || s)
-        byte[] signatureP1363 = phoneKey.SignData(challengeBytes, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        string sigBase64 = Convert.ToBase64String(signatureP1363);
-
-        bool verified = LinuxFileTransferServer.VerifyClientProofSignature(phoneSpkiBase64, challengeBytes, sigBase64);
-        Assert.True(verified);
+        Assert.False(LinuxFileTransferServer.VerifyClientProofSignature(legacySpki, challenge, Convert.ToBase64String(legacySignature)));
     }
 }

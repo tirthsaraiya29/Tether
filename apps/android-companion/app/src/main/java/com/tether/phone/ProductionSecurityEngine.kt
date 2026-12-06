@@ -3,6 +3,7 @@ package com.tether.phone
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
@@ -10,6 +11,7 @@ import android.util.Log
 import java.io.File
 import androidx.biometric.BiometricPrompt
 import java.security.KeyStore
+import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.KeyPairGenerator
@@ -19,8 +21,15 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKeyFactory
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.bouncycastle.crypto.params.MLDSAParameters
+import org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters
+import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters
+import org.bouncycastle.crypto.params.ParametersWithRandom
+import org.bouncycastle.crypto.signers.MLDSASigner
+import java.security.SecureRandom
 import javax.security.auth.x500.X500Principal
 
 sealed class PinnedKeyResult {
@@ -47,9 +56,12 @@ class ProductionSecurityEngine {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val PREFS_NAME = "tether_secure_prefs"
         private const val PINNED_WINDOWS_KEY_PREF = "pinned_windows_public_key_enc"
+        private const val PINNED_HOST_PQC_KEY_PREF = "pinned_host_pqc_public_key_enc"
+        private const val PQC_IDENTITY_SEED_PREF = "pqc_identity_seed_enc"
+        private const val PQC_IDENTITY_PUBLIC_PREF = "pqc_identity_public"
         private const val SECURITY_MIGRATION_VERSION_KEY = "security_migration_version"
         private const val FRESH_PAIRING_REQUIRED_KEY = "fresh_pairing_required"
-        private const val CURRENT_SECURITY_MIGRATION_VERSION = 2
+        private const val CURRENT_SECURITY_MIGRATION_VERSION = 3
 
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
@@ -70,6 +82,31 @@ class ProductionSecurityEngine {
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
     }
 
+    /**
+     * Key aliases are not proof of hardware protection. Verify every private/secret key before
+     * use so restored, tampered, or stale software-backed aliases cannot bypass StrongBox policy.
+     * Android 12+ exposes the StrongBox security level explicitly. Older supported releases can
+     * only prove hardware backing through KeyInfo.isInsideSecureHardware; key generation itself
+     * still requests StrongBox with no fallback.
+     */
+    private fun verifyStrongBoxKey(key: java.security.Key, alias: String) {
+        val info: KeyInfo = when (key) {
+            is SecretKey -> SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+                .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            is PrivateKey -> KeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+                .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            else -> throw SecurityException("Unsupported AndroidKeyStore key type for $alias.")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val securityLevel = info.getSecurityLevel()
+            if (securityLevel != KeyProperties.SECURITY_LEVEL_STRONGBOX) {
+                throw SecurityException("$alias is not protected by StrongBox (security level $securityLevel).")
+            }
+        } else if (!info.isInsideSecureHardware()) {
+            throw SecurityException("$alias is not hardware-backed; Tether refuses software key fallback.")
+        }
+    }
+
     /** StrongBox is mandatory. There is no TEE/software fallback for Tether-managed keys. */
     private fun <T> generateWithStrongBox(generate: (useStrongBox: Boolean) -> T): T {
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -79,9 +116,9 @@ class ProductionSecurityEngine {
     }
 
     /**
-     * One-time v1.2.5 migration. Removes only the explicitly obsolete v1 host identity
-     * alias, the encrypted PC pin, and cached state for the previous PC. Current v2
-     * identity/storage keys and the active biometric unlock key are preserved.
+     * One-time v2.0.0 PQ identity migration. Retires the previous host pin and old identity
+     * aliases, rotates the local PQ identity seed, and clears cached state tied to prior trust.
+     * StrongBox storage and the active biometric unlock key remain mandatory.
      */
     fun applyFreshPairingMigration(context: Context): Boolean = synchronized(keyCacheLock) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -91,7 +128,7 @@ class ProductionSecurityEngine {
 
         keyStore.load(null)
         val hadLegacyIdentity = keyStore.containsAlias(LEGACY_EC_IDENTITY_ALIAS)
-        val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || hadLegacyIdentity
+        val hadPreviousTrust = prefs.contains(PINNED_WINDOWS_KEY_PREF) || prefs.contains(PINNED_HOST_PQC_KEY_PREF) || hadLegacyIdentity
         if (hadLegacyIdentity) keyStore.deleteEntry(LEGACY_EC_IDENTITY_ALIAS)
         if (keyStore.containsAlias("TetherIdentityKey_v1")) keyStore.deleteEntry("TetherIdentityKey_v1")
         if (keyStore.containsAlias("TetherUnlockKey_v1")) keyStore.deleteEntry("TetherUnlockKey_v1")
@@ -118,6 +155,9 @@ class ProductionSecurityEngine {
 
         val committed = prefs.edit()
             .remove(PINNED_WINDOWS_KEY_PREF)
+            .remove(PINNED_HOST_PQC_KEY_PREF)
+            .remove(PQC_IDENTITY_SEED_PREF)
+            .remove(PQC_IDENTITY_PUBLIC_PREF)
             .remove("saved_host_ip")
             .remove("laptop_power_state")
             .remove("last_power_command")
@@ -200,7 +240,7 @@ class ProductionSecurityEngine {
         }
 
         if (!keyStore.containsAlias(EC_IDENTITY_ALIAS)) {
-            Log.i(TAG, "Generating new hardware-backed EC identity key pair in AndroidKeyStore...")
+            Log.i(TAG, "Generating new StrongBox-backed EC transport identity key pair...")
             val kpg = KeyPairGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_EC,
                 ANDROID_KEYSTORE,
@@ -230,14 +270,14 @@ class ProductionSecurityEngine {
                 kpg.initialize(createSpec(useStrongBox = useStrongBox))
                 kpg.generateKeyPair()
             }
-            Log.i(TAG, "EC identity key pair created in AndroidKeyStore (StrongBox preferred when available).")
+            Log.i(TAG, "EC transport identity key pair created in StrongBox-backed AndroidKeyStore.")
             cachedPublicKeyBytes = null
         }
     }
 
     private fun ensureStorageKeyExists(): Unit = synchronized(keyCacheLock) {
         if (!keyStore.containsAlias(STORAGE_KEY_ALIAS)) {
-            Log.i(TAG, "Generating hardware AES-256 storage key in AndroidKeyStore...")
+            Log.i(TAG, "Generating StrongBox-backed AES-256 storage key...")
             val keyGenerator = KeyGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_AES,
                 ANDROID_KEYSTORE,
@@ -263,7 +303,7 @@ class ProductionSecurityEngine {
                 keyGenerator.init(createStorageSpec(useStrongBox = useStrongBox))
                 keyGenerator.generateKey()
             }
-            Log.i(TAG, "AES-256 storage key created in AndroidKeyStore (StrongBox preferred when available).")
+            Log.i(TAG, "AES-256 storage key created in StrongBox-backed AndroidKeyStore.")
         }
     }
 
@@ -271,12 +311,18 @@ class ProductionSecurityEngine {
 
     private fun loadStorageKey(): SecretKey {
         ensureStorageKeyExists()
-        return keyStore.getKey(STORAGE_KEY_ALIAS, null) as SecretKey
+        val key = keyStore.getKey(STORAGE_KEY_ALIAS, null) as? SecretKey
+            ?: throw SecurityException("StrongBox storage key is unavailable.")
+        verifyStrongBoxKey(key, STORAGE_KEY_ALIAS)
+        return key
     }
 
     fun getIdentityPrivateKey(): PrivateKey {
         ensureIdentityKeyPairExists()
-        return keyStore.getKey(EC_IDENTITY_ALIAS, null) as PrivateKey
+        val key = keyStore.getKey(EC_IDENTITY_ALIAS, null) as? PrivateKey
+            ?: throw SecurityException("StrongBox transport identity private key is unavailable.")
+        verifyStrongBoxKey(key, EC_IDENTITY_ALIAS)
+        return key
     }
 
     /**
@@ -335,6 +381,9 @@ class ProductionSecurityEngine {
 
     fun getUnlockPublicKeyBytes(): ByteArray {
         ensureUnlockKeyPairExists()
+        val privateKey = keyStore.getKey(UNLOCK_KEY_ALIAS, null) as? PrivateKey
+            ?: throw SecurityException("StrongBox biometric unlock private key is unavailable.")
+        verifyStrongBoxKey(privateKey, UNLOCK_KEY_ALIAS)
         val cert = keyStore.getCertificate(UNLOCK_KEY_ALIAS) as? X509Certificate
             ?: throw IllegalStateException("Unlock key certificate is unavailable")
         return cert.publicKey.encoded
@@ -356,6 +405,7 @@ class ProductionSecurityEngine {
             ensureUnlockKeyPairExists()
             val privateKey = keyStore.getKey(UNLOCK_KEY_ALIAS, null) as? PrivateKey
                 ?: return null
+            verifyStrongBoxKey(privateKey, UNLOCK_KEY_ALIAS)
 
             val signature = Signature.getInstance("SHA256withECDSA")
             signature.initSign(privateKey)
@@ -411,8 +461,7 @@ class ProductionSecurityEngine {
     fun createSignatureCryptoObject(): BiometricPrompt.CryptoObject? {
         return try {
             ensureIdentityKeyPairExists()
-            val privateKey = keyStore.getKey(EC_IDENTITY_ALIAS, null) as? PrivateKey
-                ?: return null
+            val privateKey = getIdentityPrivateKey()
             val signature = Signature.getInstance("SHA256withECDSA")
             signature.initSign(privateKey)
             BiometricPrompt.CryptoObject(signature)
@@ -428,6 +477,118 @@ class ProductionSecurityEngine {
         signature.initSign(privateKey)
         signature.update(data)
         return signature.sign()
+    }
+
+    /**
+     * The ML-DSA private seed is never stored in plaintext. It is encrypted by the
+     * StrongBox-backed AES storage key and only decrypted for the duration of a signature.
+     * A missing or mismatched half of the key record is corruption, not permission to rotate
+     * identity silently (which could otherwise hide trust-store tampering).
+     */
+    private fun loadOrCreatePqcIdentity(context: Context): Pair<ByteArray, ByteArray> = synchronized(keyCacheLock) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val encodedSeed = prefs.getString(PQC_IDENTITY_SEED_PREF, null)
+        val encodedPublic = prefs.getString(PQC_IDENTITY_PUBLIC_PREF, null)
+        if (encodedSeed.isNullOrBlank() && encodedPublic.isNullOrBlank()) {
+            val seed = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            try {
+                val publicKey = MlDsa87Identity.publicKey(seed)
+                val encryptedSeed = encryptBytes(seed)
+                val publicB64 = Base64.encodeToString(publicKey, Base64.NO_WRAP)
+                if (!prefs.edit()
+                        .putString(PQC_IDENTITY_SEED_PREF, encryptedSeed)
+                        .putString(PQC_IDENTITY_PUBLIC_PREF, publicB64)
+                        .commit()) {
+                    publicKey.fill(0)
+                    throw IllegalStateException("Could not persist the StrongBox-protected ML-DSA-87 identity.")
+                }
+                val readBackSeed = decryptString(prefs.getString(PQC_IDENTITY_SEED_PREF, null))
+                    ?: throw SecurityException("ML-DSA-87 identity seed failed secure-storage read-back.")
+                try {
+                    val readBackPublic = MlDsa87Identity.publicKey(readBackSeed)
+                    try {
+                        if (!MessageDigest.isEqual(readBackPublic, publicKey))
+                            throw SecurityException("ML-DSA-87 identity read-back did not match its public key.")
+                    } finally { readBackPublic.fill(0) }
+                } finally { readBackSeed.fill(0) }
+                return@synchronized Pair(seed, publicKey)
+            } catch (e: Exception) {
+                seed.fill(0)
+                throw e
+            }
+        }
+
+        if (encodedSeed.isNullOrBlank() || encodedPublic.isNullOrBlank())
+            throw SecurityException("Stored ML-DSA-87 identity is incomplete; explicit recovery and re-pairing are required.")
+
+        val seed = decryptString(encodedSeed)
+            ?: throw SecurityException("StrongBox could not unwrap the stored ML-DSA-87 identity seed.")
+        if (seed.size != 32) {
+            seed.fill(0)
+            throw SecurityException("Stored ML-DSA-87 identity seed has an invalid length.")
+        }
+        val storedPublic = try { Base64.decode(encodedPublic, Base64.NO_WRAP) }
+            catch (e: IllegalArgumentException) {
+                seed.fill(0)
+                throw SecurityException("Stored ML-DSA-87 public key is malformed.", e)
+            }
+        val derivedPublic = try { MlDsa87Identity.publicKey(seed) }
+            catch (e: Exception) {
+                seed.fill(0)
+                storedPublic.fill(0)
+                throw e
+            }
+        if (!MessageDigest.isEqual(derivedPublic, storedPublic)) {
+            seed.fill(0)
+            derivedPublic.fill(0)
+            storedPublic.fill(0)
+            throw SecurityException("Stored ML-DSA-87 public key does not match the hardware-protected private seed.")
+        }
+        derivedPublic.fill(0)
+        Pair(seed, storedPublic)
+    }
+
+    fun getPqcIdentityPublicKeyBytes(context: Context): ByteArray {
+        val (seed, publicKey) = loadOrCreatePqcIdentity(context)
+        seed.fill(0)
+        return publicKey
+    }
+
+    fun signWithPqcIdentityKey(context: Context, data: ByteArray): ByteArray {
+        val (seed, publicKey) = loadOrCreatePqcIdentity(context)
+        publicKey.fill(0)
+        try { return MlDsa87Identity.sign(seed, data) }
+        finally { seed.fill(0) }
+    }
+
+    fun getPinnedPqcKey(context: Context): ByteArray? = synchronized(keyCacheLock) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val encoded = prefs.getString(PINNED_HOST_PQC_KEY_PREF, null) ?: return@synchronized null
+        val key = decryptString(encoded)
+            ?: throw SecurityException("Pinned host ML-DSA-87 key cannot be decrypted.")
+        if (key.size != MlDsa87Identity.PUBLIC_KEY_SIZE) {
+            key.fill(0)
+            throw SecurityException("Pinned host ML-DSA-87 key has an invalid length.")
+        }
+        key
+    }
+
+    fun storePinnedPqcKeySecurely(context: Context, publicKey: ByteArray): Boolean = synchronized(keyCacheLock) {
+        if (publicKey.size != MlDsa87Identity.PUBLIC_KEY_SIZE) return@synchronized false
+        try {
+            val encoded = encryptBytes(publicKey)
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.edit().putString(PINNED_HOST_PQC_KEY_PREF, encoded).commit())
+                return@synchronized false
+            val readBack = getPinnedPqcKey(context) ?: return@synchronized false
+            try {
+                if (!MessageDigest.isEqual(readBack, publicKey)) return@synchronized false
+            } finally { readBack.fill(0) }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to persist pinned host ML-DSA-87 key.", e)
+            false
+        }
     }
 
     fun getIdentityCertificate(): X509Certificate {
@@ -561,7 +722,7 @@ class ProductionSecurityEngine {
     fun clearPinnedKey(context: Context) = synchronized(keyCacheLock) {
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().remove(PINNED_WINDOWS_KEY_PREF).apply()
+            prefs.edit().remove(PINNED_WINDOWS_KEY_PREF).remove(PINNED_HOST_PQC_KEY_PREF).apply()
             cachedPinnedKeyBytes = null
             cachedPinnedKeyResult = PinnedKeyResult.Unprovisioned
             pinnedKeyLoaded = false

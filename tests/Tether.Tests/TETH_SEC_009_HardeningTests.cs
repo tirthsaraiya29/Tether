@@ -89,7 +89,8 @@ public class TETH_SEC_009_HardeningTests
     {
         // The PIN must be a PAKE password, not the input to an offline-verifiable KDF proof.
         Assert.Equal("JPAKE-v1", PakeProtocol.Version);
-        Assert.Equal("TETHER-PAIRING-JPAKE-v4", PakeProtocol.AuthKeyDomain);
+        // Domain separation is versioned with the current PQC-first pairing suite.
+        Assert.Equal("TETHER-PAIRING-JPAKE-v5-CNSA2-MLKEM1024-MLDSA87", PakeProtocol.AuthKeyDomain);
     }
 
     // ---- F03: local UI token storage ----
@@ -101,7 +102,7 @@ public class TETH_SEC_009_HardeningTests
         Directory.CreateDirectory(dir);
         try
         {
-            var store = new TokenStore(dir);
+            var store = new TokenStore(dir, null, FallbackCredentialTestProtector.Wrap, FallbackCredentialTestProtector.Unwrap);
             string token = store.GetOrCreateLocalUiToken();
 
             string file = Path.Combine(dir, "local_ui_token.dat");
@@ -109,7 +110,7 @@ public class TETH_SEC_009_HardeningTests
             byte[] raw = File.ReadAllBytes(file);
             Assert.DoesNotContain(token, Encoding.UTF8.GetString(raw));
 
-            Assert.True(LocalUiTokenFile.TryReadToken(file, out var record));
+            Assert.True(LocalUiTokenFile.TryReadTokenForTesting(file, out var record, FallbackCredentialTestProtector.Unwrap));
             Assert.Equal(token, record!.Token);
             Assert.True(record.ExpiresUtc - DateTimeOffset.UtcNow > TimeSpan.FromDays(6));
 

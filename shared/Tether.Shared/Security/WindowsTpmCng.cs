@@ -2,6 +2,8 @@ using System;
 using System.Buffers.Binary;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace Tether.Shared.Security;
 
@@ -11,6 +13,10 @@ public static class WindowsTpmCng
 {
     private const string TrustWrappingKeyName = "TetherTrustWrappingKey_TPM";
     private const string CredentialWrappingKeyName = "TetherCredentialVaultWrappingKey_TPM";
+    private const string PqcIdentityWrappingKeyName = "TetherPqcIdentityWrappingKey_TPM";
+    private const string FallbackAuthWrappingKeyName = "TetherFallbackAuthWrappingKey_TPM";
+    private const string PanicIntegrityWrappingKeyName = "TetherPanicIntegrityWrappingKey_TPM";
+    private const string LocalUiTokenWrappingKeyName = "TetherLocalUiTokenWrappingKey_TPM";
     private static readonly byte[] Magic = "T2WN"u8.ToArray();
     private static readonly object KeyGate = new();
 
@@ -18,9 +24,17 @@ public static class WindowsTpmCng
     public static byte[] UnwrapSecret(byte[] blob, bool machineKey = true) => UnwrapSecretWithKey(blob, machineKey, TrustWrappingKeyName);
     public static byte[] WrapCredential(byte[] plaintext) => WrapSecretWithKey(plaintext, true, CredentialWrappingKeyName);
     public static byte[] UnwrapCredential(byte[] blob) => UnwrapSecretWithKey(blob, true, CredentialWrappingKeyName);
+    public static byte[] WrapPqcIdentitySeed(byte[] seed) => WrapSecretWithKey(seed, true, PqcIdentityWrappingKeyName);
+    public static byte[] UnwrapPqcIdentitySeed(byte[] blob) => UnwrapSecretWithKey(blob, true, PqcIdentityWrappingKeyName);
+    public static byte[] WrapFallbackAuth(byte[] payload) => WrapSecretWithKey(payload, true, FallbackAuthWrappingKeyName);
+    public static byte[] UnwrapFallbackAuth(byte[] blob) => UnwrapSecretWithKey(blob, true, FallbackAuthWrappingKeyName);
+    public static byte[] WrapPanicIntegrityKey(byte[] key) => WrapSecretWithKey(key, true, PanicIntegrityWrappingKeyName);
+    public static byte[] UnwrapPanicIntegrityKey(byte[] blob) => UnwrapSecretWithKey(blob, true, PanicIntegrityWrappingKeyName);
+    public static byte[] WrapLocalUiToken(byte[] token) => WrapSecretWithKey(token, true, LocalUiTokenWrappingKeyName, allowInteractiveUse: true);
+    public static byte[] UnwrapLocalUiToken(byte[] blob) => UnwrapSecretWithKey(blob, true, LocalUiTokenWrappingKeyName);
     public static bool IsTpmWrapped(byte[]? blob) => blob is { Length: > 32 } && blob.AsSpan(0, Magic.Length).SequenceEqual(Magic);
 
-    private static byte[] WrapSecretWithKey(byte[] plaintext, bool machineKey, string keyName)
+    private static byte[] WrapSecretWithKey(byte[] plaintext, bool machineKey, string keyName, bool allowInteractiveUse = false)
     {
         ArgumentNullException.ThrowIfNull(plaintext);
         if (plaintext.Length == 0) throw new ArgumentException("Secret cannot be empty.", nameof(plaintext));
@@ -29,7 +43,7 @@ public static class WindowsTpmCng
         try
         {
             using (var aes = new AesGcm(dek, 16)) aes.Encrypt(nonce, plaintext, cipher, tag);
-            using var tpmRsa = OpenOrCreateTpmWrappingKey(machineKey, keyName);
+            using var tpmRsa = OpenOrCreateTpmWrappingKey(machineKey, keyName, allowInteractiveUse);
             wrappedDek = tpmRsa.Encrypt(dek, RSAEncryptionPadding.OaepSHA256);
             byte[] output = new byte[Magic.Length + 4 + wrappedDek.Length + 12 + 16 + cipher.Length];
             Buffer.BlockCopy(Magic, 0, output, 0, Magic.Length);
@@ -78,13 +92,19 @@ public static class WindowsTpmCng
         }
     }
 
-    private static RSACng OpenOrCreateTpmWrappingKey(bool machineKey, string keyName)
+    private static RSACng OpenOrCreateTpmWrappingKey(bool machineKey, string keyName, bool allowInteractiveUse = false)
     {
         lock (KeyGate)
         {
             var options = machineKey ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None;
             if (CngKey.Exists(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options))
-                return new RSACng(CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options));
+            {
+                var existing = CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options);
+                EnsureNonExportable(existing);
+                if (allowInteractiveUse) SetLocalUiTokenKeyAcl(existing);
+                else if (machineKey) SetMachineAdminOnlyKeyAcl(existing);
+                return new RSACng(existing);
+            }
             var creation = new CngKeyCreationParameters
             {
                 Provider = CngProvider.MicrosoftPlatformCryptoProvider,
@@ -93,7 +113,89 @@ public static class WindowsTpmCng
                 KeyCreationOptions = machineKey ? CngKeyCreationOptions.MachineKey : CngKeyCreationOptions.None
             };
             creation.Parameters.Add(new CngProperty("Length", BitConverter.GetBytes(2048), CngPropertyOptions.None));
-            return new RSACng(CngKey.Create(CngAlgorithm.Rsa, keyName, creation));
+            var created = CngKey.Create(CngAlgorithm.Rsa, keyName, creation);
+            if (allowInteractiveUse) SetLocalUiTokenKeyAcl(created);
+            else if (machineKey) SetMachineAdminOnlyKeyAcl(created);
+            return new RSACng(created);
+        }
+    }
+
+    private static void SetMachineAdminOnlyKeyAcl(CngKey key)
+    {
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var dacl = new RawAcl(GenericAcl.AclRevision, 2);
+        dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, systemSid, isCallback: false, opaque: null));
+        dacl.InsertAce(1, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, adminSid, isCallback: false, opaque: null));
+        var descriptor = new RawSecurityDescriptor(
+            ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative,
+            systemSid, null, null, dacl);
+        byte[] descriptorBytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(descriptorBytes, 0);
+        try
+        {
+            key.SetProperty(new CngProperty("Security Descr", descriptorBytes, CngPropertyOptions.Persist));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(descriptorBytes);
+        }
+    }
+
+    private static void SetLocalUiTokenKeyAcl(CngKey key)
+    {
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var interactiveSid = new SecurityIdentifier(WellKnownSidType.InteractiveSid, null);
+        var dacl = new RawAcl(GenericAcl.AclRevision, 3);
+        dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, systemSid, isCallback: false, opaque: null));
+        dacl.InsertAce(1, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, adminSid, isCallback: false, opaque: null));
+        dacl.InsertAce(2, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)(FileSystemRights.ReadAndExecute), interactiveSid, isCallback: false, opaque: null));
+        var descriptor = new RawSecurityDescriptor(
+            ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative,
+            systemSid, null, null, dacl);
+        byte[] descriptorBytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(descriptorBytes, 0);
+        try
+        {
+            key.SetProperty(new CngProperty("Security Descr", descriptorBytes, CngPropertyOptions.Persist));
+            byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None).GetValue()
+                ?? throw new CryptographicException("TPM local-UI wrapping key security descriptor could not be read back.");
+            bool interactiveAllowed = false;
+            bool systemAllowed = false;
+            bool adminAllowed = false;
+            try
+            {
+                var verified = new RawSecurityDescriptor(readBack, 0);
+                if (verified.DiscretionaryAcl != null)
+                {
+                    foreach (GenericAce ace in verified.DiscretionaryAcl)
+                    {
+                        if (ace is not CommonAce common || common.AceQualifier != AceQualifier.AccessAllowed ||
+                            common.SecurityIdentifier == null) continue;
+                        if (common.SecurityIdentifier.Equals(interactiveSid) &&
+                            (common.AccessMask & (int)FileSystemRights.ReadAndExecute) == (int)FileSystemRights.ReadAndExecute)
+                            interactiveAllowed = true;
+                        if (common.SecurityIdentifier.Equals(systemSid)) systemAllowed = true;
+                        if (common.SecurityIdentifier.Equals(adminSid)) adminAllowed = true;
+                    }
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(readBack);
+            }
+            if (!interactiveAllowed || !systemAllowed || !adminAllowed)
+                throw new CryptographicException("TPM local-UI wrapping key ACL failed read-back verification.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(descriptorBytes);
         }
     }
 
@@ -104,7 +206,18 @@ public static class WindowsTpmCng
             var options = machineKey ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None;
             if (!CngKey.Exists(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options))
                 throw new CryptographicException("The required TPM 2.0 wrapping key is not provisioned.");
-            return new RSACng(CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options));
+            var key = CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options);
+            EnsureNonExportable(key);
+            return new RSACng(key);
+        }
+    }
+
+    private static void EnsureNonExportable(CngKey key)
+    {
+        if (key.ExportPolicy != CngExportPolicies.None)
+        {
+            key.Dispose();
+            throw new CryptographicException("TPM 2.0 wrapping key must be non-exportable.");
         }
     }
 }

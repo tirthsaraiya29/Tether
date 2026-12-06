@@ -1427,7 +1427,9 @@ public class FileTransferServer : IHostedService
                     byte[] actualHash = sha512.ComputeHash(tempStream);
                     string actualHashHex = Convert.ToHexString(actualHash).ToLowerInvariant();
 
-                    if (!string.Equals(expectedHashHex, actualHashHex, StringComparison.OrdinalIgnoreCase))
+                    if (!CryptographicOperations.FixedTimeEquals(
+                            Encoding.ASCII.GetBytes(expectedHashHex.ToLowerInvariant()),
+                            Encoding.ASCII.GetBytes(actualHashHex.ToLowerInvariant())))
                     {
                         _logger.Warning($"SHA-512 check failed for upload to {fullPath}. Expected: {expectedHashHex}, Actual: {actualHashHex}");
                         tempStream.Dispose();

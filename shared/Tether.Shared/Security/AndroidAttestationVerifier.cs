@@ -1,0 +1,667 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Org.BouncyCastle.Asn1;
+using Org.BouncyCastle.X509;
+
+namespace Tether.Shared.Security;
+
+public enum AndroidSecurityLevel
+{
+    Software = 0,
+    TrustedEnvironment = 1,
+    StrongBox = 2
+}
+
+public enum AndroidVerifiedBootState
+{
+    Verified = 0,
+    SelfSigned = 1,
+    Unverified = 2,
+    Failed = 3
+}
+
+public sealed record AndroidAttestationPolicy(
+    string ExpectedPackageName = "com.tether.phone",
+    IReadOnlyCollection<string>? ExpectedSignatureSha256Hex = null,
+    AndroidSecurityLevel MinimumSecurityLevel = AndroidSecurityLevel.StrongBox,
+    bool RequireLockedBootloader = true,
+    bool RequireVerifiedBoot = true,
+    IReadOnlyCollection<byte[]>? TrustedRootCertificatesDer = null,
+    IReadOnlySet<string>? RevokedSerialHexSet = null,
+    bool RequireRevocationList = true,
+    DateTimeOffset? RevocationListIssuedAtUtc = null,
+    TimeSpan? MaxRevocationListAge = null)
+{
+    /// <summary>
+    /// Loads the release-pinned Android signer identity and an automatically maintained
+    /// Google attestation revocation snapshot. Legacy environment overrides remain
+    /// supported for managed deployments, but are not required for normal installations.
+    /// </summary>
+    public static AndroidAttestationPolicy LoadFromEnvironment()
+    {
+        string[] pins = (Environment.GetEnvironmentVariable("TETHER_ANDROID_SIGNING_CERT_SHA256") ?? string.Empty)
+            .Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (pins.Length == 0)
+        {
+            pins = typeof(AndroidAttestationPolicy).Assembly
+                .GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>()
+                .Where(attribute => string.Equals(attribute.Key, "TetherAndroidSigningCertSha256", StringComparison.Ordinal))
+                .Select(attribute => attribute.Value ?? string.Empty)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .ToArray();
+        }
+
+        var snapshot = LoadRevocationSnapshot();
+        if (snapshot.Serials == null)
+        {
+            // Preserve the previous administrator override as a recovery mechanism.
+            string? revocationPath = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_FILE");
+            string? issuedAtText = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_ISSUED_AT_UTC");
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(revocationPath) && Path.IsPathFullyQualified(revocationPath))
+                {
+                    var info = new FileInfo(revocationPath);
+                    if (info.Exists && info.LinkTarget == null &&
+                        (info.Attributes & FileAttributes.ReparsePoint) == 0 && info.Length <= 4 * 1024 * 1024 &&
+                        DateTimeOffset.TryParse(issuedAtText,
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                            out var parsedIssuedAt))
+                    {
+                        snapshot = (AndroidAttestationVerifier.ParseGoogleRevocationListJson(File.ReadAllText(revocationPath, Encoding.UTF8)), parsedIssuedAt);
+                    }
+                }
+            }
+            catch
+            {
+                snapshot = (null, null);
+            }
+        }
+
+        return new AndroidAttestationPolicy(
+            ExpectedSignatureSha256Hex: pins,
+            RevokedSerialHexSet: snapshot.Serials,
+            RevocationListIssuedAtUtc: snapshot.IssuedAt);
+    }
+
+    private const string GoogleAttestationStatusUri = "https://android.googleapis.com/attestation/status";
+    private static TimeSpan RevocationRefreshFallback = TimeSpan.FromHours(6);
+    private static readonly TimeSpan RevocationMaximumAge = TimeSpan.FromHours(24);
+    private static readonly object RevocationCacheGate = new();
+
+    private static (IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) LoadRevocationSnapshot()
+    {
+        lock (RevocationCacheGate)
+        {
+            string cachePath = GetRevocationCachePath();
+            var cached = ReadRevocationCache(cachePath);
+            if (cached.Serials != null && cached.IssuedAt != null &&
+                DateTimeOffset.UtcNow - cached.IssuedAt.Value < RevocationRefreshFallback)
+                return cached;
+
+            try
+            {
+                using var handler = new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false };
+                using var client = new System.Net.Http.HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+                using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, GoogleAttestationStatusUri);
+                request.Headers.UserAgent.ParseAdd("Tether-Android-Attestation/2.0");
+                using var response = client.Send(request);
+                response.EnsureSuccessStatusCode();
+                if (response.Headers.CacheControl?.MaxAge is TimeSpan serverMaxAge)
+                {
+                    // Respect Google's cache guidance while retaining a bounded refresh window.
+                    RevocationRefreshFallback = serverMaxAge < TimeSpan.FromMinutes(1)
+                        ? TimeSpan.FromMinutes(1)
+                        : serverMaxAge > TimeSpan.FromHours(24) ? TimeSpan.FromHours(24) : serverMaxAge;
+                }
+                if (response.Content.Headers.ContentLength is > 4 * 1024 * 1024)
+                    throw new InvalidDataException("Android attestation status response exceeds the 4 MiB limit.");
+
+                byte[] bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                if (bytes.Length == 0 || bytes.Length > 4 * 1024 * 1024)
+                    throw new InvalidDataException("Android attestation status response is empty or too large.");
+
+                string json = Encoding.UTF8.GetString(bytes);
+                var serials = AndroidAttestationVerifier.ParseGoogleRevocationListJson(json);
+                var fetchedAt = DateTimeOffset.UtcNow;
+                try
+                {
+                    WriteRevocationCache(cachePath, json, fetchedAt);
+                }
+                catch
+                {
+                    // The live response is still trustworthy for this process; a failed
+                    // cache write only means the next check must refresh from Google again.
+                }
+                return (serials, fetchedAt);
+            }
+            catch
+            {
+                // A cached snapshot is usable only within the hard freshness window.
+                if (cached.Serials != null && cached.IssuedAt != null &&
+                    DateTimeOffset.UtcNow - cached.IssuedAt.Value <= RevocationMaximumAge)
+                    return cached;
+                return (null, null);
+            }
+        }
+    }
+
+    private static string GetRevocationCachePath()
+    {
+        string root;
+        if (OperatingSystem.IsWindows())
+        {
+            root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (string.IsNullOrWhiteSpace(root)) root = AppContext.BaseDirectory;
+            return Path.Combine(root, "Tether", "Security", "android-attestation-status.json");
+        }
+
+        string? stateHome = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
+        if (string.IsNullOrWhiteSpace(stateHome))
+            stateHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state");
+        return Path.Combine(stateHome, "tether", "security", "android-attestation-status.json");
+    }
+
+    private static (IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) ReadRevocationCache(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.LinkTarget != null ||
+                (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length <= 0 || info.Length > 8 * 1024 * 1024)
+                return (null, null);
+
+            using var document = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            if (!document.RootElement.TryGetProperty("fetchedAtUtc", out var timeElement) ||
+                !DateTimeOffset.TryParse(timeElement.GetString(), out var fetchedAt) ||
+                fetchedAt > DateTimeOffset.UtcNow.AddMinutes(5) ||
+                !document.RootElement.TryGetProperty("status", out var statusElement))
+                return (null, null);
+            return (AndroidAttestationVerifier.ParseGoogleRevocationListJson(statusElement.GetString() ?? string.Empty), fetchedAt.ToUniversalTime());
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static void WriteRevocationCache(string path, string json, DateTimeOffset fetchedAt)
+    {
+        string? directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        Directory.CreateDirectory(directory);
+        string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            string payload = JsonSerializer.Serialize(new { fetchedAtUtc = fetchedAt.ToString("O"), status = json });
+            using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                writer.Write(payload);
+            if (File.Exists(path))
+            {
+                var existing = new FileInfo(path);
+                if (existing.LinkTarget != null || (existing.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Refusing to replace a linked Android attestation cache.");
+                File.Move(temporaryPath, path, true);
+            }
+            else
+            {
+                File.Move(temporaryPath, path);
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); } catch { }
+        }
+    }
+}
+
+/// <summary>
+/// Thread-safe, per-session attestation state shared by Windows and Linux hosts.
+/// Ensures concurrent attestation updates and authorization checks cannot race.
+/// </summary>
+public sealed class SessionAttestationState
+{
+    public static readonly TimeSpan DefaultLifetime = TimeSpan.FromHours(1);
+
+    private readonly object _gate = new();
+    private bool _isAttested;
+    private bool _hasFailed;
+    private DateTimeOffset _expiresUtc;
+    private AndroidSecurityLevel _securityLevel = AndroidSecurityLevel.Software;
+    private string _lastReason = "Not attested";
+
+    public void RecordResult(AndroidAttestationResult result, TimeSpan? lifetime = null, DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            if (result.IsValid)
+            {
+                _isAttested = true;
+                _hasFailed = false;
+                _expiresUtc = now.Add(lifetime ?? DefaultLifetime);
+                _securityLevel = result.AttestationSecurityLevel;
+                _lastReason = "OK";
+            }
+            else
+            {
+                _isAttested = false;
+                _hasFailed = true;
+                _expiresUtc = DateTimeOffset.MinValue;
+                _securityLevel = AndroidSecurityLevel.Software;
+                _lastReason = result.Reason;
+            }
+        }
+    }
+
+    public void Invalidate(string reason = "Attestation invalidated")
+    {
+        lock (_gate)
+        {
+            _isAttested = false;
+            _hasFailed = true;
+            _expiresUtc = DateTimeOffset.MinValue;
+            _securityLevel = AndroidSecurityLevel.Software;
+            _lastReason = reason;
+        }
+    }
+
+    public bool IsCurrentlyValid(DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            return _isAttested && !_hasFailed && _expiresUtc > now;
+        }
+    }
+
+    public bool HasFailed
+    {
+        get { lock (_gate) return _hasFailed; }
+    }
+
+    public (bool IsValid, bool HasFailed, AndroidSecurityLevel Level, string Reason) GetSnapshot(DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            bool valid = _isAttested && !_hasFailed && _expiresUtc > now;
+            string reason = valid ? "OK" : (_isAttested && _expiresUtc <= now ? "Attestation expired" : _lastReason);
+            return (valid, _hasFailed, _securityLevel, reason);
+        }
+    }
+}
+
+public sealed record AndroidAttestationResult(
+    bool IsValid,
+    string Reason,
+    AndroidSecurityLevel AttestationSecurityLevel,
+    AndroidSecurityLevel KeymasterSecurityLevel,
+    bool DeviceLocked,
+    AndroidVerifiedBootState VerifiedBootState,
+    string? PackageName,
+    byte[]? LeafPublicKeySpkiDer);
+
+/// <summary>
+/// Bounded, single-use server-issued challenge store for Android Key Attestation.
+/// </summary>
+public sealed class AttestationChallengeStore
+{
+    public static readonly TimeSpan ChallengeLifetime = TimeSpan.FromSeconds(60);
+    public const int MaxPendingChallenges = 512;
+
+    private sealed record Entry(string DeviceFingerprint, byte[] Challenge, DateTimeOffset ExpiresUtc);
+
+    private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
+
+    public byte[]? IssueChallenge(string deviceFingerprint, DateTimeOffset? nowUtc = null)
+    {
+        if (string.IsNullOrWhiteSpace(deviceFingerprint)) return null;
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            CleanupLocked(now);
+            if (_entries.Count >= MaxPendingChallenges) return null;
+
+            byte[] challenge = RandomNumberGenerator.GetBytes(32);
+            string key = Convert.ToHexString(SHA256.HashData(challenge));
+            _entries[key] = new Entry(deviceFingerprint, challenge, now.Add(ChallengeLifetime));
+            return (byte[])challenge.Clone();
+        }
+    }
+
+    public bool TryConsumeChallenge(string deviceFingerprint, byte[] challenge, DateTimeOffset? nowUtc = null)
+    {
+        if (string.IsNullOrWhiteSpace(deviceFingerprint) || challenge is not { Length: 32 }) return false;
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        string key = Convert.ToHexString(SHA256.HashData(challenge));
+        if (!_entries.TryRemove(key, out var entry)) return false;
+        try
+        {
+            return entry.ExpiresUtc > now &&
+                   string.Equals(entry.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase) &&
+                   CryptographicOperations.FixedTimeEquals(entry.Challenge, challenge);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(entry.Challenge);
+        }
+    }
+
+    private void CleanupLocked(DateTimeOffset now)
+    {
+        foreach (var kvp in _entries)
+        {
+            if (kvp.Value.ExpiresUtc <= now && _entries.TryRemove(kvp.Key, out var removed))
+            {
+                CryptographicOperations.ZeroMemory(removed.Challenge);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Server-side verifier for Android Keystore Hardware Key Attestation (OID 1.3.6.1.4.1.11129.2.1.17).
+/// Verifies certificate chain signatures, trust anchors, validity windows, revocation status,
+/// StrongBox security level, challenge binding, verified boot state, and application identity.
+/// </summary>
+public static class AndroidAttestationVerifier
+{
+    public const string KeyDescriptionOid = "1.3.6.1.4.1.11129.2.1.17";
+
+    // Google Hardware Attestation Root CA public key SPKI SHA-256 pins (RSA-4096 & ECDSA P-384 roots).
+    private static readonly HashSet<string> DefaultGoogleRootSpkiSha256 = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Google Hardware Attestation Root 1 (RSA-4096, serial f92009e853b6b045)
+        "939778A86E6F9E0A441F395C5A760A2D4E9AE9D210B9FA541D84C19822974D12",
+        // Google Hardware Attestation Root 2 (ECDSA P-384, serial b56a3822e03b25a9)
+        "7E238E955A6B4A6D6B3C7A93B2F68F85D30F5F9A4E163B5B5151E6E6A9891F0B",
+        // Google Hardware Attestation CA1 (introduced for chains beginning February 1, 2026).
+        "3EE44512A1AF2BEB39C889490C60EA3F82E43F5D5A5532F5AB9419F676CD07EC"
+    };
+
+    public static AndroidAttestationResult VerifyWithBinding(
+        IReadOnlyList<byte[]> certChainDer,
+        byte[] expectedChallenge,
+        byte[] deviceIdentitySpkiDer,
+        byte[] challengeSignatureDer,
+        AndroidAttestationPolicy policy,
+        DateTimeOffset? nowUtc = null)
+    {
+        var result = Verify(certChainDer, expectedChallenge, policy, nowUtc);
+        if (!result.IsValid || result.LeafPublicKeySpkiDer == null) return result;
+        if (deviceIdentitySpkiDer == null || deviceIdentitySpkiDer.Length == 0 ||
+            challengeSignatureDer == null || challengeSignatureDer.Length == 0)
+        {
+            return Fail("Attestation device-identity binding signature is missing.");
+        }
+
+        try
+        {
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo(result.LeafPublicKeySpkiDer, out _);
+            byte[] payload = new byte[expectedChallenge.Length + deviceIdentitySpkiDer.Length];
+            Buffer.BlockCopy(expectedChallenge, 0, payload, 0, expectedChallenge.Length);
+            Buffer.BlockCopy(deviceIdentitySpkiDer, 0, payload, expectedChallenge.Length, deviceIdentitySpkiDer.Length);
+            bool ok = ecdsa.VerifyData(payload, challengeSignatureDer, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+            CryptographicOperations.ZeroMemory(payload);
+            return ok ? result : Fail("Attestation leaf key signature over challenge and device identity failed.");
+        }
+        catch (Exception ex)
+        {
+            return Fail($"Attestation binding signature verification failed: {ex.Message}");
+        }
+    }
+
+    public static AndroidAttestationResult Verify(
+        IReadOnlyList<byte[]> certChainDer,
+        byte[] expectedChallenge,
+        AndroidAttestationPolicy policy,
+        DateTimeOffset? nowUtc = null)
+    {
+        if (certChainDer == null || certChainDer.Count < 2)
+            return Fail("Attestation certificate chain is missing or incomplete.");
+        if (expectedChallenge == null || expectedChallenge.Length < 16)
+            return Fail("Expected attestation challenge is missing or too short.");
+        if (string.IsNullOrWhiteSpace(policy.ExpectedPackageName))
+            return Fail("Expected Android package name is not configured.");
+        if (policy.ExpectedSignatureSha256Hex == null || policy.ExpectedSignatureSha256Hex.Count == 0)
+            return Fail("Approved Android signing-certificate SHA-256 pin is not configured; refusing unpinned attestation.");
+
+        var normalizedPins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rawPin in policy.ExpectedSignatureSha256Hex)
+        {
+            string cleaned = (rawPin ?? "").Replace(":", "", StringComparison.Ordinal).Trim();
+            if (cleaned.Length != 64 || !cleaned.All(Uri.IsHexDigit))
+                return Fail("Configured Android signing-certificate SHA-256 pin is malformed.");
+            normalizedPins.Add(cleaned);
+        }
+
+        var nowOffset = nowUtc ?? DateTimeOffset.UtcNow;
+        if (policy.RequireRevocationList)
+        {
+            if (policy.RevokedSerialHexSet == null || policy.RevocationListIssuedAtUtc == null)
+                return Fail("Attestation revocation list is required by policy but unavailable.");
+            TimeSpan maxAge = policy.MaxRevocationListAge ?? TimeSpan.FromHours(24);
+            if (nowOffset - policy.RevocationListIssuedAtUtc.Value > maxAge || policy.RevocationListIssuedAtUtc.Value > nowOffset.AddMinutes(5))
+                return Fail("Attestation revocation list is stale or has an invalid timestamp.");
+        }
+
+        var now = nowOffset.UtcDateTime;
+        var parser = new X509CertificateParser();
+        var certs = new List<X509Certificate>(certChainDer.Count);
+        try
+        {
+            foreach (byte[] der in certChainDer)
+            {
+                if (der == null || der.Length == 0 || der.Length > 16384)
+                    return Fail("Malformed attestation certificate in chain.");
+                certs.Add(parser.ReadCertificate(der));
+            }
+        }
+        catch (Exception ex)
+        {
+            return Fail($"Failed to parse attestation certificate chain: {ex.Message}");
+        }
+
+        // 1. Validate chain signatures, validity windows, BasicConstraints, and revocation.
+        for (int i = 0; i < certs.Count; i++)
+        {
+            X509Certificate cert = certs[i];
+            if (now < cert.NotBefore || now > cert.NotAfter)
+                return Fail($"Attestation certificate at index {i} is expired or not yet valid.");
+
+            if (policy.RevokedSerialHexSet != null)
+            {
+                string serialHex = cert.SerialNumber.ToString(16);
+                if (policy.RevokedSerialHexSet.Contains(serialHex))
+                    return Fail($"Attestation certificate at index {i} (serial {serialHex}) is revoked.");
+            }
+
+            if (i > 0 && cert.GetBasicConstraints() < 0)
+                return Fail($"Intermediate/root attestation certificate at index {i} is not a CA.");
+
+            X509Certificate issuer = i + 1 < certs.Count ? certs[i + 1] : cert;
+            try
+            {
+                cert.Verify(issuer.GetPublicKey());
+            }
+            catch
+            {
+                return Fail($"Attestation certificate signature verification failed at index {i}.");
+            }
+        }
+
+        // 2. Verify root certificate against trusted roots.
+        X509Certificate root = certs[^1];
+        if (!IsTrustedRoot(root, policy))
+            return Fail("Attestation root certificate is not a trusted hardware attestation root.");
+
+        // 3. Parse KeyDescription extension from the leaf certificate.
+        X509Certificate leaf = certs[0];
+        Asn1OctetString? extOctets = leaf.GetExtensionValue(new DerObjectIdentifier(KeyDescriptionOid));
+        if (extOctets == null)
+            return Fail("Leaf certificate does not contain Android Key Attestation extension.");
+
+        try
+        {
+            using var outerStream = new Asn1InputStream(extOctets.GetOctets());
+            if (outerStream.ReadObject() is not Asn1Sequence keyDesc || keyDesc.Count < 8)
+                return Fail("Malformed KeyDescription ASN.1 structure.");
+
+            var attestationSecurityLevel = (AndroidSecurityLevel)((DerEnumerated)keyDesc[1]).IntValueExact;
+            var keymasterSecurityLevel = (AndroidSecurityLevel)((DerEnumerated)keyDesc[3]).IntValueExact;
+            byte[] challenge = ((Asn1OctetString)keyDesc[4]).GetOctets();
+
+            if (!CryptographicOperations.FixedTimeEquals(challenge, expectedChallenge))
+                return Fail("Attestation challenge mismatch.");
+
+            if (attestationSecurityLevel < policy.MinimumSecurityLevel ||
+                keymasterSecurityLevel < policy.MinimumSecurityLevel)
+            {
+                return Fail($"Attestation security level ({attestationSecurityLevel}/{keymasterSecurityLevel}) is below required {policy.MinimumSecurityLevel}.");
+            }
+
+            var softwareEnforced = (Asn1Sequence)keyDesc[6];
+            var teeEnforced = (Asn1Sequence)keyDesc[7];
+
+            var (hasRootOfTrust, deviceLocked, bootState) = ParseRootOfTrust(teeEnforced);
+            if (!hasRootOfTrust)
+                return Fail("TEE-enforced RootOfTrust is missing from attestation extension.");
+            if (policy.RequireLockedBootloader && !deviceLocked)
+                return Fail("Device bootloader is not locked.");
+            if (policy.RequireVerifiedBoot && bootState != AndroidVerifiedBootState.Verified)
+                return Fail($"Device verified boot state is {bootState}, expected Verified.");
+
+            var (packageName, sigDigestsHex) = ParseAttestationApplicationId(softwareEnforced);
+            if (!string.Equals(packageName, policy.ExpectedPackageName, StringComparison.Ordinal))
+            {
+                return Fail($"Attested application ID '{packageName ?? "null"}' does not match '{policy.ExpectedPackageName}'.");
+            }
+
+            if (!sigDigestsHex.Any(d => normalizedPins.Contains(d)))
+            {
+                return Fail("Attested APK signing certificate digest does not match expected release pin.");
+            }
+
+            return new AndroidAttestationResult(
+                IsValid: true,
+                Reason: "OK",
+                AttestationSecurityLevel: attestationSecurityLevel,
+                KeymasterSecurityLevel: keymasterSecurityLevel,
+                DeviceLocked: deviceLocked,
+                VerifiedBootState: bootState,
+                PackageName: packageName,
+                LeafPublicKeySpkiDer: SubjectPublicKeyInfoFactory.CreateSubjectPublicKeyInfo(leaf.GetPublicKey()).GetEncoded());
+        }
+        catch (Exception ex)
+        {
+            return Fail($"Failed to parse Android KeyDescription: {ex.Message}");
+        }
+    }
+
+    private static bool IsTrustedRoot(X509Certificate root, AndroidAttestationPolicy policy)
+    {
+        byte[] rootDer = root.GetEncoded();
+        if (policy.TrustedRootCertificatesDer is { Count: > 0 })
+        {
+            return policy.TrustedRootCertificatesDer.Any(trusted =>
+                trusted.Length == rootDer.Length && CryptographicOperations.FixedTimeEquals(trusted, rootDer));
+        }
+
+        byte[] spki = SubjectPublicKeyInfoFactory.CreateSubjectPublicKeyInfo(root.GetPublicKey()).GetEncoded();
+        string spkiSha256 = Convert.ToHexString(SHA256.HashData(spki));
+        return DefaultGoogleRootSpkiSha256.Contains(spkiSha256);
+    }
+
+    private static (bool Found, bool DeviceLocked, AndroidVerifiedBootState BootState) ParseRootOfTrust(Asn1Sequence teeEnforced)
+    {
+        foreach (Asn1Encodable item in teeEnforced)
+        {
+            if (item is Asn1TaggedObject tagged && tagged.TagNo == 704)
+            {
+                if (tagged.GetExplicitBaseObject() is Asn1Sequence rot && rot.Count >= 3)
+                {
+                    bool locked = ((DerBoolean)rot[1]).IsTrue;
+                    var boot = (AndroidVerifiedBootState)((DerEnumerated)rot[2]).IntValueExact;
+                    return (true, locked, boot);
+                }
+            }
+        }
+        return (false, false, AndroidVerifiedBootState.Failed);
+    }
+
+    private static (string? PackageName, List<string> SignatureDigestsHex) ParseAttestationApplicationId(Asn1Sequence softwareEnforced)
+    {
+        var digests = new List<string>();
+        foreach (Asn1Encodable item in softwareEnforced)
+        {
+            if (item is Asn1TaggedObject tagged && tagged.TagNo == 709)
+            {
+                byte[] appIdBytes = ((Asn1OctetString)tagged.GetExplicitBaseObject()).GetOctets();
+                using var stream = new Asn1InputStream(appIdBytes);
+                if (stream.ReadObject() is Asn1Sequence appIdSeq && appIdSeq.Count >= 2)
+                {
+                    string? pkgName = null;
+                    if (appIdSeq[0] is Asn1Set pkgSet && pkgSet.Count > 0 && pkgSet[0] is Asn1Sequence pkgInfo && pkgInfo.Count >= 1)
+                    {
+                        pkgName = Encoding.UTF8.GetString(((Asn1OctetString)pkgInfo[0]).GetOctets());
+                    }
+                    if (appIdSeq[1] is Asn1Set sigSet)
+                    {
+                        foreach (Asn1Encodable sigObj in sigSet)
+                        {
+                            if (sigObj is Asn1OctetString sigOct)
+                            {
+                                digests.Add(Convert.ToHexString(sigOct.GetOctets()));
+                            }
+                        }
+                    }
+                    return (pkgName, digests);
+                }
+            }
+        }
+        return (null, digests);
+    }
+
+    public static IReadOnlySet<string> ParseGoogleRevocationListJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            throw new ArgumentException("Revocation list JSON cannot be empty.", nameof(json));
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Google attestation status JSON missing 'entries' object.");
+        var revoked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in entries.EnumerateObject())
+        {
+            string status = prop.Value.TryGetProperty("status", out var sProp) ? (sProp.GetString() ?? "") : "";
+            if (string.Equals(status, "REVOKED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(status, "SUSPENDED", StringComparison.OrdinalIgnoreCase))
+            {
+                revoked.Add(prop.Name.Trim());
+            }
+        }
+        return revoked;
+    }
+
+    private static AndroidAttestationResult Fail(string reason) => new(
+        IsValid: false,
+        Reason: reason,
+        AttestationSecurityLevel: AndroidSecurityLevel.Software,
+        KeymasterSecurityLevel: AndroidSecurityLevel.Software,
+        DeviceLocked: false,
+        VerifiedBootState: AndroidVerifiedBootState.Failed,
+        PackageName: null,
+        LeafPublicKeySpkiDer: null);
+}

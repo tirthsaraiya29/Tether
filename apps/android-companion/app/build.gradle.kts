@@ -68,6 +68,7 @@ android {
         // Debug variants do not enforce release signing identity. The release
         // build type replaces this with the pin derived from its signing keystore.
         buildConfigField("String", "EXPECTED_SIGNING_PUBLIC_KEY_SHA256", "\"\"")
+        buildConfigField("String", "EXPECTED_SIGNING_CERT_SHA256", "\"\"")
     }
 
     signingConfigs {
@@ -141,6 +142,14 @@ android {
                         "%02X".format(Locale.ROOT, byte.toInt() and 0xFF)
                     }
 
+                // Android Key Attestation's AttestationApplicationId signatureDigests
+                // are SHA-256 digests of the APK signing certificate DER, not its SPKI.
+                val signingCertificateSha256 = MessageDigest.getInstance("SHA-256")
+                    .digest(certificate.encoded)
+                    .joinToString("") { byte ->
+                        "%02X".format(Locale.ROOT, byte.toInt() and 0xFF)
+                    }
+
                 val releaseSigning = signingConfigs.getByName("release")
                 releaseSigning.storeFile = releaseKeystoreFile
                 releaseSigning.storePassword = storePasswordValue
@@ -152,6 +161,12 @@ android {
                     "String",
                     "EXPECTED_SIGNING_PUBLIC_KEY_SHA256",
                     "\"$signingPublicKeySha256\"",
+                )
+
+                buildConfigField(
+                    "String",
+                    "EXPECTED_SIGNING_CERT_SHA256",
+                    "\"$signingCertificateSha256\"",
                 )
 
                 proguardFiles(

@@ -58,6 +58,29 @@ public class LinuxIdentityTests : IDisposable
     }
 
     [Fact]
+    public void Identity_PqcSigningUnsealsSeedPerOperation()
+    {
+        using var identity = new LinuxIdentity(_logger, _config);
+        byte[] publicKey = identity.GetPqcPublicKeyBytes();
+        byte[] message = "TETHER-LINUX-IDENTITY-SIGNING-REGRESSION-v1"u8.ToArray();
+        byte[] signature = identity.SignPqc(message);
+        try
+        {
+            Assert.True(Tether.Shared.Security.MlDsa87Signature.Verify(publicKey, message, signature));
+            Assert.Null(typeof(LinuxIdentity).GetField("_pqcSeed",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance));
+            Assert.NotNull(typeof(LinuxIdentity).GetField("_pqcSeedEnvelope",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance));
+        }
+        finally
+        {
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(publicKey);
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(message);
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(signature);
+        }
+    }
+
+    [Fact]
     public void Identity_ReloadsExistingCertificateFromDisk()
     {
         string originalFingerprint;

@@ -328,6 +328,7 @@ jobs:
           if ($normalDigest -ne $expectedDigest) {
             throw "Release APK signing certificate does not match the configured GitHub Secrets keystore certificate."
           }
+          Add-Content -Path $env:GITHUB_ENV -Value "TETHER_ANDROID_SIGNING_CERT_SHA256=$expectedDigest" -Encoding utf8
 
       - name: Install Inno Setup compiler
         shell: pwsh
@@ -379,7 +380,7 @@ jobs:
             dotnet restore $helperProject --runtime win-x64 --nologo
             if ($LASTEXITCODE -ne 0) { throw "Session helper restore failed for x64 $configuration." }
 
-            dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $serviceDir --nologo
+            dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $serviceDir --nologo "-p:TetherAndroidSigningCertSha256=$env:TETHER_ANDROID_SIGNING_CERT_SHA256"
             if ($LASTEXITCODE -ne 0) { throw "Communication service publish failed for x64 $configuration." }
 
             dotnet publish $helperProject --configuration $configuration --runtime win-x64 --self-contained true --output $helperDir --nologo

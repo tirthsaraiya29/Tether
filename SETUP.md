@@ -11,9 +11,9 @@ Before deploying Tether, verify that your hardware, operating systems, and local
 ### Linux Host Requirements
 
 **Hardware requirement (v2.0.0):** Linux hosts must expose a usable TPM 2.0 device and support `systemd-creds` TPM2 sealing. The daemon validates TPM seal/unseal during startup and refuses to run if the hardware-backed path is unavailable. Existing host-file-sealed identity/trust material is migrated to TPM-backed envelopes on a TPM-equipped host.
-* **Operating System**: Fedora 40+, RHEL 9+, CentOS Stream 9+, Ubuntu 22.04+, Debian 12+, Arch Linux.
+* **Operating System**: Fedora 40+, RHEL 9+, CentOS Stream 9+, Ubuntu 24.04+, Debian 12+, Arch Linux.
 * **Architecture**: x64 (AMD64) or ARM64 (aarch64).
-* **Init & Supervisor**: systemd (v245+).
+* **Init & Supervisor**: systemd (v250+; TPM2 support in systemd-creds is required).
 * **Kernel Subsystems**: `/dev/uinput` enabled with read/write access for synthetic mouse and keyboard event injection.
 * **Privileges**: root / sudo access required for service installation, firewall configuration, and PAM module deployment.
 * **PAM Subsystem**: Linux-PAM with PAM development headers (`pam-devel` or `libpam0g-dev`).
@@ -291,7 +291,7 @@ In the Tether Android app, open the **Permissions** screen and grant:
 
 ### 4. Workstation Authentication Configuration
 * **On Linux**: Configure PAM with `pam_tether.so` as described in Section 4. Test unlock by running `sudo tether unlock`.
-* **On Windows**: Run Tether Desktop UI as administrator. Open **Vault Settings**, enter the current Windows account password, and select **Save to Vault**. The account password is encrypted with AES-256-GCM; its random data key is wrapped by a non-exportable RSA-2048 key in the TPM 2.0 Microsoft Platform Crypto Provider using RSA-OAEP-SHA256. The ciphertext is stored under `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets`. There is no DPAPI or plaintext fallback for this account-password payload. Existing DPAPI-protected account-password blobs must be re-saved after upgrading. The separate fallback-authentication verifier and paired-device trust store continue to use machine-scope DPAPI.
+* **On Windows**: Run Tether Desktop UI as administrator. Open **Vault Settings**, enter the current Windows account password, and select **Save to Vault**. The account password is encrypted with AES-256-GCM; its random data key is wrapped by a non-exportable RSA-2048 key in the TPM 2.0 Microsoft Platform Crypto Provider using RSA-OAEP-SHA256. The ciphertext is stored under `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets`. There is no DPAPI or plaintext fallback for this account-password payload. Existing DPAPI-protected account-password blobs must be re-saved after upgrading. The fallback-authentication verifier and paired-device trust store are also TPM 2.0-wrapped; legacy DPAPI material is accepted only for migration and rewritten into TPM-backed envelopes.
 
 ---
 

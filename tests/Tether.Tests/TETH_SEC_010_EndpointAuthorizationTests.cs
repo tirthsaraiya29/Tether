@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Tether.Shared.Security;
 using Tether.CommunicationService.FileTransfer;
 using Tether.CommunicationService.Trust;
 using Xunit;
@@ -21,6 +23,8 @@ public class TETH_SEC_010_EndpointAuthorizationTests
         public TokenStore Tokens { get; } = new();
         public TrustStore Trust { get; }
         public ECDsa ClientKey { get; } = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        public byte[] PqcSeed { get; } = MlDsa87Signature.GenerateSeed();
+        public string PqcPublicKeyBase64 { get; }
         public string Spki { get; }
         public string Fingerprint { get; }
         public string Directory { get; }
@@ -32,7 +36,8 @@ public class TETH_SEC_010_EndpointAuthorizationTests
             Trust = new TrustStore(Logger, Directory);
             Spki = Convert.ToBase64String(ClientKey.ExportSubjectPublicKeyInfo());
             Fingerprint = TrustStore.ComputeFingerprintOrNull(Spki)!;
-            Trust.AddOrUpdate("dev-1", "Phone", Spki, deviceCapabilities, "2.0");
+            PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(PqcSeed));
+            Trust.AddOrUpdate("dev-1", "Phone", Spki, deviceCapabilities, "2.0", PqcPublicKeyBase64);
         }
 
         public (FileTransferAuthMiddleware middleware, bool[] called, DefaultHttpContext context) Build(
@@ -41,7 +46,8 @@ public class TETH_SEC_010_EndpointAuthorizationTests
             string serverSpki = ServerSpki,
             IPAddress? remote = null,
             bool signWithServerSpki = true,
-            string? digestSigned = null)
+            string method = "GET",
+            byte[]? body = null)
         {
             bool[] called = { false };
             RequestDelegate next = ctx =>
@@ -57,13 +63,25 @@ public class TETH_SEC_010_EndpointAuthorizationTests
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = remote ?? IPAddress.Parse("192.168.1.50");
             context.Request.Headers["Authorization"] = $"Bearer {token}";
+            context.Request.Method = method;
             context.Request.Path = path;
+            string rawTarget = path;
+            context.Features.Get<IHttpRequestFeature>()!.RawTarget = rawTarget;
+            byte[] requestBody = body ?? Array.Empty<byte>();
+            context.Request.Body = new MemoryStream(requestBody);
+            context.Request.ContentLength = requestBody.Length;
             context.Response.Body = new MemoryStream();
 
             string ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
-            string data = digestSigned ?? $"{token}:{ts}:{(signWithServerSpki ? serverSpki : "")}";
-            byte[] sig = ClientKey.SignData(Encoding.UTF8.GetBytes(data), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
-            context.Request.Headers["X-Tether-Client-Proof"] = Convert.ToBase64String(sig);
+            string contentSha512 = Convert.ToHexString(SHA512.HashData(requestBody)).ToLowerInvariant();
+            context.Request.Headers["X-Tether-Content-SHA512"] = contentSha512;
+            context.Request.Headers["X-Tether-Client-WinSpki"] = serverSpki;
+            string signedSpki = signWithServerSpki && !string.IsNullOrEmpty(serverSpki) ? serverSpki : "OTHER_SERVER_SPKI";
+            byte[] proofData = FileTransferRequestProof.Build(
+                token, ts, signedSpki, method, rawTarget, contentSha512);
+            byte[] signature = MlDsa87Signature.Sign(PqcSeed, proofData);
+            CryptographicOperations.ZeroMemory(proofData);
+            context.Request.Headers["X-Tether-Client-Proof"] = Convert.ToBase64String(signature);
             context.Request.Headers["X-Tether-Client-Timestamp"] = ts;
 
             return (middleware, called, context);
@@ -72,6 +90,7 @@ public class TETH_SEC_010_EndpointAuthorizationTests
         public void Dispose()
         {
             ClientKey.Dispose();
+            CryptographicOperations.ZeroMemory(PqcSeed);
             try { System.IO.Directory.Delete(Directory, true); } catch { }
         }
     }
@@ -221,7 +240,11 @@ public class TETH_SEC_010_EndpointAuthorizationTests
         replayContext.Request.Headers["Authorization"] = context.Request.Headers["Authorization"];
         replayContext.Request.Headers["X-Tether-Client-Proof"] = context.Request.Headers["X-Tether-Client-Proof"];
         replayContext.Request.Headers["X-Tether-Client-Timestamp"] = context.Request.Headers["X-Tether-Client-Timestamp"];
+        replayContext.Request.Method = "GET";
         replayContext.Request.Path = "/api/fs/list";
+        replayContext.Features.Get<IHttpRequestFeature>()!.RawTarget = "/api/fs/list";
+        replayContext.Request.Headers["X-Tether-Client-WinSpki"] = ServerSpki;
+        replayContext.Request.Headers["X-Tether-Content-SHA512"] = Convert.ToHexString(SHA512.HashData(Array.Empty<byte>())).ToLowerInvariant();
         replayContext.Response.Body = new MemoryStream();
 
         called[0] = false;
@@ -229,6 +252,38 @@ public class TETH_SEC_010_EndpointAuthorizationTests
 
         Assert.False(called[0]);
         Assert.Equal(StatusCodes.Status401Unauthorized, replayContext.Response.StatusCode);
+    }
+
+
+    [Fact]
+    public async Task RequestProof_CannotBeReplayedAgainstAnotherEndpoint()
+    {
+        using var f = new Fixture("FILES");
+        string token = f.Tokens.GenerateToken(TimeSpan.FromMinutes(5), f.Fingerprint, new[] { "FILES" });
+        var (middleware, called, context) = f.Build(token, "/api/fs/list");
+        context.Request.Path = "/api/fs/delete";
+        context.Features.Get<IHttpRequestFeature>()!.RawTarget = "/api/fs/delete";
+
+        await middleware.InvokeAsync(context);
+
+        Assert.False(called[0]);
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task RequestProof_BindsTheActualControlBody()
+    {
+        using var f = new Fixture("FILES");
+        string token = f.Tokens.GenerateToken(TimeSpan.FromMinutes(5), f.Fingerprint, new[] { "FILES" });
+        byte[] signedBody = Encoding.UTF8.GetBytes("{\"path\":\"safe.txt\"}");
+        var (middleware, called, context) = f.Build(
+            token, "/api/fs/rename", method: "POST", body: signedBody);
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes("{\"path\":\"other.txt\"}"));
+
+        await middleware.InvokeAsync(context);
+
+        Assert.False(called[0]);
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
     }
 
     [Fact]
