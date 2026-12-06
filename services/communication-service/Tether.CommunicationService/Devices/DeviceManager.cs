@@ -82,6 +82,7 @@ public sealed class DeviceManager
                 DeviceId = fp,
                 DisplayName = displayName,
                 PublicKeySpkiBase64 = spkiBase64,
+                PqcPublicKeyBase64 = pqcPublicKeyBase64,
                 Fingerprint = fp,
                 TrustState = DeviceTrustState.Unpaired,
                 OnlineState = DeviceOnlineState.Connecting,
@@ -93,6 +94,13 @@ public sealed class DeviceManager
                 existing.DisplayName = displayName;
                 existing.Capabilities = capabilities.ToList();
                 existing.LastSeenUtc = DateTime.UtcNow;
+                // Discovery may refresh identity material only while the record is unpaired.
+                // Never let an unauthenticated HANDSHAKE_INIT replace keys on a trusted device.
+                if (existing.TrustState != DeviceTrustState.Paired)
+                {
+                    existing.PublicKeySpkiBase64 = spkiBase64;
+                    existing.PqcPublicKeyBase64 = pqcPublicKeyBase64;
+                }
                 return existing;
             });
     }
@@ -109,6 +117,7 @@ public sealed class DeviceManager
                 DeviceId = fp,
                 DisplayName = displayName,
                 PublicKeySpkiBase64 = spkiBase64,
+                PqcPublicKeyBase64 = pqcPublicKeyBase64,
                 Fingerprint = fp,
                 TrustState = DeviceTrustState.Paired,
                 OnlineState = DeviceOnlineState.Connected,
