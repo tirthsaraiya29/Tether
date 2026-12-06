@@ -36,7 +36,14 @@ public sealed class PacketRouter
     private const int MaxDeviceReplayGuards = 512;
 
     public bool RequireRemoteAttestation { get; set; } = true;
-    public AndroidAttestationPolicy AttestationPolicy { get; set; } = AndroidAttestationPolicy.LoadFromEnvironment();
+    private AndroidAttestationPolicy? _attestationPolicyOverride;
+    public AndroidAttestationPolicy AttestationPolicy
+    {
+        // Refresh the cached Google status list when its HTTP cache window expires.
+        // Tests and managed deployments may still inject an explicit policy override.
+        get => _attestationPolicyOverride ?? AndroidAttestationPolicy.LoadFromEnvironment();
+        set => _attestationPolicyOverride = value ?? throw new ArgumentNullException(nameof(value));
+    }
 
     private bool IsAttestationSatisfiedForSensitiveOp(TetherSession session)
     {

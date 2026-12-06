@@ -17,4 +17,10 @@
 		<PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
 	</ItemGroup>
 
+  <ItemGroup Condition="'$(TetherAndroidSigningCertSha256)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>TetherAndroidSigningCertSha256</_Parameter1>
+      <_Parameter2>$(TetherAndroidSigningCertSha256)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
 </Project>

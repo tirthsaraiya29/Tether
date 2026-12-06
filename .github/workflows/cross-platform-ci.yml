@@ -203,6 +203,40 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up JDK for trusted Android signer fingerprint
+        if: github.event_name != 'pull_request'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Derive trusted Android release signer fingerprint
+        id: signer
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
+          TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
+          TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
+          TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          for name in TETHER_RELEASE_KEYSTORE_BASE64 TETHER_RELEASE_STORE_PASSWORD TETHER_RELEASE_KEY_PASSWORD TETHER_RELEASE_KEY_ALIAS; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing required release signing secret: $name"; exit 1; fi
+          done
+          KEYSTORE="$RUNNER_TEMP/tether-release.p12"
+          CERT="$RUNNER_TEMP/tether-release-cert.der"
+          printf '%s' "$TETHER_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          keytool -exportcert -rfc -keystore "$KEYSTORE" -storetype PKCS12 -storepass "$TETHER_RELEASE_STORE_PASSWORD" -alias "$TETHER_RELEASE_KEY_ALIAS" -file "$CERT" >/dev/null
+          # Export the DER certificate, not the PEM text, for the Android signing pin.
+          keytool -exportcert -keystore "$KEYSTORE" -storetype PKCS12 -storepass "$TETHER_RELEASE_STORE_PASSWORD" -alias "$TETHER_RELEASE_KEY_ALIAS" -file "$CERT" >/dev/null
+          test -s "$CERT"
+          PIN="$(sha256sum "$CERT" | awk '{print toupper($1)}')"
+          [[ "$PIN" =~ ^[A-F0-9]{64}$ ]]
+          echo "TETHER_ANDROID_SIGNING_CERT_SHA256=$PIN" >> "$GITHUB_ENV"
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          rm -f "$KEYSTORE" "$CERT"
+
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
@@ -239,7 +273,7 @@ jobs:
       - name: Publish self-contained Linux release binaries (glibc x64 and arm64)
         run: |
           for RID in linux-x64 linux-arm64; do
-            dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/daemon" --nologo
+            dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/daemon" --nologo -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
             dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/cli" --nologo
             test -x "$RUNNER_TEMP/tether-$RID/daemon/Tether.LinuxDaemon"
             test -x "$RUNNER_TEMP/tether-$RID/cli/tetherctl"
@@ -256,7 +290,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
 
       - name: Upload Linux x64 release bundle
-        if: inputs.suppress_artifacts != true
+        if: inputs.suppress_artifacts != true && steps.signer.outputs.pin != ''
         uses: actions/upload-artifact@v4
         with:
           name: tether-linux-x64-release
@@ -280,6 +314,45 @@ jobs:
     if: needs.detect-changes.outputs.linux == 'true'
     runs-on: ubuntu-24.04-arm
     steps:
+      - name: Set up JDK for trusted Android signer fingerprint
+        if: github.event_name != 'pull_request'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Derive trusted Android release signer fingerprint
+        id: signer
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
+          TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
+          TETHER_RELEASE_KEY_PASSWORD: ${{ secrets.TETHER_RELEASE_KEY_PASSWORD }}
+          TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          for name in TETHER_RELEASE_KEYSTORE_BASE64 TETHER_RELEASE_STORE_PASSWORD TETHER_RELEASE_KEY_PASSWORD TETHER_RELEASE_KEY_ALIAS; do
+            if [[ -z "${!name:-}" ]]; then echo "::error::Missing required release signing secret: $name"; exit 1; fi
+          done
+          KEYSTORE="$RUNNER_TEMP/tether-release.p12"
+          CERT="$RUNNER_TEMP/tether-release-cert.der"
+          printf '%s' "$TETHER_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          # Export the DER certificate, not the PEM text, for the Android signing pin.
+          keytool -exportcert -keystore "$KEYSTORE" -storetype PKCS12 -storepass "$TETHER_RELEASE_STORE_PASSWORD" -alias "$TETHER_RELEASE_KEY_ALIAS" -file "$CERT" >/dev/null
+          test -s "$CERT"
+          PIN="$(sha256sum "$CERT" | awk '{print toupper($1)}')"
+          [[ "$PIN" =~ ^[A-F0-9]{64}$ ]]
+          echo "TETHER_ANDROID_SIGNING_CERT_SHA256=$PIN" >> "$GITHUB_ENV"
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          rm -f "$KEYSTORE" "$CERT"
+
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -303,7 +376,7 @@ jobs:
         run: |
           BUNDLE="$RUNNER_TEMP/tether-linux-arm64"
           mkdir -p "$BUNDLE"
-          dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/daemon" --nologo
+          dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/daemon" --nologo -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
           dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/cli" --nologo
           test -x "$BUNDLE/daemon/Tether.LinuxDaemon"
           test -x "$BUNDLE/cli/tetherctl"
@@ -314,7 +387,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-arm64.tar.gz" > "$RUNNER_TEMP/tether-linux-arm64.tar.gz.sha256"
 
       - name: Upload Linux ARM64 release bundle
-        if: github.workflow != 'Version-gated release bundle'
+        if: github.workflow != 'Version-gated release bundle' && steps.signer.outputs.pin != ''
         uses: actions/upload-artifact@v4
         with:
           name: tether-linux-arm64-release
@@ -332,6 +405,186 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up JDK for trusted Android signer fingerprint
+        if: github.event_name != 'pull_request'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Derive trusted Android release signer fingerprint
+        id: signer
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
+          TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
+          TETHER_RELEASE_KEY_ALIAS: ${{ secrets.TETHER_RELEASE_KEY_ALIAS }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($name in @("TETHER_RELEASE_KEYSTORE_BASE64", "TETHER_RELEASE_STORE_PASSWORD", "TETHER_RELEASE_KEY_ALIAS")) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing required release signing secret: $name" }
+          }
+          $keyPath = Join-Path $env:RUNNER_TEMP "tether-release.p12"
+          $certPath = Join-Path $env:RUNNER_TEMP "tether-release-cert.der"
+          [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:TETHER_RELEASE_KEYSTORE_BASE64))
+          & (Join-Path $env:JAVA_HOME "bin/keytool.exe") -exportcert -keystore $keyPath -storetype PKCS12 -storepass $env:TETHER_RELEASE_STORE_PASSWORD -alias $env:TETHER_RELEASE_KEY_ALIAS -file $certPath
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $certPath)) { throw "Could not export the trusted Android release certificate." }
+          $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($certPath)))
+          if ($pin -notmatch '^[A-F0-9]{64} do not guarantee MSBuild is on PATH for PowerShell.
+      # Resolve the installed Visual Studio Build Tools explicitly before native builds.
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore and test Windows managed projects
+        shell: pwsh
+        run: |
+          dotnet restore tests/Tether.Tests/Tether.Tests.csproj
+          dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release --no-restore -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
+          dotnet build apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj --configuration Release
+          dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release --no-restore --logger "trx;LogFileName=windows-tests.trx"
+
+      - name: Validate Windows x64 and ARM64 Debug and Release executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
+          $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
+          $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
+
+          foreach ($architecture in @("x64", "arm64")) {
+            $rid = "win-$architecture"
+            foreach ($configuration in @("Debug", "Release")) {
+              $desktopOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-desktop"
+              $serviceOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-service"
+              $helperOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-helper"
+
+              dotnet publish $desktopProject --configuration $configuration --runtime $rid --self-contained true --output $desktopOut --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+              if ($LASTEXITCODE -ne 0) { throw "Desktop UI publish failed for $rid $configuration." }
+              dotnet publish $serviceProject --configuration $configuration --runtime $rid --self-contained true --output $serviceOut --nologo "-p:TetherAndroidSigningCertSha256=${{ steps.signer.outputs.pin }}"
+              if ($LASTEXITCODE -ne 0) { throw "Service publish failed for $rid $configuration." }
+              dotnet publish $helperProject --configuration $configuration --runtime $rid --self-contained true --output $helperOut --nologo
+              if ($LASTEXITCODE -ne 0) { throw "Session helper publish failed for $rid $configuration." }
+
+              $desktopExe = Join-Path $desktopOut "Tether.DesktopUI.exe"
+              $serviceExe = Join-Path $serviceOut "Tether.CommunicationService.exe"
+              $serviceHelperExe = Join-Path $serviceOut "Tether.SessionHelper.exe"
+              $helperExe = Join-Path $helperOut "Tether.SessionHelper.exe"
+              if (!(Test-Path $desktopExe) -or (Get-Item $desktopExe).Length -eq 0) { throw "Missing desktop UI executable for $rid $configuration." }
+              if (!(Test-Path $serviceExe) -or (Get-Item $serviceExe).Length -eq 0) { throw "Missing service executable for $rid $configuration." }
+              if (!(Test-Path $serviceHelperExe) -or (Get-Item $serviceHelperExe).Length -eq 0) { throw "Service publish is missing its required SessionHelper payload for $rid $configuration." }
+              if (!(Test-Path $helperExe) -or (Get-Item $helperExe).Length -eq 0) { throw "Missing standalone session helper for $rid $configuration." }
+            }
+          }
+
+      - name: Build Windows Credential Provider and native regression harness
+        shell: pwsh
+        run: |
+          msbuild TetherCredentialProvider/TetherCredentialProvider.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          msbuild tests/Tether.NativeTests/Tether.NativeTests.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
+          $nativeTest = "tests/Tether.NativeTests/x64/Release/Tether.NativeTests.exe"
+          if (!(Test-Path $nativeTest)) { throw "Native regression test executable was not produced: $nativeTest" }
+          & $nativeTest
+          if ($LASTEXITCODE -ne 0) { throw "Native regression tests failed with exit code $LASTEXITCODE" }
+
+      - name: Upload Windows test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: "**/windows-tests.trx"
+          if-no-files-found: ignore
+
+  android:
+    name: Android companion build and unit tests
+    needs: detect-changes
+    if: needs.detect-changes.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android 17 SDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          LICENSE_STATUS=$?
+          set -o pipefail
+          test "$LICENSE_STATUS" -eq 0
+          # API 37 is published as the minor platform package android-37.0.
+          "$SDKMANAGER" "platforms;android-37.0"
+          echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Create ephemeral Android CI release signing identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          STORE_FILE="$RUNNER_TEMP/tether-ci-release.jks"
+          STORE_PASSWORD="$(openssl rand -hex 24)"
+          KEY_ALIAS="tether-ci-release"
+          keytool -genkeypair -noprompt \
+            -keystore "$STORE_FILE" \
+            -storetype JKS \
+            -storepass "$STORE_PASSWORD" \
+            -keypass "$STORE_PASSWORD" \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA \
+            -keysize 3072 \
+            -validity 2 \
+            -dname "CN=Tether CI, OU=CI, O=Tether, L=CI, ST=CI, C=US"
+          {
+            echo "TETHER_RELEASE_STORE_FILE=$STORE_FILE"
+            echo "TETHER_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "TETHER_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "TETHER_RELEASE_KEY_PASSWORD=$STORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build and test Android companion
+        working-directory: apps/android-companion
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+
+      - name: Verify flavor package IDs and shortcut targets
+        working-directory: apps/android-companion
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$AAPT"
+
+          NORMAL_APK="app/build/outputs/apk/normal/debug/app-normal-debug.apk"
+          BYPASS_APK="app/build/outputs/apk/bypass/debug/app-bypass-debug.apk"
+          "$AAPT" dump badging "$NORMAL_APK" | grep -F "package: name='com.tether.phone'"
+          "$AAPT" dump badging "$BYPASS_APK" | grep -F "package: name='com.tether.phone.bypass'"
+
+          NORMAL_SHORTCUTS="$("$AAPT" dump xmltree "$NORMAL_APK" res/xml/shortcuts.xml)"
+          BYPASS_SHORTCUTS="$("$AAPT" dump xmltree "$BYPASS_APK" res/xml/shortcuts.xml)"
+          grep -F "targetPackage" <<< "$NORMAL_SHORTCUTS" | grep -F "com.tether.phone"
+          if grep -F "com.tether.phone.bypass" <<< "$NORMAL_SHORTCUTS"; then
+            echo "::error::Normal flavor shortcuts target the bypass package."
+            exit 1
+          fi
+          grep -F "targetPackage" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.bypass"
+          grep -F "targetClass" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.MainActivity"
+) { throw "Invalid Android release certificate fingerprint." }
+          "pin=$pin" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
+          "TETHER_ANDROID_SIGNING_CERT_SHA256=$pin" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          Remove-Item $keyPath, $certPath -Force
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4

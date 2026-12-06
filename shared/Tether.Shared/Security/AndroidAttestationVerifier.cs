@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -39,49 +40,188 @@ public sealed record AndroidAttestationPolicy(
     TimeSpan? MaxRevocationListAge = null)
 {
     /// <summary>
-    /// Loads operator-provisioned Android attestation policy. Missing or invalid configuration
-    /// remains unavailable so the verifier rejects attestation instead of weakening policy.
+    /// Loads the release-pinned Android signer identity and an automatically maintained
+    /// Google attestation revocation snapshot. Legacy environment overrides remain
+    /// supported for managed deployments, but are not required for normal installations.
     /// </summary>
     public static AndroidAttestationPolicy LoadFromEnvironment()
     {
         string[] pins = (Environment.GetEnvironmentVariable("TETHER_ANDROID_SIGNING_CERT_SHA256") ?? string.Empty)
             .Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        IReadOnlySet<string>? revokedSerials = null;
-        DateTimeOffset? issuedAt = null;
-        string? revocationPath = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_FILE");
-        string? issuedAtText = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_ISSUED_AT_UTC");
-
-        try
+        if (pins.Length == 0)
         {
-            if (!string.IsNullOrWhiteSpace(revocationPath) && Path.IsPathFullyQualified(revocationPath))
+            pins = typeof(AndroidAttestationPolicy).Assembly
+                .GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>()
+                .Where(attribute => string.Equals(attribute.Key, "TetherAndroidSigningCertSha256", StringComparison.Ordinal))
+                .Select(attribute => attribute.Value ?? string.Empty)
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .ToArray();
+        }
+
+        var snapshot = LoadRevocationSnapshot();
+        if (snapshot.Serials == null)
+        {
+            // Preserve the previous administrator override as a recovery mechanism.
+            string? revocationPath = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_FILE");
+            string? issuedAtText = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_ISSUED_AT_UTC");
+            try
             {
-                var info = new FileInfo(revocationPath);
-                if (info.Exists && info.LinkTarget == null &&
-                    (info.Attributes & FileAttributes.ReparsePoint) == 0 && info.Length <= 4 * 1024 * 1024 &&
-                    DateTimeOffset.TryParse(
-                        issuedAtText,
-                        System.Globalization.CultureInfo.InvariantCulture,
-                        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
-                        out var parsedIssuedAt))
+                if (!string.IsNullOrWhiteSpace(revocationPath) && Path.IsPathFullyQualified(revocationPath))
                 {
-                    string json = File.ReadAllText(revocationPath, Encoding.UTF8);
-                    revokedSerials = AndroidAttestationVerifier.ParseGoogleRevocationListJson(json);
-                    issuedAt = parsedIssuedAt;
+                    var info = new FileInfo(revocationPath);
+                    if (info.Exists && info.LinkTarget == null &&
+                        (info.Attributes & FileAttributes.ReparsePoint) == 0 && info.Length <= 4 * 1024 * 1024 &&
+                        DateTimeOffset.TryParse(issuedAtText,
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                            out var parsedIssuedAt))
+                    {
+                        snapshot = (AndroidAttestationVerifier.ParseGoogleRevocationListJson(File.ReadAllText(revocationPath, Encoding.UTF8)), parsedIssuedAt);
+                    }
                 }
             }
-        }
-        catch
-        {
-            // Keep revocation state unavailable; RequireRevocationList makes verification fail closed.
-            revokedSerials = null;
-            issuedAt = null;
+            catch
+            {
+                snapshot = (null, null);
+            }
         }
 
         return new AndroidAttestationPolicy(
             ExpectedSignatureSha256Hex: pins,
-            RevokedSerialHexSet: revokedSerials,
-            RevocationListIssuedAtUtc: issuedAt);
+            RevokedSerialHexSet: snapshot.Serials,
+            RevocationListIssuedAtUtc: snapshot.IssuedAt);
+    }
+
+    private const string GoogleAttestationStatusUri = "https://android.googleapis.com/attestation/status";
+    private static TimeSpan RevocationRefreshFallback = TimeSpan.FromHours(6);
+    private static readonly TimeSpan RevocationMaximumAge = TimeSpan.FromHours(24);
+    private static readonly object RevocationCacheGate = new();
+
+    private static (IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) LoadRevocationSnapshot()
+    {
+        lock (RevocationCacheGate)
+        {
+            string cachePath = GetRevocationCachePath();
+            var cached = ReadRevocationCache(cachePath);
+            if (cached.Serials != null && cached.IssuedAt != null &&
+                DateTimeOffset.UtcNow - cached.IssuedAt.Value < RevocationRefreshFallback)
+                return cached;
+
+            try
+            {
+                using var handler = new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false };
+                using var client = new System.Net.Http.HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+                using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, GoogleAttestationStatusUri);
+                request.Headers.UserAgent.ParseAdd("Tether-Android-Attestation/2.0");
+                using var response = client.Send(request);
+                response.EnsureSuccessStatusCode();
+                if (response.Headers.CacheControl?.MaxAge is TimeSpan serverMaxAge)
+                {
+                    // Respect Google's cache guidance while retaining a bounded refresh window.
+                    RevocationRefreshFallback = serverMaxAge < TimeSpan.FromMinutes(1)
+                        ? TimeSpan.FromMinutes(1)
+                        : serverMaxAge > TimeSpan.FromHours(24) ? TimeSpan.FromHours(24) : serverMaxAge;
+                }
+                if (response.Content.Headers.ContentLength is > 4 * 1024 * 1024)
+                    throw new InvalidDataException("Android attestation status response exceeds the 4 MiB limit.");
+
+                byte[] bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                if (bytes.Length == 0 || bytes.Length > 4 * 1024 * 1024)
+                    throw new InvalidDataException("Android attestation status response is empty or too large.");
+
+                string json = Encoding.UTF8.GetString(bytes);
+                var serials = AndroidAttestationVerifier.ParseGoogleRevocationListJson(json);
+                var fetchedAt = DateTimeOffset.UtcNow;
+                try
+                {
+                    WriteRevocationCache(cachePath, json, fetchedAt);
+                }
+                catch
+                {
+                    // The live response is still trustworthy for this process; a failed
+                    // cache write only means the next check must refresh from Google again.
+                }
+                return (serials, fetchedAt);
+            }
+            catch
+            {
+                // A cached snapshot is usable only within the hard freshness window.
+                if (cached.Serials != null && cached.IssuedAt != null &&
+                    DateTimeOffset.UtcNow - cached.IssuedAt.Value <= RevocationMaximumAge)
+                    return cached;
+                return (null, null);
+            }
+        }
+    }
+
+    private static string GetRevocationCachePath()
+    {
+        string root;
+        if (OperatingSystem.IsWindows())
+        {
+            root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (string.IsNullOrWhiteSpace(root)) root = AppContext.BaseDirectory;
+            return Path.Combine(root, "Tether", "Security", "android-attestation-status.json");
+        }
+
+        string? stateHome = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
+        if (string.IsNullOrWhiteSpace(stateHome))
+            stateHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state");
+        return Path.Combine(stateHome, "tether", "security", "android-attestation-status.json");
+    }
+
+    private static (IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) ReadRevocationCache(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.LinkTarget != null ||
+                (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length <= 0 || info.Length > 8 * 1024 * 1024)
+                return (null, null);
+
+            using var document = JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+            if (!document.RootElement.TryGetProperty("fetchedAtUtc", out var timeElement) ||
+                !DateTimeOffset.TryParse(timeElement.GetString(), out var fetchedAt) ||
+                fetchedAt > DateTimeOffset.UtcNow.AddMinutes(5) ||
+                !document.RootElement.TryGetProperty("status", out var statusElement))
+                return (null, null);
+            return (AndroidAttestationVerifier.ParseGoogleRevocationListJson(statusElement.GetString() ?? string.Empty), fetchedAt.ToUniversalTime());
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static void WriteRevocationCache(string path, string json, DateTimeOffset fetchedAt)
+    {
+        string? directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        Directory.CreateDirectory(directory);
+        string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            string payload = JsonSerializer.Serialize(new { fetchedAtUtc = fetchedAt.ToString("O"), status = json });
+            using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                writer.Write(payload);
+            if (File.Exists(path))
+            {
+                var existing = new FileInfo(path);
+                if (existing.LinkTarget != null || (existing.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Refusing to replace a linked Android attestation cache.");
+                File.Move(temporaryPath, path, true);
+            }
+            else
+            {
+                File.Move(temporaryPath, path);
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); } catch { }
+        }
     }
 }
 
@@ -246,7 +386,9 @@ public static class AndroidAttestationVerifier
         // Google Hardware Attestation Root 1 (RSA-4096, serial f92009e853b6b045)
         "939778A86E6F9E0A441F395C5A760A2D4E9AE9D210B9FA541D84C19822974D12",
         // Google Hardware Attestation Root 2 (ECDSA P-384, serial b56a3822e03b25a9)
-        "7E238E955A6B4A6D6B3C7A93B2F68F85D30F5F9A4E163B5B5151E6E6A9891F0B"
+        "7E238E955A6B4A6D6B3C7A93B2F68F85D30F5F9A4E163B5B5151E6E6A9891F0B",
+        // Google Hardware Attestation CA1 (introduced for chains beginning February 1, 2026).
+        "3EE44512A1AF2BEB39C889490C60EA3F82E43F5D5A5532F5AB9419F676CD07EC"
     };
 
     public static AndroidAttestationResult VerifyWithBinding(
