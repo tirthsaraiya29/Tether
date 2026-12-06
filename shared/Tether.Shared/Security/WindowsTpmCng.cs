@@ -101,11 +101,9 @@ public static class WindowsTpmCng
             {
                 var existing = CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options);
                 EnsureNonExportable(existing);
-                if (allowInteractiveUse) SetLocalUiTokenKeyAcl(existing);
-                // Machine keys used by the LocalSystem service retain the ACL
-                // assigned by the Microsoft Platform Crypto Provider. Rewriting
-                // NCRYPT_SECURITY_DESCR_PROPERTY on an existing TPM key is not
-                // supported consistently and can fail with Access Denied.
+                if (allowInteractiveUse) VerifyLocalUiTokenKeyAcl(existing);
+                // Machine keys retain the provider ACL unless the LOCAL_UI
+                // wrapping key was provisioned with its DACL at creation time.
                 return new RSACng(existing);
             }
             var creation = new CngKeyCreationParameters
@@ -116,16 +114,38 @@ public static class WindowsTpmCng
                 KeyCreationOptions = machineKey ? CngKeyCreationOptions.MachineKey : CngKeyCreationOptions.None
             };
             creation.Parameters.Add(new CngProperty("Length", BitConverter.GetBytes(2048), CngPropertyOptions.None));
-            var created = CngKey.Create(CngAlgorithm.Rsa, keyName, creation);
-            if (allowInteractiveUse) SetLocalUiTokenKeyAcl(created);
-            // The service creates machine keys while running as LocalSystem.
-            // The provider's creation-time default ACL therefore grants the
-            // service its required access without a post-creation ACL mutation.
+            byte[]? localUiSecurityDescriptor = null;
+            CngKey created;
+            try
+            {
+                if (allowInteractiveUse)
+                {
+                    // Supply the LOCAL_UI key DACL as part of key creation. The
+                    // Microsoft Platform Crypto Provider rejects changing this
+                    // property after creation on supported TPM implementations.
+                    localUiSecurityDescriptor = CreateLocalUiTokenKeySecurityDescriptor();
+                    creation.Parameters.Add(new CngProperty(
+                        "Security Descr",
+                        localUiSecurityDescriptor,
+                        CngPropertyOptions.Persist));
+                }
+
+                created = CngKey.Create(CngAlgorithm.Rsa, keyName, creation);
+            }
+            finally
+            {
+                if (localUiSecurityDescriptor != null)
+                    CryptographicOperations.ZeroMemory(localUiSecurityDescriptor);
+            }
+
+            if (allowInteractiveUse) VerifyLocalUiTokenKeyAcl(created);
+            // Ordinary service machine keys retain the provider's creation-time
+            // default ACL; no post-creation security descriptor mutation occurs.
             return new RSACng(created);
         }
     }
 
-    private static void SetLocalUiTokenKeyAcl(CngKey key)
+    private static byte[] CreateLocalUiTokenKeySecurityDescriptor()
     {
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
@@ -136,47 +156,48 @@ public static class WindowsTpmCng
         dacl.InsertAce(1, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
             (int)FileSystemRights.FullControl, adminSid, isCallback: false, opaque: null));
         dacl.InsertAce(2, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
-            (int)(FileSystemRights.ReadAndExecute), interactiveSid, isCallback: false, opaque: null));
+            (int)FileSystemRights.ReadAndExecute, interactiveSid, isCallback: false, opaque: null));
         var descriptor = new RawSecurityDescriptor(
             ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative,
             systemSid, null, null, dacl);
         byte[] descriptorBytes = new byte[descriptor.BinaryLength];
         descriptor.GetBinaryForm(descriptorBytes, 0);
+        return descriptorBytes;
+    }
+
+    private static void VerifyLocalUiTokenKeyAcl(CngKey key)
+    {
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var interactiveSid = new SecurityIdentifier(WellKnownSidType.InteractiveSid, null);
+        byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None).GetValue()
+            ?? throw new CryptographicException("TPM local-UI wrapping key security descriptor could not be read back.");
         try
         {
-            key.SetProperty(new CngProperty("Security Descr", descriptorBytes, CngPropertyOptions.Persist));
-            byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None).GetValue()
-                ?? throw new CryptographicException("TPM local-UI wrapping key security descriptor could not be read back.");
+            var verified = new RawSecurityDescriptor(readBack, 0);
             bool interactiveAllowed = false;
             bool systemAllowed = false;
             bool adminAllowed = false;
-            try
+            if (verified.DiscretionaryAcl != null)
             {
-                var verified = new RawSecurityDescriptor(readBack, 0);
-                if (verified.DiscretionaryAcl != null)
+                foreach (GenericAce ace in verified.DiscretionaryAcl)
                 {
-                    foreach (GenericAce ace in verified.DiscretionaryAcl)
-                    {
-                        if (ace is not CommonAce common || common.AceQualifier != AceQualifier.AccessAllowed ||
-                            common.SecurityIdentifier == null) continue;
-                        if (common.SecurityIdentifier.Equals(interactiveSid) &&
-                            (common.AccessMask & (int)FileSystemRights.ReadAndExecute) == (int)FileSystemRights.ReadAndExecute)
-                            interactiveAllowed = true;
-                        if (common.SecurityIdentifier.Equals(systemSid)) systemAllowed = true;
-                        if (common.SecurityIdentifier.Equals(adminSid)) adminAllowed = true;
-                    }
+                    if (ace is not CommonAce common || common.AceQualifier != AceQualifier.AccessAllowed ||
+                        common.SecurityIdentifier == null) continue;
+                    if (common.SecurityIdentifier.Equals(interactiveSid) &&
+                        (common.AccessMask & (int)FileSystemRights.ReadAndExecute) == (int)FileSystemRights.ReadAndExecute)
+                        interactiveAllowed = true;
+                    if (common.SecurityIdentifier.Equals(systemSid)) systemAllowed = true;
+                    if (common.SecurityIdentifier.Equals(adminSid)) adminAllowed = true;
                 }
             }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(readBack);
-            }
+
             if (!interactiveAllowed || !systemAllowed || !adminAllowed)
                 throw new CryptographicException("TPM local-UI wrapping key ACL failed read-back verification.");
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(descriptorBytes);
+            CryptographicOperations.ZeroMemory(readBack);
         }
     }
 
