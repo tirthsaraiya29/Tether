@@ -722,7 +722,20 @@ public sealed class TetherSession : IDisposable
                         _hybridCipher = pendingHybridCipher;
                         pendingHybridCipher = null;
                         PendingPairingRequestId = completion.RequestId;
-                        Device = _deviceManager.GetByFingerprint(phoneFingerprint);
+                        // Keep a session-local provisional peer until attestation and the
+                        // phone's commit acknowledgement succeed. Do not insert it into
+                        // DeviceManager or TrustStore before the final pairing commit.
+                        Device = new TetherDevice
+                        {
+                            DeviceId = phoneFingerprint,
+                            DisplayName = init.DeviceName,
+                            PublicKeySpkiBase64 = init.PublicKey,
+                            PqcPublicKeyBase64 = init.PqcPublicKey,
+                            Fingerprint = phoneFingerprint,
+                            TrustState = DeviceTrustState.Unpaired,
+                            OnlineState = DeviceOnlineState.Connecting,
+                            Capabilities = new List<string>()
+                        };
                         _logger.Info($"TetherSession [{SessionId}]: PAKE proof verified for '{phoneFingerprint}'; awaiting attestation and final pairing commit.");
                         return true;
                     }
