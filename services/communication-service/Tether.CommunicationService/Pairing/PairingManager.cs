@@ -374,6 +374,12 @@ public sealed class PairingManager
 
         lock (pending.Gate)
         {
+            if (pending.ProofVerified)
+            {
+                reason = "Pairing proof already verified; awaiting final commit";
+                return false;
+            }
+
             if (IsExpired(pending))
             {
                 RemovePending(requestId);
