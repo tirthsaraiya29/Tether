@@ -197,20 +197,23 @@ public class TETH_SEC_016_PakePairingTests
             new[] { "NOTIFICATIONS", "MEDIA" },
             Convert.ToBase64String(fixture.PhonePqcPublicKey));
 
-        var replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        byte[] replacementPqcSeed = MlDsa87Signature.GenerateSeed();
         try
         {
             fixture.Devices.GetOrAddUnpairedDevice(
                 fixture.PhoneFingerprint, "Untrusted Rename",
                 Convert.ToBase64String(replacementKey.ExportSubjectPublicKeyInfo()),
-                Array.Empty<string>(), Convert.ToBase64String(MlDsa87Signature.GetPublicKey(MlDsa87Signature.GenerateSeed())));
+                new[] { "WINDOWS_ADMIN" }, Convert.ToBase64String(MlDsa87Signature.GetPublicKey(replacementPqcSeed)));
 
             Assert.Equal(fixture.PhoneSpki, paired.PublicKeySpkiBase64);
             Assert.Equal(Convert.ToBase64String(fixture.PhonePqcPublicKey), paired.PqcPublicKeyBase64);
+            Assert.Equal("Test Phone", paired.DisplayName);
+            Assert.DoesNotContain("WINDOWS_ADMIN", paired.Capabilities);
         }
         finally
         {
-            replacementKey.Dispose();
+            CryptographicOperations.ZeroMemory(replacementPqcSeed);
         }
     }
 
