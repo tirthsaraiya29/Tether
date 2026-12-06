@@ -35,8 +35,8 @@ public sealed class PacketRouter
     private readonly ConcurrentDictionary<string, ReplayGuard> _deviceReplayGuards = new(StringComparer.OrdinalIgnoreCase);
     private const int MaxDeviceReplayGuards = 512;
 
-    public bool RequireRemoteAttestation { get; set; } = true;
-    public AndroidAttestationPolicy AttestationPolicy { get; set; } = AndroidAttestationPolicy.LoadFromEnvironment();
+    public bool RequireRemoteAttestation { get; set; }
+    public AndroidAttestationPolicy AttestationPolicy { get; set; } = new();
 
     private bool IsAttestationSatisfiedForSensitiveOp(TetherSession session)
     {
@@ -307,11 +307,6 @@ public sealed class PacketRouter
 
             case "ATTESTATION_CHALLENGE_REQUEST":
             {
-                if (device.TrustState != DeviceTrustState.Paired)
-                {
-                    await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = false, reason = "A paired device is required for remote attestation" }, ct);
-                    break;
-                }
                 byte[]? challenge = _attestationChallenges.IssueChallenge(device.Fingerprint);
                 if (challenge == null)
                 {

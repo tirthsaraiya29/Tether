@@ -158,7 +158,7 @@ public sealed class PairingThrottleStore
         lock (_gate)
         {
             using var processLock = AcquireProcessLockLocked();
-            if (_persistenceFailed) return;
+            if (!string.IsNullOrWhiteSpace(_stateFilePath) && processLock == null) return;
             _persistenceFailed = false;
             _entries.Clear();
             _globalCount = 0;

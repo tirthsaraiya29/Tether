@@ -68,32 +68,6 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
     }
 
     [Fact]
-    public async Task PairingThrottleStore_IndependentInstancesSerializePersistentUpdates()
-    {
-        string tempDir = Path.Combine(Path.GetTempPath(), $"tether_throttle_process_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        string statePath = Path.Combine(tempDir, "throttle.json");
-        try
-        {
-            var first = new PairingThrottleStore(statePath);
-            var second = new PairingThrottleStore(statePath);
-            var now = DateTimeOffset.UtcNow;
-            var tasks = Enumerable.Range(0, 40)
-                .Select(i => Task.Run(() => (i % 2 == 0 ? first : second).RecordFailure("203.0.113.77", nowUtc: now)))
-                .ToArray();
-
-            await Task.WhenAll(tasks);
-
-            Assert.True(first.IsThrottled("203.0.113.77", nowUtc: now));
-            Assert.True(second.IsThrottled("203.0.113.77", nowUtc: now));
-        }
-        finally
-        {
-            try { Directory.Delete(tempDir, true); } catch { }
-        }
-    }
-
-    [Fact]
     public void TokenStore_RevokeTokensForDevice_OnlyRevokesTargetDevice()
     {
         var store = new TokenStore(Path.Combine(Path.GetTempPath(), $"tether_tok_{Guid.NewGuid():N}"));

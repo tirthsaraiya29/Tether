@@ -45,6 +45,33 @@ public sealed class LinuxPacketRouter
         return !RequireRemoteAttestation || session.Attestation.IsCurrentlyValid();
     }
 
+    private static bool RequiresRemoteAttestation(string frameType)
+    {
+        if (frameType is "COMMAND_EXECUTE" or "FILE_TRANSFER_TOKEN_REQUEST" or
+            "TERMINAL_START" or "TERMINAL_INPUT" or "TERMINAL_CLOSE" or "TERMINAL_LIST")
+            return false; // These routes enforce attestation with their protocol-specific response.
+        if (frameType.StartsWith("UNLOCK_", StringComparison.Ordinal) ||
+            frameType.StartsWith("APP_", StringComparison.Ordinal) ||
+            frameType.StartsWith("WINDOW_", StringComparison.Ordinal) ||
+            frameType.StartsWith("ADMIN_", StringComparison.Ordinal) ||
+            frameType.StartsWith("BATTERY_", StringComparison.Ordinal) ||
+            frameType.StartsWith("HARDWARE_SPECS_", StringComparison.Ordinal) ||
+            frameType.StartsWith("POWER_PLANS_", StringComparison.Ordinal) ||
+            frameType.StartsWith("SET_POWER_", StringComparison.Ordinal) ||
+            frameType.StartsWith("PRINTERS_", StringComparison.Ordinal) ||
+            frameType.StartsWith("USB_DEVICES_", StringComparison.Ordinal) ||
+            frameType.StartsWith("SERVICES_", StringComparison.Ordinal) ||
+            frameType.StartsWith("SERVICE_", StringComparison.Ordinal) ||
+            frameType.StartsWith("UPDATES_", StringComparison.Ordinal) ||
+            frameType.StartsWith("AUDIO_", StringComparison.Ordinal) ||
+            frameType.StartsWith("MIC_", StringComparison.Ordinal) ||
+            frameType.StartsWith("SET_", StringComparison.Ordinal) ||
+            frameType.StartsWith("GET_", StringComparison.Ordinal) ||
+            frameType is "GENERATE_BATTERY_REPORT" or "CONTROL_SERVICE" or "CHECK_UPDATES" or "GET_RUNNING_WINDOWS" or "GET_INSTALLED_APPS")
+            return true;
+        return false;
+    }
+
     private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _inputRateLimits = new();
     private readonly ConcurrentDictionary<string, (long TimestampMs, ConfirmCommand Result)> _recentCommandResults = new();
 
@@ -194,6 +221,18 @@ public sealed class LinuxPacketRouter
             }
 
             string deviceId = session.Device?.DeviceId ?? session.Device?.Fingerprint ?? "unknown-device";
+
+            if (RequiresRemoteAttestation(type) && !IsAttestationSatisfiedForSensitiveOp(session))
+            {
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "CONFIRM_ACTION",
+                    requestId = reqId,
+                    success = false,
+                    reason = "Remote hardware attestation required"
+                }, ct);
+                return;
+            }
 
             switch (type)
             {

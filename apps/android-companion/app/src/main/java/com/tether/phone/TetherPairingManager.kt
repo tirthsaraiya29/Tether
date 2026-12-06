@@ -352,11 +352,6 @@ class TetherPairingManager(
                         transport.enableHybridSessionCipher(it)
                         localHybridCipher = null
                     }
-                    val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
-                    if (attestationFailure != null) {
-                        Log.e(TAG, "Remote hardware attestation was rejected; sensitive session access is denied.")
-                        return PairingResult.Error(attestationFailure)
-                    }
                     java.util.Arrays.fill(clientNonce, 0.toByte())
                     java.util.Arrays.fill(serverNonce, 0.toByte())
                     java.util.Arrays.fill(pqcTranscript, 0.toByte())
@@ -645,11 +640,6 @@ class TetherPairingManager(
                     transport.enableHybridSessionCipher(it)
                     pendingHybridCipher = null
                 }
-                val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
-                if (attestationFailure != null) {
-                    Log.e(TAG, "Remote hardware attestation was rejected after pairing; sensitive session access is denied.")
-                    return PairingResult.Error(attestationFailure)
-                }
                 Log.i(TAG, "Successfully pinned Windows public key after $JPAKE_PROTOCOL_VERSION confirmation!")
 
                 val winFp = securityEngine.computePublicKeyFingerprint(winEcPubKeyBytes)
@@ -669,76 +659,6 @@ class TetherPairingManager(
             return PairingResult.Error("Secure pairing finalization failed. Please retry pairing.")
         } finally {
             pinChars?.fill('\u0000')
-        }
-    }
-
-    /**
-     * Performs mandatory server-issued Android hardware attestation after the hybrid
-     * application channel is active. Missing challenges, unsupported StrongBox, malformed
-     * responses, or server rejection are hard authentication failures.
-     */
-    private fun performRemoteAttestation(
-        transport: TetherTransport,
-        deviceIdentitySpkiDer: ByteArray,
-    ): String? {
-        var challenge: ByteArray? = null
-        val requestId = java.util.UUID.randomUUID().toString()
-        return try {
-            val request = JSONObject().apply {
-                put("type", "ATTESTATION_CHALLENGE_REQUEST")
-                put("requestId", requestId)
-            }
-            transport.sendFrame(request.toString().toByteArray(StandardCharsets.UTF_8))
-
-            val challengeBytes = transport.readFrame()
-                ?: return "The host closed the connection before issuing an attestation challenge."
-            val challengeJson = JSONObject(String(challengeBytes, StandardCharsets.UTF_8))
-            if (challengeJson.optString("type") != "ATTESTATION_CHALLENGE" ||
-                challengeJson.optString("requestId") != requestId ||
-                !challengeJson.optBoolean("success", false)) {
-                return "The host did not issue a valid Android attestation challenge."
-            }
-
-            val issuedChallenge = try {
-                Base64.decode(challengeJson.optString("challenge", ""), Base64.NO_WRAP)
-            } catch (_: IllegalArgumentException) {
-                return "The host supplied a malformed Android attestation challenge."
-            }
-            challenge = issuedChallenge
-            if (issuedChallenge.size != 32) {
-                return "The host supplied an invalid-length Android attestation challenge."
-            }
-
-            val evidence = AndroidKeyAttestation.generateAttestationEvidence(issuedChallenge, deviceIdentitySpkiDer)
-            val response = JSONObject().apply {
-                put("type", "ATTESTATION_RESPONSE")
-                put("requestId", requestId)
-                put("challenge", Base64.encodeToString(issuedChallenge, Base64.NO_WRAP))
-                put("signature", evidence.challengeSignatureBase64)
-                put("certificateChain", JSONArray().apply {
-                    evidence.certificateChainBase64.forEach { put(it) }
-                })
-            }
-            transport.sendFrame(response.toString().toByteArray(StandardCharsets.UTF_8))
-
-            val resultBytes = transport.readFrame()
-                ?: return "The host closed the connection before confirming Android attestation."
-            val resultJson = JSONObject(String(resultBytes, StandardCharsets.UTF_8))
-            if (resultJson.optString("type") != "ATTESTATION_RESULT" ||
-                resultJson.optString("requestId") != requestId) {
-                return "The host returned an unexpected Android attestation response."
-            }
-            if (!resultJson.optBoolean("success", false)) {
-                val reason = sanitizeLog(resultJson.optString("reason", "Attestation verification failed"))
-                return "Android hardware attestation was rejected by the host: $reason"
-            }
-            Log.i(TAG, "Server verified Android hardware attestation (${sanitizeLog(resultJson.optString("securityLevel"))}).")
-            null
-        } catch (_: Exception) {
-            Log.e(TAG, "Android hardware attestation could not be completed; refusing authenticated session.")
-            "Android hardware attestation could not be completed on this device."
-        } finally {
-            challenge?.fill(0)
         }
     }
 
