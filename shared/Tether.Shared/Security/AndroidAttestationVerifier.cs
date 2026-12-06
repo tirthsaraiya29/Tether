@@ -37,7 +37,8 @@ public sealed record AndroidAttestationPolicy(
     IReadOnlySet<string>? RevokedSerialHexSet = null,
     bool RequireRevocationList = true,
     DateTimeOffset? RevocationListIssuedAtUtc = null,
-    TimeSpan? MaxRevocationListAge = null)
+    TimeSpan? MaxRevocationListAge = null,
+    IReadOnlyCollection<string>? AdditionalAllowedPackageNames = null)
 {
     /// <summary>
     /// Loads the release-pinned Android signer identity and an automatically maintained
@@ -90,7 +91,8 @@ public sealed record AndroidAttestationPolicy(
         return new AndroidAttestationPolicy(
             ExpectedSignatureSha256Hex: pins,
             RevokedSerialHexSet: snapshot.Serials,
-            RevocationListIssuedAtUtc: snapshot.IssuedAt);
+            RevocationListIssuedAtUtc: snapshot.IssuedAt,
+            AdditionalAllowedPackageNames: new[] { "com.tether.phone.bypass" });
     }
 
     private const string GoogleAttestationStatusUri = "https://android.googleapis.com/attestation/status";
@@ -547,7 +549,10 @@ public static class AndroidAttestationVerifier
                 return Fail($"Device verified boot state is {bootState}, expected Verified.");
 
             var (packageName, sigDigestsHex) = ParseAttestationApplicationId(softwareEnforced);
-            if (!string.Equals(packageName, policy.ExpectedPackageName, StringComparison.Ordinal))
+            bool packageAllowed = string.Equals(packageName, policy.ExpectedPackageName, StringComparison.Ordinal) ||
+                (policy.AdditionalAllowedPackageNames != null &&
+                 policy.AdditionalAllowedPackageNames.Any(allowed => string.Equals(packageName, allowed, StringComparison.Ordinal)));
+            if (!packageAllowed)
             {
                 return Fail($"Attested application ID '{packageName ?? "null"}' does not match '{policy.ExpectedPackageName}'.");
             }

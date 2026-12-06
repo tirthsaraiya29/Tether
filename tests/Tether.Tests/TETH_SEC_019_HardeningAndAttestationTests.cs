@@ -151,6 +151,16 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
             Assert.True(result.IsValid, result.Reason);
             Assert.Equal(AndroidSecurityLevel.StrongBox, result.AttestationSecurityLevel);
             Assert.True(result.DeviceLocked);
+
+            var (bypassChain, bypassRootDer, bypassLeafEcdsa) = CreateSyntheticAttestationChain(
+                challenge, AndroidSecurityLevel.StrongBox, AndroidSecurityLevel.StrongBox, true, AndroidVerifiedBootState.Verified, "com.tether.phone.bypass", sigDigest, 1005);
+            using (bypassLeafEcdsa)
+            {
+                var bypassBasePolicy = policy with { TrustedRootCertificatesDer = new[] { bypassRootDer } };
+                Assert.False(AndroidAttestationVerifier.Verify(bypassChain, challenge, bypassBasePolicy).IsValid);
+                var bypassAllowedPolicy = bypassBasePolicy with { AdditionalAllowedPackageNames = new[] { "com.tether.phone.bypass" } };
+                Assert.True(AndroidAttestationVerifier.Verify(bypassChain, challenge, bypassAllowedPolicy).IsValid);
+            }
         }
     }
 
