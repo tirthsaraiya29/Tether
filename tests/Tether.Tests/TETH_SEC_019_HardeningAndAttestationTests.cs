@@ -101,7 +101,7 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
             bootState: AndroidVerifiedBootState.Verified,
             packageName: "com.tether.phone",
             sigDigest: sigDigest,
-            serialNumber: 12345);
+            leafSerial: 12345);
 
         using (leafEcdsa)
         {
@@ -194,7 +194,7 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
         var teeEnforced = new DerSequence(new DerTaggedObject(true, 704, rootOfTrust));
 
         var pkgInfo = new DerSequence(new DerOctetString(Encoding.UTF8.GetBytes(packageName)), new DerInteger(1));
-        var appId = new DerSequence(new DerSet(pkgInfo), new DerSet(new DerOctetString(sigDigest)));
+        var appId = new DerSequence(new DerSet((Asn1Encodable)pkgInfo), new DerSet(new DerOctetString(sigDigest)));
         var swEnforced = new DerSequence(new DerTaggedObject(true, 709, new DerOctetString(appId.GetDerEncoded())));
 
         var keyDesc = new DerSequence(
