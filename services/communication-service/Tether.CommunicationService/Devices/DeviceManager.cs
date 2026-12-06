@@ -91,16 +91,18 @@ public sealed class DeviceManager
             },
             (fp, existing) =>
             {
+                // Discovery is unauthenticated. It must not mutate any metadata or key material
+                // for a trusted device; only a completed, verified pairing may do that.
+                if (existing.TrustState == DeviceTrustState.Paired)
+                {
+                    return existing;
+                }
+
                 existing.DisplayName = displayName;
+                existing.PublicKeySpkiBase64 = spkiBase64;
+                existing.PqcPublicKeyBase64 = pqcPublicKeyBase64;
                 existing.Capabilities = capabilities.ToList();
                 existing.LastSeenUtc = DateTime.UtcNow;
-                // Discovery may refresh identity material only while the record is unpaired.
-                // Never let an unauthenticated HANDSHAKE_INIT replace keys on a trusted device.
-                if (existing.TrustState != DeviceTrustState.Paired)
-                {
-                    existing.PublicKeySpkiBase64 = spkiBase64;
-                    existing.PqcPublicKeyBase64 = pqcPublicKeyBase64;
-                }
                 return existing;
             });
     }
