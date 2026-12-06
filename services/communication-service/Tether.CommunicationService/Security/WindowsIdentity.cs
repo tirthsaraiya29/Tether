@@ -261,9 +261,14 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         _logger.Info("Windows identity provisioning stage: TPM CNG ECDSA key created.");
         if (targetStoreLocation == StoreLocation.LocalMachine)
         {
-            _logger.Info("Windows identity provisioning stage: applying LocalMachine TPM key ACL.");
-            SetMachineIdentityKeyAcl(cngKey);
-            _logger.Info("Windows identity provisioning stage: LocalMachine TPM key ACL verified.");
+            // TetherCommService is installed to run as LocalSystem. The TPM KSP
+            // creates the machine-key ACL for the creating security principal.
+            // Do not rewrite the TPM provider's security descriptor here: the
+            // Microsoft Platform Crypto Provider can reject post-creation
+            // NCRYPT_SECURITY_DESCR_PROPERTY updates with Access Denied.
+            // The signing self-test below verifies that this service identity
+            // can actually use the newly created non-exportable TPM key.
+            _logger.Info("Windows identity provisioning stage: retaining TPM provider's default LocalMachine key ACL for the LocalSystem service.");
         }
         using var ecdsa = new ECDsaCng(cngKey);
         _logger.Info("Windows identity provisioning stage: constructing certificate request.");
@@ -411,46 +416,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             failureReason = $"{ex.GetType().Name}: {ex.Message}";
             return false;
         }
-    }
-
-    private static void SetMachineIdentityKeyAcl(CngKey key)
-    {
-        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-        var dacl = new RawAcl(GenericAcl.AclRevision, 2);
-        dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
-            (int)FileSystemRights.FullControl, systemSid, isCallback: false, opaque: null));
-        dacl.InsertAce(1, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
-            (int)FileSystemRights.FullControl, adminsSid, isCallback: false, opaque: null));
-        var descriptor = new RawSecurityDescriptor(
-            ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative,
-            systemSid, null, null, dacl);
-        byte[] descriptorBytes = new byte[descriptor.BinaryLength];
-        descriptor.GetBinaryForm(descriptorBytes, 0);
-        try
-        {
-            key.SetProperty(new CngProperty("Security Descr", descriptorBytes, CngPropertyOptions.Persist));
-            byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None).GetValue()
-                ?? throw new CryptographicException("TPM identity key security descriptor could not be read back.");
-            try
-            {
-                var verified = new RawSecurityDescriptor(readBack, 0);
-                if (verified.DiscretionaryAcl == null ||
-                    !verified.DiscretionaryAcl.Cast<GenericAce>().OfType<CommonAce>().Any(
-                        ace => ace.AceQualifier == AceQualifier.AccessAllowed &&
-                            ace.SecurityIdentifier.Equals(systemSid)) ||
-                    !verified.DiscretionaryAcl.Cast<GenericAce>().OfType<CommonAce>().Any(
-                        ace => ace.AceQualifier == AceQualifier.AccessAllowed &&
-                            ace.SecurityIdentifier.Equals(adminsSid)) ||
-                    verified.DiscretionaryAcl.Cast<GenericAce>().OfType<CommonAce>().Any(
-                        ace => ace.AceQualifier == AceQualifier.AccessAllowed &&
-                            !ace.SecurityIdentifier.Equals(systemSid) &&
-                            !ace.SecurityIdentifier.Equals(adminsSid)))
-                    throw new UnauthorizedAccessException("TPM identity key ACL verification failed.");
-            }
-            finally { CryptographicOperations.ZeroMemory(readBack); }
-        }
-        finally { CryptographicOperations.ZeroMemory(descriptorBytes); }
     }
 
     private static bool IsAdministrator()
