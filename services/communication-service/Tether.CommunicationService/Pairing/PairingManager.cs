@@ -33,6 +33,7 @@ public sealed class PendingPairing
     public byte[] TranscriptHash { get; init; } = Array.Empty<byte>();
     public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
     public int FailedAttempts { get; set; } = 0;
+    public bool ProofVerified { get; set; } = false;
 
     // J-PAKE exchange state; guarded by Gate because a pairing session may be probed concurrently.
     public object Gate { get; } = new();
@@ -51,7 +52,8 @@ public sealed record PairingCompletion(
     PakeRound3Wire? ServerRound3,
     PakeRound1Wire? RetryRound1,
     string[] GrantedCapabilities,
-    string HostPqcSignatureBase64 = "");
+    string HostPqcSignatureBase64 = "",
+    string RequestId = "");
 
 public sealed class PairingManager
 {
@@ -448,6 +450,9 @@ public sealed class PairingManager
                 return Failure("Pairing request expired", 0);
             }
 
+            if (pending.ProofVerified)
+                return Failure("Pairing proof already verified; awaiting final commit", 0);
+
             if (pending.Pake == null || pending.ServerRound2 == null)
             {
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "pake_state_unavailable");
@@ -549,12 +554,9 @@ public sealed class PairingManager
                 ? caps
                 : SafeCapabilities.ToArray();
 
-            _deviceManager.PromoteToPaired(
-                pending.PhoneFingerprint,
-                pending.DisplayName,
-                pending.PhoneSpkiBase64,
-                granted,
-                pending.PhonePqcPublicKeyBase64);
+            // Defer durable trust until Android has validated our proof, passed attestation,
+            // persisted the host identity, and acknowledged the commit over the hybrid channel.
+            pending.ProofVerified = true;
 
             byte[] winProof = ComputeServerProof(authKey, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer);
             string winProofBase64 = Convert.ToBase64String(winProof);
@@ -563,8 +565,45 @@ public sealed class PairingManager
             CryptographicOperations.ZeroMemory(hostPqcProof);
             CryptographicOperations.ZeroMemory(authKey);
 
+            _logger.Info($"PairingManager: Cryptographic proof verified for '{requestId}'; awaiting Android attestation and commit acknowledgement.");
+
+            return new PairingCompletion(
+                Success: true,
+                Reason: "OK",
+                RemainingAttempts: 0,
+                WinProofBase64: winProofBase64,
+                ServerRound3: PakeProtocol.ToWire(serverRound3),
+                RetryRound1: null,
+                GrantedCapabilities: granted,
+                HostPqcSignatureBase64: hostPqcProofBase64,
+                RequestId: requestId);
+        }
+    }
+
+    public bool CommitVerifiedPairing(string requestId)
+    {
+        if (string.IsNullOrWhiteSpace(requestId) || !_pending.TryGetValue(requestId, out var pending))
+            return false;
+
+        lock (pending.Gate)
+        {
+            if (!pending.ProofVerified || IsExpired(pending))
+            {
+                RemovePending(requestId);
+                return false;
+            }
+
+            string[] granted = _grantedCapabilities.TryGetValue(requestId, out var caps)
+                ? caps
+                : SafeCapabilities.ToArray();
+            _deviceManager.PromoteToPaired(
+                pending.PhoneFingerprint,
+                pending.DisplayName,
+                pending.PhoneSpkiBase64,
+                granted,
+                pending.PhonePqcPublicKeyBase64);
             RemovePending(requestId);
-            _logger.Info($"PairingManager: Pairing request '{requestId}' successfully verified with {PakeProtocol.Version}.");
+            _logger.Info($"PairingManager: Pairing request '{requestId}' committed after Android attestation and acknowledgement.");
             _audit?.PairingSucceeded(pending.PhoneFingerprint);
 
             try
@@ -584,17 +623,13 @@ public sealed class PairingManager
                 });
             }
             catch { }
-
-            return new PairingCompletion(
-                Success: true,
-                Reason: "OK",
-                RemainingAttempts: 0,
-                WinProofBase64: winProofBase64,
-                ServerRound3: PakeProtocol.ToWire(serverRound3),
-                RetryRound1: null,
-                GrantedCapabilities: granted,
-                HostPqcSignatureBase64: hostPqcProofBase64);
+            return true;
         }
+    }
+
+    public void CancelVerifiedPairing(string requestId)
+    {
+        if (!string.IsNullOrWhiteSpace(requestId)) CancelRequest(requestId);
     }
 
     private PairingCompletion WrongPinOrInvalidExchange(PendingPairing pending, string requestId)
