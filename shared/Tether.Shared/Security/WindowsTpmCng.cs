@@ -16,7 +16,10 @@ public static class WindowsTpmCng
     private const string PqcIdentityWrappingKeyName = "TetherPqcIdentityWrappingKey_TPM";
     private const string FallbackAuthWrappingKeyName = "TetherFallbackAuthWrappingKey_TPM";
     private const string PanicIntegrityWrappingKeyName = "TetherPanicIntegrityWrappingKey_TPM";
-    private const string LocalUiTokenWrappingKeyName = "TetherLocalUiTokenWrappingKey_TPM";
+    // v2 intentionally isolates keys created by earlier builds that may have been left with
+    // provider-default ACLs after a failed post-creation ACL update. The old key is never
+    // reused for new token material; the persisted token is transparently re-enveloped.
+    private const string LocalUiTokenWrappingKeyName = "TetherLocalUiTokenWrappingKey_TPM_v2";
     private static readonly byte[] Magic = "T2WN"u8.ToArray();
     private static readonly object KeyGate = new();
 
