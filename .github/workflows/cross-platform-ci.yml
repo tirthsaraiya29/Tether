@@ -429,6 +429,10 @@ jobs:
           "TETHER_ANDROID_SIGNING_CERT_SHA256=$pin" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           Remove-Item $keyPath, $certPath -Force
 
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
 
       # Resolve the installed Visual Studio Build Tools explicitly before native builds.
       - name: Set up MSBuild
