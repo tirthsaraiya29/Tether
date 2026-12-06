@@ -25,7 +25,8 @@ public class TETH_SEC_011_PairingThrottleTests
         var trust = new TrustStore(logger, dir);
         var deviceManager = new DeviceManager(logger, trust);
         var identity = WindowsIdentity.CreateForTesting(logger);
-        var manager = new PairingManager(new InMemoryEventBus(logger), logger, identity, deviceManager);
+        var manager = new PairingManager(new InMemoryEventBus(logger), logger, identity, deviceManager,
+            throttleStatePath: Path.Combine(dir, "pairing_throttle.json"));
         return (manager, trust, dir, identity);
     }
 

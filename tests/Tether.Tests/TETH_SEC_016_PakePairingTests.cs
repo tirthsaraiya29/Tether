@@ -41,7 +41,8 @@ public class TETH_SEC_016_PakePairingTests
             Trust = new TrustStore(logger, Dir);
             Devices = new DeviceManager(logger, Trust);
             Identity = WindowsIdentity.CreateForTesting(logger);
-            Manager = new PairingManager(new InMemoryEventBus(logger), logger, Identity, Devices)
+            Manager = new PairingManager(new InMemoryEventBus(logger), logger, Identity, Devices,
+                throttleStatePath: Path.Combine(Dir, "pairing_throttle.json"))
             {
                 CapabilityApprover = requested => requested.Contains("FILES", StringComparer.OrdinalIgnoreCase) ? new[] { "FILES" } : Array.Empty<string>(),
             };
