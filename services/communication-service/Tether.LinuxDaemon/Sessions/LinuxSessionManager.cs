@@ -14,6 +14,8 @@ public sealed class LinuxSessionManager
     private readonly ITetherLogger _logger;
     private readonly ConcurrentDictionary<string, LinuxSession> _activeSessions = new(StringComparer.OrdinalIgnoreCase);
 
+    public Action<LinuxSession>? OnSessionRemoved { get; set; }
+
     public LinuxSessionManager(ITetherLogger logger)
     {
         _logger = logger;
@@ -48,6 +50,7 @@ public sealed class LinuxSessionManager
         if (_activeSessions.TryRemove(sessionId, out var session))
         {
             _logger.Info($"Unregistered session {sessionId}. Total active={_activeSessions.Count}");
+            try { OnSessionRemoved?.Invoke(session); } catch { }
         }
     }
 
@@ -59,15 +62,46 @@ public sealed class LinuxSessionManager
 
     public IReadOnlyCollection<LinuxSession> GetAllSessions() => _activeSessions.Values.ToList();
 
-    public async Task BroadcastJsonAsync<T>(T payload, CancellationToken ct = default)
+    public async Task BroadcastJsonAsync<T>(T payload, CancellationToken ct = default) =>
+        await BroadcastToAuthorizedAsync(_ => true, payload, ct);
+
+    public async Task BroadcastToAuthorizedAsync<T>(Func<LinuxSession, bool> predicate, T payload, CancellationToken ct = default)
     {
-        var tasks = _activeSessions.Values.Select(s => s.WriteJsonFrameSafeAsync(payload, ct));
+        var targets = _activeSessions.Values.Where(predicate).ToList();
+        if (targets.Count == 0) return;
+
+        var tasks = targets.Select(async s =>
+        {
+            try
+            {
+                await s.WriteJsonFrameSafeAsync(payload, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                _logger.Debug($"LinuxSessionManager: Broadcast to {s.SessionId} failed: {ex.Message}");
+            }
+        });
         await Task.WhenAll(tasks);
     }
 
     public async Task BroadcastRawFrameAsync(byte[] payload, CancellationToken ct = default)
     {
-        var tasks = _activeSessions.Values.Select(s => s.WriteRawFrameSafeAsync(payload, ct));
+        var targets = _activeSessions.Values.ToList();
+        if (targets.Count == 0) return;
+
+        var tasks = targets.Select(async s =>
+        {
+            try
+            {
+                await s.WriteRawFrameSafeAsync(payload, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                _logger.Debug($"LinuxSessionManager: Raw broadcast to {s.SessionId} failed: {ex.Message}");
+            }
+        });
         await Task.WhenAll(tasks);
     }
 

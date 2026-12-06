@@ -168,6 +168,33 @@ public sealed class LinuxTrustStore
         Save();
     }
 
+    public bool UpdateCapabilities(string fingerprint, IEnumerable<string> capabilities)
+    {
+        if (string.IsNullOrWhiteSpace(fingerprint)) return false;
+
+        var sanitized = (capabilities ?? Enumerable.Empty<string>())
+            .Where(TetherCapabilities.IsLinuxSupported)
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        lock (_gate)
+        {
+            if (!_byFingerprint.TryGetValue(fingerprint, out var existing))
+                return false;
+
+            _byFingerprint[fingerprint] = existing with
+            {
+                Capabilities = sanitized,
+                CapabilityConsentVersion = CurrentCapabilityConsentVersion
+            };
+        }
+
+        Save();
+        _logger.Info($"Linux trust store: updated capabilities for {fingerprint} -> [{string.Join(",", sanitized)}].");
+        return true;
+    }
+
     public bool Remove(string fingerprint)
     {
         bool removed;

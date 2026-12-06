@@ -256,11 +256,13 @@ configure_pam_service() {
                 cp -p "${pam_file}" "${backup_file}"
             fi
 
-            # Determine insertion point before primary password auth substack / common-auth
+# Determine PAM insertion point across Fedora/RHEL, Debian/Ubuntu, openSUSE, and Arch/Manjaro
             if grep -qE "auth.*substack.*(gdm-password-auth-substack|password-auth|system-auth)" "${pam_file}"; then
                 sed -i '/auth.*substack.*\(gdm-password-auth-substack\|password-auth\|system-auth\)/i auth     sufficient    pam_tether.so' "${pam_file}"
             elif grep -qE "@include.*common-auth" "${pam_file}"; then
                 sed -i '/@include.*common-auth/i auth     sufficient    pam_tether.so' "${pam_file}"
+            elif grep -qE "^auth[[:space:]]+include[[:space:]]+(common-auth|system-login|system-local-login)" "${pam_file}"; then
+                sed -i -E '/^auth[[:space:]]+include[[:space:]]+(common-auth|system-login|system-local-login)/i auth     sufficient    pam_tether.so' "${pam_file}"
             elif grep -qE "auth.*pam_unix\.so" "${pam_file}"; then
                 sed -i '/auth.*pam_unix\.so/i auth     sufficient    pam_tether.so' "${pam_file}"
             else
@@ -279,16 +281,23 @@ configure_pam_service "lightdm"
 # Configure SELinux policy if SELinux is active
 if command -v semodule >/dev/null 2>&1 && command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
     echo "  Configuring SELinux policy for PAM unlock..."
-    SELINUX_TMP=$(mktemp -d /tmp/tether_selinux.XXXXXX)
-    checkmodule -M -m -o "${SELINUX_TMP}/tether_pam.mod" "${REPO_ROOT}/installer/linux/selinux/tether_pam.te" >/dev/null 2>&1 || true
-    if [[ -f "${SELINUX_TMP}/tether_pam.mod" ]]; then
-        semodule_package -o "${SELINUX_TMP}/tether_pam.pp" -m "${SELINUX_TMP}/tether_pam.mod" >/dev/null 2>&1 || true
-        if [[ -f "${SELINUX_TMP}/tether_pam.pp" ]]; then
-            semodule -i "${SELINUX_TMP}/tether_pam.pp" >/dev/null 2>&1 || true
-            echo "  SELinux tether_pam policy module loaded."
+    if command -v checkmodule >/dev/null 2>&1 && command -v semodule_package >/dev/null 2>&1; then
+        SELINUX_TMP=$(mktemp -d /tmp/tether_selinux.XXXXXX)
+        checkmodule -M -m -o "${SELINUX_TMP}/tether_pam.mod" "${REPO_ROOT}/installer/linux/selinux/tether_pam.te" >/dev/null 2>&1 || true
+        if [[ -f "${SELINUX_TMP}/tether_pam.mod" ]]; then
+            semodule_package -o "${SELINUX_TMP}/tether_pam.pp" -m "${SELINUX_TMP}/tether_pam.mod" >/dev/null 2>&1 || true
+            if [[ -f "${SELINUX_TMP}/tether_pam.pp" ]]; then
+                semodule -i "${SELINUX_TMP}/tether_pam.pp" >/dev/null 2>&1 || true
+                echo "  SELinux tether_pam policy module loaded."
+            fi
         fi
+        rm -rf "${SELINUX_TMP}"
+    else
+        echo "  [WARN] SELinux is active, but checkmodule/semodule_package are not installed; skipping custom policy compilation."
     fi
-    rm -rf "${SELINUX_TMP}"
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon -RF "${OPT_DIR}" "${BIN_DIR}/tether-daemon" "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether" "${PAM_DIR}/pam_tether.so" "${DATA_DIR}" "${RUN_DIR}" >/dev/null 2>&1 || true
+    fi
 fi
 
 echo "[5/7] Configuring dedicated udev rules for synthetic input..."
@@ -299,7 +308,7 @@ udevadm control --reload-rules >/dev/null 2>&1 || true
 udevadm trigger --name-match=uinput >/dev/null 2>&1 || true
 
 
-echo "[7/7] Installing systemd service..."
+echo "[6/7] Installing systemd service..."
 cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/tether.service" /etc/systemd/system/tether.service
 
 systemctl daemon-reload
@@ -339,15 +348,17 @@ EOF
 fi
 
 
-echo "[6/7] Configuring firewall..."
+echo "[7/7] Configuring firewall..."
 if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
     firewall-cmd --permanent --add-port=37123/tcp >/dev/null 2>&1 || true
+    firewall-cmd --permanent --add-port=37124/tcp >/dev/null 2>&1 || true
     firewall-cmd --permanent --add-port=37124/udp >/dev/null 2>&1 || true
     firewall-cmd --permanent --add-port=5353/udp >/dev/null 2>&1 || true
     firewall-cmd --reload >/dev/null 2>&1 || true
     echo "  firewalld rules configured."
 elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
     ufw allow 37123/tcp >/dev/null 2>&1 || true
+    ufw allow 37124/tcp >/dev/null 2>&1 || true
     ufw allow 37124/udp >/dev/null 2>&1 || true
     ufw allow 5353/udp >/dev/null 2>&1 || true
     echo "  ufw rules configured."

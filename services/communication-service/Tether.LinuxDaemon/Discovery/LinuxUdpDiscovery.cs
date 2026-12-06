@@ -267,7 +267,8 @@ public sealed class LinuxUdpDiscovery : IDisposable
             deviceName = _identity.DeviceName,
             tcpPort = TcpPort,
             os = "linux",
-            capabilities = "FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED,INPUT,LINUX_ADMIN,APP_MANAGEMENT"
+            capabilities = Tether.Shared.Security.TetherCapabilities.FormatLinuxSupported(),
+            capabilityVersion = Tether.Shared.Security.TetherCapabilities.ModelVersion
         });
 
         async Task SendDiscoveryToTargetsAsync()

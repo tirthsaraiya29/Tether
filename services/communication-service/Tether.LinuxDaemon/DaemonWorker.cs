@@ -22,12 +22,13 @@ using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon;
 
 public sealed class DaemonWorker : BackgroundService
 {
-    private const string ServerCapabilities = "FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED,INPUT,WINDOWS_ADMIN,APP_MANAGEMENT,DESKTOP";
+    private static string ServerCapabilities => TetherCapabilities.FormatLinuxSupported();
 
     private readonly ITetherLogger _logger;
     private readonly IEventBus _eventBus;
@@ -88,6 +89,15 @@ public sealed class DaemonWorker : BackgroundService
             pamServer,
             _logger,
             trustStore);
+
+        sessionManager.OnSessionRemoved = sess =>
+        {
+            string? fp = sess.Device?.Fingerprint;
+            if (!string.IsNullOrWhiteSpace(fp))
+            {
+                pamServer.InvalidateDeviceGrants(fp);
+            }
+        };
 
         using var tcpServer = new LinuxTcpServer(
             _eventBus,
@@ -151,7 +161,12 @@ public sealed class DaemonWorker : BackgroundService
                         if (shouldBroadcast)
                         {
                             lastState = currentState;
-                            await sessionManager.BroadcastJsonAsync(currentState, stoppingToken);
+                            await sessionManager.BroadcastToAuthorizedAsync(
+                                s => s.Device != null &&
+                                     !s.HasPendingPairingCommit &&
+                                     TetherCapabilities.HasExactCapability(s.Device.Capabilities, TetherCapabilities.Media),
+                                currentState,
+                                stoppingToken);
                         }
                     }
                 }

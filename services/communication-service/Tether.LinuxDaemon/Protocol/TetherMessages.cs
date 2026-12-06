@@ -1,4 +1,5 @@
 using Tether.LinuxDaemon.Pairing;
+using Tether.Shared.Security;
 using System.Text.Json.Serialization;
 
 namespace Tether.LinuxDaemon.Protocol;
@@ -23,6 +24,7 @@ public sealed record HandshakeInit
     [JsonPropertyName("nonce")] public string Nonce { get; init; } = "";
     [JsonPropertyName("isPairingRequested")] public bool IsPairingRequested { get; init; }
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
+    [JsonPropertyName("capabilityVersion")] public int CapabilityVersion { get; init; } = 1;
     [JsonPropertyName("pake")] public string Pake { get; init; } = "";
     [JsonPropertyName("hybridX25519Pub")] public string HybridX25519Pub { get; init; } = "";
     [JsonPropertyName("hybridMlKem1024Pub")] public string HybridMlKem1024Pub { get; init; } = "";
@@ -39,6 +41,7 @@ public sealed record HandshakeResponse
     [JsonPropertyName("pqcSignature")] public string PqcSignature { get; init; } = "";
     [JsonPropertyName("status")] public string Status { get; init; } = HandshakeStatus.Unpaired;
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
+    [JsonPropertyName("capabilityVersion")] public int CapabilityVersion { get; init; } = TetherCapabilities.ModelVersion;
     [JsonPropertyName("pqc")] public bool Pqc { get; init; }
     [JsonPropertyName("hybridX25519Pub")] public string? HybridX25519Pub { get; init; }
     [JsonPropertyName("hybridMlKem1024Ct")] public string? HybridMlKem1024Ct { get; init; }

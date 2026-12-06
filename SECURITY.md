@@ -88,7 +88,7 @@ Tether enforces defense-in-depth across the Android companion app, Windows servi
 ### 2. Privilege Dropping & Session Isolation
 * **Windows Remote Shells:** When the interactive helper runs elevated for input injection across UIPI boundaries, remote terminal sessions (`powershell.exe`, `cmd.exe`) explicitly drop privileges using `CreateProcessWithTokenW` to run under the interactive user's medium-integrity token.
 * **Linux Remote Shells:** When the Linux daemon executes as root, remote terminal sessions drop root privileges using `su -l <user>` or `runuser -u <user>` to execute strictly under the active unprivileged console user's UID/GID resolved from `loginctl`. Process arguments are constructed with `ProcessStartInfo.ArgumentList` to eliminate shell string injection.
-* **Linux Input & Sandboxing:** Input injection is isolated to a dedicated `tether` group (`0660` on `/dev/uinput`). The daemon runs with `ProtectSystem=full`, `ProtectHome=no`, `PrivateTmp=true`, `ProtectKernelTunables=true`, and explicit `ReadWritePaths=/var/lib/tether /run/tether /var/log/tether /home`. Home-directory access is intentionally retained for file-transfer operations; this is not read-only home isolation.
+* **Linux Input & Sandboxing:** Input injection is isolated to a dedicated `tether` group (`0660` on `/dev/uinput`). The daemon runs with `ProtectSystem=full`, `ProtectHome=no`, `PrivateTmp=true` (with `BindReadOnlyPaths=-/tmp/.X11-unix` for X11 desktop session tools), `ProtectKernelTunables=true`, and explicit `ReadWritePaths=/var/lib/tether /run/tether /var/log/tether /home`. Home-directory access is intentionally retained for file-transfer operations; this is not read-only home isolation.
 
 ### 3. Native PAM Module Hardening (`pam_tether`)
 * Framed I/O loops (`write_all` and `read_all`) prevent partial read/write desynchronization.
@@ -102,7 +102,7 @@ Tether enforces defense-in-depth across the Android companion app, Windows servi
 * Direct uploads use atomic promotion from unprivileged temporary sidecars (`0600`) to prevent symlink and TOCTOU races.
 
 ### 5. Capability-Based Authorization
-* All command execution and packet routing strictly enforce capability permissions (`MEDIA`, `POWER_ELEVATED`, `TERMINAL`, `FILES`, `APP_LAUNCH`, `ADMIN`, `NOTIFICATIONS`). Commands submitted without required capabilities are rejected with immediate failure responses.
+* All command execution and packet routing strictly enforce explicit, non-inheriting capability permissions (`MEDIA`, `NOTIFICATIONS`, `LOCK`, `FILES`, `INPUT`, `TERMINAL`, `APP_LAUNCH`, `APP_MANAGEMENT`, `POWER_ELEVATED`, and `LINUX_ADMIN` on Linux / `WINDOWS_ADMIN` on Windows). Wildcards and cross-OS admin aliases are rejected, and commands submitted without required capabilities or valid remote attestation are rejected with immediate failure responses.
 
 ## Windows credential vault and audit events
 
