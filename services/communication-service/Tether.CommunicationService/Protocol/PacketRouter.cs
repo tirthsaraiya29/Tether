@@ -347,6 +347,14 @@ public sealed class PacketRouter
                     reason = result.Reason,
                     securityLevel = result.AttestationSecurityLevel.ToString()
                 }, ct);
+
+                // Android performs this exchange synchronously before it starts its normal
+                // socket reader. Do not send unsolicited telemetry until its attestation
+                // result has been delivered, or that frame can be mistaken for the challenge.
+                if (result.IsValid)
+                {
+                    await session.SendInitialLaptopStateAsync(ct);
+                }
                 break;
             }
 
