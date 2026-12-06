@@ -9,24 +9,34 @@ namespace Tether.Shared.Security;
 public sealed record LocalUiTokenRecord(string Token, DateTimeOffset ExpiresUtc);
 
 /// <summary>
-/// TPM 2.0-backed storage for the local desktop UI bearer token. The dedicated non-exportable
-/// TPM wrapping key grants private-key use only to SYSTEM, Administrators and the Interactive
-/// logon group. The token file itself remains ACL-restricted to SYSTEM/Administrators and the
-/// active console user; the broader key ACL does not expose the bearer token file.
+/// Shared DPAPI (machine-scope) storage for the local desktop UI bearer token. The service runs
+/// as SYSTEM while the desktop UI runs as the interactive user, so both must be able to decrypt
+/// the same value. DPAPI machine scope provides OS-managed protection; the restrictive token-file
+/// ACL is the user-isolation boundary and grants read access only to the active console user,
+/// SYSTEM, and Administrators. TPM CNG key ACLs cannot reliably grant this cross-identity access
+/// on the Microsoft Platform Crypto Provider.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public static class LocalUiTokenFile
 {
+    private static readonly byte[] Entropy = "Tether_LocalUiToken_DPAPI_v2"u8.ToArray();
+
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "Tether",
         "local_ui_token.dat");
 
-    public static byte[] Protect(byte[] plaintext) =>
-        WindowsTpmCng.WrapLocalUiToken(plaintext);
+    public static byte[] Protect(byte[] plaintext)
+    {
+        ArgumentNullException.ThrowIfNull(plaintext);
+        return ProtectedData.Protect(plaintext, Entropy, DataProtectionScope.LocalMachine);
+    }
 
-    public static byte[] Unprotect(byte[] protectedBytes) =>
-        WindowsTpmCng.UnwrapLocalUiToken(protectedBytes);
+    public static byte[] Unprotect(byte[] protectedBytes)
+    {
+        ArgumentNullException.ThrowIfNull(protectedBytes);
+        return ProtectedData.Unprotect(protectedBytes, Entropy, DataProtectionScope.LocalMachine);
+    }
 
     internal static byte[] ProtectForTesting(byte[] plaintext, Func<byte[], byte[]> wrap) => wrap(plaintext);
     internal static byte[] UnprotectForTesting(byte[] protectedBytes, Func<byte[], byte[]> unwrap) => unwrap(protectedBytes);
