@@ -367,6 +367,21 @@ public class TokenStore
         return _tokens.TryRemove(token, out _);
     }
 
+    public int RevokeTokensForDevice(string deviceFingerprint)
+    {
+        if (string.IsNullOrWhiteSpace(deviceFingerprint)) return 0;
+        int removed = 0;
+        foreach (var kvp in _tokens)
+        {
+            if (string.Equals(kvp.Value.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase) &&
+                _tokens.TryRemove(kvp.Key, out _))
+            {
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     private void Cleanup()
     {
         var now = DateTimeOffset.UtcNow;

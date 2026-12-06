@@ -43,6 +43,8 @@ public sealed class LinuxTrustStore
     private readonly string _dataFile;
     private readonly string _keyFile;
     private readonly object _gate = new();
+
+    internal string DataDir => _config.DataDir;
     private readonly Dictionary<string, TrustedPhoneRecord> _byFingerprint = new(StringComparer.OrdinalIgnoreCase);
     private bool _loadFailed = false;
 

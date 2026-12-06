@@ -43,14 +43,8 @@ public sealed class LinuxFileTransferServer : IHostedService
         return CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
-    private static async Task<string?> ComputeRequestContentSha512Async(HttpContext context, string requestPath)
+    private static async Task<string?> ComputeBufferedContentSha512Async(HttpContext context)
     {
-        if (string.Equals(requestPath, "/api/fs/upload", StringComparison.OrdinalIgnoreCase))
-        {
-            string fileDigest = context.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
-            return IsSha512Hex(fileDigest) ? fileDigest : null;
-        }
-
         if (context.Request.ContentLength > MaxSignedControlBodyBytes) return null;
 
         context.Request.EnableBuffering();
@@ -311,12 +305,27 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            string? actualContentSha512 = await ComputeRequestContentSha512Async(context, context.Request.Path.Value ?? "");
-            if (actualContentSha512 == null || !FixedTimeHexEquals(contentSha512, actualContentSha512))
+            string requestPath = context.Request.Path.Value ?? "";
+            if (HttpMethods.IsPost(context.Request.Method) &&
+                string.Equals(requestPath, "/api/fs/upload", StringComparison.OrdinalIgnoreCase))
             {
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Request content digest mismatch" });
-                return;
+                string fileDigest = context.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
+                if (!FixedTimeHexEquals(contentSha512, fileDigest))
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Request content digest mismatch" });
+                    return;
+                }
+            }
+            else
+            {
+                string? actualContentSha512 = await ComputeBufferedContentSha512Async(context);
+                if (actualContentSha512 == null || !FixedTimeHexEquals(contentSha512, actualContentSha512))
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Request content digest mismatch" });
+                    return;
+                }
             }
 
             byte[] proofData = FileTransferRequestProof.Build(
@@ -576,7 +585,7 @@ public sealed class LinuxFileTransferServer : IHostedService
                 }
 
                 string actualHash = Convert.ToHexString(hasher.Hash!).ToLowerInvariant();
-                if (!string.Equals(actualHash, expectedHash, StringComparison.Ordinal))
+                if (!FixedTimeHexEquals(actualHash, expectedHash))
                 {
                     _logger.Warning($"LinuxFileTransferServer: upload hash mismatch for '{safeName}'.");
                     try { File.Delete(tempPath); } catch { }

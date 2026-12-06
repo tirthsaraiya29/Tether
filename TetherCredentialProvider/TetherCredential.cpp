@@ -378,7 +378,7 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     _rgFieldStatePairs[SFI_SUBMIT_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     _rgFieldStatePairs[SFI_LOGONSTATUS_TEXT].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_HIDDEN;
-    _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
+    _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
 
     // Determine initial service and phone connection status synchronously
     bool isServiceRunning = false;
@@ -428,7 +428,12 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Unlock", &_rgFieldStrings[SFI_SUBMIT_BUTTON]);
     if (SUCCEEDED(hr)) hr = SHStrDupW(pszInitialStatus, &_rgFieldStrings[SFI_LOGONSTATUS_TEXT]);
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Send unlock prompt to phone", &_rgFieldStrings[SFI_UNLOCK_PROMPT_BUTTON]);
-    if (SUCCEEDED(hr)) hr = SHStrDupW(!isServiceRunning ? L"Start Tether Service" : L"Restart Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
+    if (SUCCEEDED(hr)) hr = SHStrDupW(L"Start Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
+
+    if (!isServiceRunning)
+    {
+        _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
+    }
 
     if (isPhoneConnected)
     {
@@ -1396,14 +1401,8 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
         else if (!isPhoneConnected)
         {
             _SetStatusText(L"Phone: Disconnected");
-            CoTaskMemFree(_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-            SHStrDupW(L"Restart Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-            pEvents->SetFieldString(this, SFI_SERVICE_ACTION_BUTTON, L"Restart Tether Service");
-            pEvents->SetFieldInteractiveState(this, SFI_SERVICE_ACTION_BUTTON, CPFIS_NONE);
-            if (currentMethod == TAM_PHONE_APP)
-            {
-                pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
-            }
+            _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
+            pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_HIDDEN);
 
             _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_HIDDEN;
             pEvents->SetFieldState(this, SFI_UNLOCK_PROMPT_BUTTON, CPFS_HIDDEN);
@@ -1411,13 +1410,10 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
         else
         {
             _SetStatusText(L"Phone: Connected");
-            CoTaskMemFree(_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-            SHStrDupW(L"Restart Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-            pEvents->SetFieldString(this, SFI_SERVICE_ACTION_BUTTON, L"Restart Tether Service");
-            pEvents->SetFieldInteractiveState(this, SFI_SERVICE_ACTION_BUTTON, CPFIS_NONE);
+            _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
+            pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_HIDDEN);
             if (currentMethod == TAM_PHONE_APP)
             {
-                pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
                 _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
                 pEvents->SetFieldState(this, SFI_UNLOCK_PROMPT_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
             }
@@ -1466,30 +1462,16 @@ void CTetherCredential::_PerformServiceActionAsync()
                     SC_HANDLE hSCM = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
                     if (hSCM)
                     {
-                        SC_HANDLE hSvc = OpenServiceW(hSCM, L"TetherCommService", SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP);
+                        // Never stop or restart a running SYSTEM service from the unauthenticated logon desktop.
+                        // Only allow starting TetherCommService if it is currently stopped.
+                        SC_HANDLE hSvc = OpenServiceW(hSCM, L"TetherCommService", SERVICE_QUERY_STATUS | SERVICE_START);
                         if (hSvc)
                         {
                             SERVICE_STATUS_PROCESS ssp = {};
                             DWORD bytesNeeded = 0;
-                            if (QueryServiceStatusEx(hSvc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &bytesNeeded))
-                            {
-                                if (ssp.dwCurrentState != SERVICE_STOPPED && ssp.dwCurrentState != SERVICE_STOP_PENDING)
-                                {
-                                    SERVICE_STATUS stopStatus = {};
-                                    ControlService(hSvc, SERVICE_CONTROL_STOP, &stopStatus);
-                                    for (int i = 0; i < 20; i++)
-                                    {
-                                        if (!pThis->_isValid.load()) break;
-                                        Sleep(250);
-                                        if (QueryServiceStatusEx(hSvc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &bytesNeeded))
-                                        {
-                                            if (ssp.dwCurrentState == SERVICE_STOPPED) break;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (pThis->_isValid.load())
+                            if (QueryServiceStatusEx(hSvc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &bytesNeeded) &&
+                                ssp.dwCurrentState == SERVICE_STOPPED &&
+                                pThis->_isValid.load())
                             {
                                 StartServiceW(hSvc, 0, nullptr);
                                 for (int i = 0; i < 20; i++)
@@ -1530,6 +1512,7 @@ void CTetherCredential::_PerformServiceActionAsync()
 
     if (!queued)
     {
+        _fServiceActionInProgress.store(false);
         this->Release();
         delete ctx;
     }
@@ -1548,11 +1531,12 @@ HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
     {
         if (dwFieldID == SFI_SERVICE_ACTION_BUTTON)
         {
+            if (_fServiceRunning.load())
+                return S_OK;
             if (_fServiceActionInProgress.exchange(true))
                 return S_OK;
 
-            bool isRestart = _fServiceRunning.load();
-            _SetStatusText(isRestart ? L"Restarting Tether service..." : L"Starting Tether service...");
+            _SetStatusText(L"Starting Tether service...");
             if (_pCredProvCredentialEvents)
             {
                 _pCredProvCredentialEvents->SetFieldInteractiveState(this, SFI_SERVICE_ACTION_BUTTON, CPFIS_DISABLED);

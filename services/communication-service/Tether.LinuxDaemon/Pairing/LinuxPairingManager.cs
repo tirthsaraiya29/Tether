@@ -81,21 +81,33 @@ public sealed class LinuxPairingManager
     private readonly LinuxTrustStore _trustStore;
     private readonly ConcurrentDictionary<string, PendingLinuxPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _pendingCreationGate = new();
-    private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
-    private readonly object _failureTrackingGate = new();
+    private readonly PairingThrottleStore _throttleStore;
 
     public LinuxPairingManager(
         IEventBus eventBus,
         ITetherLogger logger,
         IHostIdentity identity,
         LinuxDeviceManager deviceManager,
-        LinuxTrustStore trustStore)
+        LinuxTrustStore trustStore,
+        string? throttleStatePath = null)
     {
         _eventBus = eventBus;
         _logger = logger;
         _identity = identity;
         _deviceManager = deviceManager;
         _trustStore = trustStore;
+        _throttleStore = new PairingThrottleStore(throttleStatePath ?? GetDefaultThrottlePath(trustStore));
+    }
+
+    private static string? GetDefaultThrottlePath(LinuxTrustStore trustStore)
+    {
+        try
+        {
+            return string.IsNullOrWhiteSpace(trustStore.DataDir)
+                ? null
+                : Path.Combine(trustStore.DataDir, "pairing_throttle.json");
+        }
+        catch { return null; }
     }
 
     public (PendingLinuxPairing pending, HandshakeResponse response, byte[] responseBytes) CreatePairingResponse(
@@ -554,44 +566,13 @@ public sealed class LinuxPairingManager
     internal bool IsSourceThrottled(string source)
     {
         if (string.IsNullOrWhiteSpace(source)) return false;
-        string key = NormalizeSource(source);
-        lock (_failureTrackingGate)
-        {
-            PurgeExpiredSourceFailuresLocked(DateTime.UtcNow);
-            if (_failuresBySource.TryGetValue(key, out var entry))
-                return entry.Count >= MaxFailuresPerSource;
-            return _failuresBySource.Count >= MaxTrackedFailureSources;
-        }
+        return _throttleStore.IsThrottled(NormalizeSource(source));
     }
 
     internal void RecordSourceFailure(string source)
     {
         if (string.IsNullOrWhiteSpace(source)) return;
-        string key = NormalizeSource(source);
-        lock (_failureTrackingGate)
-        {
-            var now = DateTime.UtcNow;
-            PurgeExpiredSourceFailuresLocked(now);
-            if (!_failuresBySource.TryGetValue(key, out var entry))
-            {
-                if (_failuresBySource.Count < MaxTrackedFailureSources)
-                    _failuresBySource[key] = (1, now);
-                return;
-            }
-
-            _failuresBySource[key] = now - entry.WindowStart > SourceFailureWindow
-                ? (1, now)
-                : (entry.Count + 1, entry.WindowStart);
-        }
-    }
-
-    private void PurgeExpiredSourceFailuresLocked(DateTime now)
-    {
-        foreach (var entry in _failuresBySource)
-        {
-            if (now - entry.Value.WindowStart > SourceFailureWindow)
-                _failuresBySource.TryRemove(entry.Key, out _);
-        }
+        _throttleStore.RecordFailure(NormalizeSource(source));
     }
 
     private static string NormalizeSource(string? source)

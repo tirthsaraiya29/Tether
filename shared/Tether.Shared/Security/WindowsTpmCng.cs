@@ -100,6 +100,7 @@ public static class WindowsTpmCng
             if (CngKey.Exists(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options))
             {
                 var existing = CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options);
+                EnsureNonExportable(existing);
                 if (allowInteractiveUse) SetLocalUiTokenKeyAcl(existing);
                 return new RSACng(existing);
             }
@@ -179,7 +180,18 @@ public static class WindowsTpmCng
             var options = machineKey ? CngKeyOpenOptions.MachineKey : CngKeyOpenOptions.None;
             if (!CngKey.Exists(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options))
                 throw new CryptographicException("The required TPM 2.0 wrapping key is not provisioned.");
-            return new RSACng(CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options));
+            var key = CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options);
+            EnsureNonExportable(key);
+            return new RSACng(key);
+        }
+    }
+
+    private static void EnsureNonExportable(CngKey key)
+    {
+        if (key.ExportPolicy != CngExportPolicies.None)
+        {
+            key.Dispose();
+            throw new CryptographicException("TPM 2.0 wrapping key must be non-exportable.");
         }
     }
 }

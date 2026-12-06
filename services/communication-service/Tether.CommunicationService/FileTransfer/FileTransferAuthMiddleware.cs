@@ -200,11 +200,29 @@ public class FileTransferAuthMiddleware
                 return;
             }
 
-            string? actualContentSha512 = await ComputeRequestContentSha512Async(context, normalizedPath);
-            if (actualContentSha512 == null || !FixedTimeHexEquals(contentSha512, actualContentSha512))
+            if (HttpMethods.IsPost(context.Request.Method) &&
+                string.Equals(normalizedPath, "/api/fs/upload", StringComparison.Ordinal))
             {
-                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Request content digest mismatch");
-                return;
+                // Upload bodies (up to multi-GB) are streamed directly to an exclusive temporary handle
+                // by the /api/fs/upload endpoint, which computes SHA-512 over the streamed bytes and
+                // rejects any mismatch against X-Tether-File-SHA512 before atomic commit.
+                // Bind the signed X-Tether-Content-SHA512 to X-Tether-File-SHA512 here so the endpoint
+                // enforces the exact client-signed file digest.
+                string fileDigest = context.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
+                if (!FixedTimeHexEquals(contentSha512, fileDigest))
+                {
+                    await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Request content digest mismatch");
+                    return;
+                }
+            }
+            else
+            {
+                string? actualContentSha512 = await ComputeBufferedContentSha512Async(context);
+                if (actualContentSha512 == null || !FixedTimeHexEquals(contentSha512, actualContentSha512))
+                {
+                    await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Request content digest mismatch");
+                    return;
+                }
             }
 
             if (!_tokenStore.TryGetTokenMetadata(token, out var meta))
@@ -365,16 +383,8 @@ public class FileTransferAuthMiddleware
         return CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
-    private static async Task<string?> ComputeRequestContentSha512Async(HttpContext context, string normalizedPath)
+    private static async Task<string?> ComputeBufferedContentSha512Async(HttpContext context)
     {
-        // Upload bodies are streamed by the endpoint and independently verified against this
-        // signed digest before the destination file is committed.
-        if (string.Equals(normalizedPath, "/api/fs/upload", StringComparison.Ordinal))
-        {
-            string fileDigest = context.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
-            return IsSha512Hex(fileDigest) ? fileDigest : null;
-        }
-
         if (context.Request.ContentLength > MaxSignedControlBodyBytes) return null;
 
         context.Request.EnableBuffering();

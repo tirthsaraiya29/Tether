@@ -54,6 +54,7 @@ public sealed class Worker : BackgroundService
     private readonly PowerEventWatcher _powerWatcher;
     private readonly PowerEventNotifier _powerNotifier;
     private readonly TrustStore _trustStore;
+    private readonly FileTransfer.TokenStore? _tokenStore;
 
     public Worker(
         ILogger<Worker> logger,
@@ -71,7 +72,8 @@ public sealed class Worker : BackgroundService
         IpcEventRelay ipcEventRelay,
         IEventBus eventBus,
         TrustStore trustStore,
-        PanicManager panicManager)
+        PanicManager panicManager,
+        FileTransfer.TokenStore? tokenStore = null)
     {
         _logger = logger;
         _tetherLogger = tetherLogger;
@@ -85,6 +87,7 @@ public sealed class Worker : BackgroundService
         _powerWatcher = powerWatcher;
         _powerNotifier = powerNotifier;
         _trustStore = trustStore;
+        _tokenStore = tokenStore;
         _ = trustStateManager; _ = ipcEventRelay; _ = panicManager;
 
         eventBus.Subscribe(evt =>
@@ -164,6 +167,7 @@ public sealed class Worker : BackgroundService
                     {
                         _trustStore.Remove(fingerprint);
                         _deviceManager.RemoveDevice(fingerprint);
+                        _tokenStore?.RevokeTokensForDevice(fingerprint);
                         _sessionManager.DisconnectDevice(fingerprint, "Unpaired by user");
                         _tetherLogger.Info($"Device with fingerprint {fingerprint} was removed from TrustStore, DeviceManager and disconnected.");
                         PublishPairedDevicesList(eventBus);
