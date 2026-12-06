@@ -105,14 +105,14 @@ public sealed class PairingManager
     /// </summary>
     public Func<IReadOnlyList<string>, IReadOnlyList<string>> CapabilityApprover { get; set; }
 
-    public PairingManager(IEventBus eventBus, ITetherLogger logger, WindowsIdentity identity, DeviceManager deviceManager, TetherSecurityAudit? audit = null, string? throttleStatePath = null)
+    public PairingManager(IEventBus eventBus, ITetherLogger logger, WindowsIdentity identity, DeviceManager deviceManager, TetherSecurityAudit? audit = null, string? throttleStatePath = null, int maxFailuresGlobal = PairingThrottleStore.MaxFailuresGlobal)
     {
         _eventBus = eventBus;
         _logger = logger;
         _identity = identity;
         _deviceManager = deviceManager;
         _audit = audit;
-        _throttleStore = new PairingThrottleStore(throttleStatePath ?? GetDefaultThrottlePath());
+        _throttleStore = new PairingThrottleStore(throttleStatePath ?? GetDefaultThrottlePath(), maxFailuresGlobal);
         CapabilityApprover = PromptForSensitiveCapabilities;
     }
 

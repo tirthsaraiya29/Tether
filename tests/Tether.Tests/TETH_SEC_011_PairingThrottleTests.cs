@@ -17,7 +17,7 @@ namespace Tether.Tests;
 
 public class TETH_SEC_011_PairingThrottleTests
 {
-    private static (PairingManager manager, TrustStore trust, string dir, WindowsIdentity identity) Create()
+    private static (PairingManager manager, TrustStore trust, string dir, WindowsIdentity identity) Create(int maxFailuresGlobal = PairingThrottleStore.MaxFailuresGlobal)
     {
         var logger = new TestLogger();
         string dir = Path.Combine(Path.GetTempPath(), "tether_pair_" + Guid.NewGuid().ToString("N"));
@@ -26,7 +26,8 @@ public class TETH_SEC_011_PairingThrottleTests
         var deviceManager = new DeviceManager(logger, trust);
         var identity = WindowsIdentity.CreateForTesting(logger);
         var manager = new PairingManager(new InMemoryEventBus(logger), logger, identity, deviceManager,
-            throttleStatePath: Path.Combine(dir, "pairing_throttle.json"));
+            throttleStatePath: Path.Combine(dir, "pairing_throttle.json"),
+            maxFailuresGlobal: maxFailuresGlobal);
         return (manager, trust, dir, identity);
     }
 
@@ -106,7 +107,7 @@ public class TETH_SEC_011_PairingThrottleTests
     [Fact]
     public void SourceFailureTracking_IsBoundedAndFailsClosedWhenFull()
     {
-        var (manager, _, dir, identity) = Create();
+        var (manager, _, dir, identity) = Create(maxFailuresGlobal: 10_000);
         try
         {
             for (int i = 0; i < PairingManager.MaxTrackedFailureSources; i++)

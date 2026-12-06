@@ -36,6 +36,7 @@ public sealed class PairingThrottleStore
         string? IntegritySha256Hex = null);
 
     private readonly string? _stateFilePath;
+    private readonly int _maxFailuresGlobal;
     private readonly object _gate = new();
     private readonly Dictionary<string, (int Count, DateTimeOffset WindowStart, DateTimeOffset LockedUntil)> _entries =
         new(StringComparer.OrdinalIgnoreCase);
@@ -51,9 +52,10 @@ public sealed class PairingThrottleStore
         get { lock (_gate) return _stateCorrupted || _persistenceFailed; }
     }
 
-    public PairingThrottleStore(string? stateFilePath = null)
+    public PairingThrottleStore(string? stateFilePath = null, int maxFailuresGlobal = MaxFailuresGlobal)
     {
         _stateFilePath = stateFilePath;
+        _maxFailuresGlobal = maxFailuresGlobal > 0 ? maxFailuresGlobal : MaxFailuresGlobal;
         if (!string.IsNullOrWhiteSpace(_stateFilePath))
         {
             LoadFromDisk();
@@ -83,7 +85,7 @@ public sealed class PairingThrottleStore
                 if (_persistenceFailed) return true;
             }
 
-            if (_globalCount >= MaxFailuresGlobal || now < _globalLockedUntil)
+            if (_globalCount >= _maxFailuresGlobal || now < _globalLockedUntil)
                 return true;
 
             if (_entries.TryGetValue(sourceKey, out var srcEntry) &&
@@ -132,7 +134,7 @@ public sealed class PairingThrottleStore
             else
             {
                 _globalCount++;
-                if (_globalCount >= MaxFailuresGlobal)
+                if (_globalCount >= _maxFailuresGlobal)
                 {
                     _globalLockedUntil = now.AddSeconds(60);
                 }
