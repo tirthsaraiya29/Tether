@@ -51,6 +51,7 @@ public sealed class TetherSession : IDisposable
     private X509Certificate2? _clientCertificate;
     private long _lastFrameReceivedTicks;
     private int _initialStateSent;
+    private int _connectionPublished;
 
     internal void SetStreamForTesting(Stream stream) => _testStream = stream;
 
@@ -66,7 +67,31 @@ public sealed class TetherSession : IDisposable
             return false;
         PendingPairingRequestId = null;
         if (Device != null) Device = _deviceManager.GetByFingerprint(Device.Fingerprint);
-        return Device?.TrustState == DeviceTrustState.Paired;
+        if (Device?.TrustState != DeviceTrustState.Paired) return false;
+        PublishConnected();
+        return true;
+    }
+
+    private void PublishConnected()
+    {
+        if (Device == null || Interlocked.Exchange(ref _connectionPublished, 1) != 0) return;
+        _deviceManager.MarkConnected(Device.Fingerprint, this);
+        _eventBus.Publish(new TetherEvent
+        {
+            EventType = TetherEventType.PHONE_CONNECTED,
+            Source = nameof(TetherSession),
+            PayloadJson = JsonSerializer.Serialize(new
+            {
+                deviceId = Device.DeviceId,
+                displayName = Device.DisplayName,
+                fingerprint = Device.Fingerprint
+            })
+        });
+        _eventBus.Publish(new TetherEvent
+        {
+            EventType = TetherEventType.TRUST_RESTORED,
+            Source = nameof(TetherSession)
+        });
     }
 
     public void CancelPendingPairing()
@@ -272,25 +297,10 @@ public sealed class TetherSession : IDisposable
             }
 
             _sessionManager.RegisterSession(this);
-            _deviceManager.MarkConnected(Device.Fingerprint, this);
-
-            _eventBus.Publish(new TetherEvent
-            {
-                EventType = TetherEventType.PHONE_CONNECTED,
-                Source = nameof(TetherSession),
-                PayloadJson = JsonSerializer.Serialize(new
-                {
-                    deviceId = Device.DeviceId,
-                    displayName = Device.DisplayName,
-                    fingerprint = Device.Fingerprint
-                })
-            });
-
-            _eventBus.Publish(new TetherEvent
-            {
-                EventType = TetherEventType.TRUST_RESTORED,
-                Source = nameof(TetherSession)
-            });
+            // A first-time pairing session is provisional until the phone acknowledges the
+            // attested two-phase commit. Do not publish it as connected or trusted beforehand.
+            if (Device.TrustState == DeviceTrustState.Paired)
+                PublishConnected();
 
             await CommandAndHeartbeatLoopAsync(serviceCt);
         }
@@ -312,7 +322,8 @@ public sealed class TetherSession : IDisposable
             _sessionManager.UnregisterSession(this);
             if (Device != null)
             {
-                bool becameDisconnected = _deviceManager.MarkDisconnected(Device.Fingerprint, this);
+                bool becameDisconnected = Volatile.Read(ref _connectionPublished) != 0 &&
+                                          _deviceManager.MarkDisconnected(Device.Fingerprint, this);
                 if (becameDisconnected)
                 {
                     _eventBus.Publish(new TetherEvent
@@ -709,7 +720,7 @@ public sealed class TetherSession : IDisposable
                         pendingHybridCipher = null;
                         PendingPairingRequestId = completion.RequestId;
                         Device = _deviceManager.GetByFingerprint(phoneFingerprint);
-                        _logger.Info($"TetherSession [{SessionId}]: Pairing successfully finalized for '{phoneFingerprint}'.");
+                        _logger.Info($"TetherSession [{SessionId}]: PAKE proof verified for '{phoneFingerprint}'; awaiting attestation and final pairing commit.");
                         return true;
                     }
 
