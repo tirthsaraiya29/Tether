@@ -151,6 +151,28 @@ public class TETH_SEC_016_PakePairingTests
     }
 
     [Fact]
+    public void PromotingExistingUnpairedDevice_RefreshesAuthenticatedIdentityKeys()
+    {
+        using var fixture = new Fixture();
+
+        var placeholder = fixture.Devices.GetOrAddUnpairedDevice(
+            fixture.PhoneFingerprint, "Discovered Phone", fixture.PhoneSpki,
+            Array.Empty<string>(), Convert.ToBase64String(fixture.PhonePqcPublicKey));
+        placeholder.PublicKeySpkiBase64 = "";
+        placeholder.PqcPublicKeyBase64 = "";
+
+        var promoted = fixture.Devices.PromoteToPaired(
+            fixture.PhoneFingerprint, "Test Phone", fixture.PhoneSpki,
+            new[] { "NOTIFICATIONS", "MEDIA" },
+            Convert.ToBase64String(fixture.PhonePqcPublicKey));
+
+        Assert.Equal(fixture.PhoneSpki, promoted.PublicKeySpkiBase64);
+        Assert.Equal(Convert.ToBase64String(fixture.PhonePqcPublicKey), promoted.PqcPublicKeyBase64);
+        Assert.Equal(DeviceTrustState.Paired, promoted.TrustState);
+        Assert.Equal(fixture.PhoneSpki, Assert.Single(fixture.Trust.All()).PublicKeySpkiBase64);
+    }
+
+    [Fact]
     public void DefaultPairingGrants_DoNotIncludeFileOrApplicationExecution()
     {
         var granted = PairingManager.ResolveGrantedCapabilities(
