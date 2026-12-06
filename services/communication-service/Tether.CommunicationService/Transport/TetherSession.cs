@@ -56,6 +56,26 @@ public sealed class TetherSession : IDisposable
 
     public string SessionId { get; } = Guid.NewGuid().ToString("N")[..8];
     public TetherDevice? Device { get; private set; }
+    public string? PendingPairingRequestId { get; private set; }
+    public bool HasPendingPairingCommit => !string.IsNullOrWhiteSpace(PendingPairingRequestId);
+
+    public bool CommitPendingPairing()
+    {
+        string? requestId = PendingPairingRequestId;
+        if (string.IsNullOrWhiteSpace(requestId) || !_pairingManager.CommitVerifiedPairing(requestId))
+            return false;
+        PendingPairingRequestId = null;
+        if (Device != null) Device = _deviceManager.GetByFingerprint(Device.Fingerprint);
+        return Device?.TrustState == DeviceTrustState.Paired;
+    }
+
+    public void CancelPendingPairing()
+    {
+        string? requestId = PendingPairingRequestId;
+        if (string.IsNullOrWhiteSpace(requestId)) return;
+        _pairingManager.CancelVerifiedPairing(requestId);
+        PendingPairingRequestId = null;
+    }
     public string IpAddress { get; set; } = "";
     public SessionAttestationState Attestation { get; } = new();
 
@@ -687,6 +707,7 @@ public sealed class TetherSession : IDisposable
 
                         _hybridCipher = pendingHybridCipher;
                         pendingHybridCipher = null;
+                        PendingPairingRequestId = completion.RequestId;
                         Device = _deviceManager.GetByFingerprint(phoneFingerprint);
                         _logger.Info($"TetherSession [{SessionId}]: Pairing successfully finalized for '{phoneFingerprint}'.");
                         return true;
