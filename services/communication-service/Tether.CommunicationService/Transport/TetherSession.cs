@@ -397,7 +397,9 @@ public sealed class TetherSession : IDisposable
         // =========================================================================
         // PATH 1: KNOWN PAIRED DEVICE -> Cryptographic Proof-of-Possession Challenge
         // =========================================================================
-        if (isAlreadyPaired && !init.IsPairingRequested && knownDevice != null)
+        // The client-controlled pairing flag must not downgrade an identity already pinned by
+        // this host. Explicit re-pairing requires revoking the existing trust record first.
+        if (isAlreadyPaired && knownDevice != null)
         {
             if (string.IsNullOrEmpty(knownDevice.PublicKeySpkiBase64) ||
                 string.IsNullOrWhiteSpace(knownDevice.PqcPublicKeyBase64) ||
