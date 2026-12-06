@@ -299,10 +299,14 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             throw;
         }
 
-        if (!CanSignWithPrivateKey(persisted))
+        if (!CanSignWithPrivateKey(
+            persisted,
+            targetStoreLocation == StoreLocation.LocalMachine,
+            out string signingFailureReason))
         {
             persisted.Dispose();
-            throw new CryptographicException("TPM-backed Windows identity failed its private-key signing self-test.");
+            throw new CryptographicException(
+                $"TPM-backed Windows identity failed its private-key signing self-test: {signingFailureReason}");
         }
 
         return persisted;
@@ -353,7 +357,7 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 throw new CryptographicException("The certificate private key is not exposed by the CNG ECDSA provider.");
 
             CngKey key = cng.Key;
-            if (!key.Provider.Equals(CngProvider.MicrosoftPlatformCryptoProvider))
+            if (!CngProvider.MicrosoftPlatformCryptoProvider.Equals(key.Provider))
                 throw new CryptographicException($"The certificate key provider is '{key.Provider}', not the Microsoft Platform Crypto Provider.");
             if (key.ExportPolicy != CngExportPolicies.None)
                 throw new CryptographicException($"The TPM identity key has an unsafe export policy: {key.ExportPolicy}.");
