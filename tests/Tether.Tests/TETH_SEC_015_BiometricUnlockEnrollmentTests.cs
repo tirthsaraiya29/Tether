@@ -315,7 +315,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             var inputForwarder = new InputForwarder(logger);
             var sessionManager = new SessionManager(deviceManager, logger);
             var windowsIdentity = WindowsIdentity.CreateForTesting(logger);
-            var pairingManager = new PairingManager(eventBus, logger, windowsIdentity, deviceManager);
+            var pairingManager = new PairingManager(eventBus, logger, windowsIdentity, deviceManager, throttleStatePath: "");
             var router = new PacketRouter(logger, capManager, eventBus, tokenStore, inputForwarder,
                 adminManager: null!, sessionManager, deviceManager: deviceManager);
 

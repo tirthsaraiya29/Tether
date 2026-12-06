@@ -135,4 +135,32 @@ public sealed class LinuxSecurityHardeningTests
         Assert.False(state.IsCurrentlyValid());
         Assert.True(state.HasFailed);
     }
+
+    [Fact]
+    public void PairingThrottleStore_CorruptStateFailsClosed_AndBlocksDistributedGuessing()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), $"tether_linux_corrupt_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tempFile, "{ corrupt json !!!");
+            var corruptStore = new PairingThrottleStore(tempFile);
+            Assert.True(corruptStore.IsInSafeFailureState);
+            Assert.True(corruptStore.IsThrottled("192.168.1.10"));
+
+            corruptStore.ResetByAdministrator();
+            Assert.False(corruptStore.IsInSafeFailureState);
+            Assert.False(corruptStore.IsThrottled("192.168.1.10"));
+
+            var now = DateTimeOffset.UtcNow;
+            for (int i = 0; i < PairingThrottleStore.MaxFailuresGlobal; i++)
+            {
+                corruptStore.RecordFailure($"10.1.0.{i}", $"DEV_{i}", now);
+            }
+            Assert.True(corruptStore.IsThrottled("10.2.0.1", "DEV_NEW", now));
+        }
+        finally
+        {
+            try { File.Delete(tempFile); } catch { }
+        }
+    }
 }

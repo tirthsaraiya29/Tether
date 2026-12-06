@@ -273,7 +273,7 @@ public class TETH_SEC_007_UnlockAuthorizationTests
         var deviceManager = new DeviceManager(logger, trustStore);
         var sessionManager = new SessionManager(deviceManager, logger);
         var identity = WindowsIdentity.CreateForTesting(logger);
-        var pairingManager = new PairingManager(eventBus, logger, identity, deviceManager);
+        var pairingManager = new PairingManager(eventBus, logger, identity, deviceManager, throttleStatePath: "");
 
         int unlockEvents = 0;
         eventBus.Subscribe(evt =>
