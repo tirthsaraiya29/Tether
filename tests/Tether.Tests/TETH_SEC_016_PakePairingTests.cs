@@ -173,6 +173,48 @@ public class TETH_SEC_016_PakePairingTests
     }
 
     [Fact]
+    public void FreshPairing_StoresBothClassicalAndPqcIdentityKeys()
+    {
+        using var fixture = new Fixture();
+
+        var paired = fixture.Devices.PromoteToPaired(
+            fixture.PhoneFingerprint, "Test Phone", fixture.PhoneSpki,
+            new[] { "NOTIFICATIONS", "MEDIA" },
+            Convert.ToBase64String(fixture.PhonePqcPublicKey));
+
+        Assert.Equal(fixture.PhoneSpki, paired.PublicKeySpkiBase64);
+        Assert.Equal(Convert.ToBase64String(fixture.PhonePqcPublicKey), paired.PqcPublicKeyBase64);
+        Assert.Equal(fixture.PhoneSpki, Assert.Single(fixture.Trust.All()).PublicKeySpkiBase64);
+    }
+
+    [Fact]
+    public void DiscoveryRefresh_CannotReplaceKeysOnPairedDevice()
+    {
+        using var fixture = new Fixture();
+
+        var paired = fixture.Devices.PromoteToPaired(
+            fixture.PhoneFingerprint, "Test Phone", fixture.PhoneSpki,
+            new[] { "NOTIFICATIONS", "MEDIA" },
+            Convert.ToBase64String(fixture.PhonePqcPublicKey));
+
+        var replacementKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        try
+        {
+            fixture.Devices.GetOrAddUnpairedDevice(
+                fixture.PhoneFingerprint, "Untrusted Rename",
+                Convert.ToBase64String(replacementKey.ExportSubjectPublicKeyInfo()),
+                Array.Empty<string>(), Convert.ToBase64String(MlDsa87Signature.GetPublicKey(MlDsa87Signature.GenerateSeed())));
+
+            Assert.Equal(fixture.PhoneSpki, paired.PublicKeySpkiBase64);
+            Assert.Equal(Convert.ToBase64String(fixture.PhonePqcPublicKey), paired.PqcPublicKeyBase64);
+        }
+        finally
+        {
+            replacementKey.Dispose();
+        }
+    }
+
+    [Fact]
     public void DefaultPairingGrants_DoNotIncludeFileOrApplicationExecution()
     {
         var granted = PairingManager.ResolveGrantedCapabilities(
