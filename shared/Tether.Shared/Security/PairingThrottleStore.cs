@@ -1,88 +1,197 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
+using System.Threading;
 
 namespace Tether.Shared.Security;
 
 /// <summary>
-/// Thread-safe, optionally persistent per-source pairing failure tracker with escalating
-/// cooldowns and bounded capacity. Prevents service/daemon restarts from resetting pairing
-/// rate limits while avoiding permanent lockouts.
+/// Thread-safe, cross-process-safe, persistent pairing attempt-control store.
+/// Enforces per-source, per-device-identity, and global abuse-control budgets with escalating
+/// cooldowns. Fails closed if persisted state is corrupt or cannot be persisted.
 /// </summary>
 public sealed class PairingThrottleStore
 {
     public const int MaxFailuresPerSource = 10;
+    public const int MaxFailuresPerDevice = 10;
+    public const int MaxFailuresGlobal = 40;
     public const int MaxTrackedSources = 1024;
     public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
+    private const int MaxStateFileBytes = 512 * 1024;
 
     private sealed record PersistedEntry(int Count, long WindowStartTicksUtc, long LockedUntilTicksUtc);
+
+    private sealed record PersistedEnvelope(
+        int Version,
+        int GlobalCount,
+        long GlobalWindowStartTicksUtc,
+        long GlobalLockedUntilTicksUtc,
+        Dictionary<string, PersistedEntry> Entries,
+        string? IntegritySha256Hex = null);
 
     private readonly string? _stateFilePath;
     private readonly object _gate = new();
     private readonly Dictionary<string, (int Count, DateTimeOffset WindowStart, DateTimeOffset LockedUntil)> _entries =
         new(StringComparer.OrdinalIgnoreCase);
 
+    private int _globalCount;
+    private DateTimeOffset _globalWindowStart = DateTimeOffset.MinValue;
+    private DateTimeOffset _globalLockedUntil = DateTimeOffset.MinValue;
+    private bool _stateCorrupted;
+    private bool _persistenceFailed;
+
+    public bool IsInSafeFailureState
+    {
+        get { lock (_gate) return _stateCorrupted || _persistenceFailed; }
+    }
+
     public PairingThrottleStore(string? stateFilePath = null)
     {
         _stateFilePath = stateFilePath;
-        LoadFromDisk();
-    }
-
-    public bool IsThrottled(string source, DateTimeOffset? nowUtc = null)
-    {
-        if (string.IsNullOrEmpty(source)) return false;
-
-        var now = nowUtc ?? DateTimeOffset.UtcNow;
-        lock (_gate)
+        if (!string.IsNullOrWhiteSpace(_stateFilePath))
         {
-            bool changed = PurgeExpiredLocked(now);
-            if (changed) SaveToDiskLocked();
-
-            if (_entries.TryGetValue(source, out var entry))
-            {
-                return entry.Count >= MaxFailuresPerSource || now < entry.LockedUntil;
-            }
-
-            // Fail closed when the bounded table is full rather than evicting live throttle records.
-            return _entries.Count >= MaxTrackedSources;
+            LoadFromDisk();
         }
     }
 
-    public void RecordFailure(string source, DateTimeOffset? nowUtc = null)
+    public bool IsThrottled(string? source, string? deviceIdentity = null, DateTimeOffset? nowUtc = null)
     {
-        if (string.IsNullOrEmpty(source)) return;
-
         var now = nowUtc ?? DateTimeOffset.UtcNow;
+        string sourceKey = NormalizeBucketKey("src", source);
+        string? deviceKey = string.IsNullOrWhiteSpace(deviceIdentity) ? null : NormalizeBucketKey("dev", deviceIdentity);
+
         lock (_gate)
         {
+            if (_stateCorrupted || _persistenceFailed) return true;
+
+            if (!string.IsNullOrWhiteSpace(_stateFilePath))
+            {
+                LoadFromDiskLocked();
+                if (_stateCorrupted) return true;
+            }
+
+            bool changed = PurgeExpiredLocked(now);
+            if (changed && !string.IsNullOrWhiteSpace(_stateFilePath))
+            {
+                SaveToDiskLocked();
+                if (_persistenceFailed) return true;
+            }
+
+            if (_globalCount >= MaxFailuresGlobal || now < _globalLockedUntil)
+                return true;
+
+            if (_entries.TryGetValue(sourceKey, out var srcEntry) &&
+                (srcEntry.Count >= MaxFailuresPerSource || now < srcEntry.LockedUntil))
+                return true;
+
+            if (deviceKey != null && _entries.TryGetValue(deviceKey, out var devEntry) &&
+                (devEntry.Count >= MaxFailuresPerDevice || now < devEntry.LockedUntil))
+                return true;
+
+            // Fail closed when the bounded table is full rather than evicting live throttle records.
+            if (!_entries.ContainsKey(sourceKey) && _entries.Count >= MaxTrackedSources)
+                return true;
+
+            return false;
+        }
+    }
+
+    public void RecordFailure(string? source, string? deviceIdentity = null, DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        string sourceKey = NormalizeBucketKey("src", source);
+        string? deviceKey = string.IsNullOrWhiteSpace(deviceIdentity) ? null : NormalizeBucketKey("dev", deviceIdentity);
+
+        lock (_gate)
+        {
+            if (_stateCorrupted) return;
+
+            if (!string.IsNullOrWhiteSpace(_stateFilePath))
+            {
+                LoadFromDiskLocked();
+                if (_stateCorrupted) return;
+            }
+
             PurgeExpiredLocked(now);
 
-            int nextCount;
-            DateTimeOffset windowStart;
-            if (!_entries.TryGetValue(source, out var existing) || now - existing.WindowStart > SourceFailureWindow)
+            RecordBucketLocked(sourceKey, now);
+            if (deviceKey != null) RecordBucketLocked(deviceKey, now);
+
+            if (_globalWindowStart == DateTimeOffset.MinValue || now - _globalWindowStart > SourceFailureWindow)
             {
-                if (!existing.Equals(default) || _entries.Count < MaxTrackedSources)
-                {
-                    nextCount = 1;
-                    windowStart = now;
-                }
-                else
-                {
-                    return;
-                }
+                _globalCount = 1;
+                _globalWindowStart = now;
+                _globalLockedUntil = DateTimeOffset.MinValue;
             }
             else
             {
-                nextCount = existing.Count + 1;
-                windowStart = existing.WindowStart;
+                _globalCount++;
+                if (_globalCount >= MaxFailuresGlobal)
+                {
+                    _globalLockedUntil = now.AddSeconds(60);
+                }
             }
 
-            TimeSpan cooldown = ComputeCooldown(nextCount);
-            DateTimeOffset lockedUntil = cooldown > TimeSpan.Zero ? now.Add(cooldown) : DateTimeOffset.MinValue;
-            _entries[source] = (nextCount, windowStart, lockedUntil);
-            SaveToDiskLocked();
+            if (!string.IsNullOrWhiteSpace(_stateFilePath))
+            {
+                SaveToDiskLocked();
+            }
         }
+    }
+
+    /// <summary>
+    /// Explicit administrative recovery to clear a corrupted or locked throttle store.
+    /// Must never be reachable from unauthenticated network endpoints.
+    /// </summary>
+    public void ResetByAdministrator()
+    {
+        lock (_gate)
+        {
+            _entries.Clear();
+            _globalCount = 0;
+            _globalWindowStart = DateTimeOffset.MinValue;
+            _globalLockedUntil = DateTimeOffset.MinValue;
+            _stateCorrupted = false;
+            _persistenceFailed = false;
+            if (!string.IsNullOrWhiteSpace(_stateFilePath))
+            {
+                SaveToDiskLocked();
+            }
+        }
+    }
+
+    private void RecordBucketLocked(string key, DateTimeOffset now)
+    {
+        int nextCount;
+        DateTimeOffset windowStart;
+        if (!_entries.TryGetValue(key, out var existing) || now - existing.WindowStart > SourceFailureWindow)
+        {
+            if (!_entries.ContainsKey(key) && _entries.Count >= MaxTrackedSources) return;
+            nextCount = 1;
+            windowStart = now;
+        }
+        else
+        {
+            nextCount = existing.Count + 1;
+            windowStart = existing.WindowStart;
+        }
+
+        TimeSpan cooldown = ComputeCooldown(nextCount);
+        DateTimeOffset lockedUntil = cooldown > TimeSpan.Zero ? now.Add(cooldown) : DateTimeOffset.MinValue;
+        _entries[key] = (nextCount, windowStart, lockedUntil);
+    }
+
+    private static string NormalizeBucketKey(string prefix, string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return prefix + ":__unknown__";
+        string cleaned = new(raw.Trim().Where(c => !char.IsControl(c)).Take(128).ToArray());
+        return string.IsNullOrWhiteSpace(cleaned) ? prefix + ":__unknown__" : prefix + ":" + cleaned;
     }
 
     private static TimeSpan ComputeCooldown(int failureCount) => failureCount switch
@@ -96,7 +205,18 @@ public sealed class PairingThrottleStore
 
     private bool PurgeExpiredLocked(DateTimeOffset now)
     {
-        if (_entries.Count == 0) return false;
+        bool changed = false;
+        if (_globalWindowStart != DateTimeOffset.MinValue &&
+            now - _globalWindowStart > SourceFailureWindow &&
+            now >= _globalLockedUntil)
+        {
+            _globalCount = 0;
+            _globalWindowStart = DateTimeOffset.MinValue;
+            _globalLockedUntil = DateTimeOffset.MinValue;
+            changed = true;
+        }
+
+        if (_entries.Count == 0) return changed;
         List<string>? expired = null;
         foreach (var kvp in _entries)
         {
@@ -105,28 +225,76 @@ public sealed class PairingThrottleStore
                 (expired ??= new List<string>()).Add(kvp.Key);
             }
         }
-        if (expired == null) return false;
-        foreach (string key in expired) _entries.Remove(key);
-        return true;
+        if (expired != null)
+        {
+            foreach (string key in expired) _entries.Remove(key);
+            changed = true;
+        }
+        return changed;
     }
 
     private void LoadFromDisk()
+    {
+        lock (_gate)
+        {
+            LoadFromDiskLocked();
+        }
+    }
+
+    private void LoadFromDiskLocked()
     {
         if (string.IsNullOrWhiteSpace(_stateFilePath) || !File.Exists(_stateFilePath)) return;
         try
         {
             var info = new FileInfo(_stateFilePath);
-            if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0) return;
-
-            string json = File.ReadAllText(_stateFilePath);
-            var loaded = JsonSerializer.Deserialize<Dictionary<string, PersistedEntry>>(json);
-            if (loaded == null) return;
-
-            var now = DateTimeOffset.UtcNow;
-            foreach (var kvp in loaded)
+            if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length > MaxStateFileBytes)
             {
-                if (_entries.Count >= MaxTrackedSources) break;
-                if (string.IsNullOrWhiteSpace(kvp.Key)) continue;
+                _stateCorrupted = true;
+                return;
+            }
+
+            string json;
+            using (var fs = new FileStream(_stateFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var reader = new StreamReader(fs, Encoding.UTF8))
+            {
+                json = reader.ReadToEnd();
+            }
+
+            var loaded = JsonSerializer.Deserialize<PersistedEnvelope>(json);
+            if (loaded == null || loaded.Version != 2 || loaded.Entries == null ||
+                loaded.GlobalCount < 0 || loaded.Entries.Count > MaxTrackedSources)
+            {
+                _stateCorrupted = true;
+                return;
+            }
+
+            string expectedHash = ComputeEnvelopeIntegrityHex(loaded with { IntegritySha256Hex = null });
+            if (string.IsNullOrWhiteSpace(loaded.IntegritySha256Hex) ||
+                !CryptographicOperations.FixedTimeEquals(
+                    Encoding.ASCII.GetBytes(expectedHash),
+                    Encoding.ASCII.GetBytes(loaded.IntegritySha256Hex.ToUpperInvariant())))
+            {
+                _stateCorrupted = true;
+                return;
+            }
+
+            _entries.Clear();
+            var now = DateTimeOffset.UtcNow;
+            _globalCount = loaded.GlobalCount;
+            _globalWindowStart = loaded.GlobalWindowStartTicksUtc > 0
+                ? new DateTimeOffset(loaded.GlobalWindowStartTicksUtc, TimeSpan.Zero)
+                : DateTimeOffset.MinValue;
+            _globalLockedUntil = loaded.GlobalLockedUntilTicksUtc > 0
+                ? new DateTimeOffset(loaded.GlobalLockedUntilTicksUtc, TimeSpan.Zero)
+                : DateTimeOffset.MinValue;
+
+            foreach (var kvp in loaded.Entries)
+            {
+                if (string.IsNullOrWhiteSpace(kvp.Key) || kvp.Value.Count < 0)
+                {
+                    _stateCorrupted = true;
+                    return;
+                }
                 var ws = new DateTimeOffset(kvp.Value.WindowStartTicksUtc, TimeSpan.Zero);
                 var lu = kvp.Value.LockedUntilTicksUtc > 0
                     ? new DateTimeOffset(kvp.Value.LockedUntilTicksUtc, TimeSpan.Zero)
@@ -139,38 +307,120 @@ public sealed class PairingThrottleStore
         }
         catch
         {
-            // Ignore malformed throttle file; start clean rather than crashing service startup.
+            // Fail closed on corrupt or unreadable throttle state; never silently reset attempt history.
+            _stateCorrupted = true;
         }
     }
 
     private void SaveToDiskLocked()
     {
         if (string.IsNullOrWhiteSpace(_stateFilePath)) return;
+        string? tempPath = null;
         try
         {
             string? dir = Path.GetDirectoryName(_stateFilePath);
-            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+                if (OperatingSystem.IsWindows())
+                {
+                    TryApplyRestrictedWindowsDirectoryAcl(dir);
+                }
+                else if (OperatingSystem.IsLinux())
+                {
+                    try { File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+                }
+            }
 
-            var payload = new Dictionary<string, PersistedEntry>(_entries.Count, StringComparer.OrdinalIgnoreCase);
+            var payloadEntries = new Dictionary<string, PersistedEntry>(_entries.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var kvp in _entries)
             {
-                payload[kvp.Key] = new PersistedEntry(
+                payloadEntries[kvp.Key] = new PersistedEntry(
                     kvp.Value.Count,
                     kvp.Value.WindowStart.UtcTicks,
                     kvp.Value.LockedUntil == DateTimeOffset.MinValue ? 0 : kvp.Value.LockedUntil.UtcTicks);
             }
 
-            string tempPath = _stateFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(payload));
+            var unsigned = new PersistedEnvelope(
+                Version: 2,
+                GlobalCount: _globalCount,
+                GlobalWindowStartTicksUtc: _globalWindowStart == DateTimeOffset.MinValue ? 0 : _globalWindowStart.UtcTicks,
+                GlobalLockedUntilTicksUtc: _globalLockedUntil == DateTimeOffset.MinValue ? 0 : _globalLockedUntil.UtcTicks,
+                Entries: payloadEntries,
+                IntegritySha256Hex: null);
+
+            var signed = unsigned with { IntegritySha256Hex = ComputeEnvelopeIntegrityHex(unsigned) };
+
+            tempPath = _stateFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            using (var writer = new StreamWriter(fs, Encoding.UTF8))
+            {
+                writer.Write(JsonSerializer.Serialize(signed));
+                writer.Flush();
+                fs.Flush(flushToDisk: true);
+            }
+
             if (OperatingSystem.IsLinux())
             {
                 try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
             }
+            else if (OperatingSystem.IsWindows())
+            {
+                TryApplyRestrictedWindowsFileAcl(tempPath);
+            }
+
             File.Move(tempPath, _stateFilePath, overwrite: true);
+            _persistenceFailed = false;
         }
         catch
         {
-            // Persistence failure must not crash pairing; in-memory throttle remains active.
+            _persistenceFailed = true;
+            if (tempPath != null)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
         }
+    }
+
+    private static string ComputeEnvelopeIntegrityHex(PersistedEnvelope unsignedEnvelope)
+    {
+        byte[] jsonBytes = JsonSerializer.SerializeToUtf8Bytes(unsignedEnvelope);
+        return Convert.ToHexString(SHA256.HashData(jsonBytes));
+    }
+
+    private static void TryApplyRestrictedWindowsDirectoryAcl(string dirPath)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            var dirInfo = new DirectoryInfo(dirPath);
+            var security = new DirectorySecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            security.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            dirInfo.SetAccessControl(security);
+        }
+        catch { }
+    }
+
+    private static void TryApplyRestrictedWindowsFileAcl(string filePath)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            var fileInfo = new FileInfo(filePath);
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            security.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl, AccessControlType.Allow));
+            fileInfo.SetAccessControl(security);
+        }
+        catch { }
     }
 }

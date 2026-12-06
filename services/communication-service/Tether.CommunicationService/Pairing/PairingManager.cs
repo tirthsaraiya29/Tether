@@ -168,7 +168,7 @@ public sealed class PairingManager
                 "This PC requires a secure PAKE pairing exchange. Update the Tether app and try again.");
         }
 
-        if (IsSourceThrottled(source))
+        if (IsSourceThrottled(source, phoneFingerprint))
         {
             _logger.Warning($"PairingManager: Source '{source}' is throttled after repeated pairing failures. Rejecting request.");
             _audit?.PairingDenied(source, phoneFingerprint, "source_throttled");
@@ -389,7 +389,7 @@ public sealed class PairingManager
 
             if (!string.Equals(clientRound1.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal))
             {
-                RecordSourceFailure(pending.Source);
+                RecordSourceFailure(pending.Source, pending.PhoneFingerprint);
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "participant_identity_mismatch");
                 reason = "PAKE participant identity mismatch";
                 return false;
@@ -511,7 +511,7 @@ public sealed class PairingManager
             {
                 CryptographicOperations.ZeroMemory(authKey);
                 pending.FailedAttempts++;
-                RecordSourceFailure(pending.Source);
+                RecordSourceFailure(pending.Source, pending.PhoneFingerprint);
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "signature_verification_failed");
                 if (pending.FailedAttempts >= MaxFailedAttempts)
                 {
@@ -534,7 +534,7 @@ public sealed class PairingManager
                 CryptographicOperations.ZeroMemory(authKey);
                 CryptographicOperations.ZeroMemory(pqcSignature);
                 pending.FailedAttempts++;
-                RecordSourceFailure(pending.Source);
+                RecordSourceFailure(pending.Source, pending.PhoneFingerprint);
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "pqc_signature_verification_failed");
                 if (pending.FailedAttempts >= MaxFailedAttempts)
                 {
@@ -727,9 +727,9 @@ public sealed class PairingManager
         _grantedCapabilities.TryRemove(requestId, out _);
     }
 
-    internal bool IsSourceThrottled(string source) => _throttleStore.IsThrottled(source);
+    internal bool IsSourceThrottled(string source, string? deviceIdentity = null) => _throttleStore.IsThrottled(source, deviceIdentity);
 
-    internal void RecordSourceFailure(string source) => _throttleStore.RecordFailure(source);
+    internal void RecordSourceFailure(string source, string? deviceIdentity = null) => _throttleStore.RecordFailure(source, deviceIdentity);
 
     private static (PendingPairing, HandshakeResponse, byte[]) RejectPairing(
         string winDeviceId, string winDeviceName, string winSpkiBase64, string winCapabilities,

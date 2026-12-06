@@ -1364,7 +1364,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                 currentState = TransportState.READY
                                 dispatchCommand("volume_get")
                                 dispatchCommand("brightness_get")
-                                // Ensure the Windows host has our biometric unlock public key.
+                                // Initiate StrongBox remote hardware attestation, then enroll unlock key.
+                                requestRemoteAttestation(transport)
                                 enrollUnlockKey()
                                 triggerFullSyncIfNeeded()
                             }
@@ -1532,6 +1533,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         if (isActive && activeTransport?.generationId == transport.generationId && transport.isConnected()) {
                             currentState = TransportState.READY
                             dispatchCommand("volume_get")
+                            requestRemoteAttestation(transport)
                             enrollUnlockKey()
                         }
                     }
@@ -1708,6 +1710,23 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         }
                     }
                 }
+            }
+            "ATTESTATION_RESULT" -> {
+                val success = json.optBoolean("success", false)
+                val reason = json.optString("reason", "")
+                val level = json.optString("securityLevel", "")
+                if (success) {
+                    Log.i(TAG, "Remote StrongBox key attestation verified by host (level=${sanitizeLog(level)}).")
+                } else {
+                    Log.w(TAG, "Remote key attestation failed on host: ${sanitizeLog(reason)}")
+                }
+                val intent = Intent("com.tether.phone.ACTION_ATTESTATION_STATUS_CHANGED").apply {
+                    setPackage(packageName)
+                    putExtra("attestation_valid", success)
+                    putExtra("attestation_reason", reason)
+                    putExtra("attestation_level", level)
+                }
+                sendBroadcast(intent)
             }
             "ATTESTATION_CHALLENGE" -> {
                 val success = json.optBoolean("success", false)
@@ -3454,6 +3473,21 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             put("requestId", UUID.randomUUID().toString())
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun requestRemoteAttestation(transport: TetherTransport) {
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                if (!transport.isConnected()) return@launch
+                val req = JSONObject().apply {
+                    put("type", "ATTESTATION_CHALLENGE_REQUEST")
+                    put("requestId", UUID.randomUUID().toString())
+                }
+                transport.sendFrame(req.toString().toByteArray(StandardCharsets.UTF_8))
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed requesting remote attestation challenge: ${e.message}")
+            }
+        }
     }
 
 }

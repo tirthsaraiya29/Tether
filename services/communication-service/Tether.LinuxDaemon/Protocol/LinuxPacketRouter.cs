@@ -36,6 +36,15 @@ public sealed class LinuxPacketRouter
     private readonly AttestationChallengeStore _attestationChallenges = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenUnlockEnrollments = new(StringComparer.Ordinal);
 
+    public bool RequireRemoteAttestation { get; set; }
+    public AndroidAttestationPolicy AttestationPolicy { get; set; } = new();
+
+    private bool IsAttestationSatisfiedForSensitiveOp(LinuxSession session)
+    {
+        if (session.Attestation.HasFailed) return false;
+        return !RequireRemoteAttestation || session.Attestation.IsCurrentlyValid();
+    }
+
     private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _inputRateLimits = new();
     private readonly ConcurrentDictionary<string, (long TimestampMs, ConfirmCommand Result)> _recentCommandResults = new();
 
@@ -139,9 +148,9 @@ public sealed class LinuxPacketRouter
                 return;
             }
 
-            if (!HasCapability(session.Device, "INPUT"))
+            if (!HasCapability(session.Device, "INPUT") || !IsAttestationSatisfiedForSensitiveOp(session))
             {
-                _logger.Warning($"LinuxPacketRouter: Rejected binary input: device '{session.Device.Fingerprint}' lacks INPUT capability.");
+                _logger.Warning($"LinuxPacketRouter: Rejected binary input: device '{session.Device.Fingerprint}' lacks INPUT capability or failed attestation.");
                 return;
             }
 
@@ -469,14 +478,14 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "FILE_TRANSFER_TOKEN_REQUEST":
-                    if (session.Device == null || !session.Device.Capabilities.Contains("FILES"))
+                    if (session.Device == null || !session.Device.Capabilities.Contains("FILES") || !IsAttestationSatisfiedForSensitiveOp(session))
                     {
                         await session.WriteJsonFrameSafeAsync(new
                         {
                             type = "FILE_TRANSFER_TOKEN_RESPONSE",
                             requestId = reqId,
                             success = false,
-                            reason = "Unauthorized: device lacks FILES capability"
+                            reason = "Unauthorized: device lacks FILES capability or remote attestation"
                         }, ct);
                         break;
                     }
@@ -513,8 +522,10 @@ public sealed class LinuxPacketRouter
                     var result = session.Device == null
                         ? new AndroidAttestationResult(false, "Unauthorized", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null)
                         : VerifyRemoteAttestation(doc.RootElement, session.Device.Fingerprint, session.Device.PublicKeySpkiBase64);
+                    session.Attestation.RecordResult(result);
                     if (!result.IsValid)
                     {
+                        if (session.Device != null) _tokenStore.RevokeDeviceTokens(session.Device.Fingerprint);
                         _logger.Warning($"LinuxPacketRouter: Remote attestation failed for '{deviceId}': {result.Reason}");
                     }
                     await session.WriteJsonFrameSafeAsync(new
@@ -1155,7 +1166,7 @@ public sealed class LinuxPacketRouter
             }
             byte[] sigDer = Convert.FromBase64String(sigB64);
             byte[] spkiDer = Convert.FromBase64String(deviceSpkiBase64);
-            return AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, spkiDer, sigDer, new AndroidAttestationPolicy());
+            return AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, spkiDer, sigDer, AttestationPolicy);
         }
         catch (Exception ex)
         {

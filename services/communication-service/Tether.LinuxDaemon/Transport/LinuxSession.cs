@@ -45,6 +45,7 @@ public sealed class LinuxSession : IDisposable
     public string SessionId { get; } = Guid.NewGuid().ToString("N")[..8];
     public LinuxDevice? Device { get; private set; }
     public string IpAddress { get; set; } = "";
+    public SessionAttestationState Attestation { get; } = new();
 
     public LinuxSession(
         IEventBus eventBus,

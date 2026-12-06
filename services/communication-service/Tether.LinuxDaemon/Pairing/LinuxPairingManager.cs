@@ -563,17 +563,11 @@ public sealed class LinuxPairingManager
             _logger.Info($"LinuxPairingManager: Cancelled pairing request '{requestId}' for '{pending.DisplayName}'.");
     }
 
-    internal bool IsSourceThrottled(string source)
-    {
-        if (string.IsNullOrWhiteSpace(source)) return false;
-        return _throttleStore.IsThrottled(NormalizeSource(source));
-    }
+    internal bool IsSourceThrottled(string source, string? deviceIdentity = null) =>
+        _throttleStore.IsThrottled(NormalizeSource(source), deviceIdentity);
 
-    internal void RecordSourceFailure(string source)
-    {
-        if (string.IsNullOrWhiteSpace(source)) return;
-        _throttleStore.RecordFailure(NormalizeSource(source));
-    }
+    internal void RecordSourceFailure(string source, string? deviceIdentity = null) =>
+        _throttleStore.RecordFailure(NormalizeSource(source), deviceIdentity);
 
     private static string NormalizeSource(string? source)
     {

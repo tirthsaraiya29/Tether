@@ -35,6 +35,15 @@ public sealed class PacketRouter
     private readonly ConcurrentDictionary<string, ReplayGuard> _deviceReplayGuards = new(StringComparer.OrdinalIgnoreCase);
     private const int MaxDeviceReplayGuards = 512;
 
+    public bool RequireRemoteAttestation { get; set; }
+    public AndroidAttestationPolicy AttestationPolicy { get; set; } = new();
+
+    private bool IsAttestationSatisfiedForSensitiveOp(TetherSession session)
+    {
+        if (session.Attestation.HasFailed) return false;
+        return !RequireRemoteAttestation || session.Attestation.IsCurrentlyValid();
+    }
+
     public PacketRouter(
         ITetherLogger logger,
         CapabilityManager capabilityManager,
@@ -144,7 +153,11 @@ public sealed class PacketRouter
                 string enrollReason = "Unlock key enrollment requires a paired device";
                 bool enrolled = false;
 
-                if (device.TrustState == DeviceTrustState.Paired && _deviceManager != null)
+                if (!IsAttestationSatisfiedForSensitiveOp(session))
+                {
+                    enrollReason = "Remote hardware attestation is required before enrolling biometric unlock";
+                }
+                else if (device.TrustState == DeviceTrustState.Paired && _deviceManager != null)
                 {
                     string unlockSpki = doc.RootElement.TryGetProperty("unlockPublicKey", out var upProp)
                         ? (upProp.GetString() ?? "")
@@ -276,6 +289,12 @@ public sealed class PacketRouter
 
             case "FILE_TRANSFER_TOKEN_REQUEST":
                 _logger.Info($"PacketRouter: Received FILE_TRANSFER_TOKEN_REQUEST from '{device.DisplayName}'. Generating token for fingerprint '{device.Fingerprint}'.");
+                if (!IsAttestationSatisfiedForSensitiveOp(session))
+                {
+                    _logger.Warning($"PacketRouter: Device '{device.DisplayName}' denied file transfer token (remote attestation required or failed).");
+                    await session.WriteJsonFrameSafeAsync(new { type = "FILE_TRANSFER_TOKEN_RESPONSE", requestId = reqId, success = false, reason = "Remote hardware attestation required" }, ct);
+                    break;
+                }
                 if (!_capabilityManager.HasCapability(device, "FILES"))
                 {
                     _logger.Warning($"PacketRouter: Device '{device.DisplayName}' denied file transfer token (missing FILES capability).");
@@ -301,8 +320,10 @@ public sealed class PacketRouter
             case "ATTESTATION_RESPONSE":
             {
                 var result = VerifyRemoteAttestation(doc.RootElement, device.Fingerprint, device.PublicKeySpkiBase64);
+                session.Attestation.RecordResult(result);
                 if (!result.IsValid)
                 {
+                    _tokenStore.RevokeTokensForDevice(device.Fingerprint);
                     _logger.Warning($"PacketRouter: Remote attestation failed for '{device.DisplayName}': {result.Reason}");
                     _audit?.AttestationFailed(device.Fingerprint, "attestation_verification_failed");
                 }
@@ -329,6 +350,11 @@ public sealed class PacketRouter
             case "TERMINAL_INPUT":
             case "TERMINAL_CLOSE":
             case "TERMINAL_LIST":
+                if (!IsAttestationSatisfiedForSensitiveOp(session))
+                {
+                    await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Remote hardware attestation required" }, ct);
+                    return;
+                }
                 if (!_capabilityManager.CanDeviceExecuteCommand(device, "terminal_input"))
                 {
                     await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Terminal capability required" }, ct);
@@ -706,6 +732,21 @@ public sealed class PacketRouter
             return;
         }
 
+        string? requiredCap = CapabilityManager.MapCommandToCapability(cmd.Command);
+        if (requiredCap is not (null or "MEDIA" or "NOTIFICATIONS") && !IsAttestationSatisfiedForSensitiveOp(session))
+        {
+            _logger.Warning($"PacketRouter: Remote attestation check failed for sensitive command '{cmd.Command}' from '{device.DisplayName}'.");
+            await session.WriteJsonFrameSafeAsync(new
+            {
+                type = "CONFIRM_COMMAND",
+                requestId = cmd.RequestId,
+                confirmedCommand = cmd.Command,
+                success = false,
+                reason = "Remote hardware attestation required"
+            }, ct);
+            return;
+        }
+
         _logger.Info($"PacketRouter: Command accepted for '{device.DisplayName}': {cmd.Command} (requestId={cmd.RequestId}).");
 
         string cmdLower = cmd.Command.Trim().ToLowerInvariant();
@@ -934,7 +975,7 @@ public sealed class PacketRouter
             }
             byte[] sigDer = Convert.FromBase64String(sigB64);
             byte[] spkiDer = Convert.FromBase64String(deviceSpkiBase64);
-            return AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, spkiDer, sigDer, new AndroidAttestationPolicy());
+            return AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, spkiDer, sigDer, AttestationPolicy);
         }
         catch (Exception ex)
         {

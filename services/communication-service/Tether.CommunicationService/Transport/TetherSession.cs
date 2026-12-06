@@ -56,6 +56,7 @@ public sealed class TetherSession : IDisposable
     public string SessionId { get; } = Guid.NewGuid().ToString("N")[..8];
     public TetherDevice? Device { get; private set; }
     public string IpAddress { get; set; } = "";
+    public SessionAttestationState Attestation { get; } = new();
 
     public TetherSession(
         IEventBus eventBus,

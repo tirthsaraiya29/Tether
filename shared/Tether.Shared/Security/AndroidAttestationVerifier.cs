@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Org.BouncyCastle.Asn1;
 using Org.BouncyCastle.X509;
 
@@ -33,7 +34,86 @@ public sealed record AndroidAttestationPolicy(
     bool RequireVerifiedBoot = true,
     IReadOnlyCollection<byte[]>? TrustedRootCertificatesDer = null,
     IReadOnlySet<string>? RevokedSerialHexSet = null,
-    bool RequireRevocationList = false);
+    bool RequireRevocationList = true,
+    DateTimeOffset? RevocationListIssuedAtUtc = null,
+    TimeSpan? MaxRevocationListAge = null);
+
+/// <summary>
+/// Thread-safe, per-session attestation state shared by Windows and Linux hosts.
+/// Ensures concurrent attestation updates and authorization checks cannot race.
+/// </summary>
+public sealed class SessionAttestationState
+{
+    public static readonly TimeSpan DefaultLifetime = TimeSpan.FromHours(1);
+
+    private readonly object _gate = new();
+    private bool _isAttested;
+    private bool _hasFailed;
+    private DateTimeOffset _expiresUtc;
+    private AndroidSecurityLevel _securityLevel = AndroidSecurityLevel.Software;
+    private string _lastReason = "Not attested";
+
+    public void RecordResult(AndroidAttestationResult result, TimeSpan? lifetime = null, DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            if (result.IsValid)
+            {
+                _isAttested = true;
+                _hasFailed = false;
+                _expiresUtc = now.Add(lifetime ?? DefaultLifetime);
+                _securityLevel = result.AttestationSecurityLevel;
+                _lastReason = "OK";
+            }
+            else
+            {
+                _isAttested = false;
+                _hasFailed = true;
+                _expiresUtc = DateTimeOffset.MinValue;
+                _securityLevel = AndroidSecurityLevel.Software;
+                _lastReason = result.Reason;
+            }
+        }
+    }
+
+    public void Invalidate(string reason = "Attestation invalidated")
+    {
+        lock (_gate)
+        {
+            _isAttested = false;
+            _hasFailed = true;
+            _expiresUtc = DateTimeOffset.MinValue;
+            _securityLevel = AndroidSecurityLevel.Software;
+            _lastReason = reason;
+        }
+    }
+
+    public bool IsCurrentlyValid(DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            return _isAttested && !_hasFailed && _expiresUtc > now;
+        }
+    }
+
+    public bool HasFailed
+    {
+        get { lock (_gate) return _hasFailed; }
+    }
+
+    public (bool IsValid, bool HasFailed, AndroidSecurityLevel Level, string Reason) GetSnapshot(DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        lock (_gate)
+        {
+            bool valid = _isAttested && !_hasFailed && _expiresUtc > now;
+            string reason = valid ? "OK" : (_isAttested && _expiresUtc <= now ? "Attestation expired" : _lastReason);
+            return (valid, _hasFailed, _securityLevel, reason);
+        }
+    }
+}
 
 public sealed record AndroidAttestationResult(
     bool IsValid,
@@ -165,10 +245,31 @@ public static class AndroidAttestationVerifier
             return Fail("Attestation certificate chain is missing or incomplete.");
         if (expectedChallenge == null || expectedChallenge.Length < 16)
             return Fail("Expected attestation challenge is missing or too short.");
-        if (policy.RequireRevocationList && policy.RevokedSerialHexSet == null)
-            return Fail("Attestation revocation list is required by policy but unavailable.");
+        if (string.IsNullOrWhiteSpace(policy.ExpectedPackageName))
+            return Fail("Expected Android package name is not configured.");
+        if (policy.ExpectedSignatureSha256Hex == null || policy.ExpectedSignatureSha256Hex.Count == 0)
+            return Fail("Approved Android signing-certificate SHA-256 pin is not configured; refusing unpinned attestation.");
 
-        var now = (nowUtc ?? DateTimeOffset.UtcNow).UtcDateTime;
+        var normalizedPins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rawPin in policy.ExpectedSignatureSha256Hex)
+        {
+            string cleaned = (rawPin ?? "").Replace(":", "", StringComparison.Ordinal).Trim();
+            if (cleaned.Length != 64 || !cleaned.All(Uri.IsHexDigit))
+                return Fail("Configured Android signing-certificate SHA-256 pin is malformed.");
+            normalizedPins.Add(cleaned);
+        }
+
+        var nowOffset = nowUtc ?? DateTimeOffset.UtcNow;
+        if (policy.RequireRevocationList)
+        {
+            if (policy.RevokedSerialHexSet == null || policy.RevocationListIssuedAtUtc == null)
+                return Fail("Attestation revocation list is required by policy but unavailable.");
+            TimeSpan maxAge = policy.MaxRevocationListAge ?? TimeSpan.FromHours(24);
+            if (nowOffset - policy.RevocationListIssuedAtUtc.Value > maxAge || policy.RevocationListIssuedAtUtc.Value > nowOffset.AddMinutes(5))
+                return Fail("Attestation revocation list is stale or has an invalid timestamp.");
+        }
+
+        var now = nowOffset.UtcDateTime;
         var parser = new X509CertificateParser();
         var certs = new List<X509Certificate>(certChainDer.Count);
         try
@@ -255,14 +356,12 @@ public static class AndroidAttestationVerifier
                 return Fail($"Device verified boot state is {bootState}, expected Verified.");
 
             var (packageName, sigDigestsHex) = ParseAttestationApplicationId(softwareEnforced);
-            if (!string.IsNullOrWhiteSpace(policy.ExpectedPackageName) &&
-                !string.Equals(packageName, policy.ExpectedPackageName, StringComparison.Ordinal))
+            if (!string.Equals(packageName, policy.ExpectedPackageName, StringComparison.Ordinal))
             {
                 return Fail($"Attested application ID '{packageName ?? "null"}' does not match '{policy.ExpectedPackageName}'.");
             }
 
-            if (policy.ExpectedSignatureSha256Hex is { Count: > 0 } &&
-                !sigDigestsHex.Any(d => policy.ExpectedSignatureSha256Hex.Contains(d, StringComparer.OrdinalIgnoreCase)))
+            if (!sigDigestsHex.Any(d => normalizedPins.Contains(d)))
             {
                 return Fail("Attested APK signing certificate digest does not match expected release pin.");
             }
@@ -345,6 +444,26 @@ public static class AndroidAttestationVerifier
             }
         }
         return (null, digests);
+    }
+
+    public static IReadOnlySet<string> ParseGoogleRevocationListJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            throw new ArgumentException("Revocation list JSON cannot be empty.", nameof(json));
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Google attestation status JSON missing 'entries' object.");
+        var revoked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in entries.EnumerateObject())
+        {
+            string status = prop.Value.TryGetProperty("status", out var sProp) ? (sProp.GetString() ?? "") : "";
+            if (string.Equals(status, "REVOKED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(status, "SUSPENDED", StringComparison.OrdinalIgnoreCase))
+            {
+                revoked.Add(prop.Name.Trim());
+            }
+        }
+        return revoked;
     }
 
     private static AndroidAttestationResult Fail(string reason) => new(

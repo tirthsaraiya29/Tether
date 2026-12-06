@@ -102,6 +102,7 @@ public static class WindowsTpmCng
                 var existing = CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options);
                 EnsureNonExportable(existing);
                 if (allowInteractiveUse) SetLocalUiTokenKeyAcl(existing);
+                else if (machineKey) SetMachineAdminOnlyKeyAcl(existing);
                 return new RSACng(existing);
             }
             var creation = new CngKeyCreationParameters
@@ -114,7 +115,32 @@ public static class WindowsTpmCng
             creation.Parameters.Add(new CngProperty("Length", BitConverter.GetBytes(2048), CngPropertyOptions.None));
             var created = CngKey.Create(CngAlgorithm.Rsa, keyName, creation);
             if (allowInteractiveUse) SetLocalUiTokenKeyAcl(created);
+            else if (machineKey) SetMachineAdminOnlyKeyAcl(created);
             return new RSACng(created);
+        }
+    }
+
+    private static void SetMachineAdminOnlyKeyAcl(CngKey key)
+    {
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var dacl = new RawAcl(GenericAcl.AclRevision, 2);
+        dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, systemSid, isCallback: false, opaque: null));
+        dacl.InsertAce(1, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, adminSid, isCallback: false, opaque: null));
+        var descriptor = new RawSecurityDescriptor(
+            ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative,
+            systemSid, null, null, dacl);
+        byte[] descriptorBytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(descriptorBytes, 0);
+        try
+        {
+            key.SetProperty(new CngProperty("Security Descr", descriptorBytes, CngPropertyOptions.Persist));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(descriptorBytes);
         }
     }
 
