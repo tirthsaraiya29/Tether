@@ -319,6 +319,9 @@ public sealed class TetherSession : IDisposable
         }
         finally
         {
+            // A disconnected provisional pairing must never leave a pending proof eligible
+            // for a later, unrelated session to commit.
+            CancelPendingPairing();
             _sessionManager.UnregisterSession(this);
             if (Device != null)
             {
