@@ -217,14 +217,14 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
 
                 if (existing is { HasPrivateKey: true } && existing.NotAfter > DateTime.UtcNow.AddDays(30))
                 {
-                    if (CanSignWithPrivateKey(existing))
+                    if (CanSignWithPrivateKey(existing, storeLocation == StoreLocation.LocalMachine, out string failureReason))
                     {
                         if (IsAdministrator())
                             TryCleanDivergentMachineCerts(existing.Thumbprint);
                         return existing;
                     }
 
-                    _logger.Warning($"Existing cert in {storeLocation} private key signing test failed.");
+                    _logger.Warning($"Existing cert in {storeLocation} private key signing test failed: {failureReason}");
                 }
             }
             catch (Exception ex)
@@ -249,6 +249,8 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             KeyCreationOptions = cngOptions
         };
         using var cngKey = CngKey.Create(CngAlgorithm.ECDsaP256, "TetherWindowsIdentity_TPM", cngParams);
+        if (targetStoreLocation == StoreLocation.LocalMachine)
+            SetMachineIdentityKeyAcl(cngKey);
         using var ecdsa = new ECDsaCng(cngKey);
         var req = new CertificateRequest(new X500DistinguishedName(SubjectDn), ecdsa, HashAlgorithmName.SHA256);
 
@@ -336,7 +338,10 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         }
     }
 
-    private static bool CanSignWithPrivateKey(X509Certificate2 cert)
+    private static bool CanSignWithPrivateKey(
+        X509Certificate2 cert,
+        bool machineStore,
+        out string failureReason)
     {
         try
         {
@@ -344,18 +349,32 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             // the Microsoft Platform Crypto Provider and explicitly non-exportable.
             // A working software KSP key is not an acceptable production identity.
             using var ec = cert.GetECDsaPrivateKey();
-            if (ec is not ECDsaCng cng) return false;
-            CngKey? key = cng.Key;
-            if (key == null || !key.Provider.Equals(CngProvider.MicrosoftPlatformCryptoProvider) ||
-                key.ExportPolicy != CngExportPolicies.None)
-                return false;
+            if (ec is not ECDsaCng cng)
+                throw new CryptographicException("The certificate private key is not exposed by the CNG ECDSA provider.");
+
+            CngKey key = cng.Key;
+            if (!key.Provider.Equals(CngProvider.MicrosoftPlatformCryptoProvider))
+                throw new CryptographicException($"The certificate key provider is '{key.Provider}', not the Microsoft Platform Crypto Provider.");
+            if (key.ExportPolicy != CngExportPolicies.None)
+                throw new CryptographicException($"The TPM identity key has an unsafe export policy: {key.ExportPolicy}.");
+
+            // Machine keys created by an elevated installer/admin process must also be
+            // usable by the LocalSystem service. Normalize only the machine-key DACL to
+            // LocalSystem + Administrators; never grant access to ordinary users.
+            if (machineStore)
+                SetMachineIdentityKeyAcl(key);
 
             byte[] testData = "TETHER-TPM-IDENTITY-SELF-TEST-v1"u8.ToArray();
             byte[]? signature = null;
             try
             {
                 signature = ec.SignData(testData, HashAlgorithmName.SHA256);
-                return signature.Length > 0;
+                using var publicKey = cert.GetECDsaPublicKey()
+                    ?? throw new CryptographicException("The certificate public key is not ECDSA.");
+                if (!publicKey.VerifyData(testData, signature, HashAlgorithmName.SHA256))
+                    throw new CryptographicException("The existing certificate signing self-test produced an invalid signature.");
+                failureReason = string.Empty;
+                return true;
             }
             finally
             {
@@ -363,10 +382,51 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 if (signature != null) CryptographicOperations.ZeroMemory(signature);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            failureReason = $"{ex.GetType().Name}: {ex.Message}";
             return false;
         }
+    }
+
+    private static void SetMachineIdentityKeyAcl(CngKey key)
+    {
+        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+        var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var dacl = new RawAcl(GenericAcl.AclRevision, 2);
+        dacl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, systemSid, isCallback: false, opaque: null));
+        dacl.InsertAce(1, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            (int)FileSystemRights.FullControl, adminsSid, isCallback: false, opaque: null));
+        var descriptor = new RawSecurityDescriptor(
+            ControlFlags.DiscretionaryAclPresent | ControlFlags.SelfRelative,
+            systemSid, null, null, dacl);
+        byte[] descriptorBytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(descriptorBytes, 0);
+        try
+        {
+            key.SetProperty(new CngProperty("Security Descr", descriptorBytes, CngPropertyOptions.Persist));
+            byte[] readBack = key.GetProperty("Security Descr", CngPropertyOptions.None).GetValue()
+                ?? throw new CryptographicException("TPM identity key security descriptor could not be read back.");
+            try
+            {
+                var verified = new RawSecurityDescriptor(readBack, 0);
+                if (verified.DiscretionaryAcl == null ||
+                    !verified.DiscretionaryAcl.Cast<GenericAce>().OfType<CommonAce>().Any(
+                        ace => ace.AceQualifier == AceQualifier.AccessAllowed &&
+                            ace.SecurityIdentifier.Equals(systemSid)) ||
+                    !verified.DiscretionaryAcl.Cast<GenericAce>().OfType<CommonAce>().Any(
+                        ace => ace.AceQualifier == AceQualifier.AccessAllowed &&
+                            ace.SecurityIdentifier.Equals(adminsSid)) ||
+                    verified.DiscretionaryAcl.Cast<GenericAce>().OfType<CommonAce>().Any(
+                        ace => ace.AceQualifier == AceQualifier.AccessAllowed &&
+                            !ace.SecurityIdentifier.Equals(systemSid) &&
+                            !ace.SecurityIdentifier.Equals(adminsSid)))
+                    throw new UnauthorizedAccessException("TPM identity key ACL verification failed.");
+            }
+            finally { CryptographicOperations.ZeroMemory(readBack); }
+        }
+        finally { CryptographicOperations.ZeroMemory(descriptorBytes); }
     }
 
     private static bool IsAdministrator()
