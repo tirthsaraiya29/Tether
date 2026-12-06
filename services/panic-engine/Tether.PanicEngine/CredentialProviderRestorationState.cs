@@ -151,15 +151,17 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
     {
         try
         {
-            if (!VerifyAccessAcl())
-            {
-                _logger.Error("WindowsRegistryPanicStore: Refusing to load state. Registry ACL verification failed.");
-                return null;
-            }
-
+            // A missing PanicLock key is the normal first-run state. Open it before
+            // checking its ACL so absence is not misreported as an ACL violation.
             using var baseKey = _rootKey.OpenSubKey(_baseRegistryPath, true);
             if (baseKey == null)
             {
+                return null;
+            }
+
+            if (!VerifyAccessAcl(baseKey))
+            {
+                _logger.Error("WindowsRegistryPanicStore: Refusing to load state. Registry ACL verification failed.");
                 return null;
             }
 
@@ -428,6 +430,18 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
             using var baseKey = _rootKey.OpenSubKey(_baseRegistryPath, RegistryKeyPermissionCheck.ReadSubTree, RegistryRights.ReadPermissions);
             if (baseKey == null) return false;
 
+            return VerifyAccessAcl(baseKey);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool VerifyAccessAcl(RegistryKey baseKey)
+    {
+        try
+        {
             var acl = baseKey.GetAccessControl();
             if (!acl.AreAccessRulesProtected) return false;
 
