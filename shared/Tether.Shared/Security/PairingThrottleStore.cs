@@ -393,15 +393,26 @@ public sealed class PairingThrottleStore
         if (!OperatingSystem.IsWindows()) return;
         try
         {
+            // Never alter the ACL of a shared system temp directory.
+            string normalizedDir = Path.GetFullPath(dirPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string normalizedTemp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(normalizedDir, normalizedTemp, StringComparison.OrdinalIgnoreCase)) return;
+
             var dirInfo = new DirectoryInfo(dirPath);
             var security = new DirectorySecurity();
             security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
             var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User;
             security.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
             security.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            if (currentSid != null && !currentSid.Equals(systemSid) && !currentSid.Equals(adminsSid))
+            {
+                security.AddAccessRule(new FileSystemAccessRule(currentSid, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            }
             dirInfo.SetAccessControl(security);
         }
         catch { }
@@ -417,8 +428,13 @@ public sealed class PairingThrottleStore
             security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
             var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+            var currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User;
             security.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
             security.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl, AccessControlType.Allow));
+            if (currentSid != null && !currentSid.Equals(systemSid) && !currentSid.Equals(adminsSid))
+            {
+                security.AddAccessRule(new FileSystemAccessRule(currentSid, FileSystemRights.FullControl, AccessControlType.Allow));
+            }
             fileInfo.SetAccessControl(security);
         }
         catch { }

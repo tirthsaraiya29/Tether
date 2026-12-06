@@ -22,7 +22,9 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
     [Fact]
     public void PairingThrottleStore_PersistsAcrossRestarts_AndAppliesEscalatingCooldowns()
     {
-        string tempFile = Path.Combine(Path.GetTempPath(), $"tether_throttle_{Guid.NewGuid():N}.json");
+        string tempDir = Path.Combine(Path.GetTempPath(), $"tether_throttle_dir_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string tempFile = Path.Combine(tempDir, "throttle.json");
         try
         {
             var now = DateTimeOffset.UtcNow;
@@ -206,7 +208,9 @@ public sealed class TETH_SEC_019_HardeningAndAttestationTests
     [Fact]
     public void PairingThrottleStore_CorruptStateFailsClosed_UntilAdminReset_AndBlocksDistributedGuessing()
     {
-        string tempFile = Path.Combine(Path.GetTempPath(), $"tether_corrupt_throttle_{Guid.NewGuid():N}.json");
+        string tempDir = Path.Combine(Path.GetTempPath(), $"tether_corrupt_dir_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string tempFile = Path.Combine(tempDir, "throttle.json");
         try
         {
             File.WriteAllText(tempFile, "{ corrupt json !!!");
