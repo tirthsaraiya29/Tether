@@ -979,7 +979,17 @@ public class FileTransferServer : IHostedService
             throw new InvalidOperationException("Identity certificate is required for HTTPS FileTransferServer.");
         }
 
-        _tokenStore.GetOrCreateLocalUiToken();
+        _logger.Info("FileTransferServer startup: provisioning LOCAL_UI token.");
+        try
+        {
+            _tokenStore.GetOrCreateLocalUiToken();
+            _logger.Info("FileTransferServer startup: LOCAL_UI token is ready.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"FileTransferServer startup failed during LOCAL_UI token provisioning: {ex}", ex);
+            throw new InvalidOperationException("FileTransferServer could not securely provision the LOCAL_UI token.", ex);
+        }
 
         var builder = WebApplication.CreateBuilder();
 
