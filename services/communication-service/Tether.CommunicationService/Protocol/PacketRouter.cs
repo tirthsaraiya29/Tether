@@ -314,7 +314,7 @@ public sealed class PacketRouter
 
             case "ATTESTATION_CHALLENGE_REQUEST":
             {
-                if (device.TrustState != DeviceTrustState.Paired)
+                if (device.TrustState != DeviceTrustState.Paired && !session.HasPendingPairingCommit)
                 {
                     await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = false, reason = "A paired device is required for remote attestation" }, ct);
                     break;
@@ -335,6 +335,7 @@ public sealed class PacketRouter
                 session.Attestation.RecordResult(result);
                 if (!result.IsValid)
                 {
+                    session.CancelPendingPairing();
                     _tokenStore.RevokeTokensForDevice(device.Fingerprint);
                     _logger.Warning($"PacketRouter: Remote attestation failed for '{device.DisplayName}': {result.Reason}");
                     _audit?.AttestationFailed(device.Fingerprint, "attestation_verification_failed");
@@ -348,13 +349,27 @@ public sealed class PacketRouter
                     securityLevel = result.AttestationSecurityLevel.ToString()
                 }, ct);
 
-                // Android performs this exchange synchronously before it starts its normal
-                // socket reader. Do not send unsolicited telemetry until its attestation
-                // result has been delivered, or that frame can be mistaken for the challenge.
-                if (result.IsValid)
+                // Android persists both host identity keys and then acknowledges the
+                // pairing commit. Do not send unsolicited frames before that acknowledgement.
+                break;
+            }
+
+            case "PAIRING_COMMIT_ACK":
+            {
+                bool committed = session.HasPendingPairingCommit &&
+                                 session.Attestation.IsCurrentlyValid() &&
+                                 session.CommitPendingPairing();
+                await session.WriteJsonFrameSafeAsync(new
                 {
+                    type = "PAIRING_COMMIT_RESULT",
+                    requestId = reqId,
+                    success = committed,
+                    reason = committed ? "OK" : "Pairing commit rejected"
+                }, ct);
+                if (committed)
                     await session.SendInitialLaptopStateAsync(ct);
-                }
+                else
+                    session.CancelPendingPairing();
                 break;
             }
 
