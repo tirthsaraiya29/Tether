@@ -1540,6 +1540,14 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 }
                 is PairingResult.InvalidPin -> {
                     Log.w(TAG, "Invalid pairing PIN: ${result.message} (${result.remainingAttempts} attempts remaining)")
+                    if (!result.retryPakeRound1Json.isNullOrBlank()) {
+                        pendingPakeRound1Json = result.retryPakeRound1Json
+                    }
+                    if (result.remainingAttempts <= 0) {
+                        clearPendingPairingState()
+                        trustState = TrustState.UNPAIRED
+                        disconnectActiveSession("Pairing PIN attempts exhausted")
+                    }
                     mainHandler.post {
                         val intent = Intent(ACTION_PAIRING_INVALID_PIN).apply {
                             setPackage(packageName)
@@ -1697,6 +1705,31 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         } else {
                             Log.w(TAG, "Unlock key enrollment rejected: ${json.optString("reason", "")}")
                             pending.complete(false)
+                        }
+                    }
+                }
+            }
+            "ATTESTATION_CHALLENGE" -> {
+                val success = json.optBoolean("success", false)
+                val challengeB64 = json.optString("challenge", "")
+                if (success && challengeB64.isNotEmpty()) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        try {
+                            val challenge = Base64.decode(challengeB64, Base64.NO_WRAP)
+                            val phonePubKeyBytes = securityEngine.getPublicKeyBytes()
+                            val evidence = AndroidKeyAttestation.generateAttestationEvidence(challenge, phonePubKeyBytes)
+                            val chainArray = JSONArray()
+                            evidence.certificateChainBase64.forEach { chainArray.put(it) }
+                            val resp = JSONObject().apply {
+                                put("type", "ATTESTATION_RESPONSE")
+                                put("requestId", requestId)
+                                put("challenge", challengeB64)
+                                put("certificateChain", chainArray)
+                                put("signature", evidence.challengeSignatureBase64)
+                            }
+                            activeTransport?.sendFrame(resp.toString().toByteArray(StandardCharsets.UTF_8))
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Hardware key attestation failed: ${e.message}")
                         }
                     }
                 }

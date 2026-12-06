@@ -18,6 +18,7 @@ using Tether.LinuxDaemon.Terminal;
 using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.Protocol;
 
@@ -32,6 +33,7 @@ public sealed class LinuxPacketRouter
     private readonly ITetherLogger _logger;
     private readonly LinuxTrustStore? _trustStore;
     private readonly LinuxUnlockAuthorizationService _unlockAuthorization = new();
+    private readonly AttestationChallengeStore _attestationChallenges = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenUnlockEnrollments = new(StringComparer.Ordinal);
 
     private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _inputRateLimits = new();
@@ -488,6 +490,43 @@ public sealed class LinuxPacketRouter
                         validForMinutes = 15
                     }, ct);
                     break;
+
+                case "ATTESTATION_CHALLENGE_REQUEST":
+                {
+                    if (session.Device == null)
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = false, reason = "Unauthorized" }, ct);
+                        break;
+                    }
+                    byte[]? challenge = _attestationChallenges.IssueChallenge(session.Device.Fingerprint);
+                    if (challenge == null)
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = false, reason = "Attestation challenge capacity exhausted" }, ct);
+                        break;
+                    }
+                    await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = true, challenge = Convert.ToBase64String(challenge) }, ct);
+                    break;
+                }
+
+                case "ATTESTATION_RESPONSE":
+                {
+                    var result = session.Device == null
+                        ? new AndroidAttestationResult(false, "Unauthorized", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null)
+                        : VerifyRemoteAttestation(doc.RootElement, session.Device.Fingerprint, session.Device.PublicKeySpkiBase64);
+                    if (!result.IsValid)
+                    {
+                        _logger.Warning($"LinuxPacketRouter: Remote attestation failed for '{deviceId}': {result.Reason}");
+                    }
+                    await session.WriteJsonFrameSafeAsync(new
+                    {
+                        type = "ATTESTATION_RESULT",
+                        requestId = reqId,
+                        success = result.IsValid,
+                        reason = result.Reason,
+                        securityLevel = result.AttestationSecurityLevel.ToString()
+                    }, ct);
+                    break;
+                }
 
                 // Terminal Frames
                 case "TERMINAL_START":
@@ -1088,5 +1127,39 @@ public sealed class LinuxPacketRouter
         if (cmd is "laptop_state_get" or "get_laptop_state")
             return true;
         return false;
+    }
+
+    private AndroidAttestationResult VerifyRemoteAttestation(JsonElement root, string deviceFingerprint, string deviceSpkiBase64)
+    {
+        try
+        {
+            string challengeB64 = root.TryGetProperty("challenge", out var cProp) ? (cProp.GetString() ?? "") : "";
+            string sigB64 = root.TryGetProperty("signature", out var sProp) ? (sProp.GetString() ?? "") : "";
+            if (string.IsNullOrWhiteSpace(challengeB64) || string.IsNullOrWhiteSpace(sigB64) ||
+                !root.TryGetProperty("certificateChain", out var chainProp) || chainProp.ValueKind != JsonValueKind.Array)
+            {
+                return new AndroidAttestationResult(false, "Missing attestation payload fields", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+            }
+
+            byte[] challenge = Convert.FromBase64String(challengeB64);
+            if (!_attestationChallenges.TryConsumeChallenge(deviceFingerprint, challenge))
+            {
+                return new AndroidAttestationResult(false, "Invalid, expired, or replayed attestation challenge", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+            }
+
+            var chain = new List<byte[]>();
+            foreach (var elem in chainProp.EnumerateArray())
+            {
+                string? certB64 = elem.GetString();
+                if (!string.IsNullOrWhiteSpace(certB64)) chain.Add(Convert.FromBase64String(certB64));
+            }
+            byte[] sigDer = Convert.FromBase64String(sigB64);
+            byte[] spkiDer = Convert.FromBase64String(deviceSpkiBase64);
+            return AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, spkiDer, sigDer, new AndroidAttestationPolicy());
+        }
+        catch (Exception ex)
+        {
+            return new AndroidAttestationResult(false, $"Malformed attestation payload: {ex.Message}", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+        }
     }
 }

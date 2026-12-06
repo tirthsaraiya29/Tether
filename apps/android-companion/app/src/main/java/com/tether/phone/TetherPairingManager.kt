@@ -65,7 +65,11 @@ sealed class PairingResult {
 
     data class PairingDenied(val reason: String) : PairingResult()
     data class KeyMismatch(val presentedFingerprint: String, val pinnedFingerprint: String) : PairingResult()
-    data class InvalidPin(val remainingAttempts: Int, val message: String) : PairingResult()
+    data class InvalidPin(
+        val remainingAttempts: Int,
+        val message: String,
+        val retryPakeRound1Json: String? = null,
+    ) : PairingResult()
     data class Error(val message: String) : PairingResult()
 }
 
@@ -496,14 +500,11 @@ class TetherPairingManager(
 
                 if (round2Type == "PAIRING_INVALID_PIN") {
                     val retryElement = round2Response.optJSONObject("pakeRound1")
-                    if (retryElement != null) {
-                        serverRound1Json = retryElement.toString()
-                        continue
-                    }
                     val remaining = round2Response.optInt("remainingAttempts", 0)
                     return PairingResult.InvalidPin(
-                        remaining,
-                        round2Response.optString("message", "Incorrect PIN. $remaining attempt(s) remaining."),
+                        remainingAttempts = remaining,
+                        message = round2Response.optString("message", "Incorrect PIN. $remaining attempt(s) remaining."),
+                        retryPakeRound1Json = retryElement?.toString(),
                     )
                 }
 
@@ -567,16 +568,12 @@ class TetherPairingManager(
 
                 if (type == "PAIRING_INVALID_PIN" || status == "INVALID_PIN") {
                     val retryElement = completeJson.optJSONObject("pakeRound1")
-                    if (retryElement == null) {
-                        val remaining = completeJson.optInt("remainingAttempts", 0)
-                        return PairingResult.InvalidPin(
-                            remaining,
-                            completeJson.optString("message", "Incorrect PIN. $remaining attempt(s) remaining."),
-                        )
-                    }
-                    // Same PIN, fresh PAKE exchange: no new PC prompt and no attempt reset.
-                    serverRound1Json = retryElement.toString()
-                    continue
+                    val remaining = completeJson.optInt("remainingAttempts", 0)
+                    return PairingResult.InvalidPin(
+                        remainingAttempts = remaining,
+                        message = completeJson.optString("message", "Incorrect PIN. $remaining attempt(s) remaining."),
+                        retryPakeRound1Json = retryElement?.toString(),
+                    )
                 }
 
                 if (status != "OK" && status != "PAIRING_COMPLETE") {
