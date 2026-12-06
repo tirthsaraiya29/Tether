@@ -105,3 +105,11 @@ In developer environments and CI test runners where official EV hardware tokens 
   - Unit tests pass `pinnedThumbprint` to test `VerifyFileAuthenticode` without requiring public CA trust anchors.
 - **External Blocker Note (F2.5):**
   Official Authenticode signing requires the production EV hardware token. Local builds of `Tether.DesktopUI.exe` and `Tether.Updater.exe` remain unsigned during local development. In production deployments, unsigned binaries fail closed.
+
+---
+
+## 5. Key Rotation, Revocation, Emergency Recovery & Preflight
+
+- **Key Rotation:** Before retiring an active ML-DSA-65 or ECDSA P-256 manifest-signing key, generate the replacement key in the approved offline/HSM custody boundary, embed both current and next public-key pins in a transitional updater release, dual-sign manifests during the overlap window, and remove the retired pin in the subsequent release.
+- **Key Revocation & Emergency Recovery:** If a manifest-signing key is compromised, revoke it immediately in the HSM/signing service, publish an emergency update signed by the pre-pinned backup/next key (or instruct users to install the signed installer from the verified GitHub Release), and never ship an unsigned manifest or empty-pin fallback.
+- **Safe Preflight / Test Path:** CI and local tests use ephemeral programmatic `MlDsa65ManifestSignature.GenerateSeed()` / `ECDsa.Create()` keys passed explicitly to verification helpers; `AuthenticodeVerifier.PinnedManifestMlDsa65PublicKey` remains empty in source until production custody is provisioned, keeping the production PQ manifest-signing gate closed.
