@@ -59,8 +59,11 @@ public sealed class LinuxTokenStore
         var token = Convert.ToHexString(bytes).ToLowerInvariant();
 
         var capSet = capabilities != null
-            ? new HashSet<string>(capabilities, StringComparer.OrdinalIgnoreCase)
+            ? new HashSet<string>(capabilities.Where(c => !string.IsNullOrWhiteSpace(c)), StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Never issue a wildcard grant, even if a caller passes one.
+        capSet.Remove("*");
 
         _tokens[token] = new TokenMetaData(DateTimeOffset.UtcNow.Add(validFor), deviceFingerprint, capSet, maxUses);
         return token;
@@ -78,8 +81,9 @@ public sealed class LinuxTokenStore
             return false;
         }
 
-        if (deviceFingerprint != null && meta.DeviceFingerprint != null &&
-            !string.Equals(meta.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase))
+        if (deviceFingerprint != null &&
+            (string.IsNullOrEmpty(meta.DeviceFingerprint) ||
+             !string.Equals(meta.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }

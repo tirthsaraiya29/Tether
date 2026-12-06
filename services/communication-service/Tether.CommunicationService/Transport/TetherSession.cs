@@ -50,12 +50,59 @@ public sealed class TetherSession : IDisposable
     private Stream? _testStream;
     private X509Certificate2? _clientCertificate;
     private long _lastFrameReceivedTicks;
+    private int _initialStateSent;
+    private int _connectionPublished;
 
     internal void SetStreamForTesting(Stream stream) => _testStream = stream;
 
     public string SessionId { get; } = Guid.NewGuid().ToString("N")[..8];
     public TetherDevice? Device { get; private set; }
+    public string? PendingPairingRequestId { get; private set; }
+    public bool HasPendingPairingCommit => !string.IsNullOrWhiteSpace(PendingPairingRequestId);
+
+    public bool CommitPendingPairing()
+    {
+        string? requestId = PendingPairingRequestId;
+        if (string.IsNullOrWhiteSpace(requestId) || !_pairingManager.CommitVerifiedPairing(requestId))
+            return false;
+        PendingPairingRequestId = null;
+        if (Device != null) Device = _deviceManager.GetByFingerprint(Device.Fingerprint);
+        if (Device?.TrustState != DeviceTrustState.Paired) return false;
+        PublishConnected();
+        return true;
+    }
+
+    private void PublishConnected()
+    {
+        if (Device == null || Interlocked.Exchange(ref _connectionPublished, 1) != 0) return;
+        _deviceManager.MarkConnected(Device.Fingerprint, this);
+        _eventBus.Publish(new TetherEvent
+        {
+            EventType = TetherEventType.PHONE_CONNECTED,
+            Source = nameof(TetherSession),
+            PayloadJson = JsonSerializer.Serialize(new
+            {
+                deviceId = Device.DeviceId,
+                displayName = Device.DisplayName,
+                fingerprint = Device.Fingerprint
+            })
+        });
+        _eventBus.Publish(new TetherEvent
+        {
+            EventType = TetherEventType.TRUST_RESTORED,
+            Source = nameof(TetherSession)
+        });
+    }
+
+    public void CancelPendingPairing()
+    {
+        string? requestId = PendingPairingRequestId;
+        if (string.IsNullOrWhiteSpace(requestId)) return;
+        _pairingManager.CancelVerifiedPairing(requestId);
+        PendingPairingRequestId = null;
+    }
     public string IpAddress { get; set; } = "";
+    public SessionAttestationState Attestation { get; } = new();
 
     public TetherSession(
         IEventBus eventBus,
@@ -76,6 +123,33 @@ public sealed class TetherSession : IDisposable
         _packetRouter = packetRouter;
         _inputForwarder = inputForwarder;
         _lastFrameReceivedTicks = DateTime.UtcNow.Ticks;
+    }
+
+    public async Task SendInitialLaptopStateAsync(CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref _initialStateSent, 1) != 0) return;
+
+        try
+        {
+            var snapshot = LaptopStateCollector.GetLaptopSnapshot(_logger);
+            await WriteJsonFrameSafeAsync(new LaptopStateFrame
+            {
+                BatteryLevel = snapshot.BatteryLevel,
+                BatteryPercent = snapshot.BatteryLevel,
+                IsCharging = snapshot.IsCharging,
+                LockState = snapshot.LockState,
+                WallpaperB64 = snapshot.WallpaperB64,
+                WallpaperHash = snapshot.WallpaperHash,
+                VolumeLevel = snapshot.VolumeLevel,
+                IsMuted = snapshot.IsMuted,
+                BrightnessLevel = snapshot.BrightnessLevel,
+                Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            }, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"TetherSession [{SessionId}]: Failed sending initial LAPTOP_STATE frame: {ex.Message}");
+        }
     }
 
     public void RecordPongReceived()
@@ -223,47 +297,10 @@ public sealed class TetherSession : IDisposable
             }
 
             _sessionManager.RegisterSession(this);
-            _deviceManager.MarkConnected(Device.Fingerprint, this);
-
-            _eventBus.Publish(new TetherEvent
-            {
-                EventType = TetherEventType.PHONE_CONNECTED,
-                Source = nameof(TetherSession),
-                PayloadJson = JsonSerializer.Serialize(new
-                {
-                    deviceId = Device.DeviceId,
-                    displayName = Device.DisplayName,
-                    fingerprint = Device.Fingerprint
-                })
-            });
-
-            _eventBus.Publish(new TetherEvent
-            {
-                EventType = TetherEventType.TRUST_RESTORED,
-                Source = nameof(TetherSession)
-            });
-
-            try
-            {
-                var initSnap = LaptopStateCollector.GetLaptopSnapshot(_logger);
-                await WriteJsonFrameSafeAsync(new LaptopStateFrame
-                {
-                    BatteryLevel = initSnap.BatteryLevel,
-                    BatteryPercent = initSnap.BatteryLevel,
-                    IsCharging = initSnap.IsCharging,
-                    LockState = initSnap.LockState,
-                    WallpaperB64 = initSnap.WallpaperB64,
-                    WallpaperHash = initSnap.WallpaperHash,
-                    VolumeLevel = initSnap.VolumeLevel,
-                    IsMuted = initSnap.IsMuted,
-                    BrightnessLevel = initSnap.BrightnessLevel,
-                    Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                }, serviceCt);
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning($"TetherSession [{SessionId}]: Failed sending initial LAPTOP_STATE frame: {ex.Message}");
-            }
+            // A first-time pairing session is provisional until the phone acknowledges the
+            // attested two-phase commit. Do not publish it as connected or trusted beforehand.
+            if (Device.TrustState == DeviceTrustState.Paired)
+                PublishConnected();
 
             await CommandAndHeartbeatLoopAsync(serviceCt);
         }
@@ -282,10 +319,14 @@ public sealed class TetherSession : IDisposable
         }
         finally
         {
+            // A disconnected provisional pairing must never leave a pending proof eligible
+            // for a later, unrelated session to commit.
+            CancelPendingPairing();
             _sessionManager.UnregisterSession(this);
             if (Device != null)
             {
-                bool becameDisconnected = _deviceManager.MarkDisconnected(Device.Fingerprint, this);
+                bool becameDisconnected = Volatile.Read(ref _connectionPublished) != 0 &&
+                                          _deviceManager.MarkDisconnected(Device.Fingerprint, this);
                 if (becameDisconnected)
                 {
                     _eventBus.Publish(new TetherEvent
@@ -324,7 +365,8 @@ public sealed class TetherSession : IDisposable
             return false;
         }
 
-        if (init == null || !string.Equals(init.Type, "HANDSHAKE_INIT", StringComparison.Ordinal) || string.IsNullOrEmpty(init.PublicKey))
+        if (init == null || !string.Equals(init.Type, "HANDSHAKE_INIT", StringComparison.Ordinal) || string.IsNullOrEmpty(init.PublicKey) ||
+            string.IsNullOrWhiteSpace(init.PqcPublicKey) || string.IsNullOrWhiteSpace(init.Nonce))
         {
             _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT (bad type or missing public key).");
             return false;
@@ -343,6 +385,20 @@ public sealed class TetherSession : IDisposable
             return false;
         }
 
+        byte[] phonePqcPublicKeyBytes;
+        byte[] clientNonce;
+        try
+        {
+            phonePqcPublicKeyBytes = Convert.FromBase64String(init.PqcPublicKey);
+            clientNonce = Convert.FromBase64String(init.Nonce);
+        }
+        catch (FormatException) { return false; }
+        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) || clientNonce.Length != 32)
+        {
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected invalid PQ identity key or client nonce.");
+            return false;
+        }
+
         if (!ValidateClientCertificateBinding(_clientCertificate, init.PublicKey))
         {
             _logger.Warning($"TetherSession [{SessionId}]: Rejected TLS client certificate: missing, expired, or not bound to the advertised device identity.");
@@ -352,20 +408,20 @@ public sealed class TetherSession : IDisposable
         string? serverX25519Pub = null;
         string? mlKemCt = null;
         HybridSessionCipher? pendingHybridCipher = null;
-        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem768Pub))
+        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem1024Pub))
         {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-768 hybrid key establishment.");
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-1024 hybrid key establishment.");
             return false;
         }
         try
         {
             (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
-                init.HybridX25519Pub, init.HybridMlKem768Pub,
+                init.HybridX25519Pub, init.HybridMlKem1024Pub,
                 _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
         }
         catch (Exception ex)
         {
-            _logger.Warning($"TetherSession [{SessionId}]: Hybrid X25519+ML-KEM-768 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
+            _logger.Warning($"TetherSession [{SessionId}]: Hybrid X25519+ML-KEM-1024 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
             return false;
         }
 
@@ -381,9 +437,13 @@ public sealed class TetherSession : IDisposable
         // =========================================================================
         // PATH 1: KNOWN PAIRED DEVICE -> Cryptographic Proof-of-Possession Challenge
         // =========================================================================
-        if (isAlreadyPaired && !init.IsPairingRequested && knownDevice != null)
+        // The client-controlled pairing flag must not downgrade an identity already pinned by
+        // this host. Explicit re-pairing requires revoking the existing trust record first.
+        if (isAlreadyPaired && knownDevice != null)
         {
-            if (string.IsNullOrEmpty(knownDevice.PublicKeySpkiBase64))
+            if (string.IsNullOrEmpty(knownDevice.PublicKeySpkiBase64) ||
+                string.IsNullOrWhiteSpace(knownDevice.PqcPublicKeyBase64) ||
+                !string.Equals(knownDevice.PqcPublicKeyBase64, init.PqcPublicKey, StringComparison.Ordinal))
             {
                 _logger.Warning($"TetherSession [{SessionId}]: Paired device record for {phoneFingerprint} is missing stored SPKI. Refusing handshake.");
                 await WriteJsonFrameSafeAsync(new HandshakeResponse
@@ -401,6 +461,12 @@ public sealed class TetherSession : IDisposable
 
             byte[] serverNonce = RandomNumberGenerator.GetBytes(32);
             string serverNonceB64 = Convert.ToBase64String(serverNonce);
+            byte[] hostPqcPublicKeyBytes = _identity.GetPqcPublicKeyBytes();
+            byte[] pqcTranscript = PqcHandshakeTranscript.Build(
+                "reconnect", clientNonce, serverNonce,
+                hostPqcPublicKeyBytes, phonePqcPublicKeyBytes,
+                _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey),
+                Convert.FromBase64String(serverX25519Pub!), Convert.FromBase64String(mlKemCt!), "");
 
             using var proofCts = CancellationTokenSource.CreateLinkedTokenSource(serviceCt);
             proofCts.CancelAfter(ProofTimeout);
@@ -414,7 +480,9 @@ public sealed class TetherSession : IDisposable
                 Capabilities = ServerCaps,
                 Pqc = pendingHybridCipher != null,
                 HybridX25519Pub = serverX25519Pub,
-                HybridMlKem768Ct = mlKemCt,
+                HybridMlKem1024Ct = mlKemCt,
+                PqcPublicKey = Convert.ToBase64String(hostPqcPublicKeyBytes),
+                PqcSignature = Convert.ToBase64String(_identity.SignPqc(pqcTranscript)),
                 ServerNonce = serverNonceB64
             };
             await WriteJsonFrameSafeAsync(resp, proofCts.Token);
@@ -436,13 +504,16 @@ public sealed class TetherSession : IDisposable
                 return false;
             }
 
-            if (!TryVerifyHandshakeProof(proofBytes, storedSpki, serverNonce, init.PublicKey, out string failureReason))
+            if (!TryVerifyHandshakeProof(proofBytes, storedSpki, serverNonce, init.PublicKey, out string failureReason) ||
+                !TryVerifyPqcHandshakeProof(proofBytes, knownDevice.PqcPublicKeyBase64, pqcTranscript, out failureReason))
             {
                 _logger.Warning($"TetherSession [{SessionId}]: HANDSHAKE_PROOF verification failed: {failureReason}. Failing closed.");
                 return false;
             }
 
             CryptographicOperations.ZeroMemory(serverNonce);
+            CryptographicOperations.ZeroMemory(pqcTranscript);
+            CryptographicOperations.ZeroMemory(hostPqcPublicKeyBytes);
             await WriteJsonFrameSafeAsync(new { type = "HANDSHAKE_VERIFIED", status = "OK" }, proofCts.Token);
             _hybridCipher = pendingHybridCipher;
             pendingHybridCipher = null;
@@ -471,7 +542,9 @@ public sealed class TetherSession : IDisposable
                 init.Pake,
                 pqc: pendingHybridCipher != null,
                 hybridX25519Pub: serverX25519Pub,
-                hybridMlKem768Ct: mlKemCt);
+                hybridMlKem1024Ct: mlKemCt,
+                phonePqcPublicKeyBase64: init.PqcPublicKey,
+                clientNonce: clientNonce);
 
             if (respPayload.Status == HandshakeStatus.PairingDenied)
             {
@@ -504,7 +577,15 @@ public sealed class TetherSession : IDisposable
 
                     if (string.Equals(frameType, "PAIRING_REJECTED", StringComparison.Ordinal))
                     {
-                        _pairingManager.CancelRequest(string.IsNullOrEmpty(reqId) ? currentRequestId : reqId);
+                        // A delayed rejection from a previous connection must never cancel
+                        // or terminate the current pairing attempt.
+                        if (!string.Equals(reqId, currentRequestId, StringComparison.Ordinal))
+                        {
+                            _logger.Warning($"TetherSession [{SessionId}]: Ignoring stale PAIRING_REJECTED for requestId '{reqId}'; current request is '{currentRequestId}'.");
+                            continue;
+                        }
+
+                        _pairingManager.CancelRequest(currentRequestId);
                         _logger.Info($"TetherSession [{SessionId}]: Pairing rejected by phone for requestId '{reqId}'.");
                         return false;
                     }
@@ -594,6 +675,7 @@ public sealed class TetherSession : IDisposable
                         }
 
                         string signature = root.TryGetProperty("signature", out var sigProp) ? sigProp.GetString() ?? "" : "";
+                        string pqcSignature = root.TryGetProperty("pqcSignature", out var pqcSigProp) ? pqcSigProp.GetString() ?? "" : "";
 
                         if (clientRound2 == null)
                         {
@@ -601,7 +683,7 @@ public sealed class TetherSession : IDisposable
                             return false;
                         }
 
-                        PairingCompletion completion = _pairingManager.CompletePake(reqId, clientRound2, clientRound3, signature);
+                        PairingCompletion completion = _pairingManager.CompletePake(reqId, clientRound2, clientRound3, signature, pqcSignature);
 
                         if (!completion.Success)
                         {
@@ -640,14 +722,29 @@ public sealed class TetherSession : IDisposable
                             type = "PAIRING_COMPLETE",
                             status = "OK",
                             proof = completion.WinProofBase64,
+                            pqcSignature = completion.HostPqcSignatureBase64,
                             round3 = completion.ServerRound3,
                             capabilities = ServerCaps
                         }, pairingCts.Token);
 
                         _hybridCipher = pendingHybridCipher;
                         pendingHybridCipher = null;
-                        Device = _deviceManager.GetByFingerprint(phoneFingerprint);
-                        _logger.Info($"TetherSession [{SessionId}]: Pairing successfully finalized for '{phoneFingerprint}'.");
+                        PendingPairingRequestId = completion.RequestId;
+                        // Keep a session-local provisional peer until attestation and the
+                        // phone's commit acknowledgement succeed. Do not insert it into
+                        // DeviceManager or TrustStore before the final pairing commit.
+                        Device = new TetherDevice
+                        {
+                            DeviceId = phoneFingerprint,
+                            DisplayName = init.DeviceName,
+                            PublicKeySpkiBase64 = init.PublicKey,
+                            PqcPublicKeyBase64 = init.PqcPublicKey,
+                            Fingerprint = phoneFingerprint,
+                            TrustState = DeviceTrustState.Unpaired,
+                            OnlineState = DeviceOnlineState.Connecting,
+                            Capabilities = new List<string>()
+                        };
+                        _logger.Info($"TetherSession [{SessionId}]: PAKE proof verified for '{phoneFingerprint}'; awaiting attestation and final pairing commit.");
                         return true;
                     }
 
@@ -691,6 +788,41 @@ public sealed class TetherSession : IDisposable
     /// </summary>
     internal static bool ValidateClientCertificateBinding(X509Certificate2? certificate, string expectedSpkiBase64)
         => Tether.Shared.Security.TlsClientCertificateBinding.IsValid(certificate, expectedSpkiBase64);
+
+    private static bool TryVerifyPqcHandshakeProof(byte[] proofBytes, string storedPqcPublicKeyBase64, byte[] transcript, out string failureReason)
+    {
+        failureReason = "";
+        try
+        {
+            using var document = JsonDocument.Parse(proofBytes);
+            if (!document.RootElement.TryGetProperty("pqcSignature", out var signatureElement))
+            {
+                failureReason = "Missing ML-DSA-87 proof";
+                return false;
+            }
+            byte[] publicKey = Convert.FromBase64String(storedPqcPublicKeyBase64);
+            byte[] signature = Convert.FromBase64String(signatureElement.GetString() ?? "");
+            try
+            {
+                if (!MlDsa87Signature.Verify(publicKey, transcript, signature))
+                {
+                    failureReason = "ML-DSA-87 proof verification failed";
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(publicKey);
+                CryptographicOperations.ZeroMemory(signature);
+            }
+        }
+        catch
+        {
+            failureReason = "Malformed ML-DSA-87 proof";
+            return false;
+        }
+    }
 
     private bool TryVerifyHandshakeProof(
         byte[] proofBytes,

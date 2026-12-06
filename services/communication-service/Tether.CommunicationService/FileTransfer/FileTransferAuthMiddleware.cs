@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -11,14 +12,16 @@ using Tether.CommunicationService.Capabilities;
 using Tether.CommunicationService.Security;
 using Tether.CommunicationService.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.FileTransfer;
 
 public class FileTransferAuthMiddleware
 {
-    private const int MaxProofLength = 2048;
+    private const int MaxProofLength = 8192;
     private const int MaxSpkiHeaderLength = 4096;
     private const int MaxTimestampLength = 32;
+    private const int MaxSignedControlBodyBytes = 64 * 1024;
     private static readonly TimeSpan ProofFreshness = TimeSpan.FromMinutes(5);
 
     private readonly RequestDelegate _next;
@@ -172,12 +175,54 @@ public class FileTransferAuthMiddleware
                 return;
             }
 
-            if (!string.IsNullOrEmpty(clientWinSpki) &&
+            if (string.IsNullOrEmpty(clientWinSpki) ||
                 !string.Equals(clientWinSpki, winSpki, StringComparison.Ordinal))
             {
-                _logger?.Warning($"FileTransferAuthMiddleware: Client asserted server SPKI does not match this service from {remoteIp}");
-                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Server identity mismatch");
+                _logger?.Warning($"FileTransferAuthMiddleware: Missing or mismatched server SPKI binding from {remoteIp}");
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Missing or mismatched server identity");
                 return;
+            }
+
+            string rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "";
+            if (rawTarget.Length == 0 || rawTarget.Length > 8192 ||
+                !rawTarget.StartsWith("/", StringComparison.Ordinal) || rawTarget.Contains('#'))
+            {
+                await DenyAsync(context, StatusCodes.Status400BadRequest, "Bad Request: invalid raw request target");
+                return;
+            }
+
+            string contentSha512 = context.Request.Headers.TryGetValue("X-Tether-Content-SHA512", out var contentDigestHeader)
+                ? contentDigestHeader.ToString().Trim().ToLowerInvariant()
+                : "";
+            if (!IsSha512Hex(contentSha512))
+            {
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Missing or malformed content digest");
+                return;
+            }
+
+            if (HttpMethods.IsPost(context.Request.Method) &&
+                string.Equals(normalizedPath, "/api/fs/upload", StringComparison.Ordinal))
+            {
+                // Upload bodies (up to multi-GB) are streamed directly to an exclusive temporary handle
+                // by the /api/fs/upload endpoint, which computes SHA-512 over the streamed bytes and
+                // rejects any mismatch against X-Tether-File-SHA512 before atomic commit.
+                // Bind the signed X-Tether-Content-SHA512 to X-Tether-File-SHA512 here so the endpoint
+                // enforces the exact client-signed file digest.
+                string fileDigest = context.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
+                if (!FixedTimeHexEquals(contentSha512, fileDigest))
+                {
+                    await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Request content digest mismatch");
+                    return;
+                }
+            }
+            else
+            {
+                string? actualContentSha512 = await ComputeBufferedContentSha512Async(context);
+                if (actualContentSha512 == null || !FixedTimeHexEquals(contentSha512, actualContentSha512))
+                {
+                    await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Request content digest mismatch");
+                    return;
+                }
             }
 
             if (!_tokenStore.TryGetTokenMetadata(token, out var meta))
@@ -209,7 +254,8 @@ public class FileTransferAuthMiddleware
                 return;
             }
 
-            byte[] proofData = Encoding.UTF8.GetBytes($"{token}:{tsStr}:{winSpki}");
+            byte[] proofData = FileTransferRequestProof.Build(
+                token, tsStr, winSpki, context.Request.Method, rawTarget, contentSha512);
 
             foreach (var pairedPhone in candidatePhones)
             {
@@ -228,7 +274,10 @@ public class FileTransferAuthMiddleware
                     return;
                 }
 
-                if (!VerifyEcdsaSignature(pairedPhone.PublicKeySpkiBase64, proofData, proofBase64))
+                bool proofValid;
+                try { proofValid = VerifyPqcSignature(pairedPhone.PqcPublicKeyBase64, proofData, proofBase64); }
+                finally { CryptographicOperations.ZeroMemory(proofData); }
+                if (!proofValid)
                 {
                     continue;
                 }
@@ -322,6 +371,44 @@ public class FileTransferAuthMiddleware
         return null;
     }
 
+
+    private static bool IsSha512Hex(string value) =>
+        value.Length == 128 && value.All(Uri.IsHexDigit);
+
+    private static bool FixedTimeHexEquals(string left, string right)
+    {
+        if (!IsSha512Hex(left) || !IsSha512Hex(right)) return false;
+        byte[] leftBytes = Encoding.ASCII.GetBytes(left.ToLowerInvariant());
+        byte[] rightBytes = Encoding.ASCII.GetBytes(right.ToLowerInvariant());
+        return CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
+    }
+
+    private static async Task<string?> ComputeBufferedContentSha512Async(HttpContext context)
+    {
+        if (context.Request.ContentLength > MaxSignedControlBodyBytes) return null;
+
+        context.Request.EnableBuffering();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        try
+        {
+            int read;
+            while ((read = await context.Request.Body.ReadAsync(buffer.AsMemory(), context.RequestAborted)) > 0)
+            {
+                total += read;
+                if (total > MaxSignedControlBodyBytes) return null;
+                hash.AppendData(buffer.AsSpan(0, read));
+            }
+            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        }
+        finally
+        {
+            if (context.Request.Body.CanSeek) context.Request.Body.Position = 0;
+            CryptographicOperations.ZeroMemory(buffer);
+        }
+    }
+
     private static Task DenyAsync(HttpContext context, int status, string message)
     {
         context.Response.StatusCode = status;
@@ -366,34 +453,14 @@ public class FileTransferAuthMiddleware
         token.Length >= 32 && token.Length <= 128 &&
         token.All(Uri.IsHexDigit);
 
-    public static bool VerifyEcdsaSignature(string spkiBase64, byte[] data, string signatureBase64)
+    internal static bool VerifyPqcSignature(string? publicKeyBase64, byte[] data, string signatureBase64)
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(publicKeyBase64)) return false;
+            byte[] publicKey = Convert.FromBase64String(publicKeyBase64);
             byte[] signature = Convert.FromBase64String(signatureBase64);
-            return VerifyEcdsaSignature(spkiBase64, data, signature);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    internal static bool VerifyEcdsaSignature(string spkiBase64, byte[] data, byte[] signature)
-    {
-        try
-        {
-            byte[] spkiDer = Convert.FromBase64String(spkiBase64);
-
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(spkiDer, out _);
-
-            if (ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence))
-            {
-                return true;
-            }
-
-            return ecdsa.VerifyData(data, signature, HashAlgorithmName.SHA256);
+            return MlDsa87Signature.Verify(publicKey, data, signature);
         }
         catch
         {

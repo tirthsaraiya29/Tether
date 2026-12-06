@@ -42,7 +42,7 @@ public class TETH_REG_001_WorkflowRejectionTests
         var deviceManager = new DeviceManager(logger, trustStore);
         var sessionManager = new SessionManager(deviceManager, logger);
         var identity = WindowsIdentity.CreateForTesting(logger);
-        var pairingManager = new PairingManager(eventBus, logger, identity, deviceManager);
+        var pairingManager = new PairingManager(eventBus, logger, identity, deviceManager, throttleStatePath: "");
 
         var router = new PacketRouter(
             logger,

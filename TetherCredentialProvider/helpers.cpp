@@ -763,64 +763,63 @@ void WriteDebugLog(const wchar_t* format, ...)
 bool VerifyFallbackCredentialPBKDF2(_In_ PCWSTR pszEnteredCredential, _In_reads_bytes_(cbPayload) const BYTE* pbPayload, _In_ DWORD cbPayload, _In_ DWORD dwExpectedType)
 {
     if (pszEnteredCredential == nullptr || pbPayload == nullptr || cbPayload < 59)
-    {
         return false;
-    }
 
-    if (pbPayload[0] != 'T' || pbPayload[1] != 'M' || pbPayload[2] != 'A' || pbPayload[3] != 'P')
-    {
+    const bool legacySha256 = pbPayload[0] == 'T' && pbPayload[1] == 'M' &&
+        pbPayload[2] == 'A' && pbPayload[3] == 'P';
+    const bool currentSha512 = pbPayload[0] == 'T' && pbPayload[1] == 'M' &&
+        pbPayload[2] == 'A' && pbPayload[3] == '2';
+    if (!legacySha256 && !currentSha512)
         return false;
-    }
+
+    const BYTE expectedHashLength = legacySha256 ? 32 : 64;
+    const DWORD expectedPayloadLength = legacySha256 ? 59 : 91;
+    if (cbPayload != expectedPayloadLength)
+        return false;
 
     BYTE bType = pbPayload[4];
     if (dwExpectedType != 0 && bType != static_cast<BYTE>(dwExpectedType))
-    {
         return false;
-    }
 
     BYTE bSaltLen = pbPayload[5];
-    if (bSaltLen != 16 || cbPayload < static_cast<DWORD>(6 + bSaltLen + 4 + 1 + 32))
-    {
+    if (bSaltLen != 16)
         return false;
-    }
 
     const BYTE* pbSalt = pbPayload + 6;
-    DWORD dwIterations = *reinterpret_cast<const DWORD*>(pbPayload + 6 + bSaltLen);
-    if (dwIterations < 1000 || dwIterations > 2000000)
-    {
+    DWORD dwIterations = 0;
+    memcpy(&dwIterations, pbPayload + 6 + bSaltLen, sizeof(dwIterations));
+    const DWORD minimumIterations = legacySha256 ? 100000 : 600000;
+    if (dwIterations < minimumIterations || dwIterations > 2000000)
         return false;
-    }
 
     BYTE bHashLen = pbPayload[6 + bSaltLen + 4];
-    if (bHashLen != 32)
-    {
+    if (bHashLen != expectedHashLength)
         return false;
-    }
 
     const BYTE* pbStoredHash = pbPayload + 6 + bSaltLen + 4 + 1;
-
-    int cbUtf8 = WideCharToMultiByte(CP_UTF8, 0, pszEnteredCredential, -1, nullptr, 0, nullptr, nullptr);
+    int cbUtf8 = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, pszEnteredCredential, -1, nullptr, 0, nullptr, nullptr);
     if (cbUtf8 <= 1)
-    {
         return false;
-    }
 
-    std::vector<char> utf8Buffer(cbUtf8);
-    if (WideCharToMultiByte(CP_UTF8, 0, pszEnteredCredential, -1, utf8Buffer.data(), cbUtf8, nullptr, nullptr) == 0)
+    std::vector<char> utf8Buffer(static_cast<size_t>(cbUtf8), 0);
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, pszEnteredCredential, -1,
+        utf8Buffer.data(), cbUtf8, nullptr, nullptr) == 0)
     {
+        SecureZeroMemory(utf8Buffer.data(), utf8Buffer.size());
         return false;
     }
     DWORD dwPasswordLen = static_cast<DWORD>(cbUtf8 - 1);
 
     BCRYPT_ALG_HANDLE hAlg = nullptr;
-    NTSTATUS status = BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+    const LPCWSTR algorithm = legacySha256 ? BCRYPT_SHA256_ALGORITHM : BCRYPT_SHA512_ALGORITHM;
+    NTSTATUS status = BCryptOpenAlgorithmProvider(&hAlg, algorithm, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
     if (!BCRYPT_SUCCESS(status))
     {
-        SecureZeroMemory(utf8Buffer.data(), cbUtf8);
+        SecureZeroMemory(utf8Buffer.data(), utf8Buffer.size());
         return false;
     }
 
-    BYTE derivedKey[32] = { 0 };
+    BYTE derivedKey[64] = { 0 };
     status = BCryptDeriveKeyPBKDF2(
         hAlg,
         reinterpret_cast<PUCHAR>(utf8Buffer.data()),
@@ -829,12 +828,12 @@ bool VerifyFallbackCredentialPBKDF2(_In_ PCWSTR pszEnteredCredential, _In_reads_
         bSaltLen,
         dwIterations,
         derivedKey,
-        sizeof(derivedKey),
+        expectedHashLength,
         0
     );
 
     BCryptCloseAlgorithmProvider(hAlg, 0);
-    SecureZeroMemory(utf8Buffer.data(), cbUtf8);
+    SecureZeroMemory(utf8Buffer.data(), utf8Buffer.size());
 
     if (!BCRYPT_SUCCESS(status))
     {
@@ -842,12 +841,10 @@ bool VerifyFallbackCredentialPBKDF2(_In_ PCWSTR pszEnteredCredential, _In_reads_
         return false;
     }
 
-    int diff = 0;
-    for (DWORD i = 0; i < 32; ++i)
-    {
-        diff |= (derivedKey[i] ^ pbStoredHash[i]);
-    }
-    SecureZeroMemory(derivedKey, sizeof(derivedKey));
+    BYTE difference = 0;
+    for (DWORD i = 0; i < expectedHashLength; ++i)
+        difference |= static_cast<BYTE>(derivedKey[i] ^ pbStoredHash[i]);
 
-    return (diff == 0);
+    SecureZeroMemory(derivedKey, sizeof(derivedKey));
+    return difference == 0;
 }

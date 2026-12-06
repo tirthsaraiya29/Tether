@@ -18,7 +18,7 @@ namespace Tether.LinuxDaemon.Pairing;
 public static class PakeProtocol
 {
     public const string Version = "JPAKE-v1";
-    public const string AuthKeyDomain = "TETHER-PAIRING-JPAKE-v4";
+    public const string AuthKeyDomain = "TETHER-PAIRING-JPAKE-v5-CNSA2-MLKEM1024-MLDSA87";
     private static readonly JPakePrimeOrderGroup Group = JPakePrimeOrderGroups.NIST_3072;
 
     public static string ServerParticipantId(string hostFingerprint) => "TETHER-WINDOWS:" + hostFingerprint;

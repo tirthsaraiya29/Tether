@@ -64,6 +64,8 @@ class PairingConfirmationActivity : ComponentActivity() {
 
     private var requestId: String = ""
     private val errorMessageState = mutableStateOf("")
+    private val isSubmittingState = mutableStateOf(false)
+    private val attemptsExhaustedState = mutableStateOf(false)
 
     private val pairingReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
@@ -72,6 +74,8 @@ class PairingConfirmationActivity : ComponentActivity() {
                     val remaining = intent.getIntExtra(TetherLanService.EXTRA_REMAINING_ATTEMPTS, 0)
                     val msg = intent.getStringExtra(TetherLanService.EXTRA_ERROR_MESSAGE)
                         ?: "Incorrect PIN. $remaining attempt(s) remaining."
+                    isSubmittingState.value = false
+                    attemptsExhaustedState.value = remaining <= 0
                     errorMessageState.value = msg
                 }
                 TetherLanService.ACTION_LAN_STATE_CHANGED -> {
@@ -117,6 +121,8 @@ class PairingConfirmationActivity : ComponentActivity() {
                         peerName = peerName,
                         peerFingerprint = peerFingerprint,
                         errorMessage = errorMessageState.value,
+                        isSubmitting = isSubmittingState.value,
+                        attemptsExhausted = attemptsExhaustedState.value,
                         onAccept = { pin ->
                             confirmPairing(pin)
                         },
@@ -151,6 +157,8 @@ class PairingConfirmationActivity : ComponentActivity() {
     }
 
     private fun confirmPairing(pin: String) {
+        if (isSubmittingState.value || attemptsExhaustedState.value) return
+        isSubmittingState.value = true
         errorMessageState.value = ""
         val effectiveId = requestId.ifBlank { TetherLanService.instance?.pendingRequestId ?: "" }
         val intent = Intent(this, TetherLanService::class.java).apply {
@@ -176,6 +184,8 @@ fun PairingConfirmationContent(
     peerName: String,
     peerFingerprint: String,
     errorMessage: String = "",
+    isSubmitting: Boolean = false,
+    attemptsExhausted: Boolean = false,
     onAccept: (String) -> Unit,
     onReject: () -> Unit,
     onTimeout: () -> Unit,
@@ -256,7 +266,7 @@ fun PairingConfirmationContent(
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
                         Text(
-                            text = "TLS 1.3 + SHA-512 SAS Proof",
+                            text = "TLS 1.3 + J-PAKE + ML-DSA-87",
                             style = MaterialTheme.typography.labelSmall,
                             color = LiquidCyan,
                             fontWeight = FontWeight.SemiBold,
@@ -345,11 +355,11 @@ fun PairingConfirmationContent(
                             modifier = Modifier.weight(1f),
                         )
                         TacticalAction(
-                            label = stringResource(R.string.btn_accept),
+                            label = if (isSubmitting) "Verifying..." else stringResource(R.string.btn_accept),
                             accentColor = IntegrityGreen,
                             onClick = { onAccept(userPin) },
                             modifier = Modifier.weight(1f),
-                            enabled = userPin.length == 6,
+                            enabled = userPin.length == 6 && !isSubmitting && !attemptsExhausted,
                         )
                     }
                 }

@@ -74,6 +74,11 @@ public class LinuxAdminManagerTests : IDisposable
             _adminManager,
             _pamServer,
             _logger);
+
+        // These tests cover Linux admin routing and capability authorization, not
+        // the remote Android hardware-attestation exchange. Dedicated attestation
+        // verification remains covered by the TETH_SEC_019 security tests.
+        _router.RequireRemoteAttestation = false;
     }
 
     public void Dispose()

@@ -22,6 +22,8 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
     private readonly X509Certificate2 _certificate;
     private readonly byte[] _spkiDer;
     private readonly string _fingerprint;
+    private readonly byte[] _pqcSeedEnvelope;
+    private readonly byte[] _pqcPublicKey;
 
     public LinuxIdentity(ITetherLogger logger, LinuxDaemonConfig config)
     {
@@ -30,6 +32,10 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         _certificate = LoadOrCreate();
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
+        _pqcSeedEnvelope = LoadOrCreatePqcSeedEnvelope();
+        byte[] seed = UnsealPqcSeed();
+        try { _pqcPublicKey = MlDsa87Signature.GetPublicKey(seed); }
+        finally { CryptographicOperations.ZeroMemory(seed); }
         if (!_config.AllowSoftwareSealingForTests)
         {
             string legacySealingKey = Path.Combine(_config.DataDir, "secret-sealing.key");
@@ -45,6 +51,97 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
     public string DeviceName => Environment.MachineName;
     public byte[] GetPublicKeySpkiDer() => _spkiDer;
     public string GetPublicKeySpkiBase64() => Convert.ToBase64String(_spkiDer);
+    public byte[] GetPqcPublicKeyBytes() => (byte[])_pqcPublicKey.Clone();
+    public byte[] SignPqc(byte[] message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        byte[] seed = UnsealPqcSeed();
+        try { return MlDsa87Signature.Sign(seed, message); }
+        finally { CryptographicOperations.ZeroMemory(seed); }
+    }
+
+    private byte[] UnsealPqcSeed() => Tpm2LinuxSealer.UnsealSecret(
+        _pqcSeedEnvelope,
+        "tether-linux-pqc-identity",
+        Path.Combine(_config.DataDir, "secret-sealing.key"),
+        _config.AllowSoftwareSealingForTests);
+
+    private byte[] LoadOrCreatePqcSeedEnvelope()
+    {
+        string path = Path.Combine(_config.DataDir, "pqc-identity.seed");
+        string sealingKeyPath = Path.Combine(_config.DataDir, "secret-sealing.key");
+        if (File.Exists(path))
+        {
+            var info = new FileInfo(path);
+            if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Linux PQ identity seed is a symbolic link or reparse point; refusing to read it.");
+            byte[] envelope = File.ReadAllBytes(path);
+            byte[] seed = Array.Empty<byte>();
+            try
+            {
+                seed = Tpm2LinuxSealer.UnsealSecret(
+                    envelope, "tether-linux-pqc-identity", sealingKeyPath,
+                    _config.AllowSoftwareSealingForTests);
+                if (seed.Length != MlDsa87Signature.SeedSizeBytes)
+                    throw new CryptographicException("Stored Linux ML-DSA-87 seed has an invalid length.");
+                // Keep the sealed envelope, not the plaintext signing seed, in the identity object.
+                return envelope;
+            }
+            catch
+            {
+                CryptographicOperations.ZeroMemory(envelope);
+                throw;
+            }
+            finally { CryptographicOperations.ZeroMemory(seed); }
+        }
+
+        byte[] freshSeed = MlDsa87Signature.GenerateSeed();
+        byte[] sealedSeed = Array.Empty<byte>();
+        string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            sealedSeed = Tpm2LinuxSealer.SealSecret(
+                freshSeed, "tether-linux-pqc-identity", sealingKeyPath,
+                _config.AllowSoftwareSealingForTests);
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                4096, FileOptions.WriteThrough))
+            {
+                stream.Write(sealedSeed);
+                stream.Flush(flushToDisk: true);
+            }
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(tempPath, path, overwrite: false);
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+            byte[] readBack = File.ReadAllBytes(path);
+            try
+            {
+                byte[] verified = Tpm2LinuxSealer.UnsealSecret(
+                    readBack, "tether-linux-pqc-identity", sealingKeyPath,
+                    _config.AllowSoftwareSealingForTests);
+                try
+                {
+                    if (!CryptographicOperations.FixedTimeEquals(verified, freshSeed))
+                        throw new CryptographicException("TPM-sealed ML-DSA-87 seed failed read-back verification.");
+                }
+                finally { CryptographicOperations.ZeroMemory(verified); }
+            }
+            finally { CryptographicOperations.ZeroMemory(readBack); }
+            return (byte[])sealedSeed.Clone();
+        }
+        catch
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            throw;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(freshSeed);
+            CryptographicOperations.ZeroMemory(sealedSeed);
+        }
+    }
 
     private X509Certificate2 LoadOrCreate()
     {
@@ -204,6 +301,8 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
 
     public void Dispose()
     {
+        CryptographicOperations.ZeroMemory(_pqcSeedEnvelope);
+        CryptographicOperations.ZeroMemory(_pqcPublicKey);
         _certificate.Dispose();
     }
 }

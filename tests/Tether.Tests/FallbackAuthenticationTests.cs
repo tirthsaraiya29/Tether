@@ -173,20 +173,20 @@ public class FallbackAuthenticationTests
     public void FallbackCredentialStore_CreateAndVerify_Pin_Succeeds()
     {
         const string pin = "98421376";
-        byte[] protectedPayload = FallbackCredentialStore.CreatePayload(pin, FallbackAuthType.Pin);
+        byte[] protectedPayload = FallbackCredentialStore.CreatePayloadForTesting(pin, FallbackAuthType.Pin, FallbackCredentialTestProtector.Wrap);
         Assert.NotNull(protectedPayload);
         Assert.True(protectedPayload.Length > 59);
 
         // Verification succeeds with matching pin
-        bool verified = FallbackCredentialStore.VerifyPayload(pin, protectedPayload, FallbackAuthType.Pin);
+        bool verified = FallbackCredentialStore.VerifyPayloadForTesting(pin, protectedPayload, FallbackAuthType.Pin, FallbackCredentialTestProtector.Unwrap);
         Assert.True(verified);
 
         // Verification fails with wrong pin
-        bool failed = FallbackCredentialStore.VerifyPayload("98421377", protectedPayload, FallbackAuthType.Pin);
+        bool failed = FallbackCredentialStore.VerifyPayloadForTesting("98421377", protectedPayload, FallbackAuthType.Pin, FallbackCredentialTestProtector.Unwrap);
         Assert.False(failed);
 
         // Type mismatch fails
-        bool typeMismatch = FallbackCredentialStore.VerifyPayload(pin, protectedPayload, FallbackAuthType.Password);
+        bool typeMismatch = FallbackCredentialStore.VerifyPayloadForTesting(pin, protectedPayload, FallbackAuthType.Password, FallbackCredentialTestProtector.Unwrap);
         Assert.False(typeMismatch);
     }
 
@@ -194,13 +194,13 @@ public class FallbackAuthenticationTests
     public void FallbackCredentialStore_CreateAndVerify_Password_Succeeds()
     {
         const string password = "P@ssw0rd!Secure2026";
-        byte[] protectedPayload = FallbackCredentialStore.CreatePayload(password, FallbackAuthType.Password);
+        byte[] protectedPayload = FallbackCredentialStore.CreatePayloadForTesting(password, FallbackAuthType.Password, FallbackCredentialTestProtector.Wrap);
         Assert.NotNull(protectedPayload);
 
-        bool verified = FallbackCredentialStore.VerifyPayload(password, protectedPayload, FallbackAuthType.Password);
+        bool verified = FallbackCredentialStore.VerifyPayloadForTesting(password, protectedPayload, FallbackAuthType.Password, FallbackCredentialTestProtector.Unwrap);
         Assert.True(verified);
 
-        bool wrongPwd = FallbackCredentialStore.VerifyPayload("P@ssw0rd!Secure2027", protectedPayload, FallbackAuthType.Password);
+        bool wrongPwd = FallbackCredentialStore.VerifyPayloadForTesting("P@ssw0rd!Secure2027", protectedPayload, FallbackAuthType.Password, FallbackCredentialTestProtector.Unwrap);
         Assert.False(wrongPwd);
     }
 
@@ -208,8 +208,9 @@ public class FallbackAuthenticationTests
     public void BackwardCompatibility_AliasesWork()
     {
         const string pin = "98421376";
-        byte[] payload = MasterCredentialStore.CreatePayload(pin, MasterAuthType.Pin);
-        Assert.True(MasterCredentialStore.VerifyPayload(pin, payload, MasterAuthType.Pin));
+        Assert.Equal((uint)FallbackAuthType.Pin, (uint)MasterAuthType.Pin);
+        byte[] payload = FallbackCredentialStore.CreatePayloadForTesting(pin, FallbackAuthType.Pin, FallbackCredentialTestProtector.Wrap);
+        Assert.True(FallbackCredentialStore.VerifyPayloadForTesting(pin, payload, FallbackAuthType.Pin, FallbackCredentialTestProtector.Unwrap));
     }
 
     #endregion

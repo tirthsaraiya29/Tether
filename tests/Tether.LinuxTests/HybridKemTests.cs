@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -25,7 +26,7 @@ public sealed class HybridKemTests
         var clientXPub = (X25519PublicKeyParameters)clientXPair.Public;
 
         var kGen = new MLKemKeyPairGenerator();
-        kGen.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_768));
+        kGen.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_1024));
         var clientKPair = kGen.GenerateKeyPair();
         var clientKPriv = (MLKemPrivateKeyParameters)clientKPair.Private;
         var clientKPub = (MLKemPublicKeyParameters)clientKPair.Public;
@@ -44,7 +45,7 @@ public sealed class HybridKemTests
         agreement.Init(clientXPriv);
         agreement.CalculateAgreement(new X25519PublicKeyParameters(Convert.FromBase64String(serverXPubB64), 0), xShared, 0);
 
-        var decap = new MLKemDecapsulator(MLKemParameters.ml_kem_768);
+        var decap = new MLKemDecapsulator(MLKemParameters.ml_kem_1024);
         decap.Init(clientKPriv);
         byte[] ct = Convert.FromBase64String(mlKemCtB64);
         byte[] kShared = new byte[32];
@@ -54,8 +55,12 @@ public sealed class HybridKemTests
         Buffer.BlockCopy(xShared, 0, ikm, 0, 32);
         Buffer.BlockCopy(kShared, 0, ikm, 32, 32);
 
-        byte[] salt = SHA512.HashData([.. "Tether-Hybrid-X25519-MLKEM768-SHA512-v2"u8, .. hostSpki, .. phoneSpki]);
-        byte[] okm = HKDF.DeriveKey(HashAlgorithmName.SHA512, ikm, 64, salt, "Tether-Hybrid-Session-Keys-SHA512-v2"u8.ToArray());
+        using var saltHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
+        AppendLengthPrefixed(saltHash, "Tether-Hybrid-X25519-MLKEM1024-SHA512-v2"u8.ToArray());
+        AppendLengthPrefixed(saltHash, hostSpki);
+        AppendLengthPrefixed(saltHash, phoneSpki);
+        byte[] salt = saltHash.GetHashAndReset();
+        byte[] okm = HKDF.DeriveKey(HashAlgorithmName.SHA512, ikm, 64, salt, "Tether-Hybrid-Session-Keys-SHA512-v3"u8.ToArray());
 
         using var clientCipher = new HybridSessionCipher(sendKey: okm[..32], recvKey: okm[32..64]);
         using (serverCipher)
@@ -73,6 +78,31 @@ public sealed class HybridKemTests
         CryptographicOperations.ZeroMemory(kShared);
         CryptographicOperations.ZeroMemory(ikm);
         CryptographicOperations.ZeroMemory(okm);
+    }
+
+
+    [Fact]
+    public void HybridKem_RejectsLowOrderAllZeroX25519PublicKey()
+    {
+        var rng = new SecureRandom();
+        var kGen = new MLKemKeyPairGenerator();
+        kGen.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_1024));
+        var clientKPair = kGen.GenerateKeyPair();
+        var clientKPub = (MLKemPublicKeyParameters)clientKPair.Public;
+
+        Assert.Throws<CryptographicException>(() => HybridKemExchange.ServerEncapsulate(
+            Convert.ToBase64String(new byte[32]),
+            Convert.ToBase64String(clientKPub.GetEncoded()),
+            RandomNumberGenerator.GetBytes(91),
+            RandomNumberGenerator.GetBytes(91)));
+    }
+
+    private static void AppendLengthPrefixed(IncrementalHash hash, byte[] value)
+    {
+        Span<byte> length = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(length, checked((uint)value.Length));
+        hash.AppendData(length);
+        hash.AppendData(value);
     }
 
     [Fact]

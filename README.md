@@ -591,16 +591,15 @@ tether logs -f
 ## Security Model
 
 ### 1. TLS 1.3 & Cryptographic Handshake
-All control traffic is encapsulated within TLS over direct TCP (37123). The Windows control channel requires TLS 1.3; TLS 1.2 is not accepted. File transfers operate over a dedicated HTTPS channel on TCP 37124 with short-lived tokens and certificate pinning. Mutual identity validation currently relies on classical ECDSA P-256 public key certificates (`TetherIdentityKey_v3` on Android, `CN=Tether Windows Identity` on Windows) paired with device-unique nonces (`phoneNonce`, `windowsNonce`). After TLS setup, the application handshake additionally requires hybrid X25519 + ML-KEM-768 key establishment; the resulting session frames use HKDF-SHA-512-derived AES-256-GCM keys. This application-layer KEM does not make TLS itself post-quantum authenticated: TLS certificate authentication and device identity signatures remain classical ECDSA in this release.
+All control traffic is encapsulated within TLS over direct TCP (37123). The Windows control channel requires TLS 1.3; TLS 1.2 is not accepted. File transfers operate over a dedicated HTTPS channel on TCP 37124 with short-lived tokens and certificate pinning. TLS certificate pinning still uses classical ECDSA P-256 transport certificates (`TetherIdentityKey_v3` on Android, `CN=Tether Windows Identity` on Windows). After TLS setup, the application handshake requires hybrid X25519 + ML-KEM-1024 key establishment; HKDF-SHA-512 derives session keys and AES-256-GCM protects application frames. Pairing/reconnect transcripts, biometric unlock identity proofs and file-transfer client proofs require ML-DSA-87 signatures. AES-256-GCM is not replaced by PQC: ML-KEM establishes symmetric keys and ML-DSA authenticates identities, while AES-256-GCM remains the appropriate bulk authenticated-encryption primitive. TLS certificate authentication remains classical ECDSA. Unlock now requires a StrongBox-backed ECDSA user-presence proof plus an ML-DSA-87 identity proof.
 
 ### 2. Hardware Keystore Binding
-Android identity, unlock, and AES-256 storage keys are provisioned with StrongBox explicitly required; the app does not retry using the default TEE/software Keystore provider. Devices without working StrongBox key generation cannot establish Tether identity or storage keys. The Android app minimum SDK is 28. The ML-KEM-768 exchange key remains ephemeral process memory; hardware-backed custody for PQ signature keys is not yet implemented.
+Android identity, unlock, and AES-256 storage keys are provisioned with StrongBox explicitly required; key use verifies hardware security metadata (StrongBox security level on Android 12+, hardware-backed status on earlier supported versions). Devices without StrongBox provisioning fail closed. The Android app minimum SDK is 28. ML-KEM ephemeral secrets and ML-DSA signing seeds are processed in app memory. Windows/Linux keep the ML-DSA seed TPM-wrapped/sealed between operations and unseal temporary copies for each signature; Android wraps its seed with the StrongBox-backed storage key. Signing still occurs in application code, not inside the hardware module. Hardware attestation and server-side verification remain pending. Windows TPM-wrapped secret envelopes currently use classical RSA-OAEP, so PQ-safe Windows at-rest wrapping is also outstanding. The updater includes an ML-DSA-65 manifest verifier, but the production public-key pin and private-key custody/rotation are not yet provisioned; production releases still use the legacy ECDSA manifest signature.
 
 ### 3. Replay Protection & Freshness
-All command payloads require:
-- Monotonically increasing `requestId`.
-- UTC timestamp validated against a strict drift window.
-- Ephemeral cryptographic challenge nonces.
+Control-channel state-changing commands use monotonically increasing request IDs, timestamp freshness checks, and one-use cryptographic challenges. Unlock challenges are bounded globally and per paired device; consumed and expired challenge nonces are cleared from memory.
+
+Remote file-transfer requests require an ML-DSA-87 signature over a canonical, length-prefixed transcript binding the bearer token, timestamp, pinned host SPKI, HTTP method, exact encoded request target (including query), and SHA-512 content digest. Windows and Linux verify signed control-body digests before dispatch; upload requests bind the declared file digest, which the streaming endpoint independently checks against the received bytes before committing the file. A bounded replay cache rejects reused proofs.
 
 ### 4. Mandatory Android Device Integrity
 `DeviceIntegrityRegistry` requires every check below to pass before normal-release access is granted:
@@ -618,7 +617,7 @@ There is no weighted trust score or partial-credit threshold. Any failed or unav
 - **Service Management from Logon Screen:** The Credential Provider allows starting or restarting `TetherCommService` directly from the secure logon UI.
 - **Registry Vault Hardening:** Credential secrets are stored only in `HKLM\SOFTWARE\Tether\CredentialProvider\Secrets`, with a protected DACL granting access to Local System and Administrators. Legacy inherited-DACL vault locations are deliberately ignored; existing credentials must be re-saved through Vault Settings.
 - **TPM 2.0 credential protection:** The account password is encrypted with a fresh AES-256-GCM data key; that key is wrapped with RSA-OAEP-SHA256 by a non-exportable machine key created through the Microsoft Platform Crypto Provider. The account-password vault has no DPAPI or plaintext fallback. Existing DPAPI-protected account-password blobs must be re-saved.
-- **Fallback verifier:** The separate fallback PIN/password verifier is a salted PBKDF2 hash protected at rest with machine-scope DPAPI. It is not the Windows account password and is not reversible into the original input.
+- **Fallback verifier:** The separate fallback PIN/password verifier is a salted PBKDF2-HMAC-SHA-512 verifier wrapped by its own TPM 2.0-backed key. It is not the Windows account password and is not reversible into the original input.
 
 ---
 

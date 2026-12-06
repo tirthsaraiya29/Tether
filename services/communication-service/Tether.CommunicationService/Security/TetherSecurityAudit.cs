@@ -25,6 +25,8 @@ public sealed class TetherSecurityAudit
         _logger.LogInformation(new EventId(6102, "PairingSucceeded"), "TETHER SECURITY AUDIT 6102 | Pairing completed | Device={DeviceFingerprint}", SafeFingerprint(fingerprint));
     public void UnlockDenied(string fingerprint, string reasonCode) =>
         _logger.LogWarning(new EventId(6201, "UnlockDenied"), "TETHER SECURITY AUDIT 6201 | Phone unlock denied | Device={DeviceFingerprint} | Reason={ReasonCode}", SafeFingerprint(fingerprint), SafeReason(reasonCode));
+    public void AttestationFailed(string fingerprint, string reasonCode) =>
+        _logger.LogWarning(new EventId(6204, "AttestationFailed"), "TETHER SECURITY AUDIT 6204 | Remote attestation failed | Device={DeviceFingerprint} | Reason={ReasonCode}", SafeFingerprint(fingerprint), SafeReason(reasonCode));
 
     private void ObserveEvent(TetherEvent evt)
     {

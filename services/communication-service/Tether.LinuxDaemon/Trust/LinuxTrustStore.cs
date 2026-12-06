@@ -17,12 +17,13 @@ public sealed record TrustedPhoneRecord
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("displayName")] public string DisplayName { get; init; } = "";
     [JsonPropertyName("publicKeySpki")] public string PublicKeySpkiBase64 { get; init; } = "";
+    [JsonPropertyName("pqcPublicKey")] public string PqcPublicKeyBase64 { get; init; } = "";
     [JsonPropertyName("unlockPublicKeySpki")] public string UnlockPublicKeySpkiBase64 { get; init; } = "";
     [JsonPropertyName("fingerprint")] public string Fingerprint { get; init; } = "";
     [JsonPropertyName("pairedAtUtc")] public DateTime PairedAtUtc { get; init; }
     [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
     [JsonPropertyName("capabilities")] public List<string> Capabilities { get; init; } = new();
-    [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "2.0";
+    [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "3.0";
     [JsonPropertyName("capabilityConsentVersion")] public int CapabilityConsentVersion { get; init; }
 }
 
@@ -42,6 +43,8 @@ public sealed class LinuxTrustStore
     private readonly string _dataFile;
     private readonly string _keyFile;
     private readonly object _gate = new();
+
+    internal string DataDir => _config.DataDir;
     private readonly Dictionary<string, TrustedPhoneRecord> _byFingerprint = new(StringComparer.OrdinalIgnoreCase);
     private bool _loadFailed = false;
 
@@ -83,7 +86,8 @@ public sealed class LinuxTrustStore
     }
 
     public TrustedPhoneRecord AddOrUpdate(string deviceId, string displayName, string spkiBase64,
-                                          IEnumerable<string> capabilities, string protocolVersion)
+                                          IEnumerable<string> capabilities, string protocolVersion,
+                                          string? pqcPublicKeyBase64 = null)
     {
         var fingerprint = ComputeFingerprintOrNull(spkiBase64)
             ?? throw new ArgumentException("Invalid SPKI in trust store update.", nameof(spkiBase64));
@@ -93,6 +97,7 @@ public sealed class LinuxTrustStore
             DeviceId = string.IsNullOrEmpty(deviceId) ? fingerprint : deviceId,
             DisplayName = displayName,
             PublicKeySpkiBase64 = spkiBase64,
+            PqcPublicKeyBase64 = pqcPublicKeyBase64 ?? "",
             Fingerprint = fingerprint,
             PairedAtUtc = DateTime.UtcNow,
             LastSeenUtc = DateTime.UtcNow,
@@ -108,7 +113,8 @@ public sealed class LinuxTrustStore
                 entry = entry with
                 {
                     PairedAtUtc = existing.PairedAtUtc,
-                    UnlockPublicKeySpkiBase64 = existing.UnlockPublicKeySpkiBase64
+                    UnlockPublicKeySpkiBase64 = existing.UnlockPublicKeySpkiBase64,
+                    PqcPublicKeyBase64 = pqcPublicKeyBase64 ?? existing.PqcPublicKeyBase64
                 };
             }
             _byFingerprint[fingerprint] = entry;

@@ -27,6 +27,8 @@ public sealed class PendingLinuxPairing
     public string RequestId { get; init; } = "";
     public string PhoneFingerprint { get; init; } = "";
     public string PhoneSpkiBase64 { get; init; } = "";
+    public string PhonePqcPublicKeyBase64 { get; init; } = "";
+    public byte[] PhonePqcPublicKeyBytes { get; init; } = Array.Empty<byte>();
     public string[] RequestedCapabilities { get; init; } = Array.Empty<string>();
     public string Source { get; init; } = "";
     public byte[] PhoneSpkiDer { get; init; } = Array.Empty<byte>();
@@ -49,7 +51,8 @@ public sealed record LinuxPairingCompletion(
     int RemainingAttempts,
     string HostProofBase64,
     PakeRound3Wire? ServerRound3,
-    PakeRound1Wire? RetryRound1);
+    PakeRound1Wire? RetryRound1,
+    string HostPqcSignatureBase64 = "");
 
 public sealed class LinuxPairingManager
 {
@@ -78,21 +81,33 @@ public sealed class LinuxPairingManager
     private readonly LinuxTrustStore _trustStore;
     private readonly ConcurrentDictionary<string, PendingLinuxPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _pendingCreationGate = new();
-    private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
-    private readonly object _failureTrackingGate = new();
+    private readonly PairingThrottleStore _throttleStore;
 
     public LinuxPairingManager(
         IEventBus eventBus,
         ITetherLogger logger,
         IHostIdentity identity,
         LinuxDeviceManager deviceManager,
-        LinuxTrustStore trustStore)
+        LinuxTrustStore trustStore,
+        string? throttleStatePath = null)
     {
         _eventBus = eventBus;
         _logger = logger;
         _identity = identity;
         _deviceManager = deviceManager;
         _trustStore = trustStore;
+        _throttleStore = new PairingThrottleStore(throttleStatePath ?? GetDefaultThrottlePath(trustStore));
+    }
+
+    private static string? GetDefaultThrottlePath(LinuxTrustStore trustStore)
+    {
+        try
+        {
+            return string.IsNullOrWhiteSpace(trustStore.DataDir)
+                ? null
+                : Path.Combine(trustStore.DataDir, "pairing_throttle.json");
+        }
+        catch { return null; }
     }
 
     public (PendingLinuxPairing pending, HandshakeResponse response, byte[] responseBytes) CreatePairingResponse(
@@ -108,7 +123,10 @@ public sealed class LinuxPairingManager
         string source = "",
         bool pqc = false,
         string? hybridX25519Pub = null,
-        string? hybridMlKem768Ct = null)
+        string? hybridMlKem1024Ct = null,
+        string phonePqcPublicKeyBase64 = "",
+        byte[]? clientNonce = null,
+        byte[]? serverNonce = null)
     {
         // Capacity checks and insertion must be atomic across concurrent handshake requests.
         string sourceKey = NormalizeSource(source);
@@ -124,6 +142,13 @@ public sealed class LinuxPairingManager
         CleanupExpired();
 
         byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
+        byte[] phonePqcPublicKeyBytes = Convert.FromBase64String(phonePqcPublicKeyBase64);
+        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) ||
+            clientNonce is not { Length: 32 } ||
+            string.IsNullOrWhiteSpace(hybridX25519Pub) || string.IsNullOrWhiteSpace(hybridMlKem1024Ct))
+            throw new CryptographicException("Pairing requires a valid ML-DSA-87 identity and hybrid KEM transcript.");
+        serverNonce ??= RandomNumberGenerator.GetBytes(32);
+        if (serverNonce.Length != 32) throw new CryptographicException("Invalid server nonce length.");
         string phoneFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
             ?? throw new ArgumentException("Invalid phone public key base64.", nameof(phoneSpkiBase64));
 
@@ -179,10 +204,23 @@ public sealed class LinuxPairingManager
             PairingProtocol = PakeProtocol.Version,
             Pqc = pqc,
             HybridX25519Pub = hybridX25519Pub,
-            HybridMlKem768Ct = hybridMlKem768Ct,
+            HybridMlKem1024Ct = hybridMlKem1024Ct,
+            PqcPublicKey = Convert.ToBase64String(_identity.GetPqcPublicKeyBytes()),
+            ServerNonce = Convert.ToBase64String(serverNonce),
             PakeRound1 = PakeProtocol.ToWire(serverRound1)
         };
 
+        byte[] pqcTranscript = PqcHandshakeTranscript.Build(
+            "pairing", clientNonce!, serverNonce,
+            _identity.GetPqcPublicKeyBytes(), phonePqcPublicKeyBytes,
+            Convert.FromBase64String(hostSpkiBase64), phoneSpkiDer,
+            Convert.FromBase64String(hybridX25519Pub!), Convert.FromBase64String(hybridMlKem1024Ct!),
+            requestId);
+        byte[] hostPqcSignature = _identity.SignPqc(pqcTranscript);
+        response = response with { PqcSignature = Convert.ToBase64String(hostPqcSignature) };
+        CryptographicOperations.ZeroMemory(pqcTranscript);
+        CryptographicOperations.ZeroMemory(hostPqcSignature);
+        CryptographicOperations.ZeroMemory(serverNonce);
         byte[] responseBytes = JsonSerializer.SerializeToUtf8Bytes(response);
         byte[] transcriptHash;
         using (var sha = SHA512.Create())
@@ -198,6 +236,8 @@ public sealed class LinuxPairingManager
             RequestId = requestId,
             PhoneFingerprint = phoneFingerprint,
             PhoneSpkiBase64 = phoneSpkiBase64,
+            PhonePqcPublicKeyBase64 = phonePqcPublicKeyBase64,
+            PhonePqcPublicKeyBytes = (byte[])phonePqcPublicKeyBytes.Clone(),
             Source = sourceKey,
             RequestedCapabilities = ParseRequestedSensitiveCapabilities(phoneCapabilities).ToArray(),
             PhoneSpkiDer = phoneSpkiDer,
@@ -314,7 +354,8 @@ public sealed class LinuxPairingManager
         string requestId,
         PakeRound2Wire clientRound2,
         PakeRound3Wire? clientRound3,
-        string phoneSignatureBase64)
+        string phoneSignatureBase64,
+        string phonePqcSignatureBase64)
     {
         if (string.IsNullOrWhiteSpace(requestId) || clientRound2 == null)
             return Failure("Missing PAKE completion material", 0);
@@ -403,6 +444,24 @@ public sealed class LinuxPairingManager
                 return Failure("Phone identity signature verification failed", 0);
             }
 
+            byte[] pqcSignature;
+            try { pqcSignature = Convert.FromBase64String(phonePqcSignatureBase64); }
+            catch (FormatException)
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                RecordSourceFailure(pending.Source);
+                return Failure("Malformed phone ML-DSA-87 signature", Remaining(pending));
+            }
+            if (!MlDsa87Signature.Verify(pending.PhonePqcPublicKeyBytes, authKey, pqcSignature))
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                CryptographicOperations.ZeroMemory(pqcSignature);
+                RecordSourceFailure(pending.Source);
+                RemovePending(requestId);
+                return Failure("Phone ML-DSA-87 identity signature verification failed", 0);
+            }
+            CryptographicOperations.ZeroMemory(pqcSignature);
+
             // The phone must first complete PAKE and prove possession of its pinned key.
             // Only then is the interactive desktop user asked to approve requested sensitive grants.
             IReadOnlyList<string> approvedSensitive =
@@ -414,10 +473,14 @@ public sealed class LinuxPairingManager
                 displayName: pending.DisplayName,
                 spkiBase64: pending.PhoneSpkiBase64,
                 capabilities: capabilities,
-                protocolVersion: "2.0");
+                protocolVersion: "3.0",
+                pqcPublicKeyBase64: pending.PhonePqcPublicKeyBase64);
 
             byte[] hostProof = ComputeServerProof(authKey, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer);
             string hostProofBase64 = Convert.ToBase64String(hostProof);
+            byte[] hostPqcProof = _identity.SignPqc(authKey);
+            string hostPqcProofBase64 = Convert.ToBase64String(hostPqcProof);
+            CryptographicOperations.ZeroMemory(hostPqcProof);
             CryptographicOperations.ZeroMemory(authKey);
 
             RemovePending(requestId);
@@ -444,7 +507,8 @@ public sealed class LinuxPairingManager
                 0,
                 hostProofBase64,
                 PakeProtocol.ToWire(serverRound3),
-                null);
+                null,
+                hostPqcProofBase64);
         }
     }
 
@@ -499,48 +563,11 @@ public sealed class LinuxPairingManager
             _logger.Info($"LinuxPairingManager: Cancelled pairing request '{requestId}' for '{pending.DisplayName}'.");
     }
 
-    internal bool IsSourceThrottled(string source)
-    {
-        if (string.IsNullOrWhiteSpace(source)) return false;
-        string key = NormalizeSource(source);
-        lock (_failureTrackingGate)
-        {
-            PurgeExpiredSourceFailuresLocked(DateTime.UtcNow);
-            if (_failuresBySource.TryGetValue(key, out var entry))
-                return entry.Count >= MaxFailuresPerSource;
-            return _failuresBySource.Count >= MaxTrackedFailureSources;
-        }
-    }
+    internal bool IsSourceThrottled(string source, string? deviceIdentity = null) =>
+        _throttleStore.IsThrottled(NormalizeSource(source), deviceIdentity);
 
-    internal void RecordSourceFailure(string source)
-    {
-        if (string.IsNullOrWhiteSpace(source)) return;
-        string key = NormalizeSource(source);
-        lock (_failureTrackingGate)
-        {
-            var now = DateTime.UtcNow;
-            PurgeExpiredSourceFailuresLocked(now);
-            if (!_failuresBySource.TryGetValue(key, out var entry))
-            {
-                if (_failuresBySource.Count < MaxTrackedFailureSources)
-                    _failuresBySource[key] = (1, now);
-                return;
-            }
-
-            _failuresBySource[key] = now - entry.WindowStart > SourceFailureWindow
-                ? (1, now)
-                : (entry.Count + 1, entry.WindowStart);
-        }
-    }
-
-    private void PurgeExpiredSourceFailuresLocked(DateTime now)
-    {
-        foreach (var entry in _failuresBySource)
-        {
-            if (now - entry.Value.WindowStart > SourceFailureWindow)
-                _failuresBySource.TryRemove(entry.Key, out _);
-        }
-    }
+    internal void RecordSourceFailure(string source, string? deviceIdentity = null) =>
+        _throttleStore.RecordFailure(NormalizeSource(source), deviceIdentity);
 
     private static string NormalizeSource(string? source)
     {

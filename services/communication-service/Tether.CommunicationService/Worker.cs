@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System;
+using System.IO;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -18,6 +20,7 @@ using Tether.CommunicationService.Trust;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 using Tether.Shared.Network;
 using Tether.TrustEngine;
 using Tether.PanicEngine;
@@ -51,6 +54,7 @@ public sealed class Worker : BackgroundService
     private readonly PowerEventWatcher _powerWatcher;
     private readonly PowerEventNotifier _powerNotifier;
     private readonly TrustStore _trustStore;
+    private readonly FileTransfer.TokenStore? _tokenStore;
 
     public Worker(
         ILogger<Worker> logger,
@@ -68,7 +72,8 @@ public sealed class Worker : BackgroundService
         IpcEventRelay ipcEventRelay,
         IEventBus eventBus,
         TrustStore trustStore,
-        PanicManager panicManager)
+        PanicManager panicManager,
+        FileTransfer.TokenStore? tokenStore = null)
     {
         _logger = logger;
         _tetherLogger = tetherLogger;
@@ -82,6 +87,7 @@ public sealed class Worker : BackgroundService
         _powerWatcher = powerWatcher;
         _powerNotifier = powerNotifier;
         _trustStore = trustStore;
+        _tokenStore = tokenStore;
         _ = trustStateManager; _ = ipcEventRelay; _ = panicManager;
 
         eventBus.Subscribe(evt =>
@@ -161,6 +167,7 @@ public sealed class Worker : BackgroundService
                     {
                         _trustStore.Remove(fingerprint);
                         _deviceManager.RemoveDevice(fingerprint);
+                        _tokenStore?.RevokeTokensForDevice(fingerprint);
                         _sessionManager.DisconnectDevice(fingerprint, "Unpaired by user");
                         _tetherLogger.Info($"Device with fingerprint {fingerprint} was removed from TrustStore, DeviceManager and disconnected.");
                         PublishPairedDevicesList(eventBus);
@@ -206,25 +213,25 @@ public sealed class Worker : BackgroundService
 
         PowerEventHub.Watcher = _powerWatcher;
 
-        EnsureFirewallRulesExist();
-        EnsureVaultStructure();
-        SyncFallbackAuthRegistry();
+        RunStartupStage("firewall-rule synchronization", EnsureFirewallRulesExist);
+        RunStartupStage("TPM vault registry initialization", EnsureVaultStructure);
+        RunStartupStage("fallback-authentication registry synchronization", SyncFallbackAuthRegistry);
 
-        _pipeServer.Start();
-        _tcpServer.Start();
-        _udpDiscovery.Start();
+        RunStartupStage("named-pipe listener initialization", _pipeServer.Start);
+        RunStartupStage("TLS control listener initialization", _tcpServer.Start);
+        RunStartupStage("UDP discovery initialization", _udpDiscovery.Start);
 
-        _mdns.Start(
+        RunStartupStage("mDNS advertisement initialization", () => _mdns.Start(
             port: TetherTcpServer.ListenPort,
             id: _identity.DeviceId,
             name: _identity.DeviceName,
             caps: AdvertisedCaps,
             pqc: true,
-            ftPort: NetworkConstants.FileTransferPort);
+            ftPort: NetworkConstants.FileTransferPort));
 
         _tetherLogger.Info($"Transport up. DeviceId={_identity.DeviceId}");
 
-        _powerWatcher.Start();
+        RunStartupStage("power-event watcher initialization", _powerWatcher.Start);
         _powerWatcher.PowerEventOccurred += evt =>
         {
             try
@@ -248,9 +255,9 @@ public sealed class Worker : BackgroundService
         };
         _tetherLogger.Info("PowerEventWatcher: started (WMI + SystemEvents corroborators).");
 
-        LaptopStateCollector.Initialize(_sessionManager, _tetherLogger);
+        RunStartupStage("laptop-state collector initialization", () => LaptopStateCollector.Initialize(_sessionManager, _tetherLogger));
 
-        InitializeUnlockEvents();
+        RunStartupStage("interactive-session event initialization", InitializeUnlockEvents);
 
         _ = Task.Run(async () =>
         {
@@ -449,6 +456,24 @@ public sealed class Worker : BackgroundService
             executeOnlyOnce: false);
     }
 
+    private void RunStartupStage(string stage, Action action)
+    {
+        try
+        {
+            _logger.LogInformation("TetherCommService startup stage: {StartupStage}", stage);
+            action();
+            _logger.LogInformation("TetherCommService startup stage completed: {StartupStage}", stage);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex, "TetherCommService startup stage failed: {StartupStage}", stage);
+            _tetherLogger.Error($"TetherCommService startup stage '{stage}' failed: {ex}", ex);
+            throw new InvalidOperationException(
+                $"TetherCommService startup failed during '{stage}'. See the Application event log for the underlying exception.",
+                ex);
+        }
+    }
+
     private void EnsureFirewallRulesExist()
     {
         try
@@ -563,48 +588,36 @@ public sealed class Worker : BackgroundService
 
     private void EnsureVaultStructure()
     {
-        try
-        {
-            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
-            using var rootKey = baseKey.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-            if (rootKey != null)
-            {
-                var val = rootKey.GetValue("VaultDaclVersion");
-                if (val == null || (val is int v && v < 2))
-                {
-                    rootKey.SetValue("VaultDaclVersion", 2, Microsoft.Win32.RegistryValueKind.DWord);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Failed ensuring CredentialProvider vault structure.");
-        }
+        using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
+            Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
+        FallbackCredentialStore.EnsureVaultRegistryProtection(baseKey);
     }
 
     private void SyncFallbackAuthRegistry()
     {
-        try
+        using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
+            Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
+        if (FallbackCredentialStore.MigrateLegacyFallbackPayloads(baseKey))
+            _tetherLogger.Warning("Migrated legacy DPAPI fallback verifier into the TPM 2.0 protected vault.");
+
+        var (type, payload) = FallbackCredentialStore.LoadFallbackAuth(baseKey);
+        if (type is FallbackAuthType.Pin or FallbackAuthType.Password)
         {
-            using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
-            using var secretsKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider\Secrets", false);
-            if (secretsKey != null)
-            {
-                var val = secretsKey.GetValue("FallbackAuthType") ?? secretsKey.GetValue("MasterAuthType");
-                if (val is int authType)
-                {
-                    using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
-                    if (rootKey != null)
-                    {
-                        rootKey.SetValue("FallbackAuthType", authType, Microsoft.Win32.RegistryValueKind.DWord);
-                        rootKey.SetValue("MasterAuthType", authType, Microsoft.Win32.RegistryValueKind.DWord);
-                    }
-                }
-            }
+            if (payload == null || !Tether.Shared.Security.WindowsTpmCng.IsTpmWrapped(payload))
+                throw new CryptographicException("Fallback authentication is not protected by the required TPM 2.0 key.");
         }
-        catch (Exception ex)
+        else
         {
-            _logger.LogDebug(ex, "Failed synchronizing FallbackAuthType registry value.");
+            type = FallbackAuthType.None;
         }
+
+        using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true)
+            ?? throw new IOException("Credential-provider registry root is unavailable.");
+        rootKey.SetValue("FallbackAuthType", (int)type, Microsoft.Win32.RegistryValueKind.DWord);
+        rootKey.SetValue("MasterAuthType", (int)type, Microsoft.Win32.RegistryValueKind.DWord);
+        rootKey.Flush();
+        if (payload != null) CryptographicOperations.ZeroMemory(payload);
+        if (FallbackCredentialStore.PurgeLegacyVault(baseKey))
+            _tetherLogger.Warning("Removed obsolete root-level credential copies after TPM migration.");
     }
 }

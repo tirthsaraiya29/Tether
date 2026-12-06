@@ -10,9 +10,10 @@ public sealed class LinuxDevice
     public string DisplayName { get; set; } = "";
     public string Fingerprint { get; init; } = "";
     public string PublicKeySpkiBase64 { get; init; } = "";
+    public string PqcPublicKeyBase64 { get; init; } = "";
     public string UnlockPublicKeySpkiBase64 { get; set; } = "";
     public List<string> Capabilities { get; set; } = new();
-    public string ProtocolVersion { get; set; } = "2.0";
+    public string ProtocolVersion { get; set; } = "3.0";
     public DateTime PairedAtUtc { get; init; }
     public DateTime LastSeenUtc { get; set; }
     public bool IsConnected { get; set; }
@@ -30,6 +31,7 @@ public sealed class LinuxDevice
             DisplayName = r.DisplayName,
             Fingerprint = r.Fingerprint,
             PublicKeySpkiBase64 = r.PublicKeySpkiBase64,
+            PqcPublicKeyBase64 = r.PqcPublicKeyBase64,
             UnlockPublicKeySpkiBase64 = r.UnlockPublicKeySpkiBase64,
             Capabilities = caps,
             ProtocolVersion = r.ProtocolVersion,

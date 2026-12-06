@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.PanicEngine;
 
@@ -60,34 +61,63 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
     private readonly string _baseRegistryPath;
     private readonly RegistryKey _rootKey;
     private readonly ITetherLogger _logger;
+    private readonly Func<byte[], byte[]> _wrapIntegrityKey;
+    private readonly Func<byte[], byte[]> _unwrapIntegrityKey;
+    private readonly Func<byte[], bool> _isIntegrityKeyWrapped;
 
     public WindowsRegistryPanicStore(
         ITetherLogger logger,
         RegistryKey? rootKey = null,
-        string baseRegistryPath = @"SOFTWARE\Tether\PanicLock")
+        string baseRegistryPath = @"SOFTWARE\Tether\PanicLock",
+        Func<byte[], byte[]>? wrapIntegrityKey = null,
+        Func<byte[], byte[]>? unwrapIntegrityKey = null,
+        Func<byte[], bool>? isIntegrityKeyWrapped = null)
     {
         _logger = logger;
         _rootKey = rootKey ?? Registry.LocalMachine;
         _baseRegistryPath = baseRegistryPath;
+        _wrapIntegrityKey = wrapIntegrityKey ?? WindowsTpmCng.WrapPanicIntegrityKey;
+        _unwrapIntegrityKey = unwrapIntegrityKey ?? WindowsTpmCng.UnwrapPanicIntegrityKey;
+        _isIntegrityKeyWrapped = isIntegrityKeyWrapped ?? WindowsTpmCng.IsTpmWrapped;
     }
 
     private byte[]? GetOrCreateHmacKey(RegistryKey key, bool allowCreate)
     {
-        var blob = key.GetValue("IntegrityKeyBlob") as byte[];
-        if (blob != null && blob.Length > 0)
+        byte[]? blob = key.GetValue("IntegrityKeyBlob") as byte[];
+        if (blob is { Length: > 0 })
         {
+            byte[]? raw = null;
+            byte[]? wrapped = null;
             try
             {
-                return ProtectedData.Unprotect(blob, null, DataProtectionScope.LocalMachine);
+                if (_isIntegrityKeyWrapped(blob))
+                {
+                    raw = _unwrapIntegrityKey(blob);
+                }
+                else
+                {
+                    // Legacy DPAPI is accepted only to migrate existing panic state to TPM.
+                    raw = ProtectedData.Unprotect(blob, null, DataProtectionScope.LocalMachine);
+                    wrapped = _wrapIntegrityKey(raw);
+                    key.SetValue("IntegrityKeyBlob", wrapped, RegistryValueKind.Binary);
+                    key.Flush();
+                    _logger.Warning("WindowsRegistryPanicStore: Migrated legacy DPAPI integrity key to TPM 2.0.");
+                }
+
+                if (raw.Length != 32)
+                    throw new CryptographicException("Panic integrity key has an invalid length.");
+                return raw;
             }
             catch (Exception ex)
             {
-                _logger.Error($"WindowsRegistryPanicStore: Failed to unprotect existing HMAC key: {ex.Message}");
-                if (!allowCreate)
-                {
-                    return null;
-                }
-                throw;
+                if (raw != null) CryptographicOperations.ZeroMemory(raw);
+                _logger.Error($"WindowsRegistryPanicStore: TPM unwrap or legacy migration failed: {ex.Message}");
+                throw new CryptographicException("Panic integrity key could not be loaded from TPM 2.0.", ex);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(blob);
+                if (wrapped != null) CryptographicOperations.ZeroMemory(wrapped);
             }
         }
 
@@ -97,26 +127,41 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
             return null;
         }
 
-        byte[] rawKey = new byte[32];
-        RandomNumberGenerator.Fill(rawKey);
-        byte[] protectedBlob = ProtectedData.Protect(rawKey, null, DataProtectionScope.LocalMachine);
-        key.SetValue("IntegrityKeyBlob", protectedBlob, RegistryValueKind.Binary);
-        return rawKey;
+        byte[] rawKey = RandomNumberGenerator.GetBytes(32);
+        byte[]? wrappedKey = null;
+        try
+        {
+            wrappedKey = _wrapIntegrityKey(rawKey);
+            key.SetValue("IntegrityKeyBlob", wrappedKey, RegistryValueKind.Binary);
+            key.Flush();
+            return rawKey;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(rawKey);
+            throw;
+        }
+        finally
+        {
+            if (wrappedKey != null) CryptographicOperations.ZeroMemory(wrappedKey);
+        }
     }
 
     public PanicLockSessionState? Load()
     {
         try
         {
-            if (!VerifyAccessAcl())
+            // A missing PanicLock key is the normal first-run state. Open it before
+            // checking its ACL so absence is not misreported as an ACL violation.
+            using var baseKey = _rootKey.OpenSubKey(_baseRegistryPath, true);
+            if (baseKey == null)
             {
-                _logger.Error("WindowsRegistryPanicStore: Refusing to load state. Registry ACL verification failed.");
                 return null;
             }
 
-            using var baseKey = _rootKey.OpenSubKey(_baseRegistryPath, false);
-            if (baseKey == null)
+            if (!VerifyAccessAcl(baseKey))
             {
+                _logger.Error("WindowsRegistryPanicStore: Refusing to load state. Registry ACL verification failed.");
                 return null;
             }
 
@@ -385,6 +430,18 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
             using var baseKey = _rootKey.OpenSubKey(_baseRegistryPath, RegistryKeyPermissionCheck.ReadSubTree, RegistryRights.ReadPermissions);
             if (baseKey == null) return false;
 
+            return VerifyAccessAcl(baseKey);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool VerifyAccessAcl(RegistryKey baseKey)
+    {
+        try
+        {
             var acl = baseKey.GetAccessControl();
             if (!acl.AreAccessRulesProtected) return false;
 

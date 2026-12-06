@@ -10,13 +10,14 @@ using Tether.CommunicationService.Protocol;
 using Tether.CommunicationService.Security;
 using Tether.CommunicationService.Trust;
 using Tether.EventBus;
+using Tether.Shared.Security;
 using Xunit;
 
 namespace Tether.Tests;
 
 public class TETH_SEC_011_PairingThrottleTests
 {
-    private static (PairingManager manager, TrustStore trust, string dir, WindowsIdentity identity) Create()
+    private static (PairingManager manager, TrustStore trust, string dir, WindowsIdentity identity) Create(int maxFailuresGlobal = PairingThrottleStore.MaxFailuresGlobal)
     {
         var logger = new TestLogger();
         string dir = Path.Combine(Path.GetTempPath(), "tether_pair_" + Guid.NewGuid().ToString("N"));
@@ -24,7 +25,9 @@ public class TETH_SEC_011_PairingThrottleTests
         var trust = new TrustStore(logger, dir);
         var deviceManager = new DeviceManager(logger, trust);
         var identity = WindowsIdentity.CreateForTesting(logger);
-        var manager = new PairingManager(new InMemoryEventBus(logger), logger, identity, deviceManager);
+        var manager = new PairingManager(new InMemoryEventBus(logger), logger, identity, deviceManager,
+            throttleStatePath: Path.Combine(dir, "pairing_throttle.json"),
+            maxFailuresGlobal: maxFailuresGlobal);
         return (manager, trust, dir, identity);
     }
 
@@ -61,6 +64,8 @@ public class TETH_SEC_011_PairingThrottleTests
         var statuses = new ConcurrentBag<string>();
         string phoneSpki = Convert.ToBase64String(phoneKey.ExportSubjectPublicKeyInfo());
         string hostSpki = identity.GetPublicKeySpkiBase64();
+        byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
+        string phonePqcPublicKey = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
 
         try
         {
@@ -76,7 +81,12 @@ public class TETH_SEC_011_PairingThrottleTests
                     new byte[] { 1, 2, 3, 4 },
                     phoneCapabilities: "",
                     source: "192.0.2.40",
-                    pakeVersion: PakeProtocol.Version);
+                    pakeVersion: PakeProtocol.Version,
+                    pqc: true,
+                    hybridX25519Pub: Convert.ToBase64String(new byte[32]),
+                    hybridMlKem1024Ct: Convert.ToBase64String(new byte[1568]),
+                    phonePqcPublicKeyBase64: phonePqcPublicKey,
+                    clientNonce: new byte[32]);
 
                 statuses.Add(result.response.Status);
             });
@@ -88,6 +98,7 @@ public class TETH_SEC_011_PairingThrottleTests
         }
         finally
         {
+            CryptographicOperations.ZeroMemory(phonePqcSeed);
             identity.Dispose();
             try { Directory.Delete(dir, true); } catch { }
         }
@@ -96,7 +107,7 @@ public class TETH_SEC_011_PairingThrottleTests
     [Fact]
     public void SourceFailureTracking_IsBoundedAndFailsClosedWhenFull()
     {
-        var (manager, _, dir, identity) = Create();
+        var (manager, _, dir, identity) = Create(maxFailuresGlobal: 10_000);
         try
         {
             for (int i = 0; i < PairingManager.MaxTrackedFailureSources; i++)

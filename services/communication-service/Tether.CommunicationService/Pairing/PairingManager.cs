@@ -15,6 +15,7 @@ using Tether.CommunicationService.Security;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.Pairing;
 
@@ -23,6 +24,8 @@ public sealed class PendingPairing
     public string RequestId { get; init; } = "";
     public string PhoneFingerprint { get; init; } = "";
     public string PhoneSpkiBase64 { get; init; } = "";
+    public string PhonePqcPublicKeyBase64 { get; init; } = "";
+    public byte[] PhonePqcPublicKeyBytes { get; init; } = Array.Empty<byte>();
     public byte[] PhoneSpkiDer { get; init; } = Array.Empty<byte>();
     public string DisplayName { get; init; } = "";
     public string Pin { get; init; } = "";
@@ -30,6 +33,7 @@ public sealed class PendingPairing
     public byte[] TranscriptHash { get; init; } = Array.Empty<byte>();
     public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
     public int FailedAttempts { get; set; } = 0;
+    public bool ProofVerified { get; set; } = false;
 
     // J-PAKE exchange state; guarded by Gate because a pairing session may be probed concurrently.
     public object Gate { get; } = new();
@@ -47,7 +51,9 @@ public sealed record PairingCompletion(
     string WinProofBase64,
     PakeRound3Wire? ServerRound3,
     PakeRound1Wire? RetryRound1,
-    string[] GrantedCapabilities);
+    string[] GrantedCapabilities,
+    string HostPqcSignatureBase64 = "",
+    string RequestId = "");
 
 public sealed class PairingManager
 {
@@ -90,8 +96,7 @@ public sealed class PairingManager
     private readonly DeviceManager _deviceManager;
     private readonly TetherSecurityAudit? _audit;
     private readonly ConcurrentDictionary<string, PendingPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, (int Count, DateTime WindowStart)> _failuresBySource = new(StringComparer.OrdinalIgnoreCase);
-    private readonly object _failureTrackingGate = new();
+    private readonly PairingThrottleStore _throttleStore;
     private readonly object _pendingCreationGate = new();
     private readonly Dictionary<string, int> _pendingReservationsByPhone = new(StringComparer.OrdinalIgnoreCase);
     private int _pendingCreationReservations;
@@ -102,14 +107,25 @@ public sealed class PairingManager
     /// </summary>
     public Func<IReadOnlyList<string>, IReadOnlyList<string>> CapabilityApprover { get; set; }
 
-    public PairingManager(IEventBus eventBus, ITetherLogger logger, WindowsIdentity identity, DeviceManager deviceManager, TetherSecurityAudit? audit = null)
+    public PairingManager(IEventBus eventBus, ITetherLogger logger, WindowsIdentity identity, DeviceManager deviceManager, TetherSecurityAudit? audit = null, string? throttleStatePath = null, int maxFailuresGlobal = PairingThrottleStore.MaxFailuresGlobal)
     {
         _eventBus = eventBus;
         _logger = logger;
         _identity = identity;
         _deviceManager = deviceManager;
         _audit = audit;
+        _throttleStore = new PairingThrottleStore(throttleStatePath ?? GetDefaultThrottlePath(), maxFailuresGlobal);
         CapabilityApprover = PromptForSensitiveCapabilities;
+    }
+
+    private static string? GetDefaultThrottlePath()
+    {
+        try
+        {
+            string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            return string.IsNullOrWhiteSpace(baseDir) ? null : Path.Combine(baseDir, "Tether", "pairing_throttle.json");
+        }
+        catch { return null; }
     }
 
     public (PendingPairing pending, HandshakeResponse response, byte[] responseBytes) CreatePairingResponse(
@@ -125,11 +141,21 @@ public sealed class PairingManager
         string pakeVersion = "",
         bool pqc = false,
         string? hybridX25519Pub = null,
-        string? hybridMlKem768Ct = null)
+        string? hybridMlKem1024Ct = null,
+        string phonePqcPublicKeyBase64 = "",
+        byte[]? clientNonce = null,
+        byte[]? serverNonce = null)
     {
         CleanupExpired();
 
         byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
+        byte[] phonePqcPublicKeyBytes = Convert.FromBase64String(phonePqcPublicKeyBase64);
+        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) ||
+            clientNonce is not { Length: 32 } ||
+            string.IsNullOrWhiteSpace(hybridX25519Pub) || string.IsNullOrWhiteSpace(hybridMlKem1024Ct))
+            throw new CryptographicException("Pairing requires a valid ML-DSA-87 identity and hybrid KEM transcript.");
+        serverNonce ??= RandomNumberGenerator.GetBytes(32);
+        if (serverNonce.Length != 32) throw new CryptographicException("Invalid server nonce length.");
         string phoneFingerprint = Trust.TrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
             ?? throw new ArgumentException("Invalid phone public key base64.", nameof(phoneSpkiBase64));
         _audit?.PairingAttempt(source, phoneFingerprint);
@@ -144,7 +170,7 @@ public sealed class PairingManager
                 "This PC requires a secure PAKE pairing exchange. Update the Tether app and try again.");
         }
 
-        if (IsSourceThrottled(source))
+        if (IsSourceThrottled(source, phoneFingerprint))
         {
             _logger.Warning($"PairingManager: Source '{source}' is throttled after repeated pairing failures. Rejecting request.");
             _audit?.PairingDenied(source, phoneFingerprint, "source_throttled");
@@ -202,10 +228,23 @@ public sealed class PairingManager
             PairingProtocol = PakeProtocol.Version,
             Pqc = pqc,
             HybridX25519Pub = hybridX25519Pub,
-            HybridMlKem768Ct = hybridMlKem768Ct,
+            HybridMlKem1024Ct = hybridMlKem1024Ct,
+            PqcPublicKey = Convert.ToBase64String(_identity.GetPqcPublicKeyBytes()),
+            ServerNonce = Convert.ToBase64String(serverNonce),
             PakeRound1 = PakeProtocol.ToWire(serverRound1),
         };
 
+        byte[] pqcTranscript = PqcHandshakeTranscript.Build(
+            "pairing", clientNonce!, serverNonce,
+            _identity.GetPqcPublicKeyBytes(), phonePqcPublicKeyBytes,
+            _identity.GetPublicKeySpkiDer(), phoneSpkiDer,
+            Convert.FromBase64String(hybridX25519Pub!), Convert.FromBase64String(hybridMlKem1024Ct!),
+            requestId);
+        byte[] hostPqcSignature = _identity.SignPqc(pqcTranscript);
+        respPayload = respPayload with { PqcSignature = Convert.ToBase64String(hostPqcSignature) };
+        CryptographicOperations.ZeroMemory(pqcTranscript);
+        CryptographicOperations.ZeroMemory(hostPqcSignature);
+        CryptographicOperations.ZeroMemory(serverNonce);
         byte[] respBytes = JsonSerializer.SerializeToUtf8Bytes(respPayload);
 
         byte[] transcriptHash;
@@ -234,6 +273,8 @@ public sealed class PairingManager
             RequestId = requestId,
             PhoneFingerprint = phoneFingerprint,
             PhoneSpkiBase64 = phoneSpkiBase64,
+            PhonePqcPublicKeyBase64 = phonePqcPublicKeyBase64,
+            PhonePqcPublicKeyBytes = (byte[])phonePqcPublicKeyBytes.Clone(),
             PhoneSpkiDer = phoneSpkiDer,
             DisplayName = phoneDisplayName,
             Pin = pin,
@@ -333,6 +374,12 @@ public sealed class PairingManager
 
         lock (pending.Gate)
         {
+            if (pending.ProofVerified)
+            {
+                reason = "Pairing proof already verified; awaiting final commit";
+                return false;
+            }
+
             if (IsExpired(pending))
             {
                 RemovePending(requestId);
@@ -350,7 +397,7 @@ public sealed class PairingManager
 
             if (!string.Equals(clientRound1.ParticipantId, pending.PhoneParticipantId, StringComparison.Ordinal))
             {
-                RecordSourceFailure(pending.Source);
+                RecordSourceFailure(pending.Source, pending.PhoneFingerprint);
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "participant_identity_mismatch");
                 reason = "PAKE participant identity mismatch";
                 return false;
@@ -387,7 +434,8 @@ public sealed class PairingManager
         string requestId,
         PakeRound2Wire clientRound2,
         PakeRound3Wire? clientRound3,
-        string phoneSignatureBase64)
+        string phoneSignatureBase64,
+        string phonePqcSignatureBase64)
     {
         if (string.IsNullOrEmpty(requestId) || clientRound2 == null)
         {
@@ -407,6 +455,9 @@ public sealed class PairingManager
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "request_expired");
                 return Failure("Pairing request expired", 0);
             }
+
+            if (pending.ProofVerified)
+                return Failure("Pairing proof already verified; awaiting final commit", 0);
 
             if (pending.Pake == null || pending.ServerRound2 == null)
             {
@@ -469,27 +520,96 @@ public sealed class PairingManager
 
             if (!VerifyPhoneSignature(pending.PhoneSpkiBase64, authKey, signature))
             {
-                RecordSourceFailure(pending.Source);
+                CryptographicOperations.ZeroMemory(authKey);
+                pending.FailedAttempts++;
+                RecordSourceFailure(pending.Source, pending.PhoneFingerprint);
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "signature_verification_failed");
+                if (pending.FailedAttempts >= MaxFailedAttempts)
+                {
+                    RemovePending(requestId);
+                    return Failure("Phone identity signature verification failed. Maximum attempts exhausted.", 0);
+                }
                 return Failure("Phone identity signature verification failed", Remaining(pending));
             }
+
+            byte[] pqcSignature;
+            try { pqcSignature = Convert.FromBase64String(phonePqcSignatureBase64); }
+            catch (FormatException)
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "malformed_pqc_signature");
+                return Failure("Malformed phone ML-DSA-87 signature", Remaining(pending));
+            }
+            if (!MlDsa87Signature.Verify(pending.PhonePqcPublicKeyBytes, authKey, pqcSignature))
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                CryptographicOperations.ZeroMemory(pqcSignature);
+                pending.FailedAttempts++;
+                RecordSourceFailure(pending.Source, pending.PhoneFingerprint);
+                _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "pqc_signature_verification_failed");
+                if (pending.FailedAttempts >= MaxFailedAttempts)
+                {
+                    RemovePending(requestId);
+                    return Failure("Phone ML-DSA-87 identity signature verification failed. Maximum attempts exhausted.", 0);
+                }
+                return Failure("Phone ML-DSA-87 identity signature verification failed", Remaining(pending));
+            }
+            CryptographicOperations.ZeroMemory(pqcSignature);
 
             string[] granted = _grantedCapabilities.TryGetValue(requestId, out var caps)
                 ? caps
                 : SafeCapabilities.ToArray();
 
+            // Defer durable trust until Android has validated our proof, passed attestation,
+            // persisted the host identity, and acknowledged the commit over the hybrid channel.
+            pending.ProofVerified = true;
+
+            byte[] winProof = ComputeServerProof(authKey, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer);
+            string winProofBase64 = Convert.ToBase64String(winProof);
+            byte[] hostPqcProof = _identity.SignPqc(authKey);
+            string hostPqcProofBase64 = Convert.ToBase64String(hostPqcProof);
+            CryptographicOperations.ZeroMemory(hostPqcProof);
+            CryptographicOperations.ZeroMemory(authKey);
+
+            _logger.Info($"PairingManager: Cryptographic proof verified for '{requestId}'; awaiting Android attestation and commit acknowledgement.");
+
+            return new PairingCompletion(
+                Success: true,
+                Reason: "OK",
+                RemainingAttempts: 0,
+                WinProofBase64: winProofBase64,
+                ServerRound3: PakeProtocol.ToWire(serverRound3),
+                RetryRound1: null,
+                GrantedCapabilities: granted,
+                HostPqcSignatureBase64: hostPqcProofBase64,
+                RequestId: requestId);
+        }
+    }
+
+    public bool CommitVerifiedPairing(string requestId)
+    {
+        if (string.IsNullOrWhiteSpace(requestId) || !_pending.TryGetValue(requestId, out var pending))
+            return false;
+
+        lock (pending.Gate)
+        {
+            if (!pending.ProofVerified || IsExpired(pending))
+            {
+                RemovePending(requestId);
+                return false;
+            }
+
+            string[] granted = _grantedCapabilities.TryGetValue(requestId, out var caps)
+                ? caps
+                : SafeCapabilities.ToArray();
             _deviceManager.PromoteToPaired(
                 pending.PhoneFingerprint,
                 pending.DisplayName,
                 pending.PhoneSpkiBase64,
-                granted);
-
-            byte[] winProof = ComputeServerProof(authKey, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer);
-            string winProofBase64 = Convert.ToBase64String(winProof);
-            CryptographicOperations.ZeroMemory(authKey);
-
+                granted,
+                pending.PhonePqcPublicKeyBase64);
             RemovePending(requestId);
-            _logger.Info($"PairingManager: Pairing request '{requestId}' successfully verified with {PakeProtocol.Version}.");
+            _logger.Info($"PairingManager: Pairing request '{requestId}' committed after Android attestation and acknowledgement.");
             _audit?.PairingSucceeded(pending.PhoneFingerprint);
 
             try
@@ -509,16 +629,13 @@ public sealed class PairingManager
                 });
             }
             catch { }
-
-            return new PairingCompletion(
-                Success: true,
-                Reason: "OK",
-                RemainingAttempts: 0,
-                WinProofBase64: winProofBase64,
-                ServerRound3: PakeProtocol.ToWire(serverRound3),
-                RetryRound1: null,
-                GrantedCapabilities: granted);
+            return true;
         }
+    }
+
+    public void CancelVerifiedPairing(string requestId)
+    {
+        if (!string.IsNullOrWhiteSpace(requestId)) CancelRequest(requestId);
     }
 
     private PairingCompletion WrongPinOrInvalidExchange(PendingPairing pending, string requestId)
@@ -643,14 +760,6 @@ public sealed class PairingManager
                 RemovePending(kvp.Key);
             }
         }
-
-        foreach (var kvp in _failuresBySource)
-        {
-            if (now - kvp.Value.WindowStart > SourceFailureWindow)
-            {
-                _failuresBySource.TryRemove(kvp.Key, out _);
-            }
-        }
     }
 
     private void RemovePending(string requestId)
@@ -659,54 +768,9 @@ public sealed class PairingManager
         _grantedCapabilities.TryRemove(requestId, out _);
     }
 
-    internal bool IsSourceThrottled(string source)
-    {
-        if (string.IsNullOrEmpty(source)) return false;
+    internal bool IsSourceThrottled(string source, string? deviceIdentity = null) => _throttleStore.IsThrottled(source, deviceIdentity);
 
-        lock (_failureTrackingGate)
-        {
-            PurgeExpiredSourceFailuresLocked(DateTime.UtcNow);
-            if (_failuresBySource.TryGetValue(source, out var window))
-            {
-                return window.Count >= MaxFailuresPerSource;
-            }
-
-            // When the bounded source table is full, fail closed for new sources rather than
-            // evicting a live throttle record and allowing an attacker to rotate addresses.
-            return _failuresBySource.Count >= MaxTrackedFailureSources;
-        }
-    }
-
-    internal void RecordSourceFailure(string source)
-    {
-        if (string.IsNullOrEmpty(source)) return;
-
-        lock (_failureTrackingGate)
-        {
-            var now = DateTime.UtcNow;
-            PurgeExpiredSourceFailuresLocked(now);
-
-            if (!_failuresBySource.TryGetValue(source, out var existing))
-            {
-                if (_failuresBySource.Count >= MaxTrackedFailureSources) return;
-                _failuresBySource[source] = (1, now);
-                return;
-            }
-
-            _failuresBySource[source] = now - existing.WindowStart > SourceFailureWindow
-                ? (1, now)
-                : (existing.Count + 1, existing.WindowStart);
-        }
-    }
-
-    private void PurgeExpiredSourceFailuresLocked(DateTime now)
-    {
-        foreach (var entry in _failuresBySource)
-        {
-            if (now - entry.Value.WindowStart > SourceFailureWindow)
-                _failuresBySource.TryRemove(entry.Key, out _);
-        }
-    }
+    internal void RecordSourceFailure(string source, string? deviceIdentity = null) => _throttleStore.RecordFailure(source, deviceIdentity);
 
     private static (PendingPairing, HandshakeResponse, byte[]) RejectPairing(
         string winDeviceId, string winDeviceName, string winSpkiBase64, string winCapabilities,
@@ -778,8 +842,9 @@ public sealed class PairingManager
                     uint activeSession = WTSGetActiveConsoleSessionId();
                     if (activeSession != 0xFFFFFFFF)
                     {
+                        string safeDisplayName = SanitizeUiDisplayName(phoneDisplayName);
                         string title = "Tether — Device Pairing";
-                        string message = $"Pairing Request from {phoneDisplayName}\n\nEnter this 6-digit PIN on your phone:\n\n      {pin}      \n";
+                        string message = $"Pairing Request from {safeDisplayName}\n\nEnter this 6-digit PIN on your phone:\n\n      {pin}      \n";
                         WTSSendMessage(
                             IntPtr.Zero,
                             activeSession,
@@ -803,5 +868,12 @@ public sealed class PairingManager
                 _logger.Warning($"Failed to show secure pairing dialog: {ex.Message}");
             }
         });
+    }
+
+    private static string SanitizeUiDisplayName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "Unknown Device";
+        string cleaned = new string(name.Where(c => !char.IsControl(c)).Take(64).ToArray()).Trim();
+        return cleaned.Length == 0 ? "Unknown Device" : cleaned;
     }
 }

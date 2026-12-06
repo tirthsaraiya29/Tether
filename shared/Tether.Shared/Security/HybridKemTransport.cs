@@ -11,29 +11,35 @@ using Org.BouncyCastle.Security;
 namespace Tether.Shared.Security;
 
 /// <summary>
-/// Hybrid X25519 + ML-KEM-768 key establishment and AES-256-GCM frame protection.
+/// Hybrid X25519 + ML-KEM-1024 key establishment and AES-256-GCM frame protection.
 /// </summary>
 public static class HybridKemExchange
 {
     public const int X25519KeyBytes = 32;
-    public const int MlKem768PublicKeyBytes = 1184;
-    public const int MlKem768CiphertextBytes = 1088;
+    public const int MlKem1024PublicKeyBytes = 1568;
+    public const int MlKem1024CiphertextBytes = 1568;
 
-    private static readonly byte[] SaltDomain = Encoding.UTF8.GetBytes("Tether-Hybrid-X25519-MLKEM768-SHA512-v2");
-    private static readonly byte[] InfoBytes = Encoding.UTF8.GetBytes("Tether-Hybrid-Session-Keys-SHA512-v2");
+    private static readonly byte[] SaltDomain = Encoding.UTF8.GetBytes("Tether-Hybrid-X25519-MLKEM1024-SHA512-v2");
+    private static readonly byte[] InfoBytes = Encoding.UTF8.GetBytes("Tether-Hybrid-Session-Keys-SHA512-v3");
+    private static readonly byte[] ZeroX25519Secret = new byte[X25519KeyBytes];
 
     public static (string ServerX25519PubB64, string MlKemCiphertextB64, HybridSessionCipher Cipher) ServerEncapsulate(
         string clientX25519PubB64,
-        string clientMlKem768PubB64,
+        string clientMlKem1024PubB64,
         byte[] hostSpkiDer,
         byte[] phoneSpkiDer)
     {
+        ArgumentNullException.ThrowIfNull(hostSpkiDer);
+        ArgumentNullException.ThrowIfNull(phoneSpkiDer);
+        if (hostSpkiDer.Length is 0 or > 4096 || phoneSpkiDer.Length is 0 or > 4096)
+            throw new CryptographicException("Hybrid KEM identity SPKI is outside protocol limits.");
+
         byte[] clientX25519Bytes = Convert.FromBase64String(clientX25519PubB64);
-        byte[] clientMlKemBytes = Convert.FromBase64String(clientMlKem768PubB64);
+        byte[] clientMlKemBytes = Convert.FromBase64String(clientMlKem1024PubB64);
         if (clientX25519Bytes.Length != X25519KeyBytes)
             throw new CryptographicException($"Invalid X25519 public key length: {clientX25519Bytes.Length}");
-        if (clientMlKemBytes.Length != MlKem768PublicKeyBytes)
-            throw new CryptographicException($"Invalid ML-KEM-768 public key length: {clientMlKemBytes.Length}");
+        if (clientMlKemBytes.Length != MlKem1024PublicKeyBytes)
+            throw new CryptographicException($"Invalid ML-KEM-1024 public key length: {clientMlKemBytes.Length}");
 
         var rng = new SecureRandom();
         var xGen = new X25519KeyPairGenerator();
@@ -56,12 +62,23 @@ public static class HybridKemExchange
             var clientXPub = new X25519PublicKeyParameters(clientX25519Bytes, 0);
             var agreement = new X25519Agreement();
             agreement.Init(serverXPriv);
-            agreement.CalculateAgreement(clientXPub, x25519Shared, 0);
+            try
+            {
+                agreement.CalculateAgreement(clientXPub, x25519Shared, 0);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new CryptographicException("X25519 agreement rejected an invalid or low-order public key.", ex);
+            }
+            // RFC 7748 requires rejecting the all-zero shared secret. Accepting it would
+            // allow low-order public inputs to collapse the classical contribution.
+            if (CryptographicOperations.FixedTimeEquals(x25519Shared, ZeroX25519Secret))
+                throw new CryptographicException("X25519 produced an all-zero shared secret.");
 
-            var clientMlKemPub = MLKemPublicKeyParameters.FromEncoding(MLKemParameters.ml_kem_768, clientMlKemBytes);
-            var kemEncap = new MLKemEncapsulator(MLKemParameters.ml_kem_768);
+            var clientMlKemPub = MLKemPublicKeyParameters.FromEncoding(MLKemParameters.ml_kem_1024, clientMlKemBytes);
+            var kemEncap = new MLKemEncapsulator(MLKemParameters.ml_kem_1024);
             kemEncap.Init(clientMlKemPub);
-            byte[] mlKemCt = new byte[MlKem768CiphertextBytes];
+            byte[] mlKemCt = new byte[MlKem1024CiphertextBytes];
             mlKemShared = new byte[32];
             kemEncap.Encapsulate(mlKemCt, 0, mlKemCt.Length, mlKemShared, 0, mlKemShared.Length);
 
@@ -70,9 +87,9 @@ public static class HybridKemExchange
 
             using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA512))
             {
-                sha.AppendData(SaltDomain);
-                sha.AppendData(hostSpkiDer);
-                sha.AppendData(phoneSpkiDer);
+                AppendLengthPrefixed(sha, SaltDomain);
+                AppendLengthPrefixed(sha, hostSpkiDer);
+                AppendLengthPrefixed(sha, phoneSpkiDer);
                 salt = sha.GetHashAndReset();
             }
 
@@ -94,6 +111,14 @@ public static class HybridKemExchange
             CryptographicOperations.ZeroMemory(s2cKey);
             CryptographicOperations.ZeroMemory(serverXPrivEncoded);
         }
+    }
+
+    private static void AppendLengthPrefixed(IncrementalHash hash, byte[] value)
+    {
+        Span<byte> length = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(length, checked((uint)value.Length));
+        hash.AppendData(length);
+        hash.AppendData(value);
     }
 }
 

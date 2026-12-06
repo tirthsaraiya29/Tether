@@ -14,6 +14,16 @@ public class SafeCredentialProviderRestorationTests
 {
     private readonly TestLogger _logger = new();
 
+    private WindowsRegistryPanicStore CreateRegistryPanicStore(string testKey) =>
+        new WindowsRegistryPanicStore(
+            _logger,
+            Registry.CurrentUser,
+            testKey,
+            FallbackCredentialTestProtector.Wrap,
+            FallbackCredentialTestProtector.Unwrap,
+            blob => blob.Length >= 4 && blob[0] == (byte)'T' && blob[1] == (byte)'S' &&
+                    blob[2] == (byte)'T' && blob[3] == (byte)'1');
+
     private readonly Guid _provA = Guid.NewGuid();
     private readonly Guid _provB = Guid.NewGuid();
     private readonly Guid _provC = Guid.NewGuid();
@@ -779,7 +789,7 @@ public class SafeCredentialProviderRestorationTests
 
         try
         {
-            var store = new WindowsRegistryPanicStore(_logger, Registry.CurrentUser, testKey);
+            var store = CreateRegistryPanicStore(testKey);
             var manager = new SafeCredentialFilterManager(_logger, store);
 
             var providers = new[] { _provA, _tetherProv };
@@ -819,7 +829,7 @@ public class SafeCredentialProviderRestorationTests
 
         try
         {
-            var store = new WindowsRegistryPanicStore(_logger, Registry.CurrentUser, testKey);
+            var store = CreateRegistryPanicStore(testKey);
             var manager = new SafeCredentialFilterManager(_logger, store);
 
             manager.ActivatePanicLock("sess-malformed-active");
@@ -857,7 +867,7 @@ public class SafeCredentialProviderRestorationTests
 
         try
         {
-            var store = new WindowsRegistryPanicStore(_logger, Registry.CurrentUser, testKey);
+            var store = CreateRegistryPanicStore(testKey);
             var manager = new SafeCredentialFilterManager(_logger, store);
 
             manager.ActivatePanicLock("sess-partial-write");
@@ -893,7 +903,7 @@ public class SafeCredentialProviderRestorationTests
 
         try
         {
-            var store = new WindowsRegistryPanicStore(_logger, Registry.CurrentUser, testKey);
+            var store = CreateRegistryPanicStore(testKey);
             var manager = new SafeCredentialFilterManager(_logger, store);
 
             manager.ActivatePanicLock("sess-native-restore");
@@ -943,7 +953,7 @@ public class SafeCredentialProviderRestorationTests
 
         try
         {
-            var store = new WindowsRegistryPanicStore(_logger, Registry.CurrentUser, testKey);
+            var store = CreateRegistryPanicStore(testKey);
             var manager = new SafeCredentialFilterManager(_logger, store);
 
             manager.ActivatePanicLock("sess-resurrect");

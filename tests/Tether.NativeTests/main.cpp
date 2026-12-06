@@ -649,26 +649,53 @@ static void Test_IndependentDenial_PreservedDuringRestore()
     pFilter->Release();
 }
 
-static std::vector<BYTE> CreateTestFallbackAuthPayload(const wchar_t* credential, DWORD type, DWORD iterations = 1000)
+static std::vector<BYTE> CreateTestFallbackAuthPayload(const wchar_t* credential, DWORD type, DWORD iterations = 600000)
+{
+    std::vector<BYTE> payload(91, 0);
+    payload[0] = 'T'; payload[1] = 'M'; payload[2] = 'A'; payload[3] = '2';
+    payload[4] = static_cast<BYTE>(type);
+    payload[5] = 16;
+    for (int i = 0; i < 16; ++i) payload[6 + i] = static_cast<BYTE>(i + 42);
+    memcpy(payload.data() + 22, &iterations, sizeof(iterations));
+    payload[26] = 64;
+
+    int cbUtf8 = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, credential, -1, nullptr, 0, nullptr, nullptr);
+    std::vector<char> utf8(static_cast<size_t>(cbUtf8), 0);
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, credential, -1, utf8.data(), cbUtf8, nullptr, nullptr);
+
+    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    NTSTATUS st = BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA512_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+    TEST_ASSERT(BCRYPT_SUCCESS(st));
+    st = BCryptDeriveKeyPBKDF2(hAlg, reinterpret_cast<PUCHAR>(utf8.data()), cbUtf8 - 1,
+        payload.data() + 6, 16, iterations, payload.data() + 27, 64, 0);
+    TEST_ASSERT(BCRYPT_SUCCESS(st));
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    SecureZeroMemory(utf8.data(), utf8.size());
+    return payload;
+}
+
+static std::vector<BYTE> CreateLegacyTestFallbackAuthPayload(const wchar_t* credential, DWORD type, DWORD iterations = 100000)
 {
     std::vector<BYTE> payload(59, 0);
     payload[0] = 'T'; payload[1] = 'M'; payload[2] = 'A'; payload[3] = 'P';
     payload[4] = static_cast<BYTE>(type);
     payload[5] = 16;
     for (int i = 0; i < 16; ++i) payload[6 + i] = static_cast<BYTE>(i + 42);
-    *reinterpret_cast<DWORD*>(&payload[22]) = iterations;
+    memcpy(payload.data() + 22, &iterations, sizeof(iterations));
     payload[26] = 32;
 
-    int cbUtf8 = WideCharToMultiByte(CP_UTF8, 0, credential, -1, nullptr, 0, nullptr, nullptr);
-    std::vector<char> utf8(cbUtf8);
-    WideCharToMultiByte(CP_UTF8, 0, credential, -1, utf8.data(), cbUtf8, nullptr, nullptr);
+    int cbUtf8 = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, credential, -1, nullptr, 0, nullptr, nullptr);
+    std::vector<char> utf8(static_cast<size_t>(cbUtf8), 0);
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, credential, -1, utf8.data(), cbUtf8, nullptr, nullptr);
 
     BCRYPT_ALG_HANDLE hAlg = nullptr;
     NTSTATUS st = BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
     TEST_ASSERT(BCRYPT_SUCCESS(st));
-    st = BCryptDeriveKeyPBKDF2(hAlg, reinterpret_cast<PUCHAR>(utf8.data()), cbUtf8 - 1, payload.data() + 6, 16, iterations, payload.data() + 27, 32, 0);
+    st = BCryptDeriveKeyPBKDF2(hAlg, reinterpret_cast<PUCHAR>(utf8.data()), cbUtf8 - 1,
+        payload.data() + 6, 16, iterations, payload.data() + 27, 32, 0);
     TEST_ASSERT(BCRYPT_SUCCESS(st));
     BCryptCloseAlgorithmProvider(hAlg, 0);
+    SecureZeroMemory(utf8.data(), utf8.size());
     return payload;
 }
 
@@ -678,14 +705,17 @@ static void Test_VerifyFallbackCredentialPBKDF2_Validation()
     TEST_ASSERT(VerifyFallbackCredentialPBKDF2(L"98421376", pinPayload.data(), static_cast<DWORD>(pinPayload.size()), TAM_FALLBACK_PIN) == true);
     TEST_ASSERT(VerifyFallbackCredentialPBKDF2(L"98421377", pinPayload.data(), static_cast<DWORD>(pinPayload.size()), TAM_FALLBACK_PIN) == false);
 
-    // Verify backward compatibility wrapper
+    // The compatibility alias uses the same versioned verifier format.
     TEST_ASSERT(VerifyMasterCredentialPBKDF2(L"98421376", pinPayload.data(), static_cast<DWORD>(pinPayload.size()), TAM_MASTER_PIN) == true);
 
     auto pwdPayload = CreateTestFallbackAuthPayload(L"P@ssw0rd!Secure2026", TAM_FALLBACK_PASSWORD);
     TEST_ASSERT(VerifyFallbackCredentialPBKDF2(L"P@ssw0rd!Secure2026", pwdPayload.data(), static_cast<DWORD>(pwdPayload.size()), TAM_FALLBACK_PASSWORD) == true);
     TEST_ASSERT(VerifyFallbackCredentialPBKDF2(L"P@ssw0rd!Secure2027", pwdPayload.data(), static_cast<DWORD>(pwdPayload.size()), TAM_FALLBACK_PASSWORD) == false);
-
     TEST_ASSERT(VerifyFallbackCredentialPBKDF2(L"98421376", pinPayload.data(), static_cast<DWORD>(pinPayload.size()), TAM_FALLBACK_PASSWORD) == false);
+
+    // Legacy SHA-256 verifiers remain readable only for the DPAPI-to-TPM migration path.
+    auto legacyPayload = CreateLegacyTestFallbackAuthPayload(L"98421376", TAM_FALLBACK_PIN);
+    TEST_ASSERT(VerifyFallbackCredentialPBKDF2(L"98421376", legacyPayload.data(), static_cast<DWORD>(legacyPayload.size()), TAM_FALLBACK_PIN) == true);
 
     auto corrupted = pinPayload;
     corrupted[0] = 'X';
@@ -693,7 +723,6 @@ static void Test_VerifyFallbackCredentialPBKDF2_Validation()
     TEST_ASSERT(VerifyFallbackCredentialPBKDF2(L"98421376", pinPayload.data(), 58, TAM_FALLBACK_PIN) == false);
     TEST_ASSERT(VerifyFallbackCredentialPBKDF2(nullptr, pinPayload.data(), static_cast<DWORD>(pinPayload.size()), TAM_FALLBACK_PIN) == false);
 }
-
 static void Test_CredentialProvider_ComboBox_And_FieldSwitching()
 {
     CTetherCredential* pCred = new (std::nothrow) CTetherCredential();

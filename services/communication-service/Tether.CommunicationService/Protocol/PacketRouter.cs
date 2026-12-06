@@ -14,6 +14,7 @@ using Tether.Shared.Events;
 using Tether.Shared.Logging;
 using Tether.PanicEngine;
 using Tether.CommunicationService.Security;
+using Tether.Shared.Security;
 
 namespace Tether.CommunicationService.Protocol;
 
@@ -30,8 +31,25 @@ public sealed class PacketRouter
     private readonly UnlockAuthorizationService _unlockAuthorization;
     private readonly DeviceManager? _deviceManager;
     private readonly TetherSecurityAudit? _audit;
+    private readonly AttestationChallengeStore _attestationChallenges = new();
     private readonly ConcurrentDictionary<string, ReplayGuard> _deviceReplayGuards = new(StringComparer.OrdinalIgnoreCase);
     private const int MaxDeviceReplayGuards = 512;
+
+    public bool RequireRemoteAttestation { get; set; } = true;
+    private AndroidAttestationPolicy? _attestationPolicyOverride;
+    public AndroidAttestationPolicy AttestationPolicy
+    {
+        // Refresh the cached Google status list when its HTTP cache window expires.
+        // Tests and managed deployments may still inject an explicit policy override.
+        get => _attestationPolicyOverride ?? AndroidAttestationPolicy.LoadFromEnvironment();
+        set => _attestationPolicyOverride = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    private bool IsAttestationSatisfiedForSensitiveOp(TetherSession session)
+    {
+        if (session.Attestation.HasFailed) return false;
+        return !RequireRemoteAttestation || session.Attestation.IsCurrentlyValid();
+    }
 
     public PacketRouter(
         ITetherLogger logger,
@@ -142,7 +160,11 @@ public sealed class PacketRouter
                 string enrollReason = "Unlock key enrollment requires a paired device";
                 bool enrolled = false;
 
-                if (device.TrustState == DeviceTrustState.Paired && _deviceManager != null)
+                if (!IsAttestationSatisfiedForSensitiveOp(session))
+                {
+                    enrollReason = "Remote hardware attestation is required before enrolling biometric unlock";
+                }
+                else if (device.TrustState == DeviceTrustState.Paired && _deviceManager != null)
                 {
                     string unlockSpki = doc.RootElement.TryGetProperty("unlockPublicKey", out var upProp)
                         ? (upProp.GetString() ?? "")
@@ -274,6 +296,12 @@ public sealed class PacketRouter
 
             case "FILE_TRANSFER_TOKEN_REQUEST":
                 _logger.Info($"PacketRouter: Received FILE_TRANSFER_TOKEN_REQUEST from '{device.DisplayName}'. Generating token for fingerprint '{device.Fingerprint}'.");
+                if (!IsAttestationSatisfiedForSensitiveOp(session))
+                {
+                    _logger.Warning($"PacketRouter: Device '{device.DisplayName}' denied file transfer token (remote attestation required or failed).");
+                    await session.WriteJsonFrameSafeAsync(new { type = "FILE_TRANSFER_TOKEN_RESPONSE", requestId = reqId, success = false, reason = "Remote hardware attestation required" }, ct);
+                    break;
+                }
                 if (!_capabilityManager.HasCapability(device, "FILES"))
                 {
                     _logger.Warning($"PacketRouter: Device '{device.DisplayName}' denied file transfer token (missing FILES capability).");
@@ -283,6 +311,67 @@ public sealed class PacketRouter
                 var token = _tokenStore.GenerateToken(TimeSpan.FromMinutes(60), device.Fingerprint, device.Capabilities);
                 await session.WriteJsonFrameSafeAsync(new { type = "FILE_TRANSFER_TOKEN_RESPONSE", requestId = reqId, success = true, token = token, validForMinutes = 60 }, ct);
                 break;
+
+            case "ATTESTATION_CHALLENGE_REQUEST":
+            {
+                if (device.TrustState != DeviceTrustState.Paired && !session.HasPendingPairingCommit)
+                {
+                    await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = false, reason = "A paired device is required for remote attestation" }, ct);
+                    break;
+                }
+                byte[]? challenge = _attestationChallenges.IssueChallenge(device.Fingerprint);
+                if (challenge == null)
+                {
+                    await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = false, reason = "Attestation challenge capacity exhausted" }, ct);
+                    break;
+                }
+                await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = true, challenge = Convert.ToBase64String(challenge) }, ct);
+                break;
+            }
+
+            case "ATTESTATION_RESPONSE":
+            {
+                var result = VerifyRemoteAttestation(doc.RootElement, device.Fingerprint, device.PublicKeySpkiBase64);
+                session.Attestation.RecordResult(result);
+                if (!result.IsValid)
+                {
+                    session.CancelPendingPairing();
+                    _tokenStore.RevokeTokensForDevice(device.Fingerprint);
+                    _logger.Warning($"PacketRouter: Remote attestation failed for '{device.DisplayName}': {result.Reason}");
+                    _audit?.AttestationFailed(device.Fingerprint, "attestation_verification_failed");
+                }
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "ATTESTATION_RESULT",
+                    requestId = reqId,
+                    success = result.IsValid,
+                    reason = result.Reason,
+                    securityLevel = result.AttestationSecurityLevel.ToString()
+                }, ct);
+
+                // Android persists both host identity keys and then acknowledges the
+                // pairing commit. Do not send unsolicited frames before that acknowledgement.
+                break;
+            }
+
+            case "PAIRING_COMMIT_ACK":
+            {
+                bool committed = session.HasPendingPairingCommit &&
+                                 session.Attestation.IsCurrentlyValid() &&
+                                 session.CommitPendingPairing();
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "PAIRING_COMMIT_RESULT",
+                    requestId = reqId,
+                    success = committed,
+                    reason = committed ? "OK" : "Pairing commit rejected"
+                }, ct);
+                if (committed)
+                    await session.SendInitialLaptopStateAsync(ct);
+                else
+                    session.CancelPendingPairing();
+                break;
+            }
 
             case "FS_LIST_RESULT":
             case "FS_DOWNLOAD_RESULT":
@@ -296,6 +385,11 @@ public sealed class PacketRouter
             case "TERMINAL_INPUT":
             case "TERMINAL_CLOSE":
             case "TERMINAL_LIST":
+                if (!IsAttestationSatisfiedForSensitiveOp(session))
+                {
+                    await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Remote hardware attestation required" }, ct);
+                    return;
+                }
                 if (!_capabilityManager.CanDeviceExecuteCommand(device, "terminal_input"))
                 {
                     await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Terminal capability required" }, ct);
@@ -613,9 +707,10 @@ public sealed class PacketRouter
     }
 
     private static bool IsProtectedFrame(string type) =>
-        // The challenge request shares its requestId with the subsequent command; recording it
-        // here would make the legitimate command look like a replay. It has no side effects.
-        type is not ("PING" or "PONG" or "HANDSHAKE_PROOF" or "HANDSHAKE_VERIFIED" or "UNLOCK_CHALLENGE_REQUEST");
+        // Multi-frame challenge protocols correlate their response with the original requestId.
+        // Their one-time challenge stores provide replay protection for the response itself.
+        type is not ("PING" or "PONG" or "HANDSHAKE_PROOF" or "HANDSHAKE_VERIFIED" or
+                     "UNLOCK_CHALLENGE_REQUEST" or "ATTESTATION_RESPONSE");
 
     private async Task HandleCommandAsync(JsonDocument doc, TetherSession session, TetherDevice device, Stream stream, CancellationToken ct)
     {
@@ -669,6 +764,21 @@ public sealed class PacketRouter
                 confirmedCommand = cmd.Command,
                 success = false,
                 reason = "Capability check failed"
+            }, ct);
+            return;
+        }
+
+        string? requiredCap = CapabilityManager.MapCommandToCapability(cmd.Command);
+        if (requiredCap is not (null or "MEDIA" or "NOTIFICATIONS") && !IsAttestationSatisfiedForSensitiveOp(session))
+        {
+            _logger.Warning($"PacketRouter: Remote attestation check failed for sensitive command '{cmd.Command}' from '{device.DisplayName}'.");
+            await session.WriteJsonFrameSafeAsync(new
+            {
+                type = "CONFIRM_COMMAND",
+                requestId = cmd.RequestId,
+                confirmedCommand = cmd.Command,
+                success = false,
+                reason = "Remote hardware attestation required"
             }, ct);
             return;
         }
@@ -758,6 +868,8 @@ public sealed class PacketRouter
                     cmd.UnlockProof,
                     cmd.Timestamp,
                     device.UnlockPublicKeySpkiBase64,
+                    device.PqcPublicKeyBase64,
+                    cmd.PqcUnlockProof,
                     out unlockReason,
                     identityPublicKeySpkiBase64: device.PublicKeySpkiBase64);
             }
@@ -871,5 +983,39 @@ public sealed class PacketRouter
             isMuted = HardwareExecutor.GetSystemMuteInUserSession(_logger),
             brightnessLevel = currentBri
         }, ct);
+    }
+
+    private AndroidAttestationResult VerifyRemoteAttestation(JsonElement root, string deviceFingerprint, string deviceSpkiBase64)
+    {
+        try
+        {
+            string challengeB64 = root.TryGetProperty("challenge", out var cProp) ? (cProp.GetString() ?? "") : "";
+            string sigB64 = root.TryGetProperty("signature", out var sProp) ? (sProp.GetString() ?? "") : "";
+            if (string.IsNullOrWhiteSpace(challengeB64) || string.IsNullOrWhiteSpace(sigB64) ||
+                !root.TryGetProperty("certificateChain", out var chainProp) || chainProp.ValueKind != JsonValueKind.Array)
+            {
+                return new AndroidAttestationResult(false, "Missing attestation payload fields", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+            }
+
+            byte[] challenge = Convert.FromBase64String(challengeB64);
+            if (!_attestationChallenges.TryConsumeChallenge(deviceFingerprint, challenge))
+            {
+                return new AndroidAttestationResult(false, "Invalid, expired, or replayed attestation challenge", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+            }
+
+            var chain = new System.Collections.Generic.List<byte[]>();
+            foreach (var elem in chainProp.EnumerateArray())
+            {
+                string? certB64 = elem.GetString();
+                if (!string.IsNullOrWhiteSpace(certB64)) chain.Add(Convert.FromBase64String(certB64));
+            }
+            byte[] sigDer = Convert.FromBase64String(sigB64);
+            byte[] spkiDer = Convert.FromBase64String(deviceSpkiBase64);
+            return AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, spkiDer, sigDer, AttestationPolicy);
+        }
+        catch (Exception ex)
+        {
+            return new AndroidAttestationResult(false, $"Malformed attestation payload: {ex.Message}", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+        }
     }
 }

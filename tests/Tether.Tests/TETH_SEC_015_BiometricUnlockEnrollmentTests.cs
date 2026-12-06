@@ -13,6 +13,7 @@ using Tether.CommunicationService.FileTransfer;
 using Tether.CommunicationService.Pairing;
 using Tether.CommunicationService.Protocol;
 using Tether.CommunicationService.Security;
+using Tether.Shared.Security;
 using Tether.CommunicationService.Sessions;
 using Tether.CommunicationService.Transport;
 using Tether.CommunicationService.Trust;
@@ -38,7 +39,16 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             DSASignatureFormat.Rfc3279DerSequence));
 
     private static string SignUnlock(ECDsa key, string deviceFp, string requestId, string challenge, long ts) =>
-        Sign(key, $"TETHER-UNLOCK-v2:{deviceFp}:{requestId}:{challenge}:{ts}");
+        Sign(key, $"TETHER-UNLOCK-v3-MLDSA87:{deviceFp}:{requestId}:{challenge}:{ts}");
+
+    private static readonly byte[] PqcSeed = MlDsa87Signature.GenerateSeed();
+    private static readonly string PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(PqcSeed));
+    private static string SignPqc(string deviceFp, string requestId, string challenge, long ts)
+    {
+        byte[] transcript = Encoding.UTF8.GetBytes($"TETHER-UNLOCK-v3-MLDSA87:{deviceFp}:{requestId}:{challenge}:{ts}");
+        try { return Convert.ToBase64String(MlDsa87Signature.Sign(PqcSeed, transcript)); }
+        finally { CryptographicOperations.ZeroMemory(transcript); }
+    }
 
     private static byte[] TestWrap(byte[] plaintext)
     {
@@ -63,7 +73,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         Assert.True(service.TryAuthorize(SessionId, "AA:BB:CC", RequestId, challenge,
-            SignUnlock(unlock, "AA:BB:CC", RequestId, challenge, ts), ts, unlockSpki, out string reason,
+            SignUnlock(unlock, "AA:BB:CC", RequestId, challenge, ts), ts, unlockSpki, PqcPublicKeyBase64, SignPqc("AA:BB:CC", RequestId, challenge, ts), out string reason,
             identityPublicKeySpkiBase64: identitySpki), reason);
 
         identity.Dispose();
@@ -81,7 +91,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
 
         bool ok = service.TryAuthorize(SessionId, "AA:BB:CC", RequestId, challenge,
             SignUnlock(identity, "AA:BB:CC", RequestId, challenge, ts), ts, identitySpki,
-            out string reason, identityPublicKeySpkiBase64: identitySpki);
+            PqcPublicKeyBase64, SignPqc("AA:BB:CC", RequestId, challenge, ts), out string reason, identityPublicKeySpkiBase64: identitySpki);
 
         Assert.False(ok);
         Assert.Contains("identity key", reason, StringComparison.OrdinalIgnoreCase);
@@ -100,9 +110,9 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         string proof = SignUnlock(unlock, "AA:BB:CC", RequestId, challenge, ts);
 
         Assert.False(service.TryAuthorize(SessionId, "AA:BB:CC", RequestId, challenge, proof, ts, "",
-            out _, identityPublicKeySpkiBase64: identitySpki));
+            PqcPublicKeyBase64, SignPqc("AA:BB:CC", RequestId, challenge, ts), out _, identityPublicKeySpkiBase64: identitySpki));
         Assert.False(service.TryAuthorize(SessionId, "AA:BB:CC", RequestId, challenge, proof, ts, "bm90LWEta2V5",
-            out _, identityPublicKeySpkiBase64: identitySpki));
+            PqcPublicKeyBase64, SignPqc("AA:BB:CC", RequestId, challenge, ts), out _, identityPublicKeySpkiBase64: identitySpki));
 
         identity.Dispose();
         unlock.Dispose();
@@ -152,7 +162,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             var (attacker, _) = CreateKey();
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string unlockSpki = fixture.UnlockSpki;
-            string transcript = $"TETHER-UNLOCK-ENROLL-v1:{fixture.Fingerprint}:{RequestId}:{unlockSpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{unlockSpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {
@@ -177,7 +187,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         try
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            string transcript = $"TETHER-UNLOCK-ENROLL-v1:{fixture.Fingerprint}:{RequestId}:{fixture.IdentitySpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.IdentitySpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {
@@ -201,7 +211,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         try
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            string transcript = $"TETHER-UNLOCK-ENROLL-v1:{fixture.Fingerprint}:{RequestId}:{fixture.UnlockSpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.UnlockSpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {
@@ -305,9 +315,13 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             var inputForwarder = new InputForwarder(logger);
             var sessionManager = new SessionManager(deviceManager, logger);
             var windowsIdentity = WindowsIdentity.CreateForTesting(logger);
-            var pairingManager = new PairingManager(eventBus, logger, windowsIdentity, deviceManager);
+            var pairingManager = new PairingManager(eventBus, logger, windowsIdentity, deviceManager, throttleStatePath: "");
             var router = new PacketRouter(logger, capManager, eventBus, tokenStore, inputForwarder,
                 adminManager: null!, sessionManager, deviceManager: deviceManager);
+            // This fixture tests biometric enrollment and unlock authorization, not the
+            // remote Android hardware-attestation exchange. Attestation verification is
+            // covered separately by TETH_SEC_019.
+            router.RequireRemoteAttestation = false;
 
             var session = new TetherSession(eventBus, logger, windowsIdentity, deviceManager,
                 sessionManager, pairingManager, router, inputForwarder);
