@@ -577,7 +577,15 @@ public sealed class TetherSession : IDisposable
 
                     if (string.Equals(frameType, "PAIRING_REJECTED", StringComparison.Ordinal))
                     {
-                        _pairingManager.CancelRequest(string.IsNullOrEmpty(reqId) ? currentRequestId : reqId);
+                        // A delayed rejection from a previous connection must never cancel
+                        // or terminate the current pairing attempt.
+                        if (!string.Equals(reqId, currentRequestId, StringComparison.Ordinal))
+                        {
+                            _logger.Warning($"TetherSession [{SessionId}]: Ignoring stale PAIRING_REJECTED for requestId '{reqId}'; current request is '{currentRequestId}'.");
+                            continue;
+                        }
+
+                        _pairingManager.CancelRequest(currentRequestId);
                         _logger.Info($"TetherSession [{SessionId}]: Pairing rejected by phone for requestId '{reqId}'.");
                         return false;
                     }
