@@ -631,24 +631,38 @@ class TetherPairingManager(
                 }
                 hostPqcProof.fill(0)
 
-                val storeSuccess = securityEngine.storePinnedKeySecurely(context, winEcPubKeyBytes)
-                if (!storeSuccess) {
-                    Log.e(TAG, "SECURITY ALERT: Failed to securely persist and verify pinned Windows key!")
-                    return PairingResult.Error("Failed to store trusted Windows identity key securely on device")
-                }
-
-                if (!securityEngine.storePinnedPqcKeySecurely(context, winPqcPubKeyBytes)) {
-                    return PairingResult.Error("Failed to securely store the trusted host ML-DSA-87 identity key")
-                }
-
                 pendingHybridCipher?.let {
                     transport.enableHybridSessionCipher(it)
                     pendingHybridCipher = null
                 }
                 val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
                 if (attestationFailure != null) {
-                    Log.e(TAG, "Remote hardware attestation was rejected after pairing; sensitive session access is denied.")
+                    Log.e(TAG, "Remote hardware attestation was rejected before pairing commit; sensitive session access is denied.")
                     return PairingResult.Error(attestationFailure)
+                }
+
+                // Persist both mutually authenticated host identities before the final commit.
+                val storeSuccess = securityEngine.storePinnedKeySecurely(context, winEcPubKeyBytes)
+                if (!storeSuccess) {
+                    Log.e(TAG, "SECURITY ALERT: Failed to securely persist and verify pinned Windows key!")
+                    return PairingResult.Error("Failed to store trusted Windows identity key securely on device")
+                }
+                if (!securityEngine.storePinnedPqcKeySecurely(context, winPqcPubKeyBytes)) {
+                    return PairingResult.Error("Failed to securely store the trusted host ML-DSA-87 identity key")
+                }
+
+                val commitAck = JSONObject().apply {
+                    put("type", "PAIRING_COMMIT_ACK")
+                    put("requestId", requestId)
+                }
+                transport.sendFrame(commitAck.toString().toByteArray(StandardCharsets.UTF_8))
+                val commitBytes = transport.readFrame()
+                    ?: return PairingResult.Error("The host closed the connection before confirming the pairing commit.")
+                val commitJson = JSONObject(String(commitBytes, StandardCharsets.UTF_8))
+                if (commitJson.optString("type") != "PAIRING_COMMIT_RESULT" ||
+                    commitJson.optString("requestId") != requestId ||
+                    !commitJson.optBoolean("success", false)) {
+                    return PairingResult.Error("The host did not commit the verified pairing.")
                 }
                 Log.i(TAG, "Successfully pinned Windows public key after $JPAKE_PROTOCOL_VERSION confirmation!")
 
