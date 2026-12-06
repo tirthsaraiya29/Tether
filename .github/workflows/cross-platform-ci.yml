@@ -582,10 +582,6 @@ jobs:
           fi
           grep -F "targetPackage" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.bypass"
           grep -F "targetClass" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.MainActivity"
-) { throw "Invalid Android release certificate fingerprint." }
-          "pin=$pin" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
-          "TETHER_ANDROID_SIGNING_CERT_SHA256=$pin" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
-          Remove-Item $keyPath, $certPath -Force
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
@@ -741,10 +737,6 @@ jobs:
           fi
           grep -F "targetPackage" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.bypass"
           grep -F "targetClass" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.MainActivity"
-) { throw "Invalid Android release certificate fingerprint." }
-          "pin=$pin" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
-          "TETHER_ANDROID_SIGNING_CERT_SHA256=$pin" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
-          Remove-Item $keyPath, $certPath -Force
 
       # windows-2025 runners do not guarantee MSBuild is on PATH for PowerShell.
       # Resolve the installed Visual Studio Build Tools explicitly before native builds.
@@ -895,10 +887,6 @@ jobs:
           fi
           grep -F "targetPackage" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.bypass"
           grep -F "targetClass" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.MainActivity"
-) { throw "Invalid Android release certificate fingerprint." }
-          "pin=$pin" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
-          "TETHER_ANDROID_SIGNING_CERT_SHA256=$pin" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
-          Remove-Item $keyPath, $certPath -Force
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
