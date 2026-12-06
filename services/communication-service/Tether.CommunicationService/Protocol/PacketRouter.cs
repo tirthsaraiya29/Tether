@@ -692,9 +692,10 @@ public sealed class PacketRouter
     }
 
     private static bool IsProtectedFrame(string type) =>
-        // The challenge request shares its requestId with the subsequent command; recording it
-        // here would make the legitimate command look like a replay. It has no side effects.
-        type is not ("PING" or "PONG" or "HANDSHAKE_PROOF" or "HANDSHAKE_VERIFIED" or "UNLOCK_CHALLENGE_REQUEST");
+        // Multi-frame challenge protocols correlate their response with the original requestId.
+        // Their one-time challenge stores provide replay protection for the response itself.
+        type is not ("PING" or "PONG" or "HANDSHAKE_PROOF" or "HANDSHAKE_VERIFIED" or
+                     "UNLOCK_CHALLENGE_REQUEST" or "ATTESTATION_RESPONSE");
 
     private async Task HandleCommandAsync(JsonDocument doc, TetherSession session, TetherDevice device, Stream stream, CancellationToken ct)
     {
