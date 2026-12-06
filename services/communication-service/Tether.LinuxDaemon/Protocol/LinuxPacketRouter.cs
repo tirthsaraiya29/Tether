@@ -36,8 +36,8 @@ public sealed class LinuxPacketRouter
     private readonly AttestationChallengeStore _attestationChallenges = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenUnlockEnrollments = new(StringComparer.Ordinal);
 
-    public bool RequireRemoteAttestation { get; set; }
-    public AndroidAttestationPolicy AttestationPolicy { get; set; } = new();
+    public bool RequireRemoteAttestation { get; set; } = true;
+    public AndroidAttestationPolicy AttestationPolicy { get; set; } = AndroidAttestationPolicy.LoadFromEnvironment();
 
     private bool IsAttestationSatisfiedForSensitiveOp(LinuxSession session)
     {
@@ -379,6 +379,24 @@ public sealed class LinuxPacketRouter
                         break;
                     }
 
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new ConfirmCommand
+                        {
+                            Type = "CONFIRM_COMMAND",
+                            RequestId = reqId,
+                            ConfirmedCommand = command,
+                            Success = false,
+                            Reason = "Remote hardware attestation required",
+                            ErrorCode = "ERR_ATTESTATION_REQUIRED",
+                            State = "REJECTED",
+                            VolumeLevel = -1,
+                            IsMuted = false,
+                            BrightnessLevel = -1
+                        }, ct);
+                        break;
+                    }
+
                     if (!IsRecognizedHardwareCommand(command))
                     {
                         _logger.Warning($"LinuxPacketRouter: Unsupported hardware command '{command}'.");
@@ -541,6 +559,11 @@ public sealed class LinuxPacketRouter
 
                 // Terminal Frames
                 case "TERMINAL_START":
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_START_RESPONSE", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
                     if (!HasCapability(session.Device, "TERMINAL"))
                     {
                         _logger.Warning($"LinuxPacketRouter: Rejected terminal request - device '{deviceId}' lacks TERMINAL capability.");
@@ -589,6 +612,11 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "TERMINAL_INPUT":
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_ERROR", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
                     if (!HasCapability(session.Device, "TERMINAL"))
                     {
                         await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_ERROR", requestId = reqId, success = false, reason = "Unauthorized: Device lacks TERMINAL capability", deviceId = deviceId }, ct);
@@ -601,6 +629,11 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "TERMINAL_CLOSE":
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_SESSION_CLOSED", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
                     if (!HasCapability(session.Device, "TERMINAL"))
                     {
                         await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_SESSION_CLOSED", requestId = reqId, success = false, reason = "Unauthorized: Device lacks TERMINAL capability", deviceId = deviceId }, ct);
@@ -620,6 +653,11 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "TERMINAL_LIST":
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_LIST_RESPONSE", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
                     if (!HasCapability(session.Device, "TERMINAL"))
                     {
                         await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_LIST_RESPONSE", requestId = reqId, sessions = Array.Empty<object>(), deviceId = deviceId }, ct);

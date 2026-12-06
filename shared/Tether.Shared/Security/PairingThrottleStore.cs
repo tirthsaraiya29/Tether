@@ -70,6 +70,7 @@ public sealed class PairingThrottleStore
 
         lock (_gate)
         {
+            using var processLock = AcquireProcessLockLocked();
             if (_stateCorrupted || _persistenceFailed) return true;
 
             if (!string.IsNullOrWhiteSpace(_stateFilePath))
@@ -112,7 +113,8 @@ public sealed class PairingThrottleStore
 
         lock (_gate)
         {
-            if (_stateCorrupted) return;
+            using var processLock = AcquireProcessLockLocked();
+            if (_stateCorrupted || _persistenceFailed) return;
 
             if (!string.IsNullOrWhiteSpace(_stateFilePath))
             {
@@ -155,6 +157,9 @@ public sealed class PairingThrottleStore
     {
         lock (_gate)
         {
+            using var processLock = AcquireProcessLockLocked();
+            if (_persistenceFailed) return;
+            _persistenceFailed = false;
             _entries.Clear();
             _globalCount = 0;
             _globalWindowStart = DateTimeOffset.MinValue;
@@ -239,7 +244,47 @@ public sealed class PairingThrottleStore
     {
         lock (_gate)
         {
+            using var processLock = AcquireProcessLockLocked();
+            if (_persistenceFailed)
+            {
+                _stateCorrupted = true;
+                return;
+            }
             LoadFromDiskLocked();
+        }
+    }
+
+    private FileStream? AcquireProcessLockLocked()
+    {
+        if (string.IsNullOrWhiteSpace(_stateFilePath)) return null;
+
+        try
+        {
+            string? directory = Path.GetDirectoryName(_stateFilePath);
+            if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+            string lockPath = _stateFilePath + ".lock";
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (true)
+            {
+                try
+                {
+                    var stream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.WriteThrough);
+                    if (OperatingSystem.IsLinux())
+                    {
+                        try { File.SetUnixFileMode(lockPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+                    }
+                    return stream;
+                }
+                catch (IOException) when (DateTime.UtcNow < deadline)
+                {
+                    Thread.Sleep(25);
+                }
+            }
+        }
+        catch
+        {
+            _persistenceFailed = true;
+            return null;
         }
     }
 

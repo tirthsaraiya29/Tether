@@ -36,7 +36,54 @@ public sealed record AndroidAttestationPolicy(
     IReadOnlySet<string>? RevokedSerialHexSet = null,
     bool RequireRevocationList = true,
     DateTimeOffset? RevocationListIssuedAtUtc = null,
-    TimeSpan? MaxRevocationListAge = null);
+    TimeSpan? MaxRevocationListAge = null)
+{
+    /// <summary>
+    /// Loads operator-provisioned Android attestation policy. Missing or invalid configuration
+    /// remains unavailable so the verifier rejects attestation instead of weakening policy.
+    /// </summary>
+    public static AndroidAttestationPolicy LoadFromEnvironment()
+    {
+        string[] pins = (Environment.GetEnvironmentVariable("TETHER_ANDROID_SIGNING_CERT_SHA256") ?? string.Empty)
+            .Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        IReadOnlySet<string>? revokedSerials = null;
+        DateTimeOffset? issuedAt = null;
+        string? revocationPath = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_FILE");
+        string? issuedAtText = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_ISSUED_AT_UTC");
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(revocationPath) && Path.IsPathFullyQualified(revocationPath))
+            {
+                var info = new FileInfo(revocationPath);
+                if (info.Exists && info.LinkTarget == null &&
+                    (info.Attributes & FileAttributes.ReparsePoint) == 0 && info.Length <= 4 * 1024 * 1024 &&
+                    DateTimeOffset.TryParse(
+                        issuedAtText,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                        out var parsedIssuedAt))
+                {
+                    string json = File.ReadAllText(revocationPath, Encoding.UTF8);
+                    revokedSerials = AndroidAttestationVerifier.ParseGoogleRevocationListJson(json);
+                    issuedAt = parsedIssuedAt;
+                }
+            }
+        }
+        catch
+        {
+            // Keep revocation state unavailable; RequireRevocationList makes verification fail closed.
+            revokedSerials = null;
+            issuedAt = null;
+        }
+
+        return new AndroidAttestationPolicy(
+            ExpectedSignatureSha256Hex: pins,
+            RevokedSerialHexSet: revokedSerials,
+            RevocationListIssuedAtUtc: issuedAt);
+    }
+}
 
 /// <summary>
 /// Thread-safe, per-session attestation state shared by Windows and Linux hosts.
