@@ -1577,6 +1577,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     }
 
     fun rejectPairing(requestId: String) {
+        if (requestId.isBlank() || pendingRequestId != requestId) {
+            Log.w(TAG, "Ignoring stale rejectPairing for reqId=${sanitizeLog(requestId)} (pending=${sanitizeLog(pendingRequestId)})")
+            return
+        }
         serviceScope.launch {
             val transport = activeTransport
             if ((transport != null) && transport.isConnected()) {
