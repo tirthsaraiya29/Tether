@@ -37,6 +37,7 @@ public sealed class PendingLinuxPairing
     public byte[] TranscriptHash { get; init; } = Array.Empty<byte>();
     public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
     public int FailedAttempts { get; set; }
+    public bool ConsentInProgress { get; set; }
     public object Gate { get; } = new();
     public string HostParticipantId { get; init; } = "";
     public string PhoneParticipantId { get; init; } = "";
@@ -52,7 +53,9 @@ public sealed record LinuxPairingCompletion(
     string HostProofBase64,
     PakeRound3Wire? ServerRound3,
     PakeRound1Wire? RetryRound1,
-    string HostPqcSignatureBase64 = "");
+    string HostPqcSignatureBase64 = "",
+    string ConsentStatus = "NONE",
+    string ConsentReason = "");
 
 public sealed class LinuxPairingManager
 {
@@ -67,13 +70,6 @@ public sealed class LinuxPairingManager
     public const int MaxTrackedFailureSources = 1024;
     public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
 
-    private static readonly string[] SafeCapabilities = { "MEDIA", "NOTIFICATIONS", "LOCK" };
-    private static readonly string[] SensitiveCapabilities =
-    {
-        "FILES", "APP_LAUNCH", "INPUT", "TERMINAL", "APP_MANAGEMENT",
-        "POWER_ELEVATED", "LINUX_ADMIN"
-    };
-
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private readonly IHostIdentity _identity;
@@ -82,6 +78,8 @@ public sealed class LinuxPairingManager
     private readonly ConcurrentDictionary<string, PendingLinuxPairing> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _pendingCreationGate = new();
     private readonly PairingThrottleStore _throttleStore;
+    internal Func<LinuxSessionInfo>? SessionInfoProviderForTesting { get; set; }
+    internal Func<string, IReadOnlyList<string>, LinuxSessionInfo, CancellationToken, Task<(IReadOnlyList<string> Approved, string Status, string Reason)>>? ConsentPromptHandlerForTesting { get; set; }
 
     public LinuxPairingManager(
         IEventBus eventBus,
@@ -355,13 +353,26 @@ public sealed class LinuxPairingManager
         PakeRound2Wire clientRound2,
         PakeRound3Wire? clientRound3,
         string phoneSignatureBase64,
-        string phonePqcSignatureBase64)
+        string phonePqcSignatureBase64) =>
+        CompletePakeAsync(requestId, clientRound2, clientRound3, phoneSignatureBase64, phonePqcSignatureBase64, CancellationToken.None)
+            .GetAwaiter().GetResult();
+
+    public async Task<LinuxPairingCompletion> CompletePakeAsync(
+        string requestId,
+        PakeRound2Wire clientRound2,
+        PakeRound3Wire? clientRound3,
+        string phoneSignatureBase64,
+        string phonePqcSignatureBase64,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(requestId) || clientRound2 == null)
             return Failure("Missing PAKE completion material", 0);
 
         if (!_pending.TryGetValue(requestId, out var pending))
             return Failure("Unknown or expired pairing request ID", 0);
+
+        byte[] authKey;
+        JPakeRound3Payload serverRound3;
 
         lock (pending.Gate)
         {
@@ -370,6 +381,9 @@ public sealed class LinuxPairingManager
                 RemovePending(requestId);
                 return Failure("Pairing request expired", 0);
             }
+
+            if (pending.ConsentInProgress)
+                return Failure("Pairing consent is already in progress for this request", 0);
 
             if (pending.Pake == null || pending.ServerRound2 == null)
                 return Failure("Pairing PAKE state is unavailable", Remaining(pending));
@@ -398,7 +412,6 @@ public sealed class LinuxPairingManager
             }
 
             BigInteger keyingMaterial;
-            JPakeRound3Payload serverRound3;
             try
             {
                 keyingMaterial = pending.Pake.CalculateKeyingMaterial();
@@ -410,7 +423,7 @@ public sealed class LinuxPairingManager
                 return WrongPinOrInvalidExchange(pending, requestId);
             }
 
-            byte[] authKey = PakeProtocol.DeriveAuthKey(
+            authKey = PakeProtocol.DeriveAuthKey(
                 keyingMaterial,
                 pending.TranscriptHash,
                 requestId,
@@ -462,10 +475,37 @@ public sealed class LinuxPairingManager
             }
             CryptographicOperations.ZeroMemory(pqcSignature);
 
-            // The phone must first complete PAKE and prove possession of its pinned key.
-            // Only then is the interactive desktop user asked to approve requested sensitive grants.
-            IReadOnlyList<string> approvedSensitive =
-                PromptForSensitiveCapabilities(pending.DisplayName, pending.RequestedCapabilities);
+            // Prevent duplicate/replayed PAKE finalizations while interactive consent runs without holding pending.Gate.
+            pending.ConsentInProgress = true;
+        }
+
+        IReadOnlyList<string> approvedSensitive = Array.Empty<string>();
+        string consentStatus = "NONE";
+        string consentReason = "";
+
+        try
+        {
+            if (pending.RequestedCapabilities.Length > 0)
+            {
+                (approvedSensitive, consentStatus, consentReason) =
+                    await PromptForSensitiveCapabilitiesAsync(pending.DisplayName, pending.RequestedCapabilities, ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            CryptographicOperations.ZeroMemory(authKey);
+            RemovePending(requestId);
+            return Failure("Pairing cancelled during permission approval", 0);
+        }
+
+        lock (pending.Gate)
+        {
+            if (ct.IsCancellationRequested || IsExpired(pending) || !_pending.ContainsKey(requestId))
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                RemovePending(requestId);
+                return Failure("Pairing expired or cancelled during permission approval", 0);
+            }
             string[] capabilities = ResolveGrantedCapabilities(pending.RequestedCapabilities, approvedSensitive).ToArray();
 
             _trustStore.AddOrUpdate(
@@ -496,11 +536,13 @@ public sealed class LinuxPairingManager
                     requestId,
                     fingerprint = pending.PhoneFingerprint,
                     displayName = pending.DisplayName,
-                    allowed = true
+                    allowed = true,
+                    consentStatus,
+                    consentReason
                 })
             });
 
-            _logger.Info($"LinuxPairingManager: Secure pairing completed for '{pending.DisplayName}' ({pending.PhoneFingerprint}).");
+            _logger.Info($"LinuxPairingManager: Secure pairing completed for '{pending.DisplayName}' ({pending.PhoneFingerprint}), consent={consentStatus}.");
             return new LinuxPairingCompletion(
                 true,
                 "OK",
@@ -508,7 +550,9 @@ public sealed class LinuxPairingManager
                 hostProofBase64,
                 PakeProtocol.ToWire(serverRound3),
                 null,
-                hostPqcProofBase64);
+                hostPqcProofBase64,
+                consentStatus,
+                consentReason);
         }
     }
 
@@ -590,7 +634,7 @@ public sealed class LinuxPairingManager
             DeviceName = hostDeviceName,
             PublicKey = hostSpkiBase64,
             Status = HandshakeStatus.PairingDenied,
-            Capabilities = hostCapabilities,
+            Capabilities = "",
             Pqc = false,
             Os = "linux",
             Reason = reason
@@ -598,60 +642,66 @@ public sealed class LinuxPairingManager
         return (new PendingLinuxPairing(), denied, JsonSerializer.SerializeToUtf8Bytes(denied));
     }
 
-    internal static IReadOnlyList<string> ParseRequestedSensitiveCapabilities(string? advertisedCapabilities)
-    {
-        if (string.IsNullOrWhiteSpace(advertisedCapabilities)) return Array.Empty<string>();
-        return advertisedCapabilities
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(value => SensitiveCapabilities.Contains(value, StringComparer.OrdinalIgnoreCase))
-            .Select(value => value.ToUpperInvariant())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-    }
+    internal static IReadOnlyList<string> ParseRequestedSensitiveCapabilities(string? advertisedCapabilities) =>
+        TetherCapabilities.ParseLinuxRequestedSensitive(advertisedCapabilities);
 
     internal static IReadOnlyList<string> ResolveGrantedCapabilities(
         IEnumerable<string> requestedCapabilities,
-        IEnumerable<string> approvedSensitive)
-    {
-        var requested = new HashSet<string>(requestedCapabilities, StringComparer.OrdinalIgnoreCase);
-        var approved = approvedSensitive
-            .Where(capability => requested.Contains(capability) &&
-                                 SensitiveCapabilities.Contains(capability, StringComparer.OrdinalIgnoreCase))
-            .Select(capability => capability.ToUpperInvariant());
+        IEnumerable<string> approvedSensitive) =>
+        TetherCapabilities.ResolveLinuxGranted(requestedCapabilities, approvedSensitive);
 
-        return SafeCapabilities
-            .Concat(approved)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-    }
+    private LinuxSessionInfo GetCurrentSessionInfo() =>
+        SessionInfoProviderForTesting?.Invoke() ?? PlatformDetection.GetActiveSessionInfo();
 
-    private IReadOnlyList<string> PromptForSensitiveCapabilities(
+    private async System.Threading.Tasks.Task<(IReadOnlyList<string> Approved, string Status, string Reason)> PromptForSensitiveCapabilitiesAsync(
         string phoneName,
-        IReadOnlyList<string> requestedCapabilities)
+        IReadOnlyList<string> requestedCapabilities,
+        CancellationToken ct)
     {
-        if (requestedCapabilities.Count == 0) return Array.Empty<string>();
+        if (requestedCapabilities.Count == 0)
+            return (Array.Empty<string>(), "NONE", "");
 
         try
         {
-            var session = PlatformDetection.GetActiveSessionInfo();
-            if (!PlatformDetection.IsSafeNonRootDesktopSession(session) ||
+            var initialSession = GetCurrentSessionInfo();
+            if (!PlatformDetection.IsSafeUnlockedDesktopSessionForConsent(initialSession) ||
                 (!PlatformDetection.IsRoot &&
-                 !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal)))
+                 !string.Equals(initialSession.UserName, Environment.UserName, StringComparison.Ordinal)))
             {
-                _logger.Warning("LinuxPairingManager: No verified interactive desktop session; all sensitive pairing grants are denied.");
-                return Array.Empty<string>();
+                string status = initialSession.IsLocked ? "SESSION_LOCKED" : "UNAVAILABLE_HEADLESS";
+                string reason = initialSession.IsLocked
+                    ? "Desktop session is locked; sensitive permissions were denied (granted safe capabilities only)."
+                    : "No active local graphical desktop session is available; sensitive permissions were denied (granted safe capabilities only).";
+                _logger.Warning($"LinuxPairingManager: {reason}");
+                return (Array.Empty<string>(), status, reason);
+            }
+
+            if (ConsentPromptHandlerForTesting != null)
+            {
+                var outcome = await ConsentPromptHandlerForTesting(phoneName, requestedCapabilities, initialSession, ct);
+                var afterTestSession = GetCurrentSessionInfo();
+                if (afterTestSession.SessionId != initialSession.SessionId ||
+                    afterTestSession.Uid != initialSession.Uid ||
+                    !PlatformDetection.IsSafeUnlockedDesktopSessionForConsent(afterTestSession))
+                {
+                    return (Array.Empty<string>(), "SESSION_CHANGED", "Active desktop session changed or locked during approval; sensitive permissions denied.");
+                }
+                return outcome;
             }
 
             string? zenity = new[] { "/usr/bin/zenity", "/bin/zenity" }.FirstOrDefault(File.Exists);
             string? kdialog = new[] { "/usr/bin/kdialog", "/bin/kdialog" }.FirstOrDefault(File.Exists);
             if (zenity == null && kdialog == null)
             {
-                _logger.Warning("LinuxPairingManager: No supported consent dialog is installed; all sensitive pairing grants are denied.");
-                return Array.Empty<string>();
+                const string reason = "No supported consent dialog (zenity or kdialog) is installed; sensitive permissions were denied (granted safe capabilities only).";
+                _logger.Warning($"LinuxPairingManager: {reason}");
+                return (Array.Empty<string>(), "UNAVAILABLE_NO_DIALOG", reason);
             }
 
             string safePhoneName = new string((phoneName ?? "Unknown device")
-                .Where(c => !char.IsControl(c)).Take(80).ToArray());
+                .Where(c => !char.IsControl(c) && c != '\0').Take(64).ToArray());
+            if (string.IsNullOrWhiteSpace(safePhoneName)) safePhoneName = "Unknown device";
+
             string requestedText = string.Join("\n", requestedCapabilities.Select(capability =>
                 $"• {capability}: {DescribeCapability(capability)}"));
             string title = "Tether — Permission Approval";
@@ -659,34 +709,62 @@ public sealed class LinuxPairingManager
                 $"Device: {safePhoneName}\n\nThe phone has completed secure pairing and requests these permissions:\n\n" +
                 $"{requestedText}\n\nGrant only the permissions you understand. Selecting No denies all of them.";
 
-            if (!RunConsentDialog(session, zenity, kdialog, title, message))
+            var (accepted, dialogStatus) = await RunConsentDialogAsync(initialSession, zenity, kdialog, title, message, ct);
+            var postDialogSession = GetCurrentSessionInfo();
+            if (postDialogSession.SessionId != initialSession.SessionId ||
+                postDialogSession.Uid != initialSession.Uid ||
+                !PlatformDetection.IsSafeUnlockedDesktopSessionForConsent(postDialogSession))
             {
-                _logger.Info($"LinuxPairingManager: User denied sensitive permissions requested by '{safePhoneName}'.");
-                return Array.Empty<string>();
+                _logger.Warning("LinuxPairingManager: Active desktop session changed or locked during consent; denying all sensitive grants.");
+                return (Array.Empty<string>(), "SESSION_CHANGED", "Active desktop session changed or locked during approval; sensitive permissions denied.");
+            }
+
+            if (!accepted)
+            {
+                string reason = dialogStatus == "TIMEOUT"
+                    ? "Permission approval timed out; sensitive permissions denied."
+                    : "User denied sensitive permissions.";
+                _logger.Info($"LinuxPairingManager: {reason} (device='{safePhoneName}').");
+                return (Array.Empty<string>(), dialogStatus, reason);
             }
 
             var approved = requestedCapabilities
-                .Where(capability => !capability.Equals("LINUX_ADMIN", StringComparison.OrdinalIgnoreCase))
+                .Where(capability => !capability.Equals(TetherCapabilities.LinuxAdmin, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
-            if (requestedCapabilities.Contains("LINUX_ADMIN", StringComparer.OrdinalIgnoreCase))
+            if (requestedCapabilities.Contains(TetherCapabilities.LinuxAdmin, StringComparer.OrdinalIgnoreCase))
             {
                 const string adminWarning =
                     "This grants the paired phone access to privileged Linux administration operations. " +
                     "It can change system settings, manage services, and perform elevated actions.\n\n" +
                     "Approve Linux administrator access?";
-                if (RunConsentDialog(session, zenity, kdialog, "Tether — Linux Administrator Access", adminWarning))
+                var (adminOk, adminStatus) = await RunConsentDialogAsync(initialSession, zenity, kdialog, "Tether — Linux Administrator Access", adminWarning, ct);
+                var postAdminSession = GetCurrentSessionInfo();
+                if (postAdminSession.SessionId != initialSession.SessionId ||
+                    postAdminSession.Uid != initialSession.Uid ||
+                    !PlatformDetection.IsSafeUnlockedDesktopSessionForConsent(postAdminSession))
                 {
-                    approved.Add("LINUX_ADMIN");
+                    _logger.Warning("LinuxPairingManager: Active desktop session changed or locked during admin consent; denying all sensitive grants.");
+                    return (Array.Empty<string>(), "SESSION_CHANGED", "Active desktop session changed or locked during admin approval; sensitive permissions denied.");
                 }
+                if (adminOk)
+                {
+                    approved.Add(TetherCapabilities.LinuxAdmin);
+                    return (approved, "GRANTED", "All requested permissions approved.");
+                }
+                return (approved, "PARTIAL", $"Standard permissions approved; LINUX_ADMIN was denied ({adminStatus}).");
             }
 
-            return approved;
+            return (approved, "GRANTED", "All requested permissions approved.");
+        }
+        catch (OperationCanceledException)
+        {
+            return (Array.Empty<string>(), "CANCELLED", "Pairing was cancelled during permission approval.");
         }
         catch (Exception ex)
         {
             _logger.Warning($"LinuxPairingManager: Sensitive capability approval failed closed: {ex.Message}");
-            return Array.Empty<string>();
+            return (Array.Empty<string>(), "FAILED", "Permission approval failed; sensitive permissions denied.");
         }
     }
 
@@ -702,15 +780,16 @@ public sealed class LinuxPairingManager
         _ => "Access an additional host capability"
     };
 
-    private static bool RunConsentDialog(
+    private static async System.Threading.Tasks.Task<(bool Accepted, string Status)> RunConsentDialogAsync(
         LinuxSessionInfo session,
         string? zenity,
         string? kdialog,
         string title,
-        string message)
+        string message,
+        CancellationToken ct)
     {
         string? tool = zenity ?? kdialog;
-        if (tool == null) return false;
+        if (tool == null) return (false, "UNAVAILABLE_NO_DIALOG");
 
         IReadOnlyList<string> args = zenity != null
             ? new[] { "--question", "--title", title, "--text", message, "--timeout=45" }
@@ -718,16 +797,27 @@ public sealed class LinuxPairingManager
 
         var psi = PlatformDetection.CreateSessionProcessInfo(tool, args, session);
         using var process = Process.Start(psi);
-        if (process == null) return false;
+        if (process == null) return (false, "FAILED");
 
-        if (!process.WaitForExit(45_000))
+        using var timeoutCts = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(46));
+
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch { }
-            try { process.WaitForExit(1_000); } catch { }
-            return false;
+            try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+            if (ct.IsCancellationRequested) throw;
+            return (false, "TIMEOUT");
         }
 
-        return process.ExitCode == 0;
+        if (process.ExitCode == 0) return (true, "GRANTED");
+        // zenity returns 5 on --timeout
+        if (zenity != null && process.ExitCode == 5) return (false, "TIMEOUT");
+        return (false, "DENIED");
     }
 
     private static byte[] ComputeServerProof(byte[] authKey, byte[] hostSpki, byte[] phoneSpki)
@@ -799,12 +889,12 @@ public sealed class LinuxPairingManager
                 string userHome = PlatformDetection.GetUserHomeDirectory(session.UserName) ?? $"/home/{session.UserName}";
 
                 bool isRoot = PlatformDetection.IsRoot;
-                bool shouldDropPrivileges = isRoot && PlatformDetection.IsSafeNonRootDesktopSession(session);
-                if (!session.IsActive || session.DisplayServer is not (DisplayServer.X11 or DisplayServer.Wayland) ||
+                bool shouldDropPrivileges = isRoot && PlatformDetection.IsSafeUnlockedDesktopSessionForConsent(session);
+                if (!PlatformDetection.IsSafeUnlockedDesktopSessionForConsent(session) ||
                     (isRoot && !shouldDropPrivileges) ||
                     (!isRoot && !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal)))
                 {
-                    _logger.Warning("LinuxPairingManager: No verified interactive desktop session is available; pairing code will not be written to logs or notifications.");
+                    _logger.Warning("LinuxPairingManager: No verified unlocked interactive desktop session is available; pairing code will not be written to logs or notifications.");
                     return;
                 }
 

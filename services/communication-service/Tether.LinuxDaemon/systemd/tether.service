@@ -21,6 +21,7 @@ ReadWritePaths=/var/lib/tether /run/tether /var/log/tether /home
 DeviceAllow=/dev/uinput rw
 DeviceAllow=char-input rw
 PrivateTmp=true
+BindReadOnlyPaths=-/tmp/.X11-unix
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

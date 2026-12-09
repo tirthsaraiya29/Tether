@@ -27,6 +27,8 @@ sealed class PairingResult {
         val peerFingerprint: String,
         val peerCapabilities: String = "",
         val peerOs: String = "windows",
+        val attestationSecurityLevel: String = "",
+        val attestationVerifiedAtMs: Long = 0L,
     ) : PairingResult()
 
     data class PairingPending(
@@ -178,7 +180,8 @@ class TetherPairingManager(
                 put("pqcPublicKey", phonePqcPublicKeyBase64)
                 put("nonce", Base64.encodeToString(clientNonce, Base64.NO_WRAP))
                 put("isPairingRequested", isUserInitiatedPairing || !isAlreadyPinned)
-                put("capabilities", "FILES,NOTIFICATIONS,MEDIA,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
+                put("capabilities", "FILES,NOTIFICATIONS,MEDIA,LOCK,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
+                put("capabilityVersion", TetherCapability.MODEL_VERSION)
                 put("pake", JPAKE_PROTOCOL_VERSION)
                 put("hybridX25519Pub", hybridKem.x25519PublicKeyBase64)
                 put("hybridMlKem1024Pub", hybridKem.mlKem1024PublicKeyBase64)
@@ -352,10 +355,10 @@ class TetherPairingManager(
                         transport.enableHybridSessionCipher(it)
                         localHybridCipher = null
                     }
-                    val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
-                    if (attestationFailure != null) {
+                    val attestationOutcome = performRemoteAttestation(transport, phonePubKeyBytes)
+                    if (attestationOutcome.error != null) {
                         Log.e(TAG, "Remote hardware attestation was rejected; sensitive session access is denied.")
-                        return PairingResult.Error(attestationFailure)
+                        return PairingResult.Error(attestationOutcome.error)
                     }
                     java.util.Arrays.fill(clientNonce, 0.toByte())
                     java.util.Arrays.fill(serverNonce, 0.toByte())
@@ -368,6 +371,8 @@ class TetherPairingManager(
                         peerFingerprint = winFingerprint,
                         peerCapabilities = winCapabilities,
                         peerOs = os,
+                        attestationSecurityLevel = attestationOutcome.securityLevel,
+                        attestationVerifiedAtMs = System.currentTimeMillis(),
                     )
                 }
 
@@ -635,10 +640,10 @@ class TetherPairingManager(
                     transport.enableHybridSessionCipher(it)
                     pendingHybridCipher = null
                 }
-                val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
-                if (attestationFailure != null) {
+                val attestationOutcome = performRemoteAttestation(transport, phonePubKeyBytes)
+                if (attestationOutcome.error != null) {
                     Log.e(TAG, "Remote hardware attestation was rejected before pairing commit; sensitive session access is denied.")
-                    return PairingResult.Error(attestationFailure)
+                    return PairingResult.Error(attestationOutcome.error)
                 }
 
                 // Persist both mutually authenticated host identities before the final commit.
@@ -676,6 +681,8 @@ class TetherPairingManager(
                     peerFingerprint = winFp,
                     peerCapabilities = winCaps,
                     peerOs = hostOs,
+                    attestationSecurityLevel = attestationOutcome.securityLevel,
+                    attestationVerifiedAtMs = System.currentTimeMillis(),
                 )
             }
         } catch (e: Exception) {
@@ -686,6 +693,8 @@ class TetherPairingManager(
         }
     }
 
+    private data class AttestationOutcome(val error: String?, val securityLevel: String = "")
+
     /**
      * Performs mandatory server-issued Android hardware attestation after the hybrid
      * application channel is active. Missing challenges, unsupported StrongBox, malformed
@@ -694,7 +703,7 @@ class TetherPairingManager(
     private fun performRemoteAttestation(
         transport: TetherTransport,
         deviceIdentitySpkiDer: ByteArray,
-    ): String? {
+    ): AttestationOutcome {
         var challenge: ByteArray? = null
         val requestId = java.util.UUID.randomUUID().toString()
         return try {
@@ -705,22 +714,22 @@ class TetherPairingManager(
             transport.sendFrame(request.toString().toByteArray(StandardCharsets.UTF_8))
 
             val challengeBytes = transport.readFrame()
-                ?: return "The host closed the connection before issuing an attestation challenge."
+                ?: return AttestationOutcome("The host closed the connection before issuing an attestation challenge.")
             val challengeJson = JSONObject(String(challengeBytes, StandardCharsets.UTF_8))
             if (challengeJson.optString("type") != "ATTESTATION_CHALLENGE" ||
                 challengeJson.optString("requestId") != requestId ||
                 !challengeJson.optBoolean("success", false)) {
-                return "The host did not issue a valid Android attestation challenge."
+                return AttestationOutcome("The host did not issue a valid Android attestation challenge.")
             }
 
             val issuedChallenge = try {
                 Base64.decode(challengeJson.optString("challenge", ""), Base64.NO_WRAP)
             } catch (_: IllegalArgumentException) {
-                return "The host supplied a malformed Android attestation challenge."
+                return AttestationOutcome("The host supplied a malformed Android attestation challenge.")
             }
             challenge = issuedChallenge
             if (issuedChallenge.size != 32) {
-                return "The host supplied an invalid-length Android attestation challenge."
+                return AttestationOutcome("The host supplied an invalid-length Android attestation challenge.")
             }
 
             val evidence = AndroidKeyAttestation.generateAttestationEvidence(issuedChallenge, deviceIdentitySpkiDer)
@@ -736,21 +745,22 @@ class TetherPairingManager(
             transport.sendFrame(response.toString().toByteArray(StandardCharsets.UTF_8))
 
             val resultBytes = transport.readFrame()
-                ?: return "The host closed the connection before confirming Android attestation."
+                ?: return AttestationOutcome("The host closed the connection before confirming Android attestation.")
             val resultJson = JSONObject(String(resultBytes, StandardCharsets.UTF_8))
             if (resultJson.optString("type") != "ATTESTATION_RESULT" ||
                 resultJson.optString("requestId") != requestId) {
-                return "The host returned an unexpected Android attestation response."
+                return AttestationOutcome("The host returned an unexpected Android attestation response.")
             }
             if (!resultJson.optBoolean("success", false)) {
                 val reason = sanitizeLog(resultJson.optString("reason", "Attestation verification failed"))
-                return "Android hardware attestation was rejected by the host: $reason"
+                return AttestationOutcome("Android hardware attestation was rejected by the host: $reason")
             }
-            Log.i(TAG, "Server verified Android hardware attestation (${sanitizeLog(resultJson.optString("securityLevel"))}).")
-            null
+            val level = sanitizeLog(resultJson.optString("securityLevel"))
+            Log.i(TAG, "Server verified Android hardware attestation ($level).")
+            AttestationOutcome(error = null, securityLevel = level)
         } catch (_: Exception) {
             Log.e(TAG, "Android hardware attestation could not be completed; refusing authenticated session.")
-            "Android hardware attestation could not be completed on this device."
+            AttestationOutcome("Android hardware attestation could not be completed on this device.")
         } finally {
             challenge?.fill(0)
         }

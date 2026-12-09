@@ -388,7 +388,7 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
     public async Task PrintersGet_ReturnsResponse_WhenAuthorized()
     {
         using var pipe = new MemoryStream();
-        var device = new LinuxDevice { DeviceId = "dev-admin-print", Capabilities = new List<string> { "ADMIN" } };
+        var device = new LinuxDevice { DeviceId = "dev-admin-print", Capabilities = new List<string> { "LINUX_ADMIN" } };
         using var session = CreateTestSession(pipe, device);
 
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"GET_PRINTERS\",\"requestId\":\"req_prn_1\"}");
@@ -408,7 +408,7 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         var device = new LinuxDevice
         {
             DeviceId = "dev-admin",
-            Capabilities = new List<string> { "ADMIN" }
+            Capabilities = new List<string> { "LINUX_ADMIN" }
         };
         using var session = CreateTestSession(pipe, device);
 
@@ -563,8 +563,13 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         byte[] frame = Encoding.UTF8.GetBytes("{\"type\":\"TOTALLY_UNKNOWN_COMMAND\",\"requestId\":\"r1\"}");
         await _router.RouteFrameAsync(frame, session, CancellationToken.None);
 
-        // No response frame is written for unknown types, and the router must not throw.
-        Assert.Equal(0, pipe.Length);
+        // Unknown frame types must return a structured ERR_UNSUPPORTED response without throwing.
+        pipe.Position = 0;
+        using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
+        Assert.NotNull(doc);
+        Assert.Equal("CONFIRM_ACTION", doc.RootElement.GetProperty("type").GetString());
+        Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("ERR_UNSUPPORTED", doc.RootElement.GetProperty("errorCode").GetString());
     }
 
     [Fact]

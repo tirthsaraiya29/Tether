@@ -181,6 +181,19 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private var alarmManager: AlarmManager? = null
     private var alarmPendingIntent: PendingIntent? = null
 
+    enum class AttestationState { PENDING, VALID, FAILED, EXPIRED }
+
+    private val attestationLock = Any()
+    @Volatile var attestationState: AttestationState = AttestationState.PENDING
+        private set
+    @Volatile var attestationSecurityLevel: String = ""
+        private set
+    @Volatile var attestationFailureReason: String = ""
+        private set
+    @Volatile private var attestationExpiresAtMs: Long = 0L
+    @Volatile private var pendingAttestationRequestId: String? = null
+    private var attestationRefreshJob: Job? = null
+
     private var reconnectJob: Job? = null
     private var reconnectAttempt = 0
 
@@ -1355,7 +1368,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         trustState = TrustState.PAIRED
                         currentState = TransportState.AUTHENTICATED
                         try { discoveryManager.stopDiscovery() } catch (_: Exception) {}
-                        capabilityManager.negotiateCapabilities(result.peerCapabilities.ifBlank { "" })
+                        capabilityManager.negotiateCapabilities(result.peerCapabilities, result.peerOs)
+                        recordVerifiedAttestation(result.attestationSecurityLevel, result.attestationVerifiedAtMs)
 
                         readyTransitionJob?.cancel()
                         readyTransitionJob = serviceScope.launch {
@@ -1364,8 +1378,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                 currentState = TransportState.READY
                                 dispatchCommand("volume_get")
                                 dispatchCommand("brightness_get")
-                                // Initiate StrongBox remote hardware attestation, then enroll unlock key.
-                                requestRemoteAttestation(transport)
+                                scheduleAttestationRefresh(transport)
                                 enrollUnlockKey()
                                 triggerFullSyncIfNeeded()
                             }
@@ -1525,7 +1538,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     trustState = TrustState.PAIRED
                     currentState = TransportState.AUTHENTICATED
                     try { discoveryManager.stopDiscovery() } catch (_: Exception) {}
-                    capabilityManager.negotiateCapabilities(result.peerCapabilities.ifBlank { "" })
+                    capabilityManager.negotiateCapabilities(result.peerCapabilities, result.peerOs)
+                    recordVerifiedAttestation(result.attestationSecurityLevel, result.attestationVerifiedAtMs)
 
                     readyTransitionJob?.cancel()
                     readyTransitionJob = serviceScope.launch {
@@ -1533,7 +1547,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         if (isActive && activeTransport?.generationId == transport.generationId && transport.isConnected()) {
                             currentState = TransportState.READY
                             dispatchCommand("volume_get")
-                            requestRemoteAttestation(transport)
+                            scheduleAttestationRefresh(transport)
                             enrollUnlockKey()
                         }
                     }
@@ -1715,24 +1729,48 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     }
                 }
             }
+            "CAPABILITIES_UPDATED" -> {
+                val updatedCaps = json.optString("capabilities", "")
+                val peerOs = connectedPeerOs.ifBlank { "windows" }
+                capabilityManager.negotiateCapabilities(updatedCaps, peerOs)
+                Log.i(TAG, "Updated negotiated capabilities from host (os=$peerOs): ${capabilityManager.getNegotiatedCapabilitiesString()}")
+                notifyStateToInterface()
+            }
             "ATTESTATION_RESULT" -> {
+                val expectedReqId = synchronized(attestationLock) {
+                    if (requestId.isBlank() || requestId != pendingAttestationRequestId) {
+                        Log.w(TAG, "Ignored unsolicited or mismatched ATTESTATION_RESULT (reqId=${sanitizeLog(requestId)}).")
+                        return
+                    }
+                    pendingAttestationRequestId = null
+                    requestId
+                }
                 val success = json.optBoolean("success", false)
                 val reason = json.optString("reason", "")
                 val level = json.optString("securityLevel", "")
                 if (success) {
-                    Log.i(TAG, "Remote StrongBox key attestation verified by host (level=${sanitizeLog(level)}).")
+                    recordVerifiedAttestation(level, System.currentTimeMillis())
+                    Log.i(TAG, "Remote hardware attestation verified by host (reqId=${sanitizeLog(expectedReqId)}, level=${sanitizeLog(level)}).")
+                    activeTransport?.let { scheduleAttestationRefresh(it) }
                 } else {
+                    synchronized(attestationLock) {
+                        attestationState = AttestationState.FAILED
+                        attestationSecurityLevel = level
+                        attestationFailureReason = reason.ifBlank { "Attestation verification failed" }
+                        attestationExpiresAtMs = 0L
+                    }
                     Log.w(TAG, "Remote key attestation failed on host: ${sanitizeLog(reason)}")
+                    broadcastAttestationState()
                 }
-                val intent = Intent("com.tether.phone.ACTION_ATTESTATION_STATUS_CHANGED").apply {
-                    setPackage(packageName)
-                    putExtra("attestation_valid", success)
-                    putExtra("attestation_reason", reason)
-                    putExtra("attestation_level", level)
-                }
-                sendBroadcast(intent)
             }
             "ATTESTATION_CHALLENGE" -> {
+                val expectedMatch = synchronized(attestationLock) {
+                    requestId.isNotBlank() && requestId == pendingAttestationRequestId
+                }
+                if (!expectedMatch) {
+                    Log.w(TAG, "Ignored unsolicited or mismatched ATTESTATION_CHALLENGE (reqId=${sanitizeLog(requestId)}).")
+                    return
+                }
                 val success = json.optBoolean("success", false)
                 val challengeB64 = json.optString("challenge", "")
                 if (success && challengeB64.isNotEmpty()) {
@@ -1752,9 +1790,24 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                             }
                             activeTransport?.sendFrame(resp.toString().toByteArray(StandardCharsets.UTF_8))
                         } catch (e: Exception) {
+                            synchronized(attestationLock) {
+                                pendingAttestationRequestId = null
+                                attestationState = AttestationState.FAILED
+                                attestationFailureReason = e.message ?: "Hardware key attestation failed"
+                                attestationExpiresAtMs = 0L
+                            }
                             Log.e(TAG, "Hardware key attestation failed: ${e.message}")
+                            broadcastAttestationState()
                         }
                     }
+                } else {
+                    synchronized(attestationLock) {
+                        pendingAttestationRequestId = null
+                        attestationState = AttestationState.FAILED
+                        attestationFailureReason = json.optString("reason", "Host declined attestation challenge")
+                        attestationExpiresAtMs = 0L
+                    }
+                    broadcastAttestationState()
                 }
             }
             "FILE_TRANSFER_TOKEN_RESPONSE" -> {
@@ -1874,6 +1927,32 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     }
                 }
                 updateUnlockNotificationState()
+            }
+            "CONFIRM_ACTION" -> {
+                val actionName = json.optString("action", json.optString("confirmedCommand", "action"))
+                val success = json.optBoolean("success", false)
+                val reason = json.optString("reason", if (success) "OK" else "Action failed")
+                val errorCode = json.optString("errorCode", "")
+                val responseReqId = json.optString("requestId", "")
+                val isAuthenticatedTransport = (currentState == TransportState.READY || currentState == TransportState.AUTHENTICATED) &&
+                    (activeTransport?.isConnected() == true)
+                if (!isAuthenticatedTransport) {
+                    Log.w(TAG, "Ignored CONFIRM_ACTION on unauthenticated/disconnected transport (${sanitizeLog(actionName)})")
+                    return
+                }
+                Log.i(TAG, "Action confirmation from host: ${sanitizeLog(actionName)} (reqId=${sanitizeLog(responseReqId)}, success=$success, code=${sanitizeLog(errorCode)}, reason=${sanitizeLog(reason)})")
+                mainHandler.post {
+                    val intent = Intent(ACTION_COMMAND_CONFIRMED).apply {
+                        putExtra("confirmed_command", actionName)
+                        putExtra("success", success)
+                        putExtra("reason", reason)
+                        putExtra("error_code", errorCode)
+                        putExtra("state", if (success) "COMPLETED" else "FAILED")
+                        putExtra("requestId", responseReqId)
+                        setPackage(packageName)
+                    }
+                    sendBroadcast(intent)
+                }
             }
             "CONFIRM_COMMAND" -> {
                 val confirmedCmd = json.optString("confirmedCommand", command)
@@ -2863,6 +2942,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     return@launch
                 }
 
+                if (requiresValidAttestationForCommand(normCmd) && !isAttestationValid()) {
+                    Log.w(TAG, "Command '${sanitizeLog(normCmd)}' blocked: attestation state is $attestationState ($attestationFailureReason)")
+                    broadcastAttestationState()
+                    return@launch
+                }
+
                 val reqId = UUID.randomUUID().toString()
                 val cmdJson = JSONObject().apply {
                     put("type", "COMMAND_EXECUTE")
@@ -2886,6 +2971,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         val safeReason = sanitizeLog(reason)
         Log.w(TAG, "Disconnecting active session: $safeReason")
         dismissPairingNotification()
+        resetAttestationState()
         try { activeTransport?.disconnect(reason) } catch (_: Exception) {}
         activeTransport = null
         connectedHostAddress = null
@@ -3037,6 +3123,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             putExtra(EXTRA_WINDOWS_FINGERPRINT, winFp)
             putExtra("extra_host_address", sanitizeLog(connectedHostAddress))
             putExtra("extra_granted_capabilities", capabilityManager.getNegotiatedCapabilitiesString())
+            putExtra("extra_attestation_state", attestationState.name)
+            putExtra("extra_attestation_reason", attestationFailureReason)
+            putExtra("extra_attestation_level", attestationSecurityLevel)
             putExtra("extra_volume_level", currentVolumeLevel)
             putExtra("extra_brightness_level", currentBrightnessLevel)
 
@@ -3051,6 +3140,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             setPackage(packageName)
         }
         sendBroadcast(intent)
+        notifyStateToInterface()
     }
 
     private fun scheduleAlarmForHealthCheck() {
@@ -3479,17 +3569,116 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
 
+    private fun requiresValidAttestationForCommand(normCmd: String): Boolean {
+        val lower = normCmd.lowercase(java.util.Locale.US)
+        return lower !in setOf("volume_get", "get_volume", "brightness_get", "get_brightness", "laptop_state_get", "get_laptop_state")
+    }
+
+    fun isAttestationValid(): Boolean {
+        synchronized(attestationLock) {
+            if (attestationState == AttestationState.VALID &&
+                attestationExpiresAtMs > 0L &&
+                System.currentTimeMillis() >= attestationExpiresAtMs) {
+                attestationState = AttestationState.EXPIRED
+                attestationFailureReason = "Remote hardware attestation expired; refreshing."
+            }
+            return attestationState == AttestationState.VALID
+        }
+    }
+
+    private fun recordVerifiedAttestation(level: String, verifiedAtMs: Long) {
+        val effectiveTime = if (verifiedAtMs > 0L) verifiedAtMs else System.currentTimeMillis()
+        synchronized(attestationLock) {
+            attestationState = AttestationState.VALID
+            attestationSecurityLevel = level
+            attestationFailureReason = ""
+            attestationExpiresAtMs = effectiveTime + 50L * 60_000L
+            pendingAttestationRequestId = null
+        }
+        broadcastAttestationState()
+    }
+
+    private fun resetAttestationState() {
+        attestationRefreshJob?.cancel()
+        attestationRefreshJob = null
+        synchronized(attestationLock) {
+            attestationState = AttestationState.PENDING
+            attestationSecurityLevel = ""
+            attestationFailureReason = ""
+            attestationExpiresAtMs = 0L
+            pendingAttestationRequestId = null
+        }
+        broadcastAttestationState()
+    }
+
+    private fun broadcastAttestationState() {
+        val (state, level, reason) = synchronized(attestationLock) {
+            Triple(attestationState, attestationSecurityLevel, attestationFailureReason)
+        }
+        val intent = Intent("com.tether.phone.ACTION_ATTESTATION_STATUS_CHANGED").apply {
+            setPackage(packageName)
+            putExtra("attestation_valid", state == AttestationState.VALID)
+            putExtra("attestation_state", state.name)
+            putExtra("attestation_reason", reason)
+            putExtra("attestation_level", level)
+        }
+        sendBroadcast(intent)
+        notifyStateToInterface()
+    }
+
+    private fun scheduleAttestationRefresh(transport: TetherTransport) {
+        attestationRefreshJob?.cancel()
+        attestationRefreshJob = serviceScope.launch {
+            delay(50L * 60_000L)
+            if (isActive && activeTransport?.generationId == transport.generationId && transport.isConnected()) {
+                synchronized(attestationLock) {
+                    if (attestationState == AttestationState.VALID) {
+                        attestationState = AttestationState.EXPIRED
+                        attestationFailureReason = "Attestation refresh required"
+                    }
+                }
+                broadcastAttestationState()
+                requestRemoteAttestation(transport)
+            }
+        }
+    }
+
     private fun requestRemoteAttestation(transport: TetherTransport) {
+        val reqId = synchronized(attestationLock) {
+            if (pendingAttestationRequestId != null) {
+                return
+            }
+            val newId = UUID.randomUUID().toString()
+            pendingAttestationRequestId = newId
+            if (attestationState != AttestationState.VALID) {
+                attestationState = AttestationState.PENDING
+                attestationFailureReason = ""
+            }
+            newId
+        }
         serviceScope.launch(Dispatchers.IO) {
             try {
-                if (!transport.isConnected()) return@launch
+                if (!transport.isConnected()) {
+                    synchronized(attestationLock) {
+                        if (pendingAttestationRequestId == reqId) pendingAttestationRequestId = null
+                    }
+                    return@launch
+                }
                 val req = JSONObject().apply {
                     put("type", "ATTESTATION_CHALLENGE_REQUEST")
-                    put("requestId", UUID.randomUUID().toString())
+                    put("requestId", reqId)
                 }
                 transport.sendFrame(req.toString().toByteArray(StandardCharsets.UTF_8))
             } catch (e: Exception) {
+                synchronized(attestationLock) {
+                    if (pendingAttestationRequestId == reqId) {
+                        pendingAttestationRequestId = null
+                        attestationState = AttestationState.FAILED
+                        attestationFailureReason = e.message ?: "Failed requesting remote attestation challenge"
+                    }
+                }
                 Log.w(TAG, "Failed requesting remote attestation challenge: ${e.message}")
+                broadcastAttestationState()
             }
         }
     }

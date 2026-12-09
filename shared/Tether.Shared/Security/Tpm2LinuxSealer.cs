@@ -46,7 +46,7 @@ public static class Tpm2LinuxSealer
         ArgumentNullException.ThrowIfNull(plaintext);
         ValidateLabel(label);
 
-        if (TrySealWithSystemdTpm2(plaintext, label, out byte[]? tpmBlob) && tpmBlob != null)
+        if (!allowSoftwareFallbackForTests && TrySealWithSystemdTpm2(plaintext, label, out byte[]? tpmBlob) && tpmBlob != null)
         {
             byte[] result = new byte[TpmMagic.Length + tpmBlob.Length];
             Buffer.BlockCopy(TpmMagic, 0, result, 0, TpmMagic.Length);
@@ -307,7 +307,7 @@ public static class Tpm2LinuxSealer
             process.StandardInput.BaseStream.Write(input, 0, input.Length);
             process.StandardInput.Close();
 
-            if (!Task.WhenAll(stderrTask, stdoutTask, waitTask).Wait(TimeSpan.FromSeconds(5)))
+            if (!Task.WhenAll(stderrTask, stdoutTask, waitTask).Wait(TimeSpan.FromSeconds(30)))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 try { process.WaitForExit(1000); } catch { }

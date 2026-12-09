@@ -220,7 +220,7 @@ public class LinuxAdminManagerTests : IDisposable
         {
             DeviceId = "test-admin-phone",
             DisplayName = "Test Phone",
-            Capabilities = new List<string> { "ADMIN", "MEDIA" }
+            Capabilities = new List<string> { "LINUX_ADMIN", "MEDIA" }
         });
 
         // Send PING

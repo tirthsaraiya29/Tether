@@ -70,6 +70,6 @@ tether-greeter --status
 
 ## Operational notes
 
-- The installer opens TCP 37123, UDP 37124, and UDP 5353 when a supported firewall is active. Review these rules against the host's network policy.
+- The installer opens TCP 37123 (control), TCP 37124 (file transfer & desktop HTTPS), UDP 37124 (discovery), and UDP 5353 (mDNS) when a supported firewall (`firewalld` or `ufw`) is active. Review these rules against the host's network policy.
 - Wayland screen capture is not a universal portal implementation: availability depends on the compositor and installed capture tool. A missing tool or unsupported desktop session fails closed instead of attempting privileged framebuffer capture.
 - CI artifacts are build outputs, not automatically signed public releases. Before distributing a production release, publish them through the project's release process with an authenticated provenance/signature policy.
