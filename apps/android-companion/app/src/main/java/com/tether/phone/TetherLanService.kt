@@ -1778,15 +1778,32 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         try {
                             val challenge = Base64.decode(challengeB64, Base64.NO_WRAP)
                             val phonePubKeyBytes = securityEngine.getPublicKeyBytes()
-                            val evidence = AndroidKeyAttestation.generateAttestationEvidence(challenge, phonePubKeyBytes)
-                            val chainArray = JSONArray()
-                            evidence.certificateChainBase64.forEach { chainArray.put(it) }
-                            val resp = JSONObject().apply {
-                                put("type", "ATTESTATION_RESPONSE")
-                                put("requestId", requestId)
-                                put("challenge", challengeB64)
-                                put("certificateChain", chainArray)
-                                put("signature", evidence.challengeSignatureBase64)
+                            val resp = try {
+                                val evidence = AndroidKeyAttestation.generateAttestationEvidence(challenge, phonePubKeyBytes)
+                                val chainArray = JSONArray()
+                                evidence.certificateChainBase64.forEach { chainArray.put(it) }
+                                JSONObject().apply {
+                                    put("type", "ATTESTATION_RESPONSE")
+                                    put("requestId", requestId)
+                                    put("appId", BuildConfig.APPLICATION_ID)
+                                    put("challenge", challengeB64)
+                                    put("certificateChain", chainArray)
+                                    put("signature", evidence.challengeSignatureBase64)
+                                }
+                            } catch (attestEx: Exception) {
+                                if (!BuildConfig.DEBUG) {
+                                    throw attestEx
+                                }
+                                Log.w(TAG, "[DEV BUILD] Hardware key attestation unavailable (${attestEx.message}); using development identity-key attestation bypass.")
+                                val devSig = securityEngine.signWithIdentityKey(challenge)
+                                JSONObject().apply {
+                                    put("type", "ATTESTATION_RESPONSE")
+                                    put("requestId", requestId)
+                                    put("devAttestationBypass", true)
+                                    put("appId", BuildConfig.APPLICATION_ID)
+                                    put("challenge", challengeB64)
+                                    put("signature", Base64.encodeToString(devSig, Base64.NO_WRAP))
+                                }
                             }
                             activeTransport?.sendFrame(resp.toString().toByteArray(StandardCharsets.UTF_8))
                         } catch (e: Exception) {

@@ -13,12 +13,10 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=lib_tether_linux.sh
+source "${SCRIPT_DIR}/lib_tether_linux.sh"
 
-case "$(uname -m)" in
-    x86_64|amd64) RUNTIME_ID="linux-x64" ;;
-    aarch64|arm64) RUNTIME_ID="linux-arm64" ;;
-    *) echo "[ERROR] Unsupported Linux architecture: $(uname -m)"; exit 1 ;;
-esac
+RUNTIME_ID="$(tether_detect_runtime_id)" || { echo "[ERROR] Unsupported Linux architecture: $(uname -m)"; exit 1; }
 
 echo "[1/7] Checking installation inputs..."
 PREBUILT_DIR="${TETHER_PREBUILT_DIR:-}"
@@ -36,6 +34,7 @@ if [[ -n "${PREBUILT_DIR}" ]]; then
     (cd "${PREBUILT_DIR}" && sha256sum --check --status SHA256SUMS) || {
         echo "[ERROR] Release bundle integrity verification failed."; exit 1;
     }
+    tether_verify_bundle_profile "${PREBUILT_DIR}" "production"
 else
     echo "[INFO] No prebuilt bundle supplied; using the developer/source build path."
     command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK is required for source builds. For release installs, set TETHER_PREBUILT_DIR to a matching release bundle."; exit 1; }
@@ -125,19 +124,7 @@ trap rollback_install EXIT
 # Target directories
 OPT_DIR="/opt/tether"
 BIN_DIR="/usr/local/bin"
-PAM_DIR=""
-PAM_MULTIARCH="$(gcc -print-multiarch 2>/dev/null || true)"
-for candidate in \
-    "/usr/lib64/security" \
-    "/usr/lib/${PAM_MULTIARCH}/security" \
-    "/lib/${PAM_MULTIARCH}/security" \
-    "/usr/lib/security" \
-    "/lib/security"; do
-    if [[ -n "${candidate}" && -d "${candidate}" ]]; then
-        PAM_DIR="${candidate}"
-        break
-    fi
-done
+PAM_DIR="$(tether_detect_pam_dir || true)"
 if [[ -z "${PAM_DIR}" ]]; then
     echo "[ERROR] Could not locate the system PAM module directory. Install the PAM runtime/development package first."
     exit 1
@@ -178,6 +165,15 @@ fi
 [[ -x "${BUILD_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Daemon publish did not produce an executable apphost."; exit 1; }
 [[ -x "${BUILD_DIR}/cli/tetherctl" ]] || { echo "[ERROR] CLI publish did not produce an executable apphost."; exit 1; }
 [[ -s "${BUILD_DIR}/pam_tether.so" ]] || { echo "[ERROR] PAM module is missing from the build output."; exit 1; }
+if [[ "$("${BUILD_DIR}/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo unknown)" != "production" ]]; then
+    echo "[ERROR] Refusing to install a non-production daemon via the production installer."; exit 1
+fi
+
+INSTALLED_PROFILE="$(tether_get_installed_profile)"
+if [[ "${INSTALLED_PROFILE}" == "development" ]]; then
+    echo "[INFO] Detected existing 'development' installation — performing clean transition to production..."
+    tether_cleanup_installation --purge-dev
+fi
 
 # Prepare complete replacement directories on the target filesystem before stopping
 # the service. Replacing directories instead of overlay-copying prevents stale vulnerable DLLs.
@@ -229,54 +225,33 @@ mv "${OPT_DIR}/cli.next" "${OPT_DIR}/cli"
 ln -sf "${OPT_DIR}/daemon/Tether.LinuxDaemon" "${BIN_DIR}/tether-daemon"
 ln -sf "${OPT_DIR}/cli/tetherctl" "${BIN_DIR}/tetherctl"
 ln -sf "${OPT_DIR}/cli/tetherctl" "${BIN_DIR}/tether"
+printf 'production\n' > "${OPT_DIR}/BUILD_PROFILE"
+
+mkdir -p /etc/tether
+chmod 0755 /etc/tether
+if [[ ! -f /etc/tether/tether.conf ]]; then
+    cat << 'EOF' > /etc/tether/tether.conf
+{
+  "dataDir": "/var/lib/tether",
+  "runDir": "/run/tether",
+  "logDir": "/var/log/tether",
+  "pamSocketPath": "/run/tether/auth.sock",
+  "allowPairing": true,
+  "allowDevelopmentPairing": false,
+  "requireBiometrics": true,
+  "autoStartSessionHelper": true
+}
+EOF
+    chmod 0640 /etc/tether/tether.conf
+fi
 
 mkdir -p "${PAM_DIR}"
 install -o root -g root -m 0755 "${BUILD_DIR}/pam_tether.so" "${PAM_DIR}/pam_tether.so"
 
-# Safely configure PAM service files with backup, multi-DM support, and idempotency
-configure_pam_service() {
-    local pam_name="$1"
-    local pam_file="/etc/pam.d/${pam_name}"
-    local upstream_file="/usr/lib/pam.d/${pam_name}"
-    local backup_file="${pam_file}.tether-orig"
-
-    # If file doesn't exist in /etc/pam.d, check if upstream exists in /usr/lib/pam.d
-    if [[ ! -f "${pam_file}" ]] && [[ -f "${upstream_file}" ]]; then
-        echo "  Copying upstream ${upstream_file} to ${pam_file}..."
-        cp "${upstream_file}" "${pam_file}"
-    fi
-
-    if [[ -f "${pam_file}" ]]; then
-        if grep -q "pam_tether\.so" "${pam_file}"; then
-            echo "  [INFO] pam_tether.so already configured in ${pam_file}."
-        else
-            echo "  Configuring ${pam_file} for mobile authentication..."
-            # Save pristine backup only if not already saved
-            if [[ ! -f "${backup_file}" ]]; then
-                cp -p "${pam_file}" "${backup_file}"
-            fi
-
-# Determine PAM insertion point across Fedora/RHEL, Debian/Ubuntu, openSUSE, and Arch/Manjaro
-            if grep -qE "auth.*substack.*(gdm-password-auth-substack|password-auth|system-auth)" "${pam_file}"; then
-                sed -i '/auth.*substack.*\(gdm-password-auth-substack\|password-auth\|system-auth\)/i auth     sufficient    pam_tether.so' "${pam_file}"
-            elif grep -qE "@include.*common-auth" "${pam_file}"; then
-                sed -i '/@include.*common-auth/i auth     sufficient    pam_tether.so' "${pam_file}"
-            elif grep -qE "^auth[[:space:]]+include[[:space:]]+(common-auth|system-login|system-local-login)" "${pam_file}"; then
-                sed -i -E '/^auth[[:space:]]+include[[:space:]]+(common-auth|system-login|system-local-login)/i auth     sufficient    pam_tether.so' "${pam_file}"
-            elif grep -qE "auth.*pam_unix\.so" "${pam_file}"; then
-                sed -i '/auth.*pam_unix\.so/i auth     sufficient    pam_tether.so' "${pam_file}"
-            else
-                sed -i '1i auth     sufficient    pam_tether.so' "${pam_file}"
-            fi
-            echo "  Successfully configured ${pam_file}."
-        fi
-    fi
-}
-
-# Configure known display managers (GDM, SDDM, LightDM)
-configure_pam_service "gdm-password"
-configure_pam_service "sddm"
-configure_pam_service "lightdm"
+# Configure known display managers (GDM, SDDM, LightDM) using shared PAM-safe helper
+tether_configure_pam_service "gdm-password"
+tether_configure_pam_service "sddm"
+tether_configure_pam_service "lightdm"
 
 # Configure SELinux policy if SELinux is active
 if command -v semodule >/dev/null 2>&1 && command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
@@ -349,20 +324,7 @@ fi
 
 
 echo "[7/7] Configuring firewall..."
-if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
-    firewall-cmd --permanent --add-port=37123/tcp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --add-port=37124/tcp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --add-port=37124/udp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --add-port=5353/udp >/dev/null 2>&1 || true
-    firewall-cmd --reload >/dev/null 2>&1 || true
-    echo "  firewalld rules configured."
-elif command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
-    ufw allow 37123/tcp >/dev/null 2>&1 || true
-    ufw allow 37124/tcp >/dev/null 2>&1 || true
-    ufw allow 37124/udp >/dev/null 2>&1 || true
-    ufw allow 5353/udp >/dev/null 2>&1 || true
-    echo "  ufw rules configured."
-fi
+tether_configure_firewall add
 
 # Commit the installation only after all required post-start configuration is complete.
 INSTALL_SUCCEEDED=1

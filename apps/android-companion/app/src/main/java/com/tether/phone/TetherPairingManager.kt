@@ -732,15 +732,32 @@ class TetherPairingManager(
                 return AttestationOutcome("The host supplied an invalid-length Android attestation challenge.")
             }
 
-            val evidence = AndroidKeyAttestation.generateAttestationEvidence(issuedChallenge, deviceIdentitySpkiDer)
-            val response = JSONObject().apply {
-                put("type", "ATTESTATION_RESPONSE")
-                put("requestId", requestId)
-                put("challenge", Base64.encodeToString(issuedChallenge, Base64.NO_WRAP))
-                put("signature", evidence.challengeSignatureBase64)
-                put("certificateChain", JSONArray().apply {
-                    evidence.certificateChainBase64.forEach { put(it) }
-                })
+            val response = try {
+                val evidence = AndroidKeyAttestation.generateAttestationEvidence(issuedChallenge, deviceIdentitySpkiDer)
+                JSONObject().apply {
+                    put("type", "ATTESTATION_RESPONSE")
+                    put("requestId", requestId)
+                    put("appId", BuildConfig.APPLICATION_ID)
+                    put("challenge", Base64.encodeToString(issuedChallenge, Base64.NO_WRAP))
+                    put("signature", evidence.challengeSignatureBase64)
+                    put("certificateChain", JSONArray().apply {
+                        evidence.certificateChainBase64.forEach { put(it) }
+                    })
+                }
+            } catch (attestEx: Exception) {
+                if (!BuildConfig.DEBUG) {
+                    throw attestEx
+                }
+                Log.w(TAG, "[DEV BUILD] Hardware key attestation unavailable (${attestEx.message}); using development identity-key attestation bypass.")
+                val devSig = securityEngine.signWithIdentityKey(issuedChallenge)
+                JSONObject().apply {
+                    put("type", "ATTESTATION_RESPONSE")
+                    put("requestId", requestId)
+                    put("devAttestationBypass", true)
+                    put("appId", BuildConfig.APPLICATION_ID)
+                    put("challenge", Base64.encodeToString(issuedChallenge, Base64.NO_WRAP))
+                    put("signature", Base64.encodeToString(devSig, Base64.NO_WRAP))
+                }
             }
             transport.sendFrame(response.toString().toByteArray(StandardCharsets.UTF_8))
 

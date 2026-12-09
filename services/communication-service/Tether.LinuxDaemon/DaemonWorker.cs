@@ -41,9 +41,12 @@ public sealed class DaemonWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.Info("DaemonWorker: Initializing Tether Linux Daemon core subsystems...");
+        _logger.Info($"DaemonWorker: Initializing Tether Linux Daemon ({BuildProfile.DisplayLabel})...");
 
         var config = LinuxDaemonConfig.Load();
+#if TETHER_DEV_BUILD
+        _logger.Warning($"DaemonWorker: [DEV BUILD] Running development profile. DataDir={config.DataDir}, AllowDevelopmentPairing={config.AllowDevelopmentPairing}.");
+#endif
         FreshPairingMigration.Apply(config, _logger);
         var sessionInfo = PlatformDetection.GetActiveSessionInfo();
         _logger.Info($"DaemonWorker: Running on {PlatformDetection.GetDistributionName()} ({sessionInfo.DisplayServer}).");
@@ -88,7 +91,8 @@ public sealed class DaemonWorker : BackgroundService
             adminManager,
             pamServer,
             _logger,
-            trustStore);
+            trustStore,
+            config);
 
         sessionManager.OnSessionRemoved = sess =>
         {

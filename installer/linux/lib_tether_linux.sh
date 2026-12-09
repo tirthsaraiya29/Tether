@@ -1,0 +1,377 @@
+#!/usr/bin/env bash
+# Shared Linux installation, PAM safety, and cleanup helpers for Tether.
+# Sourced by install.sh, install_dev.sh, uninstall.sh, and test_installer_lifecycle.sh.
+
+tether_detect_runtime_id() {
+    case "$(uname -m)" in
+        x86_64|amd64) echo "linux-x64" ;;
+        aarch64|arm64) echo "linux-arm64" ;;
+        *) return 1 ;;
+    esac
+}
+
+tether_detect_distro() {
+    if [[ -r /etc/os-release ]]; then
+        # shellcheck disable=SC1091
+        . /etc/os-release
+        echo "${ID:-unknown}"
+    else
+        echo "unknown"
+    fi
+}
+
+tether_detect_pam_dir() {
+    local pam_multiarch
+    pam_multiarch="$(gcc -print-multiarch 2>/dev/null || true)"
+    local candidate
+    for candidate in \
+        "/usr/lib64/security" \
+        "/usr/lib/${pam_multiarch}/security" \
+        "/lib/${pam_multiarch}/security" \
+        "/usr/lib/x86_64-linux-gnu/security" \
+        "/lib/x86_64-linux-gnu/security" \
+        "/usr/lib/aarch64-linux-gnu/security" \
+        "/lib/aarch64-linux-gnu/security" \
+        "/usr/lib/security" \
+        "/lib/security"; do
+        if [[ -n "${candidate}" && -d "${candidate}" ]]; then
+            echo "${candidate}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# List of shared distribution-managed PAM files that Tether must NEVER modify directly.
+tether_is_protected_pam_file() {
+    local pam_name="$1"
+    case "${pam_name}" in
+        system-auth|password-auth|common-auth|common-account|common-session|common-password|system-login|system-local-login|system-remote-login|other)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# Verify a PAM service file has at least one valid non-Tether auth fallback mechanism
+# so adding pam_tether.so never leaves the system without password authentication.
+tether_validate_pam_has_auth_fallback() {
+    local pam_file="$1"
+    [[ -f "${pam_file}" && -s "${pam_file}" ]] || return 1
+
+    grep -Eq '^[[:space:]]*[-@]?auth[[:space:]]+|^[[:space:]]*@include[[:space:]]+common-auth' "${pam_file}" || return 1
+    grep -Ev '^[[:space:]]*#|pam_tether\.so' "${pam_file}" | \
+        grep -Eq '(substack|include|@include|pam_unix\.so|pam_sss\.so|pam_systemd_home\.so|pam_fprintd\.so|pam_faillock\.so|pam_env\.so|pam_deny\.so)' || return 1
+    return 0
+}
+
+# Resolve upstream PAM service template across Fedora/RHEL (/usr/lib/pam.d),
+# openSUSE (/usr/etc/pam.d), and Debian/Arch (/etc/pam.d).
+tether_find_upstream_pam_file() {
+    local pam_name="$1"
+    local usr_pam_dir="${TETHER_USR_PAM_DIR:-/usr/lib/pam.d}"
+    local candidate
+    for candidate in "${usr_pam_dir}/${pam_name}" "/usr/etc/pam.d/${pam_name}"; do
+        if [[ -f "${candidate}" ]]; then
+            echo "${candidate}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Configure a single PAM display-manager service safely.
+# Respects TETHER_ETC_PAM_DIR, TETHER_USR_PAM_DIR, and TETHER_PAM_MODULE_PATH for testing.
+tether_configure_pam_service() {
+    local pam_name="$1"
+    local etc_pam_dir="${TETHER_ETC_PAM_DIR:-/etc/pam.d}"
+    local pam_file="${etc_pam_dir}/${pam_name}"
+    local backup_file="${pam_file}.tether-orig"
+    local symlink_record="${pam_file}.tether-orig-symlink"
+
+    if tether_is_protected_pam_file "${pam_name}"; then
+        echo "[ERROR] Refusing to modify protected distribution PAM file: ${pam_name}" >&2
+        return 1
+    fi
+
+    # Verify pam_tether.so exists on disk before referencing it in PAM config.
+    if [[ -n "${TETHER_PAM_MODULE_PATH:-}" ]]; then
+        if [[ ! -s "${TETHER_PAM_MODULE_PATH}" ]]; then
+            echo "[ERROR] PAM module missing at ${TETHER_PAM_MODULE_PATH}; refusing to edit ${pam_file}." >&2
+            return 1
+        fi
+    elif [[ -n "${PAM_DIR:-}" && ! -s "${PAM_DIR}/pam_tether.so" ]]; then
+        echo "[ERROR] PAM module missing at ${PAM_DIR}/pam_tether.so; refusing to edit ${pam_file}." >&2
+        return 1
+    fi
+
+    # Handle symlinks safely: never mutate the symlink target (which may be distro-managed).
+    if [[ -L "${pam_file}" ]]; then
+        local target
+        target="$(readlink "${pam_file}")"
+        local resolved
+        resolved="$(readlink -f "${pam_file}" 2>/dev/null || true)"
+        if [[ -z "${resolved}" || ! -f "${resolved}" ]]; then
+            echo "  [WARN] Skipping ${pam_file}: broken symlink (${target})."
+            return 0
+        fi
+        if [[ ! -f "${symlink_record}" ]]; then
+            printf '%s\n' "${target}" > "${symlink_record}"
+        fi
+        local tmp_copy
+        tmp_copy="$(mktemp "${pam_file}.tether-tmp.XXXXXX")"
+        cp -p "${resolved}" "${tmp_copy}"
+        rm -f "${pam_file}"
+        mv "${tmp_copy}" "${pam_file}"
+    elif [[ ! -f "${pam_file}" ]]; then
+        local upstream_file
+        if upstream_file="$(tether_find_upstream_pam_file "${pam_name}")"; then
+            echo "  Copying upstream ${upstream_file} to ${pam_file}..."
+            cp -p "${upstream_file}" "${pam_file}"
+        else
+            return 0
+        fi
+    fi
+
+    if [[ ! -f "${pam_file}" ]]; then
+        return 0
+    fi
+
+    if grep -q "pam_tether\.so" "${pam_file}"; then
+        echo "  [INFO] pam_tether.so already configured in ${pam_file}."
+        return 0
+    fi
+
+    if ! tether_validate_pam_has_auth_fallback "${pam_file}"; then
+        echo "  [WARN] Skipping ${pam_file}: missing recognized auth/password fallback stack (refusing unsafe PAM edit)." >&2
+        return 0
+    fi
+
+    echo "  Configuring ${pam_file} for mobile authentication..."
+    if [[ ! -f "${backup_file}" ]]; then
+        cp -p "${pam_file}" "${backup_file}"
+    fi
+
+    local staged
+    staged="$(mktemp "${pam_file}.tether-tmp.XXXXXX")"
+    cp -p "${pam_file}" "${staged}"
+
+    if grep -qE "auth.*substack.*(gdm-password-auth-substack|password-auth|system-auth)" "${staged}"; then
+        sed -i '/auth.*substack.*\(gdm-password-auth-substack\|password-auth\|system-auth\)/i auth     sufficient    pam_tether.so' "${staged}"
+    elif grep -qE "@include.*common-auth" "${staged}"; then
+        sed -i '/@include.*common-auth/i auth     sufficient    pam_tether.so' "${staged}"
+    elif grep -qE "^auth[[:space:]]+include[[:space:]]+(common-auth|system-login|system-local-login|system-auth|password-auth)" "${staged}"; then
+        sed -i -E '/^auth[[:space:]]+include[[:space:]]+(common-auth|system-login|system-local-login|system-auth|password-auth)/i auth     sufficient    pam_tether.so' "${staged}"
+    elif grep -qE "auth.*pam_unix\.so" "${staged}"; then
+        sed -i '/auth.*pam_unix\.so/i auth     sufficient    pam_tether.so' "${staged}"
+    else
+        rm -f "${staged}"
+        echo "  [WARN] Skipping ${pam_file}: no safe insertion point found." >&2
+        return 0
+    fi
+
+    if ! grep -q "pam_tether\.so" "${staged}" || ! tether_validate_pam_has_auth_fallback "${staged}"; then
+        rm -f "${staged}"
+        echo "[ERROR] Staged PAM validation failed for ${pam_file}; original file left untouched." >&2
+        return 1
+    fi
+
+    mv "${staged}" "${pam_file}"
+    echo "  Successfully configured ${pam_file}."
+}
+
+# Idempotently restore a single PAM service file, removing only Tether entries/backups.
+tether_restore_pam_service() {
+    local pam_name="$1"
+    local etc_pam_dir="${TETHER_ETC_PAM_DIR:-/etc/pam.d}"
+    local pam_file="${etc_pam_dir}/${pam_name}"
+    local backup_file="${pam_file}.tether-orig"
+    local symlink_record="${pam_file}.tether-orig-symlink"
+
+    if tether_is_protected_pam_file "${pam_name}"; then
+        return 0
+    fi
+
+    if [[ -f "${symlink_record}" ]]; then
+        local orig_target
+        orig_target="$(tr -d '\r\n' < "${symlink_record}")"
+        if [[ -n "${orig_target}" ]]; then
+            echo "  Restoring original PAM symlink ${pam_file} -> ${orig_target}..."
+            rm -f "${pam_file}" "${backup_file}" "${symlink_record}"
+            ln -s "${orig_target}" "${pam_file}"
+            return 0
+        fi
+        rm -f "${symlink_record}"
+    fi
+
+    if [[ -f "${backup_file}" ]]; then
+        echo "  Restoring pristine backup ${backup_file} -> ${pam_file}..."
+        cp -fp "${backup_file}" "${pam_file}"
+        rm -f "${backup_file}"
+    elif [[ -f "${pam_file}" ]] && [[ ! -L "${pam_file}" ]] && grep -q "pam_tether\.so" "${pam_file}"; then
+        echo "  Cleaning pam_tether.so line from ${pam_file}..."
+        local staged
+        staged="$(mktemp "${pam_file}.tether-tmp.XXXXXX")"
+        grep -v "pam_tether\.so" "${pam_file}" > "${staged}" || true
+        if [[ ! -s "${staged}" ]]; then
+            rm -f "${staged}"
+            echo "[ERROR] Refusing to empty ${pam_file} during PAM cleanup." >&2
+            return 1
+        fi
+        mv "${staged}" "${pam_file}"
+    fi
+}
+
+tether_restore_all_pam_services() {
+    local pam_name
+    for pam_name in gdm-password sddm lightdm; do
+        tether_restore_pam_service "${pam_name}"
+    done
+}
+
+# Warn if any live process currently has pam_tether.so memory-mapped.
+tether_check_active_pam_processes() {
+    local maps_hits
+    maps_hits="$(grep -l "pam_tether\.so" /proc/[0-9]*/maps 2>/dev/null || true)"
+    if [[ -n "${maps_hits}" ]]; then
+        echo "  [WARN] Active process(es) currently map pam_tether.so; PAM config entries were removed first so new logins use standard password auth."
+    fi
+}
+
+tether_remove_pam_binaries() {
+    tether_check_active_pam_processes
+    rm -f /usr/lib64/security/pam_tether.so
+    rm -f /lib/x86_64-linux-gnu/security/pam_tether.so
+    rm -f /usr/lib/x86_64-linux-gnu/security/pam_tether.so
+    rm -f /lib/aarch64-linux-gnu/security/pam_tether.so
+    rm -f /usr/lib/aarch64-linux-gnu/security/pam_tether.so
+    rm -f /usr/lib/security/pam_tether.so
+    rm -f /lib/security/pam_tether.so
+    if command -v semodule >/dev/null 2>&1; then
+        semodule -r tether_pam >/dev/null 2>&1 || true
+    fi
+}
+
+tether_configure_firewall() {
+    local action="$1" # add or remove
+    if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
+        local flag="--${action}-port"
+        firewall-cmd --permanent "${flag}=37123/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent "${flag}=37124/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent "${flag}=37124/udp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent "${flag}=5353/udp" >/dev/null 2>&1 || true
+        firewall-cmd --reload >/dev/null 2>&1 || true
+    elif command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+        if [[ "${action}" == "add" ]]; then
+            ufw allow 37123/tcp >/dev/null 2>&1 || true
+            ufw allow 37124/tcp >/dev/null 2>&1 || true
+            ufw allow 37124/udp >/dev/null 2>&1 || true
+            ufw allow 5353/udp >/dev/null 2>&1 || true
+        else
+            ufw delete allow 37123/tcp >/dev/null 2>&1 || true
+            ufw delete allow 37124/tcp >/dev/null 2>&1 || true
+            ufw delete allow 37124/udp >/dev/null 2>&1 || true
+            ufw delete allow 5353/udp >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+tether_get_installed_profile() {
+    local profile_file="/opt/tether/BUILD_PROFILE"
+    if [[ -f "${profile_file}" ]]; then
+        tr -d '[:space:]' < "${profile_file}"
+        return 0
+    fi
+    if [[ -x "/opt/tether/daemon/Tether.LinuxDaemon" ]]; then
+        "/opt/tether/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo "production"
+        return 0
+    fi
+    if [[ -f /etc/systemd/system/tether.service ]] || [[ -L /usr/local/bin/tether-daemon ]]; then
+        echo "production"
+        return 0
+    fi
+    echo "none"
+}
+
+tether_verify_bundle_profile() {
+    local bundle_dir="$1"
+    local expected_profile="$2"
+    local profile_file="${bundle_dir}/BUILD_PROFILE"
+
+    if [[ ! -f "${profile_file}" ]]; then
+        echo "[ERROR] Bundle at '${bundle_dir}' is missing BUILD_PROFILE metadata; refusing installation." >&2
+        return 1
+    fi
+    local actual_profile
+    actual_profile="$(tr -d '[:space:]' < "${profile_file}")"
+    if [[ "${actual_profile}" != "${expected_profile}" ]]; then
+        echo "[ERROR] Profile mismatch: expected '${expected_profile}' bundle, got '${actual_profile}'." >&2
+        return 1
+    fi
+
+    if [[ -x "${bundle_dir}/daemon/Tether.LinuxDaemon" ]]; then
+        local binary_profile
+        binary_profile="$("${bundle_dir}/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo "unknown")"
+        if [[ "${binary_profile}" != "${expected_profile}" ]]; then
+            echo "[ERROR] Daemon binary compiled profile ('${binary_profile}') does not match expected '${expected_profile}'." >&2
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# Full idempotent cleanup of installed Tether service, binaries, PAM entries, udev, firewall, and runtime state.
+# Preserves /var/lib/tether unless --purge-prod-data or --purge-all is specified.
+tether_cleanup_installation() {
+    local purge_dev=0
+    local purge_prod=0
+    local arg
+    for arg in "$@"; do
+        case "${arg}" in
+            --purge-dev) purge_dev=1 ;;
+            --purge-prod-data) purge_prod=1 ;;
+            --purge-all) purge_dev=1; purge_prod=1 ;;
+        esac
+    done
+
+    echo "[1/6] Stopping and disabling tether.service..."
+    systemctl stop tether.service >/dev/null 2>&1 || true
+    systemctl disable tether.service >/dev/null 2>&1 || true
+    systemctl reset-failed tether.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/tether.service
+    systemctl daemon-reload >/dev/null 2>&1 || true
+
+    echo "[2/6] Restoring PAM configuration (before removing PAM binary)..."
+    tether_restore_all_pam_services
+    tether_remove_pam_binaries
+
+    echo "[3/6] Removing installed binaries, desktop launchers, and staging files..."
+    rm -f /usr/local/bin/tether-daemon
+    rm -f /usr/local/bin/tetherctl
+    rm -f /usr/local/bin/tether
+    rm -f /usr/local/bin/tether-greeter
+    rm -f /usr/share/applications/tether-greeter.desktop
+    rm -rf /opt/tether
+
+    echo "[4/6] Removing udev rules and input permissions..."
+    rm -f /etc/udev/rules.d/99-tether-uinput.rules
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --name-match=uinput >/dev/null 2>&1 || true
+
+    echo "[5/6] Cleaning firewall rules..."
+    tether_configure_firewall remove
+
+    echo "[6/6] Cleaning runtime sockets and stale temporary files..."
+    rm -rf /run/tether
+    rm -rf /tmp/tether_selinux.* /tmp/tether-release.* /tmp/tether-dev.* 2>/dev/null || true
+
+    if [[ "${purge_dev}" -eq 1 ]]; then
+        rm -rf /var/lib/tether-dev /var/log/tether-dev /etc/tether/tether.dev.conf
+    fi
+    if [[ "${purge_prod}" -eq 1 ]]; then
+        rm -rf /var/lib/tether /var/log/tether /etc/tether/tether.conf
+        rmdir /etc/tether >/dev/null 2>&1 || true
+    fi
+}

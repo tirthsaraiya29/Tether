@@ -35,14 +35,47 @@ The cross-platform workflow publishes architecture-specific bundles containing t
 
 The installer checks the bundle's runtime identifier and verifies every packaged file against `SHA256SUMS` before modifying the installed service.
 
-## Developer/source installation
+## Developer/source installation & profile switching
 
-For a source installation, clone the repository and run:
+### 1. Build and install the Development profile (`TETHER_DEV_BUILD`)
+
+The development profile is compiled with `TETHER_DEV_BUILD`, uses an isolated trust store (`/var/lib/tether-dev/trust.dev.json`), and enables development pairing with Android debug builds (`com.tether.phone.dev` / `com.tether.phone.bypass.dev`). Production builds never accept development pairing or development trust records.
 
 ```bash
-git clone https://github.com/tirthsaraiya29/tether.git
-cd tether
+# Build Linux development bundle + Android debug APK (Tether_debug_<commit>.apk)
+./installer/linux/build_dev.sh
+
+# Or skip Android APK build:
+./installer/linux/build_dev.sh --skip-android
+
+# Install development build (cleanly removes any existing production installation
+# while preserving /var/lib/tether production trust data):
+sudo ./installer/linux/install_dev.sh
+```
+
+### 2. Build and install the Production Release profile
+
+```bash
+# Build self-contained production release bundle
+./installer/linux/build_release.sh
+
+# Install production release (cleanly removes any existing development installation
+# and enforces mandatory hardware attestation + production signing pins):
+sudo TETHER_PREBUILT_DIR="$PWD/dist/linux-release-linux-x64-$(cat .version)" ./installer/linux/install.sh
+
+# Or build and install production directly from source:
 sudo ./installer/linux/install.sh
+```
+
+### 3. Uninstall / full cleanup
+
+```bash
+# Uninstall service, binaries, PAM entries, udev, firewall rules, and /run/tether
+# (preserves /var/lib/tether production trust store):
+sudo ./installer/linux/uninstall.sh
+
+# Purge all development and production data as well:
+sudo ./installer/linux/uninstall.sh --purge-all
 ```
 
 This path requires the .NET 10 SDK, GCC, Make, and PAM development headers (for example, `libpam0g-dev` or `pam-devel`). It publishes self-contained binaries for the host architecture and compiles the PAM module locally.

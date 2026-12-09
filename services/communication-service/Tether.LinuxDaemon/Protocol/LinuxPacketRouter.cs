@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.Capabilities;
 using Tether.LinuxDaemon.Common;
+using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Devices;
 using Tether.LinuxDaemon.FileTransfer;
 using Tether.LinuxDaemon.Input;
@@ -32,9 +33,12 @@ public sealed class LinuxPacketRouter
     private readonly LinuxPamAuthServer _pamServer;
     private readonly ITetherLogger _logger;
     private readonly LinuxTrustStore? _trustStore;
+    private readonly LinuxDaemonConfig? _config;
     private readonly LinuxUnlockAuthorizationService _unlockAuthorization = new();
     private readonly AttestationChallengeStore _attestationChallenges = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenUnlockEnrollments = new(StringComparer.Ordinal);
+
+    private bool EffectiveDevelopmentMode => BuildProfile.IsDevelopmentBuild && (_config?.AllowDevelopmentPairing ?? false);
 
     public bool RequireRemoteAttestation { get; set; } = true;
     private AndroidAttestationPolicy? _attestationPolicyOverride;
@@ -42,7 +46,9 @@ public sealed class LinuxPacketRouter
     {
         // Refresh the cached Google status list when its HTTP cache window expires.
         // Tests and managed deployments may still inject an explicit policy override.
-        get => _attestationPolicyOverride ?? AndroidAttestationPolicy.LoadFromEnvironment();
+        get => _attestationPolicyOverride ?? (EffectiveDevelopmentMode
+            ? AndroidAttestationPolicy.LoadForDevelopment()
+            : AndroidAttestationPolicy.LoadFromEnvironment());
         set => _attestationPolicyOverride = value ?? throw new ArgumentNullException(nameof(value));
     }
 
@@ -99,7 +105,8 @@ public sealed class LinuxPacketRouter
         LinuxAdminManager adminManager,
         LinuxPamAuthServer pamServer,
         ITetherLogger logger,
-        LinuxTrustStore? trustStore = null)
+        LinuxTrustStore? trustStore = null,
+        LinuxDaemonConfig? config = null)
     {
         _sessionManager = sessionManager;
         _tokenStore = tokenStore;
@@ -109,6 +116,7 @@ public sealed class LinuxPacketRouter
         _pamServer = pamServer;
         _logger = logger;
         _trustStore = trustStore;
+        _config = config;
 
         // Wire terminal output streaming directly to the target device
         _terminalManager.OnOutputReceived = (sessionId, output, dir, ownerDeviceId) =>
@@ -1482,6 +1490,57 @@ public sealed class LinuxPacketRouter
         {
             string challengeB64 = root.TryGetProperty("challenge", out var cProp) ? (cProp.GetString() ?? "") : "";
             string sigB64 = root.TryGetProperty("signature", out var sProp) ? (sProp.GetString() ?? "") : "";
+            bool devBypassRequested = root.TryGetProperty("devAttestationBypass", out var dbProp) &&
+                                      dbProp.ValueKind == JsonValueKind.True;
+
+            if (devBypassRequested)
+            {
+#if !TETHER_DEV_BUILD
+                return new AndroidAttestationResult(false, "Development attestation bypass is rejected by production daemon", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+#else
+                if (!EffectiveDevelopmentMode)
+                {
+                    return new AndroidAttestationResult(false, "Development pairing is not enabled in daemon configuration", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+                }
+                if (string.IsNullOrWhiteSpace(challengeB64) || string.IsNullOrWhiteSpace(sigB64))
+                {
+                    return new AndroidAttestationResult(false, "Missing development attestation challenge or signature", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+                }
+
+                byte[] devChallenge = Convert.FromBase64String(challengeB64);
+                if (!_attestationChallenges.TryConsumeChallenge(deviceFingerprint, devChallenge))
+                {
+                    return new AndroidAttestationResult(false, "Invalid, expired, or replayed attestation challenge", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
+                }
+
+                string appId = root.TryGetProperty("appId", out var appProp) ? (appProp.GetString() ?? "") : "";
+                if (appId is not ("com.tether.phone.dev" or "com.tether.phone.bypass.dev" or "com.tether.phone.bypass"))
+                {
+                    return new AndroidAttestationResult(false, $"Development attestation bypass rejected unsupported application ID '{appId}'", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, appId, null);
+                }
+
+                byte[] devSigDer = Convert.FromBase64String(sigB64);
+                byte[] devSpkiDer = Convert.FromBase64String(deviceSpkiBase64);
+                using var ecdsa = System.Security.Cryptography.ECDsa.Create();
+                ecdsa.ImportSubjectPublicKeyInfo(devSpkiDer, out _);
+                if (!ecdsa.VerifyData(devChallenge, devSigDer, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.DSASignatureFormat.Rfc3279DerSequence))
+                {
+                    return new AndroidAttestationResult(false, "Development attestation identity signature verification failed", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, appId, null);
+                }
+
+                _logger.Warning($"[DEV BUILD] Accepted development attestation bypass for '{appId}' (device={deviceFingerprint[..Math.Min(16, deviceFingerprint.Length)]}...).");
+                return new AndroidAttestationResult(
+                    IsValid: true,
+                    Reason: "Development build attestation bypass verified via device identity key",
+                    AttestationSecurityLevel: AndroidSecurityLevel.Software,
+                    KeymasterSecurityLevel: AndroidSecurityLevel.Software,
+                    DeviceLocked: false,
+                    VerifiedBootState: AndroidVerifiedBootState.Unverified,
+                    PackageName: appId,
+                    LeafPublicKeySpkiDer: devSpkiDer);
+#endif
+            }
+
             if (string.IsNullOrWhiteSpace(challengeB64) || string.IsNullOrWhiteSpace(sigB64) ||
                 !root.TryGetProperty("certificateChain", out var chainProp) || chainProp.ValueKind != JsonValueKind.Array)
             {

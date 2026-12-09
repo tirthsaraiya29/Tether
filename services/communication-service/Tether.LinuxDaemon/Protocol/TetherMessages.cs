@@ -51,6 +51,7 @@ public sealed record HandshakeResponse
     [JsonPropertyName("serverNonce")] public string? ServerNonce { get; init; }
     [JsonPropertyName("pairingProtocol")] public string PairingProtocol { get; init; } = "";
     [JsonPropertyName("reason")] public string Reason { get; init; } = "";
+    [JsonPropertyName("buildProfile")] public string BuildProfile { get; init; } = Config.BuildProfile.Name;
     [JsonPropertyName("pakeRound1")] public PakeRound1Wire? PakeRound1 { get; init; }
 }
 

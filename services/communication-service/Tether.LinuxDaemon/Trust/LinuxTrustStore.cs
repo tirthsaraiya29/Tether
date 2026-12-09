@@ -25,6 +25,7 @@ public sealed record TrustedPhoneRecord
     [JsonPropertyName("capabilities")] public List<string> Capabilities { get; init; } = new();
     [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "3.0";
     [JsonPropertyName("capabilityConsentVersion")] public int CapabilityConsentVersion { get; init; }
+    [JsonPropertyName("trustProfile")] public string TrustProfile { get; init; } = "";
 }
 
 public sealed class LinuxTrustStore
@@ -40,23 +41,29 @@ public sealed class LinuxTrustStore
 
     private readonly ITetherLogger _logger;
     private readonly LinuxDaemonConfig _config;
+    private readonly string _expectedTrustProfile;
     private readonly string _dataFile;
     private readonly string _keyFile;
     private readonly object _gate = new();
 
     internal string DataDir => _config.DataDir;
+    public string ExpectedTrustProfile => _expectedTrustProfile;
     private readonly Dictionary<string, TrustedPhoneRecord> _byFingerprint = new(StringComparer.OrdinalIgnoreCase);
     private bool _loadFailed = false;
 
-    public LinuxTrustStore(ITetherLogger logger, LinuxDaemonConfig config)
+    public LinuxTrustStore(ITetherLogger logger, LinuxDaemonConfig config, string? expectedTrustProfile = null)
     {
         _logger = logger;
         _config = config;
+        _expectedTrustProfile = string.IsNullOrWhiteSpace(expectedTrustProfile)
+            ? BuildProfile.Name
+            : expectedTrustProfile.Trim().ToLowerInvariant();
         _config.EnsureDirectories();
         if (!_config.AllowSoftwareSealingForTests)
             Tpm2LinuxSealer.EnsureTpm2Available();
-        _dataFile = Path.Combine(_config.DataDir, "trust.json");
-        _keyFile = Path.Combine(_config.DataDir, "trust.key");
+        bool isDevProfile = string.Equals(_expectedTrustProfile, "development", StringComparison.Ordinal);
+        _dataFile = Path.Combine(_config.DataDir, isDevProfile ? "trust.dev.json" : "trust.json");
+        _keyFile = Path.Combine(_config.DataDir, isDevProfile ? "trust.dev.key" : "trust.key");
         Load();
     }
 
@@ -103,7 +110,8 @@ public sealed class LinuxTrustStore
             LastSeenUtc = DateTime.UtcNow,
             Capabilities = capabilities.ToList(),
             ProtocolVersion = protocolVersion,
-            CapabilityConsentVersion = CurrentCapabilityConsentVersion
+            CapabilityConsentVersion = CurrentCapabilityConsentVersion,
+            TrustProfile = _expectedTrustProfile
         };
 
         lock (_gate)
@@ -423,6 +431,22 @@ public sealed class LinuxTrustStore
                             if (verifiedFp == null || !string.Equals(verifiedFp, record.Fingerprint, StringComparison.OrdinalIgnoreCase))
                             {
                                 _logger.Warning($"Linux trust store: rejected corrupted/tampered device record '{record.DisplayName}' (fingerprint mismatch).");
+                                continue;
+                            }
+
+                            // Enforce strict development vs production trust isolation.
+                            bool isDevStore = string.Equals(_expectedTrustProfile, "development", StringComparison.Ordinal);
+                            if (string.IsNullOrWhiteSpace(record.TrustProfile))
+                            {
+                                if (isDevStore)
+                                {
+                                    _logger.Warning($"Linux trust store: rejected untagged/production device record '{record.DisplayName}' in development trust store.");
+                                    continue;
+                                }
+                            }
+                            else if (!string.Equals(record.TrustProfile, _expectedTrustProfile, StringComparison.OrdinalIgnoreCase))
+                            {
+                                _logger.Warning($"Linux trust store: rejected device record '{record.DisplayName}' with mismatched trustProfile '{record.TrustProfile}' (expected '{_expectedTrustProfile}').");
                                 continue;
                             }
 

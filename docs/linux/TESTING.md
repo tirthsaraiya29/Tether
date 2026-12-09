@@ -42,12 +42,13 @@ dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj
 - [`LinuxPairingCommitAndAttestationTests.cs`](../../tests/Tether.LinuxTests/LinuxPairingCommitAndAttestationTests.cs): `PAIRING_COMMIT_ACK` / `PAIRING_COMMIT_RESULT` fail-closed commit, attestation challenge verification, and expiry enforcement.
 - [`LinuxConcurrencyAndLifecycleTests.cs`](../../tests/Tether.LinuxTests/LinuxConcurrencyAndLifecycleTests.cs): Concurrent writes with idempotent disposal, per-session broadcast isolation, and concurrent capability revocation.
 - [`LinuxHardwareExecutorTests.cs`](file:///home/tether/Tether/tests/Tether.LinuxTests/LinuxHardwareExecutorTests.cs): PipeWire / `wpctl` volume level parsing, brightness control, laptop state collection.
-- [`LinuxTrustStoreTests.cs`](file:///home/tether/Tether/tests/Tether.LinuxTests/LinuxTrustStoreTests.cs): Atomic storage, JSON corruption recovery, device revocation, key pinning.
-- [`LinuxInputTests.cs`](file:///home/tether/Tether/tests/Tether.LinuxTests/LinuxInputTests.cs): Virtual mouse/keyboard event injection, modifier handling, Unicode character translation.
-- [`LinuxTerminalTests.cs`](file:///home/tether/Tether/tests/Tether.LinuxTests/LinuxTerminalTests.cs): POSIX PTY session allocation, input forwarding, session termination.
+- [`LinuxTrustStoreTests.cs`](../../tests/Tether.LinuxTests/LinuxTrustStoreTests.cs): Atomic storage, JSON corruption recovery, device revocation, key pinning.
+- [`LinuxDevProdProfileTests.cs`](../../tests/Tether.LinuxTests/LinuxDevProdProfileTests.cs): Compile-time dev/prod profile separation, `trust.dev.json` vs `trust.json` isolation, rejection of `devAttestationBypass` in production builds, and `AndroidAttestationPolicy` dev vs prod rules.
+- [`LinuxInputTests.cs`](../../tests/Tether.LinuxTests/LinuxInputTests.cs): Virtual mouse/keyboard event injection, modifier handling, Unicode character translation.
+- [`LinuxTerminalTests.cs`](../../tests/Tether.LinuxTests/LinuxTerminalTests.cs): POSIX PTY session allocation, input forwarding, session termination.
 
 ### 3. Installer & Uninstaller PAM Lifecycle Verification
-Located at [`installer/linux/test_installer_lifecycle.sh`](file:///home/tether/Tether/installer/linux/test_installer_lifecycle.sh), this automated script tests PAM configuration insertion, backup creation, idempotency, and clean restoration.
+Located at [`installer/linux/test_installer_lifecycle.sh`](../../installer/linux/test_installer_lifecycle.sh), this automated script sources [`lib_tether_linux.sh`](../../installer/linux/lib_tether_linux.sh) and tests PAM configuration insertion, symlink isolation, protected-file refusal, malformed PAM handling, idempotency, profile mismatch rejection, systemd unit verification, and clean restoration.
 
 **To Run:**
 ```bash
@@ -55,10 +56,14 @@ Located at [`installer/linux/test_installer_lifecycle.sh`](file:///home/tether/T
 ```
 
 **Scenarios Tested:**
-1. Initial installation with pristine backup (`.tether-orig`) creation across GDM, SDDM, and LightDM.
+1. Initial installation with pristine backup (`.tether-orig`) creation across Fedora, Debian/Ubuntu, and Arch mock PAM files.
 2. Idempotency test verifying that repeated installations do not produce duplicate entries.
-3. Clean uninstallation verifying that pristine backups are restored and `.tether-orig` files removed.
-4. Fallback restoration verifying that `pam_tether.so` lines are cleanly stripped even if the backup file was accidentally removed.
+3. Protected distro PAM files (`system-auth`, `common-auth`) are never modified.
+4. Symlinked PAM service files are isolated and restored as symlinks without mutating upstream targets.
+5. Missing or malformed PAM files and missing `pam_tether.so` are handled safely without breaking login.
+6. Clean uninstallation (idempotent) verifying pristine backups are restored, `.tether-orig` files removed, and fallback stripping preserves password authentication.
+7. Bundle `BUILD_PROFILE` verification rejects production bundles in development installs and vice versa.
+8. `tether.service` systemd unit validation.
 
 ---
 

@@ -76,8 +76,13 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".dev"
+            manifestPlaceholders["appLabel"] = "Tether Dev"
+        }
         release {
             isMinifyEnabled = false
+            manifestPlaceholders["appLabel"] = "Tether"
 
             // Only resolve and validate release credentials when a release-producing
             // task is requested. Android Studio sync, debug builds, and CodeQL's
