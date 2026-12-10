@@ -393,27 +393,27 @@ public sealed class LinuxPacketRouter
 
                 case "PAIRING_COMMIT_ACK":
                 {
-                    bool committed = session.HasPendingPairingCommit &&
+                    bool canCommit = session.HasPendingPairingCommit &&
                                      !string.IsNullOrWhiteSpace(originalReqId) &&
                                      string.Equals(session.PendingPairingRequestId, originalReqId, StringComparison.Ordinal) &&
-                                     IsAttestationSatisfiedForSensitiveOp(session) &&
-                                     session.CommitPendingPairing();
-
-                    if (!committed)
-                    {
-                        session.CancelPendingPairing();
-                    }
+                                     IsAttestationSatisfiedForSensitiveOp(session);
 
                     await session.WriteJsonFrameSafeAsync(new
                     {
                         type = "PAIRING_COMMIT_RESULT",
                         requestId = reqId,
-                        success = committed,
-                        reason = committed ? "OK" : "Pairing commit rejected (missing valid attestation or mismatched request)"
+                        success = canCommit,
+                        reason = canCommit ? "OK" : "Pairing commit rejected (missing valid attestation or mismatched request)"
                     }, ct);
 
-                    if (!committed)
+                    if (canCommit && session.CommitPendingPairing())
                     {
+                        _logger.Info($"LinuxPacketRouter: Committed verified pairing for '{deviceId}' (requestId={reqId}).");
+                    }
+                    else
+                    {
+                        _logger.Warning($"LinuxPacketRouter: Rejected PAIRING_COMMIT_ACK for '{deviceId}' (hasPending={session.HasPendingPairingCommit}, reqMatch={string.Equals(session.PendingPairingRequestId, originalReqId, StringComparison.Ordinal)}, attested={IsAttestationSatisfiedForSensitiveOp(session)}).");
+                        session.CancelPendingPairing();
                         session.Abort("Pairing commit rejected");
                     }
                     break;
