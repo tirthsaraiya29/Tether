@@ -284,11 +284,9 @@ tether_get_installed_profile() {
         tr -d '[:space:]' < "${profile_file}"
         return 0
     fi
-    if [[ -x "/opt/tether/daemon/Tether.LinuxDaemon" ]]; then
-        "/opt/tether/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo "production"
-        return 0
-    fi
-    if [[ -f /etc/systemd/system/tether.service ]] || [[ -L /usr/local/bin/tether-daemon ]]; then
+    if [[ -x /opt/tether/daemon/Tether.LinuxDaemon ]] || [[ -f /etc/systemd/system/tether.service ]] || [[ -L /usr/local/bin/tether-daemon ]]; then
+        # Legacy installations predating BUILD_PROFILE are production installations.
+        # Do not execute an older daemon binary with --print-profile because it would start the host.
         echo "production"
         return 0
     fi
@@ -313,7 +311,7 @@ tether_verify_bundle_profile() {
 
     if [[ -x "${bundle_dir}/daemon/Tether.LinuxDaemon" ]]; then
         local binary_profile
-        binary_profile="$("${bundle_dir}/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo "unknown")"
+        binary_profile="$(timeout 5s "${bundle_dir}/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo "unknown")"
         if [[ "${binary_profile}" != "${expected_profile}" ]]; then
             echo "[ERROR] Daemon binary compiled profile ('${binary_profile}') does not match expected '${expected_profile}'." >&2
             return 1
