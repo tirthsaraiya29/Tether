@@ -663,8 +663,10 @@ class TetherPairingManager(
                 transport.sendFrame(commitAck.toString().toByteArray(StandardCharsets.UTF_8))
                 var commitJson: JSONObject? = null
                 repeat(5) {
-                    val commitBytes = transport.readFrame()
-                        ?: return PairingResult.Error("The host closed the connection before confirming the pairing commit.")
+                    val commitBytes = transport.readFrame() ?: run {
+                        securityEngine.clearPinnedKey(context)
+                        return PairingResult.Error("The host closed the connection before confirming the pairing commit.")
+                    }
                     val candidate = JSONObject(String(commitBytes, StandardCharsets.UTF_8))
                     if (candidate.optString("type") == "PAIRING_COMMIT_RESULT") {
                         commitJson = candidate
@@ -672,10 +674,13 @@ class TetherPairingManager(
                     }
                     Log.d(TAG, "Ignoring non-commit frame '${candidate.optString("type")}' while awaiting PAIRING_COMMIT_RESULT.")
                 }
-                val finalCommit = commitJson
-                    ?: return PairingResult.Error("The host did not send a PAIRING_COMMIT_RESULT frame.")
+                val finalCommit = commitJson ?: run {
+                    securityEngine.clearPinnedKey(context)
+                    return PairingResult.Error("The host did not send a PAIRING_COMMIT_RESULT frame.")
+                }
                 if (finalCommit.optString("requestId") != requestId ||
                     !finalCommit.optBoolean("success", false)) {
+                    securityEngine.clearPinnedKey(context)
                     val reason = sanitizeLog(finalCommit.optString("reason", "unknown"))
                     Log.e(TAG, "PAIRING_COMMIT_RESULT rejected: reqId=${finalCommit.optString("requestId")} (expected $requestId), success=${finalCommit.optBoolean("success", false)}, reason=$reason")
                     return PairingResult.Error("The host did not commit the verified pairing ($reason).")
