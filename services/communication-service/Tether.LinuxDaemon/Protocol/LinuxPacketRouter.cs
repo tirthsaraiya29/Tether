@@ -419,6 +419,17 @@ public sealed class LinuxPacketRouter
                     break;
                 }
 
+                case "PAIRING_REJECTED":
+                {
+                    if (session.HasPendingPairingCommit)
+                    {
+                        _logger.Info($"LinuxPacketRouter: Client rejected pending pairing commit for '{deviceId}'; rolling back.");
+                        session.CancelPendingPairing();
+                        session.Abort("Pairing rejected by client");
+                    }
+                    break;
+                }
+
                 case "PING":
                     await session.WriteJsonFrameSafeAsync(new { type = "PONG", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, ct);
                     break;
