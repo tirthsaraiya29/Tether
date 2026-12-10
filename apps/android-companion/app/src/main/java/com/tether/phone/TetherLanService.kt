@@ -3157,7 +3157,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             setPackage(packageName)
         }
         sendBroadcast(intent)
-        notifyStateToInterface()
     }
 
     private fun scheduleAlarmForHealthCheck() {
