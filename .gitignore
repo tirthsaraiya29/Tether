@@ -125,3 +125,6 @@ unsloth-tmp/
 *.mod
 *.pp
 dist/
+
+# Local forensic audit report
+TETHER_LINUX_ANDROID_FORENSIC_AUDIT.md
