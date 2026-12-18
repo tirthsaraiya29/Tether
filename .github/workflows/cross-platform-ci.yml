@@ -576,11 +576,11 @@ jobs:
           "$AAPT" dump badging "$NORMAL_APK" | grep -F "package: name='com.tether.phone'"
           "$AAPT" dump badging "$BYPASS_APK" | grep -F "package: name='com.tether.phone.bypass'"
 
-          # Validate the packaged XML resource exists, then inspect the source XML
-          # for literal target values. AAPT's compiled xmltree output may encode
-          # string attributes as pool/resource references rather than print values.
-          "$AAPT" dump xmltree "$NORMAL_APK" res/xml/shortcuts.xml | grep -F "E: shortcuts"
-          "$AAPT" dump xmltree "$BYPASS_APK" res/xml/shortcuts.xml | grep -F "E: shortcuts"
+          # Confirm the shortcut resource is present in each APK's compiled
+          # resource table. Do not address it as a raw ZIP asset: AGP/AAPT can
+          # package compiled XML resources under generated asset paths.
+          "$AAPT" dump resources "$NORMAL_APK" | grep -F ':xml/shortcuts'
+          "$AAPT" dump resources "$BYPASS_APK" | grep -F ':xml/shortcuts'
 
           NORMAL_SHORTCUT_SOURCE="app/src/main/res/xml/shortcuts.xml"
           BYPASS_SHORTCUT_SOURCE="app/src/bypass/res/xml/shortcuts.xml"
