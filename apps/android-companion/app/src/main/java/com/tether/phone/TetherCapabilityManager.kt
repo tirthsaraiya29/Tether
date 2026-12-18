@@ -5,18 +5,23 @@ import android.util.Log
 enum class TetherCapability(val scopeName: String, val isElevated: Boolean) {
     NOTIFICATIONS("NOTIFICATIONS", false),
     MEDIA("MEDIA", false),
+    LOCK("LOCK", false),
+    FILES("FILES", true),
+    INPUT("INPUT", true),
     TERMINAL("TERMINAL", true),
+    APP_LAUNCH("APP_LAUNCH", true),
+    APP_MANAGEMENT("APP_MANAGEMENT", true),
     POWER_ELEVATED("POWER_ELEVATED", true),
-    WINDOWS_ADMIN("WINDOWS_ADMIN", true),
-    APP_MANAGEMENT("APP_MANAGEMENT", false);
+    LINUX_ADMIN("LINUX_ADMIN", true),
+    WINDOWS_ADMIN("WINDOWS_ADMIN", true);
 
     companion object {
+        const val MODEL_VERSION = 2
+
         fun fromScopeName(name: String): TetherCapability? {
-            // LINUX_ADMIN / ADMIN are the Linux host's names for the same admin scope.
-            if (name.equals("LINUX_ADMIN", ignoreCase = true) || name.equals("ADMIN", ignoreCase = true)) {
-                return WINDOWS_ADMIN
-            }
-            return entries.firstOrNull { it.scopeName.equals(name, ignoreCase = true) }
+            val trimmed = name.trim()
+            if (trimmed.isEmpty() || trimmed == "*") return null
+            return entries.firstOrNull { it.scopeName.equals(trimmed, ignoreCase = true) }
         }
     }
 }
@@ -29,6 +34,20 @@ class TetherCapabilityManager {
         val DEFAULT_ANDROID_CAPABILITIES = setOf(
             TetherCapability.NOTIFICATIONS,
             TetherCapability.MEDIA,
+            TetherCapability.LOCK,
+            TetherCapability.FILES,
+            TetherCapability.INPUT,
+            TetherCapability.TERMINAL,
+            TetherCapability.APP_LAUNCH,
+            TetherCapability.APP_MANAGEMENT,
+            TetherCapability.POWER_ELEVATED,
+            TetherCapability.LINUX_ADMIN,
+            TetherCapability.WINDOWS_ADMIN,
+        )
+
+        val DEFAULT_WINDOWS_LEGACY_CAPABILITIES = setOf(
+            TetherCapability.NOTIFICATIONS,
+            TetherCapability.MEDIA,
             TetherCapability.TERMINAL,
             TetherCapability.POWER_ELEVATED,
             TetherCapability.WINDOWS_ADMIN,
@@ -36,28 +55,51 @@ class TetherCapabilityManager {
         )
     }
 
-    private var negotiatedCapabilities: Set<TetherCapability> = DEFAULT_ANDROID_CAPABILITIES
+    @Volatile
+    private var negotiatedCapabilities: Set<TetherCapability> = DEFAULT_WINDOWS_LEGACY_CAPABILITIES
 
-    fun negotiateCapabilities(peerCapsString: String): Set<TetherCapability> {
+    @Volatile
+    private var peerOs: String = "windows"
+
+    fun negotiateCapabilities(peerCapsString: String, os: String = "windows"): Set<TetherCapability> {
+        val normalizedOs = os.trim().lowercase(java.util.Locale.US).ifEmpty { "windows" }
+        peerOs = normalizedOs
+
         if (peerCapsString.isBlank()) {
-            Log.i(TAG, "Peer advertised no explicit capability restrictions. Defaulting to standard capabilities.")
-            negotiatedCapabilities = DEFAULT_ANDROID_CAPABILITIES
+            if (normalizedOs == "linux") {
+                Log.w(TAG, "Linux host advertised empty capability set; failing closed to no capabilities.")
+                negotiatedCapabilities = emptySet()
+                return negotiatedCapabilities
+            }
+            Log.i(TAG, "Peer advertised no explicit capability restrictions. Defaulting to legacy Windows capabilities.")
+            negotiatedCapabilities = DEFAULT_WINDOWS_LEGACY_CAPABILITIES
             return negotiatedCapabilities
         }
+
         val peerCaps = peerCapsString.split(",")
             .asSequence()
-            .mapNotNull { TetherCapability.fromScopeName(it.trim()) }
+            .mapNotNull { TetherCapability.fromScopeName(it) }
+            .filter { cap ->
+                when (normalizedOs) {
+                    "linux" -> cap != TetherCapability.WINDOWS_ADMIN
+                    else -> cap != TetherCapability.LINUX_ADMIN
+                }
+            }
             .toSet()
 
         negotiatedCapabilities = DEFAULT_ANDROID_CAPABILITIES.intersect(peerCaps)
-        Log.i(TAG, "Negotiated capabilities: ${getNegotiatedCapabilitiesString()}")
+        Log.i(TAG, "Negotiated capabilities (os=$normalizedOs): ${getNegotiatedCapabilitiesString()}")
         if (!isCapabilityGranted(TetherCapability.MEDIA)) {
             Log.w(TAG, "WARNING: MEDIA capability is missing from negotiated set! Volume and media commands will be blocked.")
         }
         if (!isCapabilityGranted(TetherCapability.POWER_ELEVATED)) {
-            Log.w(TAG, "WARNING: POWER_ELEVATED capability is missing from negotiated set! Power commands (shutdown, reboot, lock) will be blocked.")
+            Log.w(TAG, "WARNING: POWER_ELEVATED capability is missing from negotiated set! Power commands (shutdown, reboot, unlock) will be blocked.")
         }
         return negotiatedCapabilities
+    }
+
+    fun clearCapabilities() {
+        negotiatedCapabilities = emptySet()
     }
 
     fun isCapabilityGranted(capability: TetherCapability): Boolean {
@@ -65,19 +107,39 @@ class TetherCapabilityManager {
     }
 
     fun canExecuteCommand(command: String): Boolean {
-        val cmdLower = command.lowercase()
+        val cmdLower = command.trim().lowercase(java.util.Locale.US)
+        if (cmdLower.isEmpty()) return false
+
+        if (cmdLower in setOf("app_get_installed", "get_installed_apps")) {
+            val granted = isCapabilityGranted(TetherCapability.APP_LAUNCH) ||
+                isCapabilityGranted(TetherCapability.APP_MANAGEMENT)
+            if (!granted) {
+                Log.w(TAG, "Command execution denied for '$command': missing APP_LAUNCH or APP_MANAGEMENT")
+            }
+            return granted
+        }
+
         val requiredCap = when {
-            cmdLower in setOf("shutdown", "reboot", "sleep", "halt", "lock_now", "unlock", "lock") -> TetherCapability.POWER_ELEVATED
+            cmdLower in setOf("lock", "lock_now", "lock_workstation") -> TetherCapability.LOCK
+            cmdLower in setOf("shutdown", "poweroff", "halt", "reboot", "restart", "sleep", "suspend", "hibernate", "unlock", "panic", "panic_lock") -> TetherCapability.POWER_ELEVATED
             cmdLower in setOf("cmd", "powershell", "powershell7", "wsl", "bash") || cmdLower.startsWith("terminal_") -> TetherCapability.TERMINAL
             cmdLower.startsWith("notification_") -> TetherCapability.NOTIFICATIONS
             cmdLower.startsWith("admin_") || cmdLower.startsWith("service_") || cmdLower.startsWith("power_plan") ||
-                cmdLower in setOf("battery_health_get", "printers_get", "usb_devices_get", "services_get", "updates_check") -> TetherCapability.WINDOWS_ADMIN
-            cmdLower.startsWith("app_") || cmdLower.startsWith("launch_") -> TetherCapability.APP_MANAGEMENT
-            (cmdLower in setOf("volume_up", "volume_down", "volume_mute", "volume_get", "vol_get", "get_volume", "set_volume", "brightness_up", "brightness_down", "bright_up", "bright_down", "brightness_get", "bright_get", "get_brightness", "set_brightness")) ||
+                cmdLower in setOf(
+                    "battery_health_get", "battery_report_generate", "hardware_specs_get",
+                    "power_plans_get", "printers_get", "usb_devices_get", "services_get",
+                    "updates_get", "updates_check", "control_service", "check_updates"
+                ) -> if (peerOs == "linux") TetherCapability.LINUX_ADMIN else TetherCapability.WINDOWS_ADMIN
+            cmdLower == "app_launch" || cmdLower.startsWith("launch_") -> TetherCapability.APP_LAUNCH
+            cmdLower.startsWith("app_") || cmdLower.startsWith("window_") ||
+                cmdLower in setOf("get_running_windows") -> TetherCapability.APP_MANAGEMENT
+            cmdLower.startsWith("files_") || cmdLower.startsWith("file_transfer_") -> TetherCapability.FILES
+            cmdLower.startsWith("input_") -> TetherCapability.INPUT
+            (cmdLower in setOf("volume_up", "volume_down", "volume_mute", "volume_get", "vol_get", "get_volume", "set_volume", "brightness_up", "brightness_down", "bright_up", "bright_down", "brightness_get", "bright_get", "get_brightness", "set_brightness", "laptop_state_get", "get_laptop_state", "mute", "mute_on", "mute_off", "set_mute_on", "set_mute_off")) ||
                 cmdLower.startsWith("volume_set:") || cmdLower.startsWith("set_volume:") || cmdLower.startsWith("vol_set:") ||
                 cmdLower.startsWith("brightness_set:") || cmdLower.startsWith("set_brightness:") || cmdLower.startsWith("bright_set:") ||
                 cmdLower.startsWith("audio_") || cmdLower.startsWith("mic_") || cmdLower.startsWith("media_") -> TetherCapability.MEDIA
-            else -> TetherCapability.MEDIA
+            else -> return false
         }
 
         val isGranted = isCapabilityGranted(requiredCap)

@@ -24,6 +24,9 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
             Assert.False(FallbackCredentialStore.IsValidProtectedPayloadForTesting(payload, FallbackAuthType.Pin, FallbackCredentialTestProtector.Unwrap));
 
             FallbackCredentialStore.SaveFallbackAuthForTesting(payload, FallbackAuthType.Password, root, FallbackCredentialTestProtector.Unwrap);
+            using var vaultRoot = root!.OpenSubKey(FallbackCredentialStore.RootSubKey, false);
+            Assert.NotNull(vaultRoot);
+            Assert.Equal(2, vaultRoot!.GetValue("VaultDaclVersion"));
 
             using var secrets = root!.OpenSubKey(FallbackCredentialStore.SecretSubKey, false);
             Assert.NotNull(secrets);
@@ -135,4 +138,29 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
         }
     }
 
+    [Fact]
+    public void PurgeLegacyMachineScopeVault_RemovesInheritedDaclMachineSecrets()
+    {
+        string rootPath = @"Software\TetherVaultAclTests\" + Guid.NewGuid().ToString("N");
+        using var root = Registry.CurrentUser.CreateSubKey(rootPath, true);
+        Assert.NotNull(root);
+
+        try
+        {
+            using (var legacy = root!.CreateSubKey(@"SOFTWARE\Tether\Secrets", true))
+            {
+                Assert.NotNull(legacy);
+                legacy!.SetValue("EncryptedPassword", new byte[] { 1, 2, 3, 4 }, RegistryValueKind.Binary);
+                legacy.SetValue("FallbackAuthPayload", new byte[] { 5, 6, 7, 8 }, RegistryValueKind.Binary);
+            }
+
+            Assert.True(FallbackCredentialStore.PurgeLegacyMachineScopeVault(root));
+            using var removed = root!.OpenSubKey(@"SOFTWARE\Tether\Secrets", false);
+            Assert.Null(removed);
+        }
+        finally
+        {
+            try { Registry.CurrentUser.DeleteSubKeyTree(rootPath, false); } catch { }
+        }
+    }
 }

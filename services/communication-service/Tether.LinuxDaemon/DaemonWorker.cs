@@ -22,12 +22,13 @@ using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon;
 
 public sealed class DaemonWorker : BackgroundService
 {
-    private const string ServerCapabilities = "FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED,INPUT,WINDOWS_ADMIN,APP_MANAGEMENT,DESKTOP";
+    private static string ServerCapabilities => TetherCapabilities.FormatLinuxSupported();
 
     private readonly ITetherLogger _logger;
     private readonly IEventBus _eventBus;
@@ -40,9 +41,12 @@ public sealed class DaemonWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.Info("DaemonWorker: Initializing Tether Linux Daemon core subsystems...");
+        _logger.Info($"DaemonWorker: Initializing Tether Linux Daemon ({BuildProfile.DisplayLabel})...");
 
         var config = LinuxDaemonConfig.Load();
+#if TETHER_DEV_BUILD
+        _logger.Warning($"DaemonWorker: [DEV BUILD] Running development profile. DataDir={config.DataDir}, AllowDevelopmentPairing={config.AllowDevelopmentPairing}.");
+#endif
         FreshPairingMigration.Apply(config, _logger);
         var sessionInfo = PlatformDetection.GetActiveSessionInfo();
         _logger.Info($"DaemonWorker: Running on {PlatformDetection.GetDistributionName()} ({sessionInfo.DisplayServer}).");
@@ -87,7 +91,17 @@ public sealed class DaemonWorker : BackgroundService
             adminManager,
             pamServer,
             _logger,
-            trustStore);
+            trustStore,
+            config);
+
+        sessionManager.OnSessionRemoved = sess =>
+        {
+            string? fp = sess.Device?.Fingerprint;
+            if (!string.IsNullOrWhiteSpace(fp))
+            {
+                pamServer.InvalidateDeviceGrants(fp);
+            }
+        };
 
         using var tcpServer = new LinuxTcpServer(
             _eventBus,
@@ -151,7 +165,12 @@ public sealed class DaemonWorker : BackgroundService
                         if (shouldBroadcast)
                         {
                             lastState = currentState;
-                            await sessionManager.BroadcastJsonAsync(currentState, stoppingToken);
+                            await sessionManager.BroadcastToAuthorizedAsync(
+                                s => s.Device != null &&
+                                     !s.HasPendingPairingCommit &&
+                                     TetherCapabilities.HasExactCapability(s.Device.Capabilities, TetherCapabilities.Media),
+                                currentState,
+                                stoppingToken);
                         }
                     }
                 }

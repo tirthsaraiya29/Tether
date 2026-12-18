@@ -855,7 +855,9 @@ public sealed class LinuxAdminManager
     private static readonly HashSet<string> ProtectedUnits = new(StringComparer.OrdinalIgnoreCase)
     {
         "systemd-logind", "systemd-journald", "systemd-oomd", "systemd-udevd",
-        "dbus", "dbus-broker", "polkit", "tether"
+        "dbus", "dbus-broker", "polkit", "tether",
+        "sshd", "ssh", "firewalld", "ufw", "nftables",
+        "NetworkManager", "systemd-networkd", "systemd-resolved"
     };
 
     public bool ControlService(string serviceName, string action)

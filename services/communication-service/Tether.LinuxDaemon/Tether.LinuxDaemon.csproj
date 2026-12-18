@@ -12,6 +12,10 @@
     <TieredCompilationQuickJitForLoops>true</TieredCompilationQuickJitForLoops>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TetherDevBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);TETHER_DEV_BUILD</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

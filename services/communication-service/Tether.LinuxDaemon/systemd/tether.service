@@ -17,10 +17,13 @@ SupplementaryGroups=tether
 # Security Sandboxing & Least Privilege Constraints
 ProtectSystem=full
 ProtectHome=no
-ReadWritePaths=/var/lib/tether /run/tether /var/log/tether /home
+ReadWritePaths=-/var/lib/tether -/var/lib/tether-dev /run/tether -/var/log/tether -/var/log/tether-dev /home
 DeviceAllow=/dev/uinput rw
 DeviceAllow=char-input rw
+DeviceAllow=/dev/tpmrm0 rw
+DeviceAllow=/dev/tpm0 rw
 PrivateTmp=true
+BindReadOnlyPaths=-/tmp/.X11-unix
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

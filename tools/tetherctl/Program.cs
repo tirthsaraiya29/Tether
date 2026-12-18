@@ -86,7 +86,11 @@ public static class Program
                     return HandleLogs(args.Skip(1).ToArray());
 
                 case "version" or "--version" or "-v":
-                    Console.WriteLine("Tether Linux CLI (tetherctl) v2.0-production");
+                    Console.WriteLine($"Tether Linux CLI (tetherctl) v2.0-{BuildProfile.Name}");
+                    return 0;
+
+                case "--print-profile":
+                    Console.WriteLine(BuildProfile.Name);
                     return 0;
 
                 default:

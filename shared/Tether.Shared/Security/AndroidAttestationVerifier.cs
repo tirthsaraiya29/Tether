@@ -38,7 +38,8 @@ public sealed record AndroidAttestationPolicy(
     bool RequireRevocationList = true,
     DateTimeOffset? RevocationListIssuedAtUtc = null,
     TimeSpan? MaxRevocationListAge = null,
-    IReadOnlyCollection<string>? AdditionalAllowedPackageNames = null)
+    IReadOnlyCollection<string>? AdditionalAllowedPackageNames = null,
+    bool AllowAnySigningCertificateForDevelopment = false)
 {
     /// <summary>
     /// Loads the release-pinned Android signer identity and an automatically maintained
@@ -93,6 +94,24 @@ public sealed record AndroidAttestationPolicy(
             RevokedSerialHexSet: snapshot.Serials,
             RevocationListIssuedAtUtc: snapshot.IssuedAt,
             AdditionalAllowedPackageNames: new[] { "com.tether.phone.bypass" });
+    }
+
+    /// <summary>
+    /// Development-only attestation policy used strictly by TETHER_DEV_BUILD daemons when
+    /// development pairing is explicitly enabled. Accepts development package IDs and
+    /// debug-signed builds without production StrongBox/locked-bootloader requirements.
+    /// </summary>
+    public static AndroidAttestationPolicy LoadForDevelopment(IReadOnlyCollection<string>? devSigningPins = null)
+    {
+        return new AndroidAttestationPolicy(
+            ExpectedPackageName: "com.tether.phone.dev",
+            ExpectedSignatureSha256Hex: devSigningPins,
+            MinimumSecurityLevel: AndroidSecurityLevel.Software,
+            RequireLockedBootloader: false,
+            RequireVerifiedBoot: false,
+            RequireRevocationList: false,
+            AdditionalAllowedPackageNames: new[] { "com.tether.phone.bypass.dev", "com.tether.phone.bypass" },
+            AllowAnySigningCertificateForDevelopment: devSigningPins == null || devSigningPins.Count == 0);
     }
 
     private const string GoogleAttestationStatusUri = "https://android.googleapis.com/attestation/status";
@@ -440,16 +459,20 @@ public static class AndroidAttestationVerifier
             return Fail("Expected attestation challenge is missing or too short.");
         if (string.IsNullOrWhiteSpace(policy.ExpectedPackageName))
             return Fail("Expected Android package name is not configured.");
-        if (policy.ExpectedSignatureSha256Hex == null || policy.ExpectedSignatureSha256Hex.Count == 0)
+        if (!policy.AllowAnySigningCertificateForDevelopment &&
+            (policy.ExpectedSignatureSha256Hex == null || policy.ExpectedSignatureSha256Hex.Count == 0))
             return Fail("Approved Android signing-certificate SHA-256 pin is not configured; refusing unpinned attestation.");
 
         var normalizedPins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string rawPin in policy.ExpectedSignatureSha256Hex)
+        if (policy.ExpectedSignatureSha256Hex != null)
         {
-            string cleaned = (rawPin ?? "").Replace(":", "", StringComparison.Ordinal).Trim();
-            if (cleaned.Length != 64 || !cleaned.All(Uri.IsHexDigit))
-                return Fail("Configured Android signing-certificate SHA-256 pin is malformed.");
-            normalizedPins.Add(cleaned);
+            foreach (string rawPin in policy.ExpectedSignatureSha256Hex)
+            {
+                string cleaned = (rawPin ?? "").Replace(":", "", StringComparison.Ordinal).Trim();
+                if (cleaned.Length != 64 || !cleaned.All(Uri.IsHexDigit))
+                    return Fail("Configured Android signing-certificate SHA-256 pin is malformed.");
+                normalizedPins.Add(cleaned);
+            }
         }
 
         var nowOffset = nowUtc ?? DateTimeOffset.UtcNow;
@@ -557,7 +580,8 @@ public static class AndroidAttestationVerifier
                 return Fail($"Attested application ID '{packageName ?? "null"}' does not match '{policy.ExpectedPackageName}'.");
             }
 
-            if (!sigDigestsHex.Any(d => normalizedPins.Contains(d)))
+            if (sigDigestsHex.Count == 0 ||
+                (!policy.AllowAnySigningCertificateForDevelopment && !sigDigestsHex.Any(d => normalizedPins.Contains(d))))
             {
                 return Fail("Attested APK signing certificate digest does not match expected release pin.");
             }

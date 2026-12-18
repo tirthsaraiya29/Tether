@@ -8,10 +8,10 @@ namespace Tether.LinuxDaemon.Config;
 
 public sealed class LinuxDaemonConfig
 {
-    public const string DefaultSystemConfigPath = "/etc/tether/tether.conf";
-    public const string DefaultSystemDataDir = "/var/lib/tether";
+    public const string DefaultSystemConfigPath = BuildProfile.DefaultSystemConfigPath;
+    public const string DefaultSystemDataDir = BuildProfile.DefaultSystemDataDir;
+    public const string DefaultSystemLogDir = BuildProfile.DefaultSystemLogDir;
     public const string DefaultSystemRunDir = "/run/tether";
-    public const string DefaultSystemLogDir = "/var/log/tether";
 
     [JsonPropertyName("controlPort")]
     public int ControlPort { get; set; } = NetworkConstants.ControlPort;
@@ -43,6 +43,16 @@ public sealed class LinuxDaemonConfig
     [JsonPropertyName("autoStartSessionHelper")]
     public bool AutoStartSessionHelper { get; set; } = true;
 
+    /// <summary>
+    /// Explicit opt-in for development pairing/attestation policy.
+    /// Honored ONLY when compiled with TETHER_DEV_BUILD; ignored in production builds.
+    /// </summary>
+    [JsonPropertyName("allowDevelopmentPairing")]
+    public bool AllowDevelopmentPairing { get; set; } = false;
+
+    [JsonIgnore]
+    public bool IsDevelopmentPairingEnabled => BuildProfile.IsDevelopmentBuild && AllowDevelopmentPairing;
+
     // Test-only opt-in. JsonIgnore prevents production configuration files from enabling
     // software sealing; production services always require TPM 2.0.
     [JsonIgnore]
@@ -50,9 +60,10 @@ public sealed class LinuxDaemonConfig
 
     public static LinuxDaemonConfig Load(string? customPath = null)
     {
+        string userConfigName = BuildProfile.IsDevelopmentBuild ? "tether.dev.conf" : "tether.conf";
         string path = customPath ?? (File.Exists(DefaultSystemConfigPath)
             ? DefaultSystemConfigPath
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "tether", "tether.conf"));
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "tether", userConfigName));
 
         if (File.Exists(path))
         {
@@ -70,14 +81,11 @@ public sealed class LinuxDaemonConfig
         if (Environment.GetEnvironmentVariable("USER") != "root" && !File.Exists(DefaultSystemConfigPath))
         {
             string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            cfg.DataDir = Path.Combine(userHome, ".local", "share", "tether");
-            cfg.RunDir = Path.Combine(userHome, ".local", "run", "tether");
-            cfg.LogDir = Path.Combine(userHome, ".local", "state", "tether");
+            string profileSuffix = BuildProfile.IsDevelopmentBuild ? "tether-dev" : "tether";
+            cfg.DataDir = Path.Combine(userHome, ".local", "share", profileSuffix);
+            cfg.RunDir = Path.Combine(userHome, ".local", "run", profileSuffix);
+            cfg.LogDir = Path.Combine(userHome, ".local", "state", profileSuffix);
             cfg.PamSocketPath = File.Exists("/run/tether/auth.sock") ? "/run/tether/auth.sock" : Path.Combine(cfg.RunDir, "auth.sock");
-            if (Directory.Exists("/var/lib/tether") && !Directory.Exists(cfg.DataDir))
-            {
-                cfg.DataDir = "/var/lib/tether";
-            }
         }
 
         return cfg;

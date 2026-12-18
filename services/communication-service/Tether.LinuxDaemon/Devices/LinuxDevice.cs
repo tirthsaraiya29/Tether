@@ -1,18 +1,41 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using Tether.LinuxDaemon.Trust;
+using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.Devices;
 
 public sealed class LinuxDevice
 {
+    private List<string> _capabilities = new();
+
     public string DeviceId { get; init; } = "";
     public string DisplayName { get; set; } = "";
     public string Fingerprint { get; init; } = "";
     public string PublicKeySpkiBase64 { get; init; } = "";
     public string PqcPublicKeyBase64 { get; init; } = "";
     public string UnlockPublicKeySpkiBase64 { get; set; } = "";
-    public List<string> Capabilities { get; set; } = new();
+    public List<string> Capabilities
+    {
+        get => Volatile.Read(ref _capabilities);
+        set => Volatile.Write(ref _capabilities, (value ?? new List<string>())
+            .Where(TetherCapabilities.IsLinuxSupported)
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList());
+    }
+
+    public void UpdateCapabilities(IEnumerable<string> newCapabilities)
+    {
+        var sanitized = (newCapabilities ?? Enumerable.Empty<string>())
+            .Where(TetherCapabilities.IsLinuxSupported)
+            .Select(c => c.Trim().ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        Volatile.Write(ref _capabilities, sanitized);
+    }
     public string ProtocolVersion { get; set; } = "3.0";
     public DateTime PairedAtUtc { get; init; }
     public DateTime LastSeenUtc { get; set; }

@@ -1098,6 +1098,25 @@ class MainActivity : FragmentActivity() {
                     return@runOnUiThread
                 }
 
+                if (BuildConfig.DEBUG) {
+                    Log.w("TetherActivity", "[DEV BUILD] BuildConfig.DEBUG active; bypassing production DeviceIntegrityRegistry checks.")
+                    isAppLocked.value = false
+                    isIntegrityAssessmentPending.value = false
+                    isLoading.value = false
+                    isIntegrityBypassed.value = true
+                    integrityBypassReason.value =
+                        "DEVELOPMENT BUILD (${BuildConfig.APPLICATION_ID}) — Production integrity assessment bypassed."
+                    isEnvironmentRestricted.value = false
+                    if (checkPermissions()) {
+                        startLanService()
+                    } else {
+                        requestPermissions()
+                    }
+                    handleVoiceIntent(intent)
+                    processPendingSharedUris()
+                    return@runOnUiThread
+                }
+
                 val attemptId = ++unlockAttemptSequence
                 isAppLocked.value = false
                 isIntegrityAssessmentPending.value = true

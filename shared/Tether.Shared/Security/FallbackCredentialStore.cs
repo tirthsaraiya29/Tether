@@ -214,7 +214,6 @@ public static class FallbackCredentialStore
         var hklm = rootKey ?? Registry.LocalMachine;
         using var root = hklm.CreateSubKey(RootSubKey, true)
             ?? throw new IOException("Could not create or open the Tether credential-provider root.");
-        root.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
         var security = CreateSecretsSecurity();
         using var secrets = root.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
             ?? throw new IOException("Could not create or open the protected Tether Secrets key.");
@@ -233,6 +232,7 @@ public static class FallbackCredentialStore
             !allowed.Contains(systemSid) || !allowed.Contains(adminsSid))
             throw new UnauthorizedAccessException("Tether Secrets registry ACL contains an unexpected principal.");
         secrets.Flush();
+        root.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
         root.Flush();
     }
 
@@ -251,6 +251,58 @@ public static class FallbackCredentialStore
         }
         if (removed) root.Flush();
         return removed;
+    }
+
+    /// <summary>
+    /// Restricts and removes the deprecated machine-scope vault at
+    /// HKLM\\SOFTWARE\\Tether\\Secrets. This is intentionally separate from
+    /// PurgeLegacyVault, which only removes obsolete values inside the active vault root.
+    /// </summary>
+    public static bool PurgeLegacyMachineScopeVault(RegistryKey? rootKey = null)
+    {
+        var hive = rootKey ?? Registry.LocalMachine;
+        const string legacyPath = @"SOFTWARE\Tether\Secrets";
+        bool containedSensitivePayload = false;
+        using (var existing = hive.OpenSubKey(legacyPath, false))
+        {
+            if (existing == null) return false;
+            foreach (string valueName in existing.GetValueNames())
+            {
+                if (string.Equals(valueName, "EncryptedPassword", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(valueName, "FallbackAuthPayload", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(valueName, "MasterAuthPayload", StringComparison.OrdinalIgnoreCase))
+                {
+                    containedSensitivePayload = true;
+                    break;
+                }
+            }
+        }
+
+        // Apply a protected DACL before deletion so inherited principals cannot
+        // race the cleanup or continue accessing the legacy credential location.
+        var security = CreateSecretsSecurity();
+        using (var legacy = hive.CreateSubKey(legacyPath, RegistryKeyPermissionCheck.ReadWriteSubTree, security))
+        {
+            if (legacy == null)
+                throw new IOException("Could not restrict the legacy Tether machine-scope credential key.");
+            legacy.SetAccessControl(security);
+            var verified = legacy.GetAccessControl(AccessControlSections.Access);
+            if (!verified.AreAccessRulesProtected)
+                throw new UnauthorizedAccessException("Legacy Tether credential key ACL is not protected from inheritance.");
+            var allowed = verified.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .OfType<RegistryAccessRule>()
+                .Where(rule => rule.AccessControlType == AccessControlType.Allow)
+                .Select(rule => rule.IdentityReference.Value)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Value;
+            var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null).Value;
+            if (allowed.Any(sid => sid != systemSid && sid != adminsSid) ||
+                !allowed.Contains(systemSid) || !allowed.Contains(adminsSid))
+                throw new UnauthorizedAccessException("Legacy Tether credential key ACL contains an unexpected principal.");
+        }
+
+        hive.DeleteSubKeyTree(legacyPath, throwOnMissingSubKey: false);
+        return containedSensitivePayload;
     }
 
     private static RegistrySecurity CreateSecretsSecurity()
@@ -276,16 +328,14 @@ public static class FallbackCredentialStore
             throw new ArgumentException("Fallback authentication payload is invalid or does not match its declared type.", nameof(protectedPayload));
 
         var hklm = rootKey ?? Registry.LocalMachine;
-        using var cpKey = hklm.CreateSubKey(RootSubKey, true)
+        EnsureVaultRegistryProtection(hklm);
+        using var cpKey = hklm.OpenSubKey(RootSubKey, writable: true)
             ?? throw new IOException("Could not open the Tether credential-provider registry root.");
-        cpKey.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
         cpKey.SetValue("FallbackAuthType", (int)type, RegistryValueKind.DWord);
         cpKey.SetValue("MasterAuthType", (int)type, RegistryValueKind.DWord);
 
-        var security = CreateSecretsSecurity();
-        using var secretsKey = cpKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
-            ?? throw new IOException("Could not create the protected Tether Secrets registry key.");
-        secretsKey.SetAccessControl(security);
+        using var secretsKey = cpKey.OpenSubKey("Secrets", writable: true)
+            ?? throw new IOException("Could not open the protected Tether Secrets registry key.");
 
         if (type == FallbackAuthType.None)
         {
@@ -304,6 +354,8 @@ public static class FallbackCredentialStore
         secretsKey.SetValue("MasterAuthType", (int)type, RegistryValueKind.DWord);
         secretsKey.SetValue("MasterAuthFailedAttempts", 0, RegistryValueKind.DWord);
         secretsKey.SetValue("MasterAuthLockoutUntil", 0L, RegistryValueKind.QWord);
+        secretsKey.Flush();
+        cpKey.Flush();
     }
 
     public static void DisableFallbackAuth(RegistryKey? rootKey = null) =>
@@ -317,7 +369,8 @@ public static class FallbackCredentialStore
     public static void PurgeStoredSecrets(RegistryKey? rootKey = null)
     {
         var hklm = rootKey ?? Registry.LocalMachine;
-        using var cpKey = hklm.CreateSubKey(RootSubKey, true)
+        EnsureVaultRegistryProtection(hklm);
+        using var cpKey = hklm.OpenSubKey(RootSubKey, writable: true)
             ?? throw new IOException("Could not open the Tether credential-provider registry root.");
 
         cpKey.SetValue("FallbackAuthType", (int)FallbackAuthType.None, RegistryValueKind.DWord);
@@ -325,10 +378,8 @@ public static class FallbackCredentialStore
         cpKey.DeleteValue("FallbackAuthPayload", throwOnMissingValue: false);
         cpKey.DeleteValue("MasterAuthPayload", throwOnMissingValue: false);
 
-        var security = CreateSecretsSecurity();
-        using var secretsKey = cpKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
+        using var secretsKey = cpKey.OpenSubKey("Secrets", writable: true)
             ?? throw new IOException("Could not open the protected Tether Secrets registry key.");
-        secretsKey.SetAccessControl(security);
 
         // Preserve failed-attempt and lockout state. Resetting those counters during a
         // credential purge would weaken the existing brute-force protections.

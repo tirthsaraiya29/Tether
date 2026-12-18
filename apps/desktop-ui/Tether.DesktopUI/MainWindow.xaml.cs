@@ -1717,6 +1717,7 @@ namespace Tether.DesktopUI
             try
             {
                 int authType = 0;
+                bool machineVaultInitialized = false;
 
                 // 1. Check system-wide root config key (accessible by all users)
                 try
@@ -1725,14 +1726,16 @@ namespace Tether.DesktopUI
                     using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", false);
                     if (rootKey != null)
                     {
+                        var marker = rootKey.GetValue("VaultDaclVersion");
+                        machineVaultInitialized = marker is int version && version >= 2;
                         var val = rootKey.GetValue("FallbackAuthType") ?? rootKey.GetValue("MasterAuthType");
                         if (val is int i && (i == 1 || i == 2)) authType = i;
                     }
                 }
                 catch { }
 
-                // 2. Check current user hive (accessible without UAC)
-                if (authType == 0)
+                // 2. Consult legacy per-user metadata only before the protected machine vault is initialized.
+                if (authType == 0 && !machineVaultInitialized)
                 {
                     try
                     {
@@ -1746,8 +1749,8 @@ namespace Tether.DesktopUI
                     catch { }
                 }
 
-                // 3. Check secrets key if running elevated
-                if (authType == 0)
+                // 3. Consult protected-vault metadata only before the initialized machine state is authoritative.
+                if (authType == 0 && !machineVaultInitialized)
                 {
                     try
                     {

@@ -188,12 +188,12 @@ public sealed class LinuxTerminalManager : IDisposable
                     ? $"/home/{targetUser}"
                     : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
-            string workingDir = !string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)
-                ? initialDir
+            bool isRoot = OperatingSystem.IsLinux() && geteuid() == 0;
+            string workingDir = IsSafeWorkingDirectory(initialDir, userHome, isRoot)
+                ? initialDir!
                 : (Directory.Exists(userHome) ? userHome : (OperatingSystem.IsWindows() ? Environment.CurrentDirectory : "/"));
 
             string selectedShell = ResolveShell(shellType, GetUserLoginShell(targetUser));
-            bool isRoot = OperatingSystem.IsLinux() && geteuid() == 0;
 
             ProcessStartInfo psi;
             if (isRoot)
@@ -204,10 +204,13 @@ public sealed class LinuxTerminalManager : IDisposable
                     throw new UnauthorizedAccessException("Remote terminal refused: no active non-root user session found. Spawning terminal as root is strictly blocked.");
                 }
 
+                string runuserPath = File.Exists("/usr/sbin/runuser") ? "/usr/sbin/runuser"
+                    : (File.Exists("/sbin/runuser") ? "/sbin/runuser" : "runuser");
+
                 // Drop privileges to active session user via runuser with safe ArgumentList
                 psi = new ProcessStartInfo
                 {
-                    FileName = "runuser",
+                    FileName = runuserPath,
                     WorkingDirectory = workingDir,
                     RedirectStandardInput = true,
                     RedirectStandardOutput = true,
@@ -239,6 +242,7 @@ public sealed class LinuxTerminalManager : IDisposable
                 };
             }
 
+            SanitizeChildEnvironment(psi);
             psi.EnvironmentVariables["TERM"] = "xterm-256color";
             psi.EnvironmentVariables["COLORTERM"] = "truecolor";
             if (OperatingSystem.IsLinux())
@@ -371,6 +375,30 @@ public sealed class LinuxTerminalManager : IDisposable
         }
 
         return false;
+    }
+
+    public int CloseDeviceSessions(string ownerDeviceId)
+    {
+        if (string.IsNullOrWhiteSpace(ownerDeviceId)) return 0;
+        string effectiveOwner = ownerDeviceId.Trim();
+        int closedCount = 0;
+
+        lock (_sessionLock)
+        {
+            foreach (var kvp in _sessions)
+            {
+                if (string.Equals(kvp.Value.OwnerDeviceId, effectiveOwner, StringComparison.OrdinalIgnoreCase) &&
+                    _sessions.TryRemove(kvp.Key, out var session))
+                {
+                    session.Dispose();
+                    closedCount++;
+                }
+            }
+        }
+
+        if (closedCount > 0)
+            _logger.Info($"LinuxTerminalManager: Closed {closedCount} terminal session(s) for device '{effectiveOwner}'.");
+        return closedCount;
     }
 
     public List<string> GetHistory(string sessionId, string? ownerDeviceId = null)
@@ -519,6 +547,44 @@ public sealed class LinuxTerminalManager : IDisposable
             if (File.Exists(path)) return path;
         }
         return null;
+    }
+
+    private static bool IsSafeWorkingDirectory(string? initialDir, string userHome, bool isRoot)
+    {
+        if (string.IsNullOrWhiteSpace(initialDir) || initialDir.Contains("..", StringComparison.Ordinal))
+            return false;
+        try
+        {
+            var info = new DirectoryInfo(initialDir);
+            if (!info.Exists || info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                return false;
+            if (!isRoot) return true;
+            string full = info.FullName.TrimEnd(Path.DirectorySeparatorChar);
+            string homeFull = Path.GetFullPath(userHome).TrimEnd(Path.DirectorySeparatorChar);
+            return full.Equals(homeFull, StringComparison.Ordinal) ||
+                   full.StartsWith(homeFull + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        }
+        catch { return false; }
+    }
+
+    private static void SanitizeChildEnvironment(ProcessStartInfo psi)
+    {
+        var keysToRemove = new List<string>();
+        foreach (string key in psi.Environment.Keys)
+        {
+            if (key.StartsWith("LD_", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("TETHER_", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("ENV", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("BASH_ENV", StringComparison.OrdinalIgnoreCase))
+            {
+                keysToRemove.Add(key);
+            }
+        }
+        foreach (string key in keysToRemove)
+        {
+            psi.Environment.Remove(key);
+        }
     }
 
     public static string ResolveShell(string requested, string? loginShell = null)

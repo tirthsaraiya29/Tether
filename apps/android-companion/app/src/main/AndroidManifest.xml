@@ -38,10 +38,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <permission
-        android:name="com.tether.phone.permission.VOICE_COMMAND"
+        android:name="${applicationId}.permission.VOICE_COMMAND"
         android:label="Tether Voice Command Permission"
         android:protectionLevel="signature" />
-    <uses-permission android:name="com.tether.phone.permission.VOICE_COMMAND" />
+    <uses-permission android:name="${applicationId}.permission.VOICE_COMMAND" />
 
     <application
         android:name=".TetherApplication"
@@ -49,7 +49,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
-        android:label="Tether"
+        android:label="${appLabel}"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.AppCompat.Light"
         tools:targetApi="34">

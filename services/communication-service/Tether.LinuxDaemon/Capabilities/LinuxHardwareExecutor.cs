@@ -178,10 +178,11 @@ public static class LinuxHardwareExecutor
             var psi = new ProcessStartInfo
             {
                 FileName = "loginctl",
-                Arguments = $"lock-session {session.SessionId}",
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            psi.ArgumentList.Add("lock-session");
+            psi.ArgumentList.Add(session.SessionId.ToString());
             using var p = Process.Start(psi);
             p?.WaitForExit(2000);
             if (p != null && p.ExitCode == 0)

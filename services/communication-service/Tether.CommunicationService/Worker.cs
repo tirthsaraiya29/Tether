@@ -591,6 +591,10 @@ public sealed class Worker : BackgroundService
         using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
             Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
         FallbackCredentialStore.EnsureVaultRegistryProtection(baseKey);
+        if (FallbackCredentialStore.PurgeLegacyMachineScopeVault(baseKey))
+        {
+            _tetherLogger.Warning("Purged legacy machine-scope DPAPI credential blobs from HKLM\\\\SOFTWARE\\\\Tether\\\\Secrets. Treat any password stored there as potentially exposed; rotate the affected Windows account password, then re-save credentials in Tether Vault Settings.");
+        }
     }
 
     private void SyncFallbackAuthRegistry()

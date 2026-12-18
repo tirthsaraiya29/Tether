@@ -161,10 +161,8 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            // Capability check: explicit FILES or DESKTOP grant (no wildcard).
-            bool isDesktopPath = context.Request.Path.StartsWithSegments("/api/desktop");
-            bool hasCap = tokenInfo.Capabilities.Contains("FILES") ||
-                          (isDesktopPath && tokenInfo.Capabilities.Contains("DESKTOP"));
+            // Capability check: explicit FILES grant (no wildcard or orphaned aliases).
+            bool hasCap = TetherCapabilities.HasExactCapability(tokenInfo.Capabilities, TetherCapabilities.Files);
             if (!hasCap)
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;

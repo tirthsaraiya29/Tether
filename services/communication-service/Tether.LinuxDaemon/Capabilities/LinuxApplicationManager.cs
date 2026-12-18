@@ -352,6 +352,44 @@ public static class LinuxApplicationManager
         }
     }
 
+    private static bool WindowExists(string id, ITetherLogger logger)
+    {
+        if (!TryParseWindowId(id, out long targetHwnd)) return false;
+        var windows = GetRunningWindows(logger);
+        return windows.Any(w => w.Hwnd == targetHwnd);
+    }
+
+    private static bool TryParseWindowId(string id, out long hwnd)
+    {
+        hwnd = 0;
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        string trimmed = id.Trim();
+        if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return long.TryParse(trimmed.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out hwnd) && hwnd > 0;
+        return long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out hwnd) && hwnd > 0;
+    }
+
+    private static async Task<bool> RunWmctrlActionAsync(string[] args, ITetherLogger logger)
+    {
+        var psi = PlatformDetection.CreateSessionProcessInfo("wmctrl", args);
+        using var p = Process.Start(psi);
+        if (p == null) return false;
+
+        using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try
+        {
+            await p.WaitForExitAsync(timeout.Token);
+            return p.ExitCode == 0;
+        }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(entireProcessTree: true); } catch { }
+            try { await p.WaitForExitAsync(System.Threading.CancellationToken.None); } catch { }
+            logger.Warning("LinuxApplicationManager: wmctrl action timed out.");
+            return false;
+        }
+    }
+
     public static async Task<bool> ActivateWindowAsync(string windowIdOrPid, ITetherLogger logger)
     {
         if (string.IsNullOrWhiteSpace(windowIdOrPid)) return false;
@@ -359,15 +397,8 @@ public static class LinuxApplicationManager
         try
         {
             string id = windowIdOrPid.Trim();
-            if (!WindowIdPattern.IsMatch(id)) return false;
-
-            var psi = PlatformDetection.CreateSessionProcessInfo("wmctrl", new[] { "-i", "-a", id });
-            using var p = Process.Start(psi);
-            if (p != null)
-            {
-                await p.WaitForExitAsync();
-                return p.ExitCode == 0;
-            }
+            if (!WindowIdPattern.IsMatch(id) || !WindowExists(id, logger)) return false;
+            return await RunWmctrlActionAsync(new[] { "-i", "-a", id }, logger);
         }
         catch (Exception ex)
         {
@@ -384,17 +415,11 @@ public static class LinuxApplicationManager
         try
         {
             string id = windowId.Trim();
-            if (!WindowIdPattern.IsMatch(id)) return false;
+            if (!WindowIdPattern.IsMatch(id) || !WindowExists(id, logger)) return false;
 
             // Ask the window manager to close the window. Never kill an arbitrary pid:
             // the value is a window id from the enumeration, not a process id.
-            var psi = PlatformDetection.CreateSessionProcessInfo("wmctrl", new[] { "-i", "-c", id });
-            using var p = Process.Start(psi);
-            if (p != null)
-            {
-                await p.WaitForExitAsync();
-                return p.ExitCode == 0;
-            }
+            return await RunWmctrlActionAsync(new[] { "-i", "-c", id }, logger);
         }
         catch (Exception ex)
         {
@@ -408,7 +433,7 @@ public static class LinuxApplicationManager
     {
         if (string.IsNullOrWhiteSpace(windowId) || string.IsNullOrWhiteSpace(state)) return false;
         string id = windowId.Trim();
-        if (!WindowIdPattern.IsMatch(id)) return false;
+        if (!WindowIdPattern.IsMatch(id) || !WindowExists(id, logger)) return false;
 
         string normalized = state.Trim().ToLowerInvariant();
         if (normalized is "snap_left" or "left") normalized = "left";
@@ -439,13 +464,7 @@ public static class LinuxApplicationManager
 
         try
         {
-            var psi = PlatformDetection.CreateSessionProcessInfo("wmctrl", args);
-            using var p = Process.Start(psi);
-            if (p != null)
-            {
-                await p.WaitForExitAsync();
-                return p.ExitCode == 0;
-            }
+            return await RunWmctrlActionAsync(args, logger);
         }
         catch (Exception ex)
         {

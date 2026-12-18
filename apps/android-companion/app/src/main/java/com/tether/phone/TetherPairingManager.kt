@@ -27,6 +27,8 @@ sealed class PairingResult {
         val peerFingerprint: String,
         val peerCapabilities: String = "",
         val peerOs: String = "windows",
+        val attestationSecurityLevel: String = "",
+        val attestationVerifiedAtMs: Long = 0L,
     ) : PairingResult()
 
     data class PairingPending(
@@ -101,6 +103,43 @@ class TetherPairingManager(
                         type != Character.PARAGRAPH_SEPARATOR.toInt()
                 }
                 .take(256)
+        }
+
+        internal fun awaitPairingCommitResult(
+            transport: TetherTransport,
+            requestId: String,
+            maxFrames: Int = 5,
+        ): String? {
+            var commitJson: JSONObject? = null
+            for (attempt in 0 until maxFrames) {
+                val commitBytes = try {
+                    transport.readFrame()
+                } catch (e: Exception) {
+                    return "Connection error while confirming pairing commit: ${sanitizeLog(e.message)}"
+                } ?: return "The host closed the connection before confirming the pairing commit."
+
+                val candidate = try {
+                    JSONObject(String(commitBytes, StandardCharsets.UTF_8))
+                } catch (_: Exception) {
+                    return "The host returned malformed JSON while confirming pairing commit."
+                }
+
+                if (candidate.optString("type") == "PAIRING_COMMIT_RESULT") {
+                    commitJson = candidate
+                    break
+                }
+                Log.d(TAG, "Ignoring non-commit frame '${sanitizeLog(candidate.optString("type"))}' while awaiting PAIRING_COMMIT_RESULT.")
+            }
+
+            val finalCommit = commitJson
+                ?: return "The host did not send a PAIRING_COMMIT_RESULT frame."
+            if (finalCommit.optString("requestId") != requestId ||
+                !finalCommit.optBoolean("success", false)) {
+                val reason = sanitizeLog(finalCommit.optString("reason", "unknown"))
+                Log.e(TAG, "PAIRING_COMMIT_RESULT rejected: reqId=${sanitizeLog(finalCommit.optString("requestId"))} (expected ${sanitizeLog(requestId)}), success=${finalCommit.optBoolean("success", false)}, reason=$reason")
+                return "The host did not commit the verified pairing ($reason)."
+            }
+            return null
         }
 
         fun computeSha512(vararg byteArrays: ByteArray): ByteArray {
@@ -178,7 +217,8 @@ class TetherPairingManager(
                 put("pqcPublicKey", phonePqcPublicKeyBase64)
                 put("nonce", Base64.encodeToString(clientNonce, Base64.NO_WRAP))
                 put("isPairingRequested", isUserInitiatedPairing || !isAlreadyPinned)
-                put("capabilities", "FILES,NOTIFICATIONS,MEDIA,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
+                put("capabilities", "FILES,NOTIFICATIONS,MEDIA,LOCK,APP_LAUNCH,INPUT,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,LINUX_ADMIN,APP_MANAGEMENT")
+                put("capabilityVersion", TetherCapability.MODEL_VERSION)
                 put("pake", JPAKE_PROTOCOL_VERSION)
                 put("hybridX25519Pub", hybridKem.x25519PublicKeyBase64)
                 put("hybridMlKem1024Pub", hybridKem.mlKem1024PublicKeyBase64)
@@ -352,10 +392,10 @@ class TetherPairingManager(
                         transport.enableHybridSessionCipher(it)
                         localHybridCipher = null
                     }
-                    val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
-                    if (attestationFailure != null) {
+                    val attestationOutcome = performRemoteAttestation(transport, phonePubKeyBytes)
+                    if (attestationOutcome.error != null) {
                         Log.e(TAG, "Remote hardware attestation was rejected; sensitive session access is denied.")
-                        return PairingResult.Error(attestationFailure)
+                        return PairingResult.Error(attestationOutcome.error)
                     }
                     java.util.Arrays.fill(clientNonce, 0.toByte())
                     java.util.Arrays.fill(serverNonce, 0.toByte())
@@ -368,6 +408,8 @@ class TetherPairingManager(
                         peerFingerprint = winFingerprint,
                         peerCapabilities = winCapabilities,
                         peerOs = os,
+                        attestationSecurityLevel = attestationOutcome.securityLevel,
+                        attestationVerifiedAtMs = System.currentTimeMillis(),
                     )
                 }
 
@@ -635,10 +677,10 @@ class TetherPairingManager(
                     transport.enableHybridSessionCipher(it)
                     pendingHybridCipher = null
                 }
-                val attestationFailure = performRemoteAttestation(transport, phonePubKeyBytes)
-                if (attestationFailure != null) {
+                val attestationOutcome = performRemoteAttestation(transport, phonePubKeyBytes)
+                if (attestationOutcome.error != null) {
                     Log.e(TAG, "Remote hardware attestation was rejected before pairing commit; sensitive session access is denied.")
-                    return PairingResult.Error(attestationFailure)
+                    return PairingResult.Error(attestationOutcome.error)
                 }
 
                 // Persist both mutually authenticated host identities before the final commit.
@@ -656,13 +698,10 @@ class TetherPairingManager(
                     put("requestId", requestId)
                 }
                 transport.sendFrame(commitAck.toString().toByteArray(StandardCharsets.UTF_8))
-                val commitBytes = transport.readFrame()
-                    ?: return PairingResult.Error("The host closed the connection before confirming the pairing commit.")
-                val commitJson = JSONObject(String(commitBytes, StandardCharsets.UTF_8))
-                if (commitJson.optString("type") != "PAIRING_COMMIT_RESULT" ||
-                    commitJson.optString("requestId") != requestId ||
-                    !commitJson.optBoolean("success", false)) {
-                    return PairingResult.Error("The host did not commit the verified pairing.")
+                val commitError = awaitPairingCommitResult(transport, requestId)
+                if (commitError != null) {
+                    securityEngine.clearPinnedKey(context)
+                    return PairingResult.Error(commitError)
                 }
                 Log.i(TAG, "Successfully pinned Windows public key after $JPAKE_PROTOCOL_VERSION confirmation!")
 
@@ -676,6 +715,8 @@ class TetherPairingManager(
                     peerFingerprint = winFp,
                     peerCapabilities = winCaps,
                     peerOs = hostOs,
+                    attestationSecurityLevel = attestationOutcome.securityLevel,
+                    attestationVerifiedAtMs = System.currentTimeMillis(),
                 )
             }
         } catch (e: Exception) {
@@ -686,6 +727,8 @@ class TetherPairingManager(
         }
     }
 
+    private data class AttestationOutcome(val error: String?, val securityLevel: String = "")
+
     /**
      * Performs mandatory server-issued Android hardware attestation after the hybrid
      * application channel is active. Missing challenges, unsupported StrongBox, malformed
@@ -694,7 +737,7 @@ class TetherPairingManager(
     private fun performRemoteAttestation(
         transport: TetherTransport,
         deviceIdentitySpkiDer: ByteArray,
-    ): String? {
+    ): AttestationOutcome {
         var challenge: ByteArray? = null
         val requestId = java.util.UUID.randomUUID().toString()
         return try {
@@ -705,52 +748,70 @@ class TetherPairingManager(
             transport.sendFrame(request.toString().toByteArray(StandardCharsets.UTF_8))
 
             val challengeBytes = transport.readFrame()
-                ?: return "The host closed the connection before issuing an attestation challenge."
+                ?: return AttestationOutcome("The host closed the connection before issuing an attestation challenge.")
             val challengeJson = JSONObject(String(challengeBytes, StandardCharsets.UTF_8))
             if (challengeJson.optString("type") != "ATTESTATION_CHALLENGE" ||
                 challengeJson.optString("requestId") != requestId ||
                 !challengeJson.optBoolean("success", false)) {
-                return "The host did not issue a valid Android attestation challenge."
+                return AttestationOutcome("The host did not issue a valid Android attestation challenge.")
             }
 
             val issuedChallenge = try {
                 Base64.decode(challengeJson.optString("challenge", ""), Base64.NO_WRAP)
             } catch (_: IllegalArgumentException) {
-                return "The host supplied a malformed Android attestation challenge."
+                return AttestationOutcome("The host supplied a malformed Android attestation challenge.")
             }
             challenge = issuedChallenge
             if (issuedChallenge.size != 32) {
-                return "The host supplied an invalid-length Android attestation challenge."
+                return AttestationOutcome("The host supplied an invalid-length Android attestation challenge.")
             }
 
-            val evidence = AndroidKeyAttestation.generateAttestationEvidence(issuedChallenge, deviceIdentitySpkiDer)
-            val response = JSONObject().apply {
-                put("type", "ATTESTATION_RESPONSE")
-                put("requestId", requestId)
-                put("challenge", Base64.encodeToString(issuedChallenge, Base64.NO_WRAP))
-                put("signature", evidence.challengeSignatureBase64)
-                put("certificateChain", JSONArray().apply {
-                    evidence.certificateChainBase64.forEach { put(it) }
-                })
+            val response = try {
+                val evidence = AndroidKeyAttestation.generateAttestationEvidence(issuedChallenge, deviceIdentitySpkiDer)
+                JSONObject().apply {
+                    put("type", "ATTESTATION_RESPONSE")
+                    put("requestId", requestId)
+                    put("appId", BuildConfig.APPLICATION_ID)
+                    put("challenge", Base64.encodeToString(issuedChallenge, Base64.NO_WRAP))
+                    put("signature", evidence.challengeSignatureBase64)
+                    put("certificateChain", JSONArray().apply {
+                        evidence.certificateChainBase64.forEach { put(it) }
+                    })
+                }
+            } catch (attestEx: Exception) {
+                if (!BuildConfig.DEBUG) {
+                    throw attestEx
+                }
+                Log.w(TAG, "[DEV BUILD] Hardware key attestation unavailable (${attestEx.message}); using development identity-key attestation bypass.")
+                val devSig = securityEngine.signWithIdentityKey(issuedChallenge)
+                JSONObject().apply {
+                    put("type", "ATTESTATION_RESPONSE")
+                    put("requestId", requestId)
+                    put("devAttestationBypass", true)
+                    put("appId", BuildConfig.APPLICATION_ID)
+                    put("challenge", Base64.encodeToString(issuedChallenge, Base64.NO_WRAP))
+                    put("signature", Base64.encodeToString(devSig, Base64.NO_WRAP))
+                }
             }
             transport.sendFrame(response.toString().toByteArray(StandardCharsets.UTF_8))
 
             val resultBytes = transport.readFrame()
-                ?: return "The host closed the connection before confirming Android attestation."
+                ?: return AttestationOutcome("The host closed the connection before confirming Android attestation.")
             val resultJson = JSONObject(String(resultBytes, StandardCharsets.UTF_8))
             if (resultJson.optString("type") != "ATTESTATION_RESULT" ||
                 resultJson.optString("requestId") != requestId) {
-                return "The host returned an unexpected Android attestation response."
+                return AttestationOutcome("The host returned an unexpected Android attestation response.")
             }
             if (!resultJson.optBoolean("success", false)) {
                 val reason = sanitizeLog(resultJson.optString("reason", "Attestation verification failed"))
-                return "Android hardware attestation was rejected by the host: $reason"
+                return AttestationOutcome("Android hardware attestation was rejected by the host: $reason")
             }
-            Log.i(TAG, "Server verified Android hardware attestation (${sanitizeLog(resultJson.optString("securityLevel"))}).")
-            null
+            val level = sanitizeLog(resultJson.optString("securityLevel"))
+            Log.i(TAG, "Server verified Android hardware attestation ($level).")
+            AttestationOutcome(error = null, securityLevel = level)
         } catch (_: Exception) {
             Log.e(TAG, "Android hardware attestation could not be completed; refusing authenticated session.")
-            "Android hardware attestation could not be completed on this device."
+            AttestationOutcome("Android hardware attestation could not be completed on this device.")
         } finally {
             challenge?.fill(0)
         }

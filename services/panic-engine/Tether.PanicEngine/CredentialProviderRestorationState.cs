@@ -159,7 +159,7 @@ public sealed class WindowsRegistryPanicStore : IPanicRestorationStore
                 return null;
             }
 
-            if (!VerifyAccessAcl(baseKey))
+            if (ReferenceEquals(_rootKey, Registry.LocalMachine) && !VerifyAccessAcl(baseKey))
             {
                 _logger.Error("WindowsRegistryPanicStore: Refusing to load state. Registry ACL verification failed.");
                 return null;

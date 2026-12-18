@@ -69,4 +69,18 @@ public sealed class LinuxDeviceManager
     }
 
     public IReadOnlyCollection<LinuxDevice> AllDevices() => _devices.Values.ToList();
+
+    public bool UpdateDeviceCapabilities(string fingerprint, IEnumerable<string> newCapabilities)
+    {
+        if (string.IsNullOrWhiteSpace(fingerprint)) return false;
+        if (!_trustStore.UpdateCapabilities(fingerprint, newCapabilities))
+            return false;
+
+        var updatedRecord = _trustStore.FindByFingerprint(fingerprint);
+        if (updatedRecord != null && _devices.TryGetValue(fingerprint, out var liveDevice))
+        {
+            liveDevice.UpdateCapabilities(updatedRecord.Capabilities);
+        }
+        return true;
+    }
 }

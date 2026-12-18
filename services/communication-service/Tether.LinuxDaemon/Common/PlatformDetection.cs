@@ -38,6 +38,8 @@ public sealed class LinuxSessionInfo
     public string? XdgRuntimeDir { get; init; }
     public string? XAuthority { get; init; }
     public string? DesktopName { get; init; }
+    public string? SessionClass { get; init; }
+    public string? Seat { get; init; }
     public bool IsLocked { get; init; }
     public bool IsActive { get; init; }
     public bool IsRemote { get; init; }
@@ -119,7 +121,7 @@ public static class PlatformDetection
     /// </summary>
     public static void ApplySessionEnvironment(ProcessStartInfo psi, LinuxSessionInfo session)
     {
-        string runtimeDir = !string.IsNullOrEmpty(session.XdgRuntimeDir)
+        string runtimeDir = !string.IsNullOrEmpty(session.XdgRuntimeDir) && IsSafeDirectoryPath(session.XdgRuntimeDir)
             ? session.XdgRuntimeDir
             : $"/run/user/{session.Uid}";
 
@@ -138,6 +140,18 @@ public static class PlatformDetection
         if (xauth != null) psi.Environment["XAUTHORITY"] = xauth;
     }
 
+    private static bool IsSafeDirectoryPath(string path)
+    {
+        try
+        {
+            if (!Path.IsPathRooted(path) || path.Contains("..", StringComparison.Ordinal))
+                return false;
+            var info = new DirectoryInfo(path);
+            return info.Exists && info.LinkTarget == null && (info.Attributes & FileAttributes.ReparsePoint) == 0;
+        }
+        catch { return false; }
+    }
+
     /// <summary>
     /// Returns true only for an identified, active, non-root graphical login session.
     /// This predicate is shared by privileged desktop and audio operations.
@@ -151,6 +165,18 @@ public static class PlatformDetection
             session.IsActive &&
             !session.IsRemote &&
             session.DisplayServer is DisplayServer.X11 or DisplayServer.Wayland;
+    }
+
+    /// <summary>
+    /// Returns true only when an active, local, non-root, unlocked user graphical session
+    /// is available to receive an interactive consent or pairing prompt.
+    /// </summary>
+    public static bool IsSafeUnlockedDesktopSessionForConsent(LinuxSessionInfo? session)
+    {
+        return IsSafeNonRootDesktopSession(session) &&
+               !session!.IsLocked &&
+               (string.IsNullOrWhiteSpace(session.SessionClass) ||
+                string.Equals(session.SessionClass, "user", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -225,15 +251,19 @@ public static class PlatformDetection
                 if (fields.Length == 0 || !uint.TryParse(fields[0], out uint id)) continue;
                 var candidate = QuerySessionDetails(id);
                 if (candidate != null && candidate.IsActive && !candidate.IsRemote &&
+                    (string.IsNullOrWhiteSpace(candidate.SessionClass) ||
+                     string.Equals(candidate.SessionClass, "user", StringComparison.OrdinalIgnoreCase)) &&
                     (candidate.DisplayServer == DisplayServer.Wayland || candidate.DisplayServer == DisplayServer.X11))
                     candidates.Add(candidate);
             }
         }
         catch { }
 
-        // Prefer a session with a real display endpoint and a live session leader.
+        // Prefer an unlocked session on seat0 with a real display endpoint and a live session leader.
         var selected = candidates
-            .OrderByDescending(s => s.DisplayServer == DisplayServer.Wayland
+            .OrderByDescending(s => !s.IsLocked)
+            .ThenByDescending(s => string.Equals(s.Seat, "seat0", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(s => s.DisplayServer == DisplayServer.Wayland
                 ? !string.IsNullOrWhiteSpace(s.WaylandDisplay)
                 : !string.IsNullOrWhiteSpace(s.DisplayName))
             .ThenByDescending(s => s.LeaderProcessId > 0)
@@ -288,6 +318,8 @@ public static class PlatformDetection
             string name = Value(values, "Name");
             string type = Value(values, "Type");
             string state = Value(values, "State");
+            string sessionClass = Value(values, "Class");
+            string seat = Value(values, "Seat");
             bool active = Value(values, "Active").Equals("yes", StringComparison.OrdinalIgnoreCase)
                 || state.Equals("active", StringComparison.OrdinalIgnoreCase);
             bool remote = Value(values, "Remote").Equals("yes", StringComparison.OrdinalIgnoreCase);
@@ -324,6 +356,8 @@ public static class PlatformDetection
                 DisplayServer = server,
                 DesktopEnvironment = ParseDesktopEnvironment(desktop),
                 DesktopName = desktop,
+                SessionClass = NullIfEmpty(sessionClass),
+                Seat = NullIfEmpty(seat),
                 DisplayName = display,
                 WaylandDisplay = wayland,
                 XdgRuntimeDir = runtime,
