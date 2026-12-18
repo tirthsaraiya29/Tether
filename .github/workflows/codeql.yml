@@ -212,6 +212,7 @@ jobs:
             make -C services/pam-tether test
             make -C services/pam-tether pam_tether.so
           elif [ "${{ matrix.language }}" = "csharp" ]; then
+            dotnet restore services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj -p:EnableWindowsTargeting=true
             dotnet build services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release
             dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release -p:EnableWindowsTargeting=true
             dotnet build tools/tetherctl/Tether.Cli.csproj --configuration Release

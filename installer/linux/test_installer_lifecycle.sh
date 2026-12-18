@@ -169,7 +169,22 @@ if grep -q 'CAP_SYS_ADMIN\|CAP_DAC_OVERRIDE\|char-input' "${UNIT_FILE}"; then
     echo "FAIL: Service retains forbidden over-privileged capabilities/devices"; exit 1;
 fi
 if command -v systemd-analyze >/dev/null 2>&1; then
-    systemd-analyze verify "${UNIT_FILE}" >/dev/null
+    # Run verification against an isolated root with a stub ExecStart binary so the
+    # un-installed daemon on clean CI runners does not mask or trigger false failures,
+    # while unit syntax, unknown keys, and directive errors remain strict.
+    SYSTEMD_ROOT="$(mktemp -d "${TEST_DIR}/systemd-root.XXXXXX")"
+    mkdir -p "${SYSTEMD_ROOT}/etc/systemd/system" "${SYSTEMD_ROOT}/usr/local/bin"
+    cp "${UNIT_FILE}" "${SYSTEMD_ROOT}/etc/systemd/system/tether.service"
+    printf '#!/bin/sh\nexit 0\n' > "${SYSTEMD_ROOT}/usr/local/bin/tether-daemon"
+    chmod 0755 "${SYSTEMD_ROOT}/usr/local/bin/tether-daemon"
+    if ! VERIFY_OUTPUT="$(systemd-analyze verify --root="${SYSTEMD_ROOT}" etc/systemd/system/tether.service 2>&1)"; then
+        echo "FAIL: systemd-analyze verify failed: ${VERIFY_OUTPUT}" >&2
+        exit 1
+    fi
+    if [[ -n "${VERIFY_OUTPUT}" ]]; then
+        echo "FAIL: systemd-analyze verify reported issues: ${VERIFY_OUTPUT}" >&2
+        exit 1
+    fi
 fi
 echo "  -> Passed: systemd unit verified."
 

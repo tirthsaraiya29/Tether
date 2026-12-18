@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
@@ -20,6 +21,22 @@ namespace Tether.Tests;
 /// </summary>
 public class TETH_SEC_014_PipeIdentityAndAclTests
 {
+    private static byte[] CreateUnsignedPeImage()
+    {
+        const int peOffset = 0x80;
+        const ushort optionalHeaderSize = 0xF0;
+        byte[] image = new byte[peOffset + 24 + optionalHeaderSize];
+        image[0] = (byte)'M';
+        image[1] = (byte)'Z';
+        BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(0x3C), peOffset);
+        image[peOffset] = (byte)'P';
+        image[peOffset + 1] = (byte)'E';
+        BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(peOffset + 20), optionalHeaderSize);
+        BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(peOffset + 24), 0x20B); // PE32+
+        // All data directories, including IMAGE_DIRECTORY_ENTRY_SECURITY, remain zeroed.
+        return image;
+    }
+
     private static SecurityIdentifier? ClientSid()
     {
         try { return TokenStore.GetActiveConsoleUserSid() ?? WindowsIdentity.GetCurrent().User; }
@@ -109,7 +126,10 @@ public class TETH_SEC_014_PipeIdentityAndAclTests
         try
         {
             string image = Path.Combine(baseDir, "Tether.DesktopUI.exe");
-            File.WriteAllText(image, "not a signed PE");
+            byte[] peImage = CreateUnsignedPeImage();
+            File.WriteAllBytes(image, peImage);
+            string corruptImage = Path.Combine(baseDir, "Tether.Corrupt.exe");
+            File.WriteAllBytes(corruptImage, peImage.AsSpan(0, 32).ToArray());
 
             // Inherited, user-writable temp directory: an unsigned image cannot be trusted.
             Assert.False(ProcessImageTrust.IsTrustedImage(image, WindowsIdentity.GetCurrent().User!.Value));
@@ -131,6 +151,9 @@ public class TETH_SEC_014_PipeIdentityAndAclTests
             // No broad principal can write, and the caller is not that SID: trusted as portable.
             string callerSid = new SecurityIdentifier(WellKnownSidType.BuiltinGuestsSid, null).Value;
             Assert.True(ProcessImageTrust.IsTrustedImage(image, callerSid));
+
+            // Truncated/corrupt PE files still fail closed even in a protected directory.
+            Assert.False(ProcessImageTrust.IsTrustedImage(corruptImage, callerSid));
 
             // If the caller itself can write to the directory, the image must not be trusted.
             Assert.False(ProcessImageTrust.IsTrustedImage(image, WindowsIdentity.GetCurrent().User!.Value));

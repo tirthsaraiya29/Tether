@@ -50,6 +50,14 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         finally { CryptographicOperations.ZeroMemory(transcript); }
     }
 
+    private static string SignPqcEnroll(string deviceFp, string requestId, string unlockSpki, long ts)
+    {
+        byte[] transcript = Encoding.UTF8.GetBytes(
+            $"TETHER-UNLOCK-ENROLL-v3-MLDSA87:{deviceFp}:{requestId}:{unlockSpki}:{ts}");
+        try { return Convert.ToBase64String(MlDsa87Signature.Sign(PqcSeed, transcript)); }
+        finally { CryptographicOperations.ZeroMemory(transcript); }
+    }
+
     private static byte[] TestWrap(byte[] plaintext)
     {
         byte[] envelope = new byte[4 + plaintext.Length];
@@ -162,7 +170,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             var (attacker, _) = CreateKey();
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string unlockSpki = fixture.UnlockSpki;
-            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{unlockSpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v3-MLDSA87:{fixture.Fingerprint}:{RequestId}:{unlockSpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {
@@ -170,7 +178,8 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
                 requestId = RequestId,
                 unlockPublicKey = unlockSpki,
                 timestamp = ts,
-                signature = Sign(attacker, transcript)
+                signature = Sign(attacker, transcript),
+                pqcSignature = SignPqcEnroll(fixture.Fingerprint, RequestId, unlockSpki, ts)
             });
 
             Assert.False(response.GetProperty("success").GetBoolean());
@@ -187,7 +196,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         try
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.IdentitySpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v3-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.IdentitySpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {
@@ -195,7 +204,8 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
                 requestId = RequestId,
                 unlockPublicKey = fixture.IdentitySpki,
                 timestamp = ts,
-                signature = Sign(fixture.IdentityKey, transcript)
+                signature = Sign(fixture.IdentityKey, transcript),
+                pqcSignature = SignPqcEnroll(fixture.Fingerprint, RequestId, fixture.IdentitySpki, ts)
             });
 
             Assert.False(response.GetProperty("success").GetBoolean());
@@ -211,7 +221,61 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         try
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            string transcript = $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.UnlockSpki}:{ts}";
+            string transcript = $"TETHER-UNLOCK-ENROLL-v3-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.UnlockSpki}:{ts}";
+
+            var response = await fixture.RouteAsync(new
+            {
+                type = "UNLOCK_KEY_ENROLL_REQUEST",
+                requestId = RequestId,
+                unlockPublicKey = fixture.UnlockSpki,
+                timestamp = ts,
+                signature = Sign(fixture.IdentityKey, transcript),
+                pqcSignature = SignPqcEnroll(fixture.Fingerprint, RequestId, fixture.UnlockSpki, ts)
+            });
+
+            Assert.True(response.GetProperty("success").GetBoolean(),
+                response.GetProperty("reason").GetString());
+            Assert.Equal(fixture.UnlockSpki, fixture.Device.UnlockPublicKeySpkiBase64);
+            Assert.Equal(fixture.UnlockSpki, fixture.Trust.All().Single().UnlockPublicKeySpkiBase64);
+        }
+        finally { fixture.Dispose(); }
+    }
+
+    [Fact]
+    public async Task Enrollment_DeniesWhenDeviceLacksPowerElevatedCapability()
+    {
+        var fixture = await RouterFixture.CreateAsync(new[] { "MEDIA" });
+        try
+        {
+            long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string transcript = $"TETHER-UNLOCK-ENROLL-v3-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.UnlockSpki}:{ts}";
+
+            var response = await fixture.RouteAsync(new
+            {
+                type = "UNLOCK_KEY_ENROLL_REQUEST",
+                requestId = RequestId,
+                unlockPublicKey = fixture.UnlockSpki,
+                timestamp = ts,
+                signature = Sign(fixture.IdentityKey, transcript),
+                pqcSignature = SignPqcEnroll(fixture.Fingerprint, RequestId, fixture.UnlockSpki, ts)
+            });
+
+            Assert.False(response.GetProperty("success").GetBoolean());
+            Assert.Contains("POWER_ELEVATED", response.GetProperty("reason").GetString(),
+                StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(fixture.Device.UnlockPublicKeySpkiBase64);
+        }
+        finally { fixture.Dispose(); }
+    }
+
+    [Fact]
+    public async Task Enrollment_DeniesWhenPqcSignatureIsMissing()
+    {
+        var fixture = await RouterFixture.CreateAsync();
+        try
+        {
+            long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string transcript = $"TETHER-UNLOCK-ENROLL-v3-MLDSA87:{fixture.Fingerprint}:{RequestId}:{fixture.UnlockSpki}:{ts}";
 
             var response = await fixture.RouteAsync(new
             {
@@ -222,10 +286,10 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
                 signature = Sign(fixture.IdentityKey, transcript)
             });
 
-            Assert.True(response.GetProperty("success").GetBoolean(),
-                response.GetProperty("reason").GetString());
-            Assert.Equal(fixture.UnlockSpki, fixture.Device.UnlockPublicKeySpkiBase64);
-            Assert.Equal(fixture.UnlockSpki, fixture.Trust.All().Single().UnlockPublicKeySpkiBase64);
+            Assert.False(response.GetProperty("success").GetBoolean());
+            Assert.Contains("ML-DSA-87", response.GetProperty("reason").GetString(),
+                StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(fixture.Device.UnlockPublicKeySpkiBase64);
         }
         finally { fixture.Dispose(); }
     }
@@ -273,7 +337,7 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
         private WindowsIdentity _windowsIdentity = null!;
         private ECDsa _unlockKey = null!;
 
-        public static async Task<RouterFixture> CreateAsync()
+        public static async Task<RouterFixture> CreateAsync(string[]? capabilities = null)
         {
             var logger = new TestLogger();
             string dir = Path.Combine(Path.GetTempPath(), "tether_enroll_" + Guid.NewGuid().ToString("N"));
@@ -282,9 +346,13 @@ public class TETH_SEC_015_BiometricUnlockEnrollmentTests
             var (identityKey, identitySpki) = CreateKey();
             var (unlockKey, unlockSpki) = CreateKey();
             string fingerprint = TrustStore.ComputeFingerprintOrNull(identitySpki)!;
+            string[] grantedCapabilities = capabilities is { Length: > 0 }
+                ? capabilities
+                : new[] { "POWER_ELEVATED" };
 
             var trust = new TrustStore(logger, dir);
-            trust.AddOrUpdate(fingerprint, "TestPhone", identitySpki, new[] { "POWER_ELEVATED" }, "2.0");
+            trust.AddOrUpdate(fingerprint, "TestPhone", identitySpki, grantedCapabilities, "2.0",
+                PqcPublicKeyBase64);
             var deviceManager = new DeviceManager(logger, trust);
             var phone = deviceManager.GetByFingerprint(fingerprint)!;
 
