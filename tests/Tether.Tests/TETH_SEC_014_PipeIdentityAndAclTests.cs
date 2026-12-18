@@ -139,49 +139,24 @@ public class TETH_SEC_014_PipeIdentityAndAclTests
             sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
             sec.AddAccessRule(new FileSystemAccessRule(
                 new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-                FileSystemRights.FullControl, AccessControlType.Allow));
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
             sec.AddAccessRule(new FileSystemAccessRule(
                 new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-                FileSystemRights.FullControl, AccessControlType.Allow));
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
             sec.AddAccessRule(new FileSystemAccessRule(
                 WindowsIdentity.GetCurrent().User!,
-                FileSystemRights.FullControl, AccessControlType.Allow));
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
             di.SetAccessControl(sec);
 
             // No broad principal can write, and the caller is not that SID: trusted as portable.
             string callerSid = new SecurityIdentifier(WellKnownSidType.BuiltinGuestsSid, null).Value;
-            bool trustedPortable = ProcessImageTrust.IsTrustedImage(image, callerSid);
-            var tryMethod = typeof(ProcessImageTrust).GetMethod(
-                "TryHasEmbeddedSignature",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-            object?[] tryArgs = { image, false };
-            bool tryResult = (bool)tryMethod.Invoke(null, tryArgs)!;
-            string peDiag;
-            try
-            {
-                using var fs = new FileStream(image, FileMode.Open, FileAccess.Read, FileShare.Read);
-                using var br = new BinaryReader(fs);
-                ushort mz = br.ReadUInt16();
-                fs.Position = 0x3C;
-                int po = br.ReadInt32();
-                fs.Position = po;
-                uint sig = br.ReadUInt32();
-                fs.Position = po + 20;
-                ushort ohs = br.ReadUInt16();
-                fs.Position = po + 24;
-                ushort magic = br.ReadUInt16();
-                peDiag = $"mz={mz:X4} po={po} sig={sig:X8} ohs={ohs} magic={magic:X4} len={fs.Length}";
-            }
-            catch (Exception ex)
-            {
-                peDiag = $"{ex.GetType().Name}: {ex.Message}";
-            }
-            Assert.True(trustedPortable,
-                $"trusted={trustedPortable} dirProtected={ProcessImageTrust.IsDirectoryProtectedFromSid(baseDir, callerSid)} " +
-                $"dirProtectedNoSid={ProcessImageTrust.IsDirectoryProtectedFromSid(baseDir, null)} " +
-                $"hasEmbedded={ProcessImageTrust.HasEmbeddedSignature(image)} tryResult={tryResult} hasSig={tryArgs[1]} " +
-                $"authenticode={AuthenticodeVerifier.VerifyFileAuthenticode(image)} " +
-                $"imageBytes={new FileInfo(image).Length} {peDiag}");
+            Assert.True(ProcessImageTrust.IsTrustedImage(image, callerSid));
 
             // Truncated/corrupt PE files still fail closed even in a protected directory.
             Assert.False(ProcessImageTrust.IsTrustedImage(corruptImage, callerSid));
