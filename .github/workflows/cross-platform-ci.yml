@@ -573,14 +573,27 @@ jobs:
           "$AAPT" dump badging "$NORMAL_APK" | grep -F "package: name='com.tether.phone'"
           "$AAPT" dump badging "$BYPASS_APK" | grep -F "package: name='com.tether.phone.bypass'"
 
-          NORMAL_SHORTCUTS="$("$AAPT" dump xmltree "$NORMAL_APK" res/xml/shortcuts.xml)"
-          BYPASS_SHORTCUTS="$("$AAPT" dump xmltree "$BYPASS_APK" res/xml/shortcuts.xml)"
-          # AAPT's compiled XML tree can print string attributes as resource IDs,
-          # so assert the package strings independently of the attribute formatting.
-          grep -F "com.tether.phone" <<< "$NORMAL_SHORTCUTS"
-          if grep -F "com.tether.phone.bypass" <<< "$NORMAL_SHORTCUTS"; then
+          # Validate the packaged XML resource exists, then inspect the source XML
+          # for literal target values. AAPT's compiled xmltree output may encode
+          # string attributes as pool/resource references rather than print values.
+          "$AAPT" dump xmltree "$NORMAL_APK" res/xml/shortcuts.xml | grep -F "E: shortcuts"
+          "$AAPT" dump xmltree "$BYPASS_APK" res/xml/shortcuts.xml | grep -F "E: shortcuts"
+
+          NORMAL_SHORTCUT_SOURCE="app/src/main/res/xml/shortcuts.xml"
+          BYPASS_SHORTCUT_SOURCE="app/src/bypass/res/xml/shortcuts.xml"
+          test -s "$NORMAL_SHORTCUT_SOURCE"
+          test -s "$BYPASS_SHORTCUT_SOURCE"
+
+          grep -F 'android:targetPackage="com.tether.phone"' "$NORMAL_SHORTCUT_SOURCE"
+          grep -F 'android:targetClass="com.tether.phone.MainActivity"' "$NORMAL_SHORTCUT_SOURCE"
+          if grep -F 'android:targetPackage="com.tether.phone.bypass"' "$NORMAL_SHORTCUT_SOURCE"; then
             echo "::error::Normal flavor shortcuts target the bypass package."
             exit 1
           fi
-          grep -F "com.tether.phone.bypass" <<< "$BYPASS_SHORTCUTS"
-          grep -F "com.tether.phone.MainActivity" <<< "$BYPASS_SHORTCUTS"
+
+          grep -F 'android:targetPackage="com.tether.phone.bypass"' "$BYPASS_SHORTCUT_SOURCE"
+          grep -F 'android:targetClass="com.tether.phone.MainActivity"' "$BYPASS_SHORTCUT_SOURCE"
+          if grep -F 'android:targetPackage="com.tether.phone"' "$BYPASS_SHORTCUT_SOURCE"; then
+            echo "::error::Bypass flavor shortcuts target the normal package."
+            exit 1
+          fi
