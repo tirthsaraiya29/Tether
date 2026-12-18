@@ -24,7 +24,9 @@ public sealed class TETH_SEC_018_VaultRegistryAclTests
             Assert.False(FallbackCredentialStore.IsValidProtectedPayloadForTesting(payload, FallbackAuthType.Pin, FallbackCredentialTestProtector.Unwrap));
 
             FallbackCredentialStore.SaveFallbackAuthForTesting(payload, FallbackAuthType.Password, root, FallbackCredentialTestProtector.Unwrap);
-            Assert.Equal(2, root!.GetValue("VaultDaclVersion"));
+            using var vaultRoot = root!.OpenSubKey(FallbackCredentialStore.RootSubKey, false);
+            Assert.NotNull(vaultRoot);
+            Assert.Equal(2, vaultRoot!.GetValue("VaultDaclVersion"));
 
             using var secrets = root!.OpenSubKey(FallbackCredentialStore.SecretSubKey, false);
             Assert.NotNull(secrets);

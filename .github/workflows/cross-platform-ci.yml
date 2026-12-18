@@ -575,10 +575,12 @@ jobs:
 
           NORMAL_SHORTCUTS="$("$AAPT" dump xmltree "$NORMAL_APK" res/xml/shortcuts.xml)"
           BYPASS_SHORTCUTS="$("$AAPT" dump xmltree "$BYPASS_APK" res/xml/shortcuts.xml)"
-          grep -F "targetPackage" <<< "$NORMAL_SHORTCUTS" | grep -F "com.tether.phone"
+          # AAPT's compiled XML tree can print string attributes as resource IDs,
+          # so assert the package strings independently of the attribute formatting.
+          grep -F "com.tether.phone" <<< "$NORMAL_SHORTCUTS"
           if grep -F "com.tether.phone.bypass" <<< "$NORMAL_SHORTCUTS"; then
             echo "::error::Normal flavor shortcuts target the bypass package."
             exit 1
           fi
-          grep -F "targetPackage" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.bypass"
-          grep -F "targetClass" <<< "$BYPASS_SHORTCUTS" | grep -F "com.tether.phone.MainActivity"
+          grep -F "com.tether.phone.bypass" <<< "$BYPASS_SHORTCUTS"
+          grep -F "com.tether.phone.MainActivity" <<< "$BYPASS_SHORTCUTS"
