@@ -76,7 +76,8 @@ static void *mock_server_thread(void *arg)
         if (cfd < 0) continue;
 
         if (g_simulate_timeout) {
-            sleep(3);
+            /* Exceed the 1s client timeout without racing the next test's 2s timeout. */
+            usleep(1500000);
             close(cfd);
             continue;
         }
