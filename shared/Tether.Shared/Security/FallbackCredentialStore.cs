@@ -328,16 +328,14 @@ public static class FallbackCredentialStore
             throw new ArgumentException("Fallback authentication payload is invalid or does not match its declared type.", nameof(protectedPayload));
 
         var hklm = rootKey ?? Registry.LocalMachine;
-        using var cpKey = hklm.CreateSubKey(RootSubKey, true)
+        EnsureVaultRegistryProtection(hklm);
+        using var cpKey = hklm.OpenSubKey(RootSubKey, writable: true)
             ?? throw new IOException("Could not open the Tether credential-provider registry root.");
-        cpKey.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
         cpKey.SetValue("FallbackAuthType", (int)type, RegistryValueKind.DWord);
         cpKey.SetValue("MasterAuthType", (int)type, RegistryValueKind.DWord);
 
-        var security = CreateSecretsSecurity();
-        using var secretsKey = cpKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
-            ?? throw new IOException("Could not create the protected Tether Secrets registry key.");
-        secretsKey.SetAccessControl(security);
+        using var secretsKey = cpKey.OpenSubKey("Secrets", writable: true)
+            ?? throw new IOException("Could not open the protected Tether Secrets registry key.");
 
         if (type == FallbackAuthType.None)
         {
@@ -356,6 +354,8 @@ public static class FallbackCredentialStore
         secretsKey.SetValue("MasterAuthType", (int)type, RegistryValueKind.DWord);
         secretsKey.SetValue("MasterAuthFailedAttempts", 0, RegistryValueKind.DWord);
         secretsKey.SetValue("MasterAuthLockoutUntil", 0L, RegistryValueKind.QWord);
+        secretsKey.Flush();
+        cpKey.Flush();
     }
 
     public static void DisableFallbackAuth(RegistryKey? rootKey = null) =>
@@ -369,7 +369,8 @@ public static class FallbackCredentialStore
     public static void PurgeStoredSecrets(RegistryKey? rootKey = null)
     {
         var hklm = rootKey ?? Registry.LocalMachine;
-        using var cpKey = hklm.CreateSubKey(RootSubKey, true)
+        EnsureVaultRegistryProtection(hklm);
+        using var cpKey = hklm.OpenSubKey(RootSubKey, writable: true)
             ?? throw new IOException("Could not open the Tether credential-provider registry root.");
 
         cpKey.SetValue("FallbackAuthType", (int)FallbackAuthType.None, RegistryValueKind.DWord);
@@ -377,10 +378,8 @@ public static class FallbackCredentialStore
         cpKey.DeleteValue("FallbackAuthPayload", throwOnMissingValue: false);
         cpKey.DeleteValue("MasterAuthPayload", throwOnMissingValue: false);
 
-        var security = CreateSecretsSecurity();
-        using var secretsKey = cpKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
+        using var secretsKey = cpKey.OpenSubKey("Secrets", writable: true)
             ?? throw new IOException("Could not open the protected Tether Secrets registry key.");
-        secretsKey.SetAccessControl(security);
 
         // Preserve failed-attempt and lockout state. Resetting those counters during a
         // credential purge would weaken the existing brute-force protections.
