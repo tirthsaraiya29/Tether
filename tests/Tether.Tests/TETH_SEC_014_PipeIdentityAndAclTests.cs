@@ -150,7 +150,13 @@ public class TETH_SEC_014_PipeIdentityAndAclTests
 
             // No broad principal can write, and the caller is not that SID: trusted as portable.
             string callerSid = new SecurityIdentifier(WellKnownSidType.BuiltinGuestsSid, null).Value;
-            Assert.True(ProcessImageTrust.IsTrustedImage(image, callerSid));
+            bool trustedPortable = ProcessImageTrust.IsTrustedImage(image, callerSid);
+            Assert.True(trustedPortable,
+                $"trusted={trustedPortable} dirProtected={ProcessImageTrust.IsDirectoryProtectedFromSid(baseDir, callerSid)} " +
+                $"dirProtectedNoSid={ProcessImageTrust.IsDirectoryProtectedFromSid(baseDir, null)} " +
+                $"hasEmbedded={ProcessImageTrust.HasEmbeddedSignature(image)} " +
+                $"authenticode={AuthenticodeVerifier.VerifyFileAuthenticode(image)} " +
+                $"imageBytes={new FileInfo(image).Length}");
 
             // Truncated/corrupt PE files still fail closed even in a protected directory.
             Assert.False(ProcessImageTrust.IsTrustedImage(corruptImage, callerSid));

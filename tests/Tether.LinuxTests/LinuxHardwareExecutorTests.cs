@@ -100,7 +100,8 @@ public class LinuxHardwareExecutorTests
         Assert.True(vol == -1 || (vol >= 0 && vol <= 100), $"Unexpected volume reading: {vol}");
 
         int bri = LinuxHardwareExecutor.GetBrightnessLevel(_logger);
-        Assert.InRange(bri, 0, 100);
+        // -1 means no backlight device is present (e.g. headless CI); anything else must be a real reading.
+        Assert.True(bri == -1 || (bri >= 0 && bri <= 100), $"Unexpected brightness reading: {bri}");
     }
 
     [Fact]
@@ -111,7 +112,8 @@ public class LinuxHardwareExecutorTests
         Assert.Equal("LAPTOP_STATE", state.Type);
         Assert.True(state.Timestamp > 0);
         Assert.True(state.VolumeLevel == -1 || (state.VolumeLevel >= 0 && state.VolumeLevel <= 100));
-        Assert.InRange(state.BrightnessLevel, 0, 100);
+        Assert.True(state.BrightnessLevel == -1 || (state.BrightnessLevel >= 0 && state.BrightnessLevel <= 100),
+            $"Unexpected brightness state: {state.BrightnessLevel}");
     }
 
     [Fact]
