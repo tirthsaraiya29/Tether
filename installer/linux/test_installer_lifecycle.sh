@@ -175,7 +175,7 @@ if command -v systemd-analyze >/dev/null 2>&1; then
     SYSTEMD_UNIT_DIR="$(mktemp -d "${TEST_DIR}/systemd-units.XXXXXX")"
     cp "${UNIT_FILE}" "${SYSTEMD_UNIT_DIR}/tether.service"
     VERIFY_STATUS=0
-    VERIFY_OUTPUT="$(SYSTEMD_UNIT_PATH="${SYSTEMD_UNIT_DIR}" \
+    VERIFY_OUTPUT="$(SYSTEMD_UNIT_PATH="${SYSTEMD_UNIT_DIR}:/usr/lib/systemd/system:/lib/systemd/system" \
         systemd-analyze verify "${SYSTEMD_UNIT_DIR}/tether.service" 2>&1)" || VERIFY_STATUS=$?
     EXPECTED_MISSING_EXEC="tether.service: Command /usr/local/bin/tether-daemon is not executable: No such file or directory"
     if [[ -x /usr/local/bin/tether-daemon ]]; then
