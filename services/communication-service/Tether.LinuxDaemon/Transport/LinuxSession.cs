@@ -48,26 +48,66 @@ public sealed class LinuxSession : IDisposable
     public SessionAttestationState Attestation { get; } = new();
     public bool HasPendingPairingCommit { get; private set; }
     public string PendingPairingRequestId { get; private set; } = "";
+    public TrustedPhoneRecord? PendingPairingRecord { get; private set; }
+    private readonly object _disposeLock = new();
+    private bool _sessionRegistered;
 
     public bool CommitPendingPairing()
     {
-        if (!HasPendingPairingCommit || Device == null) return false;
+        if (!HasPendingPairingCommit) return false;
+        var record = PendingPairingRecord;
+        if (record != null)
+        {
+            _trustStore.AddOrUpdate(
+                deviceId: record.DeviceId,
+                displayName: record.DisplayName,
+                spkiBase64: record.PublicKeySpkiBase64,
+                capabilities: record.Capabilities,
+                protocolVersion: record.ProtocolVersion,
+                pqcPublicKeyBase64: record.PqcPublicKeyBase64);
+            _deviceManager.ReloadFromTrustStore();
+            Device = _deviceManager.GetDevice(record.Fingerprint) ?? Device;
+        }
+        if (Device == null)
+        {
+            HasPendingPairingCommit = false;
+            PendingPairingRequestId = "";
+            PendingPairingRecord = null;
+            return false;
+        }
+
         HasPendingPairingCommit = false;
         PendingPairingRequestId = "";
-        _deviceManager.MarkConnected(Device.Fingerprint);
+        PendingPairingRecord = null;
+
+        if (!_sessionRegistered)
+        {
+            _sessionRegistered = true;
+            _sessionManager.RegisterSession(this);
+        }
+        _deviceManager.MarkConnected(Device.Fingerprint, SessionId);
+        _eventBus.Publish(new TetherEvent
+        {
+            EventType = TetherEventType.PHONE_CONNECTED,
+            Source = nameof(LinuxSession),
+            PayloadJson = JsonSerializer.Serialize(new
+            {
+                deviceId = Device.DeviceId,
+                displayName = Device.DisplayName,
+                fingerprint = Device.Fingerprint
+            })
+        });
         return true;
     }
 
     public void CancelPendingPairing()
     {
+        // Never touch persisted trust for an already-paired session: only roll back an
+        // in-flight pairing that has not yet been committed.
+        if (!HasPendingPairingCommit) return;
         HasPendingPairingCommit = false;
-        string? fp = Device?.Fingerprint;
         PendingPairingRequestId = "";
-        if (!string.IsNullOrWhiteSpace(fp))
-        {
-            _trustStore.Remove(fp);
-            _deviceManager.ReloadFromTrustStore();
-        }
+        PendingPairingRecord = null;
         Device = null;
     }
 
@@ -126,7 +166,7 @@ public sealed class LinuxSession : IDisposable
     public void RecordPongReceived()
         => Interlocked.Exchange(ref _lastFrameReceivedTicks, DateTime.UtcNow.Ticks);
 
-    private HybridSessionCipher? _hybridCipher;
+    private volatile HybridSessionCipher? _hybridCipher;
 
     public async Task WriteJsonFrameSafeAsync<T>(T payload, CancellationToken ct)
     {
@@ -153,12 +193,19 @@ public sealed class LinuxSession : IDisposable
         try
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            if (_hybridCipher != null)
+            var cipher = _hybridCipher;
+            if (cipher != null)
             {
                 var plain = JsonSerializer.SerializeToUtf8Bytes(payload, FrameCodec.JsonOptions);
-                var enc = _hybridCipher.EncryptFrame(plain);
-                CryptographicOperations.ZeroMemory(plain);
-                await FrameCodec.WriteFrameAsync(stream, enc, linked.Token);
+                try
+                {
+                    var enc = cipher.EncryptFrame(plain);
+                    await FrameCodec.WriteFrameAsync(stream, enc, linked.Token);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(plain);
+                }
             }
             else
             {
@@ -166,6 +213,8 @@ public sealed class LinuxSession : IDisposable
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        catch (ObjectDisposedException) { }
+        catch (IOException) { }
         finally
         {
             try { _writeLock.Release(); } catch (ObjectDisposedException) { }
@@ -198,10 +247,13 @@ public sealed class LinuxSession : IDisposable
         try
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            var toSend = _hybridCipher != null ? _hybridCipher.EncryptFrame(payload) : payload;
+            var cipher = _hybridCipher;
+            var toSend = cipher != null ? cipher.EncryptFrame(payload) : payload;
             await FrameCodec.WriteFrameAsync(stream, toSend, linked.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        catch (ObjectDisposedException) { }
+        catch (IOException) { }
         finally
         {
             try { _writeLock.Release(); } catch (ObjectDisposedException) { }
@@ -235,8 +287,8 @@ public sealed class LinuxSession : IDisposable
                         return false;
                     }
 
-                    var now = DateTime.Now;
-                    if (now < clientCert.NotBefore.ToLocalTime() || now > clientCert.NotAfter.ToLocalTime())
+                    var now = DateTime.UtcNow;
+                    if (now < clientCert.NotBefore.ToUniversalTime() || now > clientCert.NotAfter.ToUniversalTime())
                     {
                         return false;
                     }
@@ -265,20 +317,24 @@ public sealed class LinuxSession : IDisposable
                 return;
             }
 
-            _sessionManager.RegisterSession(this);
-            _deviceManager.MarkConnected(Device.Fingerprint);
-
-            _eventBus.Publish(new TetherEvent
+            if (!HasPendingPairingCommit)
             {
-                EventType = TetherEventType.PHONE_CONNECTED,
-                Source = nameof(LinuxSession),
-                PayloadJson = JsonSerializer.Serialize(new
+                _sessionRegistered = true;
+                _sessionManager.RegisterSession(this);
+                _deviceManager.MarkConnected(Device.Fingerprint, SessionId);
+
+                _eventBus.Publish(new TetherEvent
                 {
-                    deviceId = Device.DeviceId,
-                    displayName = Device.DisplayName,
-                    fingerprint = Device.Fingerprint
-                })
-            });
+                    EventType = TetherEventType.PHONE_CONNECTED,
+                    Source = nameof(LinuxSession),
+                    PayloadJson = JsonSerializer.Serialize(new
+                    {
+                        deviceId = Device.DeviceId,
+                        displayName = Device.DisplayName,
+                        fingerprint = Device.Fingerprint
+                    })
+                });
+            }
 
             await RunFrameLoopAsync(serviceCt);
         }
@@ -289,10 +345,12 @@ public sealed class LinuxSession : IDisposable
         }
         finally
         {
+            // Roll back any incomplete pairing on disconnect (no-op once committed).
+            if (HasPendingPairingCommit) CancelPendingPairing();
             _sessionManager.UnregisterSession(SessionId);
-            if (Device != null)
+            if (Device != null && !_sessionManager.HasActiveSessionForDevice(Device.Fingerprint, SessionId))
             {
-                _deviceManager.MarkDisconnected(Device.Fingerprint);
+                _deviceManager.MarkDisconnected(Device.Fingerprint, SessionId);
                 _eventBus.Publish(new TetherEvent
                 {
                     EventType = TetherEventType.PHONE_DISCONNECTED,
@@ -313,7 +371,20 @@ public sealed class LinuxSession : IDisposable
         var stream = (Stream?)_tls ?? _testStream;
         if (stream == null) return false;
 
-        var initFrameBytes = await FrameCodec.ReadFrameAsync(stream, ct);
+        byte[]? initFrameBytes;
+        using (var initCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            initCts.CancelAfter(TimeSpan.FromSeconds(10));
+            try
+            {
+                initFrameBytes = await FrameCodec.ReadFrameAsync(stream, initCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                _logger.Warning($"LinuxSession [{SessionId}]: Initial HANDSHAKE_INIT timed out after 10s.");
+                return false;
+            }
+        }
         if (initFrameBytes == null) return false;
 
         HandshakeInit? init;
@@ -450,7 +521,7 @@ public sealed class LinuxSession : IDisposable
                     return false;
                 }
 
-                if (!TryVerifyReconnectProof(proofBytes, trusted.PublicKeySpkiBase64, serverNonce, init.PublicKey, out string failureReason) ||
+                if (!TryVerifyReconnectProof(proofBytes, trusted.PublicKeySpkiBase64, serverNonce, clientNonce, init.PublicKey, out string failureReason) ||
                     !TryVerifyPqcReconnectProof(proofBytes, trusted.PqcPublicKeyBase64, pqcTranscript, out failureReason))
                 {
                     _logger.Warning($"LinuxSession [{SessionId}]: HANDSHAKE_PROOF verification failed: {failureReason}. Failing closed.");
@@ -683,7 +754,10 @@ public sealed class LinuxSession : IDisposable
                     pendingHybridCipher = null;
                     HasPendingPairingCommit = true;
                     PendingPairingRequestId = requestId;
-                    Device = grantedDevice;
+                    PendingPairingRecord = completion.PendingRecord;
+                    Device = completion.PendingRecord != null
+                        ? LinuxDevice.FromRecord(completion.PendingRecord)
+                        : grantedDevice;
                     _logger.Info($"LinuxSession [{SessionId}]: PAKE pairing completed for '{phoneFp}'; awaiting attestation & PAIRING_COMMIT_ACK.");
                     return true;
                 }
@@ -745,6 +819,7 @@ public sealed class LinuxSession : IDisposable
         byte[] proofBytes,
         string storedPhoneSpkiBase64,
         byte[] serverNonce,
+        byte[] expectedClientNonce,
         string presentedPhoneSpkiBase64,
         out string failureReason)
     {
@@ -801,6 +876,12 @@ public sealed class LinuxSession : IDisposable
             if (signature.Length == 0 || clientNonce.Length == 0)
             {
                 failureReason = "Empty signature or clientNonce bytes";
+                return false;
+            }
+
+            if (!CryptographicOperations.FixedTimeEquals(clientNonce, expectedClientNonce))
+            {
+                failureReason = "clientNonce does not match the handshake nonce";
                 return false;
             }
 
@@ -919,17 +1000,31 @@ public sealed class LinuxSession : IDisposable
     public void Abort(string reason)
     {
         _logger.Info($"LinuxSession [{SessionId}]: aborting transport ({reason}).");
-        try { _tls?.Close(); } catch { }
-        try { _tls?.Dispose(); } catch { }
+        lock (_disposeLock)
+        {
+            if (Interlocked.CompareExchange(ref _disposed, 1, 0) == 0)
+            {
+                try { _disposeCts.Cancel(); } catch { }
+                var cipher = _hybridCipher;
+                _hybridCipher = null;
+                try { cipher?.Dispose(); } catch { }
+                try { _tls?.Close(); } catch { }
+                try { _tls?.Dispose(); } catch { }
+            }
+        }
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        try { _disposeCts.Cancel(); } catch { }
-        _hybridCipher?.Dispose();
-        _hybridCipher = null;
-        try { _tls?.Dispose(); } catch { }
-        try { _disposeCts.Dispose(); } catch { }
+        lock (_disposeLock)
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            try { _disposeCts.Cancel(); } catch { }
+            var cipher = _hybridCipher;
+            _hybridCipher = null;
+            try { cipher?.Dispose(); } catch { }
+            try { _tls?.Dispose(); } catch { }
+            try { _disposeCts.Dispose(); } catch { }
+        }
     }
 }

@@ -6,7 +6,7 @@ The Android companion is the phone-side client for Tether's Windows and Linux ho
 
 - **Control transport:** direct TCP with TLS 1.3 on port `37123`.
 - **Discovery:** local mDNS/DNS-SD (`_tether._tcp`) and UDP discovery on port `37124`.
-- **Pairing:** protocol version `2.0`; first-time pairing requires the J-PAKE exchange identified as `JPAKE-v1`, using a short-lived six-digit code and mutual key confirmation.
+- **Pairing:** protocol version `3.0`; first-time pairing requires the J-PAKE exchange identified as `JPAKE-v1`, using a short-lived six-digit code and mutual key confirmation.
 - **Identity:** Android EC P-256 identity keys are managed through Android Keystore. The current identity alias is `TetherIdentityKey_v3`; the v2.0.0 migration replaces the previous identity, unlock and storage aliases and clears previous pinned-host state.
 - **Trust:** a previously stored peer key is authoritative. Corrupt or inaccessible stored pin material fails closed; an unpinned first-contact certificate is only a TLS handshake candidate and is not trusted until the application pairing protocol completes.
 - **Data plane:** file transfer and desktop streaming use their own host-side endpoints and authorization mechanisms. Do not assume they share the control listener's port or protocol.
@@ -35,8 +35,8 @@ An existing pin mismatch or corrupted pin store must not be bypassed by silently
 Open `apps/android-companion` in Android Studio, or use the Gradle wrapper:
 
 ```bash
-./gradlew assembleDebug
-./gradlew test
+./gradlew :app:assembleNormalDebug
+./gradlew :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
 ```
 
 ### Signed release builds

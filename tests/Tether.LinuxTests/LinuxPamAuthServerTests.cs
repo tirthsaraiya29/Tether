@@ -56,6 +56,72 @@ public class LinuxPamAuthServerTests : IDisposable
         Assert.Equal(expected, LinuxPamAuthServer.IsStatusPeerAuthorized(peerUid, activeUid));
     }
 
+    [Theory]
+    [InlineData(0u, true)]
+    [InlineData(1000u, false)]
+    [InlineData(uint.MaxValue, false)]
+    public void AdminDeviceIpc_AuthorizesOnlyRoot(uint peerUid, bool expected)
+    {
+        Assert.Equal(expected, LinuxPamAuthServer.IsAdminPeerAuthorized(peerUid));
+    }
+
+    [Fact]
+    public async Task PamSocket_Ipc_ListsAndUnpairsDevicesThroughHandlers()
+    {
+        var device = new AdminDeviceInfo("dev-1", "Pixel", "AA:BB", DateTime.UtcNow);
+        string? unpairTarget = null;
+        _server.ListDevicesProvider = () => new[] { device };
+        _server.UnpairDeviceHandler = target =>
+        {
+            unpairTarget = target;
+            return string.Equals(target, device.Fingerprint, StringComparison.OrdinalIgnoreCase) ? device : null;
+        };
+        _server.Start();
+
+        async Task<JsonDocument> SendAsync(object payload)
+        {
+            using var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            await client.ConnectAsync(new UnixDomainSocketEndPoint(_config.PamSocketPath));
+            byte[] reqBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
+            byte[] lenBytes = new byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(lenBytes, reqBytes.Length);
+            await client.SendAsync(lenBytes, SocketFlags.None);
+            await client.SendAsync(reqBytes, SocketFlags.None);
+            byte[] respLenBytes = new byte[4];
+            await client.ReceiveAsync(respLenBytes, SocketFlags.None);
+            int respLen = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(respLenBytes);
+            byte[] respBody = new byte[respLen];
+            int received = 0;
+            while (received < respLen)
+            {
+                int n = await client.ReceiveAsync(respBody.AsMemory(received), SocketFlags.None);
+                Assert.True(n > 0);
+                received += n;
+            }
+            return JsonDocument.Parse(respBody);
+        }
+
+        using (var listDoc = await SendAsync(new { action = "LIST_DEVICES" }))
+        {
+            Assert.Equal("ONLINE", listDoc.RootElement.GetProperty("status").GetString());
+            var devices = listDoc.RootElement.GetProperty("devices");
+            Assert.Equal(1, devices.GetArrayLength());
+            Assert.Equal("Pixel", devices[0].GetProperty("DisplayName").GetString());
+        }
+
+        using (var removeDoc = await SendAsync(new { action = "UNPAIR_DEVICE", target = "AA:BB" }))
+        {
+            Assert.Equal("REMOVED", removeDoc.RootElement.GetProperty("status").GetString());
+            Assert.Equal("AA:BB", removeDoc.RootElement.GetProperty("device").GetProperty("Fingerprint").GetString());
+        }
+        Assert.Equal("AA:BB", unpairTarget);
+
+        using (var missingDoc = await SendAsync(new { action = "UNPAIR_DEVICE", target = "missing" }))
+        {
+            Assert.Equal("NOT_FOUND", missingDoc.RootElement.GetProperty("status").GetString());
+        }
+    }
+
     [Fact]
     public void ArmUnlockGrant_AllowsSingleConsumption_AndExpires()
     {

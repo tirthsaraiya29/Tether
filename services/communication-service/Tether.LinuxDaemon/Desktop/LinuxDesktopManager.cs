@@ -125,7 +125,7 @@ public sealed class LinuxDesktopManager
                     foreach (var line in lines)
                     {
                         var parts = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                        if (parts.Length >= 8)
+                        if (parts.Length >= 9)
                         {
                             long hwnd = 0;
                             try { hwnd = Convert.ToInt64(parts[0], 16); } catch { }
@@ -136,7 +136,7 @@ public sealed class LinuxDesktopManager
                             int.TryParse(parts[4], out y);
                             int.TryParse(parts[5], out w);
                             int.TryParse(parts[6], out h);
-                            string title = parts.Length > 8 ? string.Join(" ", parts.Skip(8)).Trim() : parts[7];
+                            string title = string.Join(" ", parts.Skip(8)).Trim();
 
                             if (hwnd != 0 && !string.IsNullOrEmpty(title) && w > 0 && h > 0)
                             {
@@ -279,8 +279,20 @@ public sealed class LinuxDesktopManager
                 return false;
 
             var info = new FileInfo(path);
-            if (!info.Exists || info.LinkTarget != null) return false;
-            return (info.UnixFileMode & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) == 0;
+            if (!info.Exists) return false;
+            string resolved = path;
+            if (info.LinkTarget != null)
+            {
+                var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (target == null || !target.Exists) return false;
+                resolved = target.FullName;
+                if (!resolved.StartsWith("/usr/bin/", StringComparison.Ordinal) &&
+                    !resolved.StartsWith("/bin/", StringComparison.Ordinal))
+                    return false;
+            }
+            var finalInfo = new FileInfo(resolved);
+            if (!finalInfo.Exists) return false;
+            return (finalInfo.UnixFileMode & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) == 0;
         }
         catch { return false; }
     }
@@ -288,13 +300,18 @@ public sealed class LinuxDesktopManager
     private static string CreateSessionTempFile(uint sessionUid, string extension)
     {
         string path = Path.Combine(Path.GetTempPath(), $"tether-wayland-{Guid.NewGuid():N}{extension}");
-        using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
-
         try
         {
             if (!OperatingSystem.IsLinux())
                 throw new PlatformNotSupportedException("Protected desktop capture files require Linux filesystem permissions.");
-
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None
+            };
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (new FileStream(path, options)) { }
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             if (PlatformDetection.IsRoot && Chown(path, sessionUid, uint.MaxValue) != 0)
                 throw new IOException("Could not assign the capture file to the active desktop user.");
@@ -457,8 +474,7 @@ public sealed class LinuxDesktopManager
                 if (!IsTrustedSystemBinary(candidate.Item1)) continue;
                 try
                 {
-                    if (File.Exists(pngPath)) File.Delete(pngPath);
-                    pngPath = CreateSessionTempFile(session.Uid, ".png");
+                    if (File.Exists(pngPath)) File.WriteAllBytes(pngPath, Array.Empty<byte>());
                     string[] candidateArgs = candidate.Item2
                         .Select(arg => string.Equals(arg, initialPngPath, StringComparison.Ordinal) ? pngPath : arg)
                         .ToArray();
@@ -575,16 +591,17 @@ public sealed class LinuxDesktopManager
                     ? GetDesktopWindows().FirstOrDefault(w => w.Hwnd == windowId)
                     : null;
 
+                string displayWithScreen = display.Contains('.') ? display : $"{display}.0";
                 if (targetWin != null)
                 {
                     frameW = targetWin.Width;
                     frameH = targetWin.Height;
-                    input = $"{display}.0+{targetWin.X},{targetWin.Y}";
+                    input = $"{displayWithScreen}+{targetWin.X},{targetWin.Y}";
                 }
                 else
                 {
                     (frameW, frameH) = GetDesktopGeometry();
-                    input = $"{display}.0";
+                    input = displayWithScreen;
                 }
 
                 if (frameW > 0 && frameH > 0)

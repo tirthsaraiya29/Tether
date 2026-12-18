@@ -862,9 +862,11 @@ fun PowerTabContent(
             item {
                 ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), color = LiquidCyan, strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Querying power management subsystem...", color = TextMuted, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "No power profiles available. Connect to the host or retry.",
+                            color = TextMuted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
             }
@@ -946,6 +948,7 @@ fun ServicesAndUpdatesTabContent(
                         when {
                             updateState.pendingCount < 0 -> "Update check failed. Retry when the host is reachable."
                             updateState.pendingCount > 0 -> "${updateState.pendingCount} update(s) ready for installation."
+                            !updateState.isAvailable && updateState.titles.isEmpty() && updateState.pendingCount == 0 -> "Not checked yet — connect to the host and check for updates."
                             isLinux -> "System is up to date."
                             else -> "Windows is up to date."
                         },

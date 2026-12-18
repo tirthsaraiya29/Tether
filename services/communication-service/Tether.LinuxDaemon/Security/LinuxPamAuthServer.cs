@@ -16,6 +16,8 @@ using Tether.Shared.Logging;
 
 namespace Tether.LinuxDaemon.Security;
 
+public sealed record AdminDeviceInfo(string DeviceId, string DisplayName, string Fingerprint, DateTime PairedAtUtc);
+
 public sealed class UnlockGrant
 {
     public string TargetUser { get; init; } = "";
@@ -55,6 +57,9 @@ public sealed class LinuxPamAuthServer : IDisposable
     private readonly LinuxDaemonConfig _config;
     private readonly ConcurrentDictionary<string, UnlockGrant> _grantsByUser = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTime> _pendingPromptsByUser = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTime> _lastPromptRequestByUser = new(StringComparer.Ordinal);
+    private static readonly TimeSpan PromptRequestCooldown = TimeSpan.FromSeconds(15);
+    private readonly SemaphoreSlim _clientHandlerSlots = new(16, 16);
     private Socket? _serverSocket;
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
@@ -64,6 +69,8 @@ public sealed class LinuxPamAuthServer : IDisposable
     public Func<string>? ConnectedDeviceNameProvider { get; set; }
     public Func<string>? ConnectedDeviceFingerprintProvider { get; set; }
     public Action<string>? RequestPhoneAuthHandler { get; set; }
+    public Func<IReadOnlyList<AdminDeviceInfo>>? ListDevicesProvider { get; set; }
+    public Func<string, AdminDeviceInfo?>? UnpairDeviceHandler { get; set; }
 
     // Testability flags
     public bool BypassUidCheckForTesting { get; set; } = false;
@@ -183,7 +190,10 @@ public sealed class LinuxPamAuthServer : IDisposable
     public string? GetFirstPendingPromptUser()
     {
         var now = DateTime.UtcNow;
-        var valid = _pendingPromptsByUser.FirstOrDefault(kv => kv.Value > now);
+        var valid = _pendingPromptsByUser
+            .Where(kv => kv.Value > now)
+            .OrderByDescending(kv => kv.Value)
+            .FirstOrDefault();
         return valid.Key;
     }
 
@@ -211,20 +221,6 @@ public sealed class LinuxPamAuthServer : IDisposable
                 }
             }
 
-            if (File.Exists(sockPath))
-            {
-                var fi = new FileInfo(sockPath);
-                // Symlink race defense (TETH-SEC-LNX-006)
-                if (fi.LinkTarget == null)
-                {
-                    File.Delete(sockPath);
-                }
-                else
-                {
-                    _logger.Warning($"LinuxPamAuthServer: Refusing to delete symlink at {sockPath}");
-                    return;
-                }
-            }
         }
         catch (Exception ex)
         {
@@ -232,31 +228,37 @@ public sealed class LinuxPamAuthServer : IDisposable
         }
 
         _cts = new CancellationTokenSource();
+        string tempSocketPath = $"{sockPath}.new.{Guid.NewGuid():N}";
         _serverSocket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-        var endpoint = new UnixDomainSocketEndPoint(sockPath);
 
         try
         {
-            _serverSocket.Bind(endpoint);
-            _serverSocket.Listen(16);
+            // Bind and secure the socket at a fresh path, then atomically rename over the
+            // published path. Never unlink a potentially attacker-controlled symlink first.
+            _serverSocket.Bind(new UnixDomainSocketEndPoint(tempSocketPath));
+            _serverSocket.Listen(64);
 
             if (OperatingSystem.IsLinux())
             {
                 try
                 {
                     // 0666: Access is gated strictly by SO_PEERCRED authentication
-                    File.SetUnixFileMode(sockPath, UnixFileMode.UserRead | UnixFileMode.UserWrite |
-                                                  UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
-                                                  UnixFileMode.OtherRead | UnixFileMode.OtherWrite);
+                    File.SetUnixFileMode(tempSocketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite |
+                                                          UnixFileMode.GroupRead | UnixFileMode.GroupWrite |
+                                                          UnixFileMode.OtherRead | UnixFileMode.OtherWrite);
                 }
                 catch { }
             }
+
+            File.Move(tempSocketPath, sockPath, overwrite: true);
 
             _listenTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
             _logger.Info($"Linux PAM Auth Server listening on UNIX socket {sockPath}.");
         }
         catch (Exception ex)
         {
+            try { _serverSocket?.Close(); } catch { }
+            try { if (File.Exists(tempSocketPath)) File.Delete(tempSocketPath); } catch { }
             _logger.Error($"Failed to bind Linux PAM Auth socket {sockPath}: {ex.Message}");
         }
     }
@@ -304,11 +306,24 @@ public sealed class LinuxPamAuthServer : IDisposable
                 continue;
             }
 
+            if (!_clientHandlerSlots.Wait(0))
+            {
+                try { client.Dispose(); } catch { }
+                continue;
+            }
+
             _ = Task.Run(async () =>
             {
-                using (client)
+                try
                 {
-                    await HandlePamClientAsync(client, ct);
+                    using (client)
+                    {
+                        await HandlePamClientAsync(client, ct);
+                    }
+                }
+                finally
+                {
+                    _clientHandlerSlots.Release();
                 }
             }, ct);
         }
@@ -318,6 +333,10 @@ public sealed class LinuxPamAuthServer : IDisposable
     {
         try
         {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+            CancellationToken ioCt = timeoutCts.Token;
+
             uint peerPid = 0;
             uint peerUid = uint.MaxValue;
             uint peerGid = uint.MaxValue;
@@ -331,13 +350,9 @@ public sealed class LinuxPamAuthServer : IDisposable
                 }
             }
 
-            client.ReceiveTimeout = 5000;
-            client.SendTimeout = 5000;
-
             using var ns = new NetworkStream(client, ownsSocket: false);
             byte[] lenBytes = new byte[4];
-            int read = await ns.ReadAsync(lenBytes.AsMemory(0, 4), ct);
-            if (read < 4) return;
+            await ns.ReadExactlyAsync(lenBytes.AsMemory(0, 4), ioCt);
 
             int len = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(lenBytes);
             if (len <= 0 || len > 4096)
@@ -347,15 +362,7 @@ public sealed class LinuxPamAuthServer : IDisposable
             }
 
             byte[] body = new byte[len];
-            int totalRead = 0;
-            while (totalRead < len)
-            {
-                int r = await ns.ReadAsync(body.AsMemory(totalRead, len - totalRead), ct);
-                if (r <= 0) break;
-                totalRead += r;
-            }
-
-            if (totalRead < len) return;
+            await ns.ReadExactlyAsync(body.AsMemory(0, len), ioCt);
 
             string json = Encoding.UTF8.GetString(body);
             using var doc = JsonDocument.Parse(json);
@@ -379,7 +386,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                         reason = $"Service '{service}' is not authorized for workstation mobile unlock.",
                         timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                     };
-                    await SendJsonResponseAsync(ns, serviceDeniedResp, ct);
+                    await SendJsonResponseAsync(ns, serviceDeniedResp, ioCt);
                     return;
                 }
 
@@ -398,7 +405,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                             reason = "Caller UID does not match target user UID.",
                             timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                         };
-                        await SendJsonResponseAsync(ns, deniedResp, ct);
+                        await SendJsonResponseAsync(ns, deniedResp, ioCt);
                         return;
                     }
                 }
@@ -442,7 +449,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                     service = service,
                     timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 };
-                await SendJsonResponseAsync(ns, resp, ct);
+                await SendJsonResponseAsync(ns, resp, ioCt);
             }
             else if (action is "STATUS_REQUEST" or "STATUS_QUERY")
             {
@@ -458,7 +465,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                         status = "DENIED",
                         reason = "Status metadata is restricted to root and the active session user.",
                         timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                    }, ct);
+                    }, ioCt);
                     return;
                 }
 
@@ -482,7 +489,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                 var statusResp = new
                 {
                     status = "ONLINE",
-                    version = "2.0-production",
+                    version = "3.0-production",
                     daemonRunning = true,
                     phoneConnected = phoneConnected,
                     connectedDeviceName = deviceName,
@@ -492,9 +499,87 @@ public sealed class LinuxPamAuthServer : IDisposable
                     authPromptPending = promptPending,
                     activeUser = session.UserName,
                     displayServer = session.DisplayServer.ToString(),
+                    pairedDeviceCount = ListDevicesProvider?.Invoke().Count ?? 0,
                     timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 };
-                await SendJsonResponseAsync(ns, statusResp, ct);
+                await SendJsonResponseAsync(ns, statusResp, ioCt);
+            }
+            else if (action is "LIST_DEVICES" or "UNPAIR_DEVICE")
+            {
+                // Device management is restricted to root (tetherctl run under sudo). The
+                // world-accessible PAM socket must never expose paired-device metadata to
+                // unprivileged local callers.
+                if (OperatingSystem.IsLinux() && !BypassUidCheckForTesting && !IsAdminPeerAuthorized(peerUid))
+                {
+                    _logger.Warning($"LinuxPamAuthServer: Rejected unauthorized {action} from peer UID {peerUid}.");
+                    await SendJsonResponseAsync(ns, new
+                    {
+                        status = "DENIED",
+                        reason = "Device management is restricted to root.",
+                        timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    }, ioCt);
+                    return;
+                }
+
+                if (action == "LIST_DEVICES")
+                {
+                    var devices = ListDevicesProvider?.Invoke() ?? Array.Empty<AdminDeviceInfo>();
+                    await SendJsonResponseAsync(ns, new
+                    {
+                        status = "ONLINE",
+                        devices,
+                        timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    }, ioCt);
+                    return;
+                }
+
+                string target = doc.RootElement.TryGetProperty("target", out var targetProp) && targetProp.ValueKind == JsonValueKind.String
+                    ? (targetProp.GetString() ?? "")
+                    : doc.RootElement.TryGetProperty("fingerprint", out var fpProp) && fpProp.ValueKind == JsonValueKind.String
+                        ? (fpProp.GetString() ?? "")
+                        : doc.RootElement.TryGetProperty("deviceId", out var idProp) && idProp.ValueKind == JsonValueKind.String
+                            ? (idProp.GetString() ?? "")
+                            : "";
+
+                if (string.IsNullOrWhiteSpace(target))
+                {
+                    await SendJsonResponseAsync(ns, new
+                    {
+                        status = "BAD_REQUEST",
+                        reason = "Device fingerprint or deviceId is required.",
+                        timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    }, ioCt);
+                    return;
+                }
+
+                AdminDeviceInfo? removed = null;
+                try
+                {
+                    removed = UnpairDeviceHandler?.Invoke(target);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"LinuxPamAuthServer: Failed to unpair device: {ex.Message}");
+                }
+
+                if (removed == null)
+                {
+                    await SendJsonResponseAsync(ns, new
+                    {
+                        status = "NOT_FOUND",
+                        reason = $"No paired device found matching '{target}'.",
+                        timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    }, ioCt);
+                    return;
+                }
+
+                _logger.Info($"LinuxPamAuthServer: Unpaired device '{removed.DisplayName}' ({removed.Fingerprint}) via root IPC.");
+                await SendJsonResponseAsync(ns, new
+                {
+                    status = "REMOVED",
+                    device = removed,
+                    timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                }, ioCt);
             }
             else if (action == "REQUEST_PHONE_AUTH")
             {
@@ -511,26 +596,44 @@ public sealed class LinuxPamAuthServer : IDisposable
                         reason = "Missing target user for phone auth prompt",
                         timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                     };
-                    await SendJsonResponseAsync(ns, badReq, ct);
+                    await SendJsonResponseAsync(ns, badReq, ioCt);
                     return;
                 }
 
-                if (OperatingSystem.IsLinux() && !BypassUidCheckForTesting && peerUid != 0)
+                if (OperatingSystem.IsLinux() && !BypassUidCheckForTesting)
                 {
+                    LinuxSessionInfo activeSession = PlatformDetection.GetActiveSessionInfo();
+                    bool peerIsActiveUser = peerUid == 0 ||
+                        (activeSession.Uid != 0 && peerUid == activeSession.Uid);
                     uint? targetUid = GetUidForUser(targetUser);
-                    if (targetUid == null || targetUid.Value != peerUid)
+                    if (!peerIsActiveUser || (peerUid != 0 && (targetUid == null || targetUid.Value != activeSession.Uid)))
                     {
-                        _logger.Warning($"LinuxPamAuthServer: Rejected REQUEST_PHONE_AUTH: Caller UID {peerUid} unauthorized for target user '{targetUser}'.");
+                        _logger.Warning($"LinuxPamAuthServer: Rejected REQUEST_PHONE_AUTH: Caller UID {peerUid} is not the active session UID {activeSession.Uid}.");
                         var deniedResp = new
                         {
                             status = "DENIED",
                             user = targetUser,
-                            reason = "Unauthorized: Caller UID does not match target user UID.",
+                            reason = "Unauthorized: Caller UID does not match the active session user.",
                             timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                         };
-                        await SendJsonResponseAsync(ns, deniedResp, ct);
+                        await SendJsonResponseAsync(ns, deniedResp, ioCt);
                         return;
                     }
+                }
+
+                DateTime nowUtc = DateTime.UtcNow;
+                if (_lastPromptRequestByUser.TryGetValue(targetUser, out DateTime lastPrompt) &&
+                    nowUtc - lastPrompt < PromptRequestCooldown)
+                {
+                    var rateResp = new
+                    {
+                        status = "RATE_LIMITED",
+                        user = targetUser,
+                        reason = "Please wait before requesting another phone authentication prompt.",
+                        timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    };
+                    await SendJsonResponseAsync(ns, rateResp, ioCt);
+                    return;
                 }
 
                 bool phoneConnected = PhoneConnectedProvider?.Invoke() ?? false;
@@ -543,10 +646,11 @@ public sealed class LinuxPamAuthServer : IDisposable
                         message = "No paired phone is currently connected to authenticate unlock request.",
                         timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                     };
-                    await SendJsonResponseAsync(ns, disconnectedResp, ct);
+                    await SendJsonResponseAsync(ns, disconnectedResp, ioCt);
                     return;
                 }
 
+                _lastPromptRequestByUser[targetUser] = nowUtc;
                 SetPendingPrompt(targetUser, 30);
                 try
                 {
@@ -564,7 +668,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                     message = "Unlock authorization request dispatched to connected phone.",
                     timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 };
-                await SendJsonResponseAsync(ns, promptResp, ct);
+                await SendJsonResponseAsync(ns, promptResp, ioCt);
             }
             else if (action == "ARM_GRANT")
             {
@@ -579,12 +683,13 @@ public sealed class LinuxPamAuthServer : IDisposable
                         reason = "ARM_GRANT cannot be invoked via local IPC. Workstation unlock grants are created exclusively through authenticated phone confirmation.",
                         timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                     };
-                    await SendJsonResponseAsync(ns, resp, ct);
+                    await SendJsonResponseAsync(ns, resp, ioCt);
                     return;
                 }
 
-                string deviceId = doc.RootElement.TryGetProperty("deviceId", out var dProp) ? (dProp.GetString() ?? "test-local") : "test-local";
-                int validity = doc.RootElement.TryGetProperty("validitySeconds", out var vProp) ? vProp.GetInt32() : 20;
+                string deviceId = doc.RootElement.TryGetProperty("deviceId", out var dProp) && dProp.ValueKind == JsonValueKind.String ? (dProp.GetString() ?? "test-local") : "test-local";
+                int validity = doc.RootElement.TryGetProperty("validitySeconds", out var vProp) &&
+                               vProp.ValueKind == JsonValueKind.Number && vProp.TryGetInt32(out int parsedValidity) ? parsedValidity : 20;
 
                 if (!string.IsNullOrEmpty(targetUser))
                 {
@@ -598,7 +703,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                     success = !string.IsNullOrEmpty(targetUser),
                     timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 };
-                await SendJsonResponseAsync(ns, testResp, ct);
+                await SendJsonResponseAsync(ns, testResp, ioCt);
             }
             else if (action == "CANCEL_GRANT")
             {
@@ -620,7 +725,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                                 reason = "Unauthorized: Caller UID does not match target user UID.",
                                 timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                             };
-                            await SendJsonResponseAsync(ns, deniedResp, ct);
+                            await SendJsonResponseAsync(ns, deniedResp, ioCt);
                             return;
                         }
                     }
@@ -642,7 +747,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                     user = targetUser,
                     timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 };
-                await SendJsonResponseAsync(ns, resp, ct);
+                await SendJsonResponseAsync(ns, resp, ioCt);
             }
             else if (action == "RESTART_REQUEST")
             {
@@ -662,7 +767,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                         message = "Caller not authorized to restart service.",
                         timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                     };
-                    await SendJsonResponseAsync(ns, unauthResp, ct);
+                    await SendJsonResponseAsync(ns, unauthResp, ioCt);
                     return;
                 }
 
@@ -673,7 +778,7 @@ public sealed class LinuxPamAuthServer : IDisposable
                     message = "Tether background daemon restarting...",
                     timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 };
-                await SendJsonResponseAsync(ns, restartResp, ct);
+                await SendJsonResponseAsync(ns, restartResp, ioCt);
 
                 _ = Task.Run(async () =>
                 {
@@ -705,9 +810,10 @@ public sealed class LinuxPamAuthServer : IDisposable
                     action = action,
                     timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 };
-                await SendJsonResponseAsync(ns, unknownResp, ct);
+                await SendJsonResponseAsync(ns, unknownResp, ioCt);
             }
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _logger.Warning($"LinuxPamAuthServer: Client handler error: {ex.Message}");
@@ -727,6 +833,8 @@ public sealed class LinuxPamAuthServer : IDisposable
 
     public static bool IsStatusPeerAuthorized(uint peerUid, uint activeSessionUid) =>
         peerUid == 0 || (peerUid != uint.MaxValue && peerUid == activeSessionUid);
+
+    public static bool IsAdminPeerAuthorized(uint peerUid) => peerUid == 0;
 
     private static bool GetPeerCredentials(Socket socket, out uint pid, out uint uid, out uint gid)
     {
@@ -759,9 +867,12 @@ public sealed class LinuxPamAuthServer : IDisposable
         if (string.IsNullOrEmpty(userName) || !OperatingSystem.IsLinux()) return null;
         try
         {
-            IntPtr ptr = getpwnam(userName);
-            if (ptr == IntPtr.Zero) return null;
-            return (uint)Marshal.ReadInt32(ptr, 16);
+            lock (PlatformDetection.NssLock)
+            {
+                IntPtr ptr = getpwnam(userName);
+                if (ptr == IntPtr.Zero) return null;
+                return (uint)Marshal.ReadInt32(ptr, 16);
+            }
         }
         catch
         {
@@ -774,10 +885,13 @@ public sealed class LinuxPamAuthServer : IDisposable
         if (!OperatingSystem.IsLinux()) return null;
         try
         {
-            IntPtr ptr = getpwuid(uid);
-            if (ptr == IntPtr.Zero) return null;
-            IntPtr namePtr = Marshal.ReadIntPtr(ptr, 0);
-            return Marshal.PtrToStringUTF8(namePtr);
+            lock (PlatformDetection.NssLock)
+            {
+                IntPtr ptr = getpwuid(uid);
+                if (ptr == IntPtr.Zero) return null;
+                IntPtr namePtr = Marshal.ReadIntPtr(ptr, 0);
+                return Marshal.PtrToStringUTF8(namePtr);
+            }
         }
         catch
         {
@@ -790,9 +904,12 @@ public sealed class LinuxPamAuthServer : IDisposable
         if (string.IsNullOrEmpty(groupName) || !OperatingSystem.IsLinux()) return null;
         try
         {
-            IntPtr ptr = getgrnam(groupName);
-            if (ptr == IntPtr.Zero) return null;
-            return (uint)Marshal.ReadInt32(ptr, 16);
+            lock (PlatformDetection.NssLock)
+            {
+                IntPtr ptr = getgrnam(groupName);
+                if (ptr == IntPtr.Zero) return null;
+                return (uint)Marshal.ReadInt32(ptr, 16);
+            }
         }
         catch
         {

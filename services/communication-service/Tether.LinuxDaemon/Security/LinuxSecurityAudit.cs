@@ -87,7 +87,7 @@ public sealed class LinuxSecurityAudit
         return safe.Length == 0 ? "unspecified" : safe;
     }
 
-    private static string SafeIdentifier(string? value)
+    public static string SafeIdentifier(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return "none";
         string safe = new(value.Where(c => char.IsAsciiLetterOrDigit(c) || c == '-' || c == '_').Take(48).ToArray());

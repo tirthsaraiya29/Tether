@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
@@ -84,15 +85,24 @@ class RemoteInputEngine(
     private val gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private var sensorThread: android.os.HandlerThread? = null
 
-    // Sub-pixel movement accumulators to retain continuous precision on slow drags
-    @Volatile private var accumulatedDx = 0f
-    @Volatile private var accumulatedDy = 0f
-    @Volatile private var accumulatedScroll = 0f
+    // Sub-pixel movement accumulators to retain continuous precision on slow drags.
+    // Guarded by accumulatorLock because touch and gyroscope events arrive on different threads.
+    private val accumulatorLock = Any()
+    private var accumulatedDx = 0f
+    private var accumulatedDy = 0f
+    private var accumulatedScroll = 0f
 
     fun resetAccumulators() {
-        accumulatedDx = 0f
-        accumulatedDy = 0f
-        accumulatedScroll = 0f
+        synchronized(accumulatorLock) {
+            accumulatedDx = 0f
+            accumulatedDy = 0f
+            accumulatedScroll = 0f
+        }
+    }
+
+    fun dispose() {
+        try { stopAirMouse() } catch (_: Exception) {}
+        try { engineScope.cancel() } catch (_: Exception) {}
     }
 
     fun dispatchEvent(event: InputEvent) {
@@ -126,14 +136,18 @@ class RemoteInputEngine(
 
         val scale = POINTER_BASE_SCALE * pointerSensitivity * accelFactor
 
-        accumulatedDx += rawDx * scale
-        accumulatedDy += rawDy * scale
-        val stepDx = accumulatedDx.toInt()
-        val stepDy = accumulatedDy.toInt()
-        accumulatedDx -= stepDx
-        accumulatedDy -= stepDy
-        val scaledDx = stepDx.coerceIn(-32768, 32767).toShort()
-        val scaledDy = stepDy.coerceIn(-32768, 32767).toShort()
+        val scaledDx: Short
+        val scaledDy: Short
+        synchronized(accumulatorLock) {
+            accumulatedDx += rawDx * scale
+            accumulatedDy += rawDy * scale
+            val stepDx = accumulatedDx.toInt()
+            val stepDy = accumulatedDy.toInt()
+            accumulatedDx -= stepDx
+            accumulatedDy -= stepDy
+            scaledDx = stepDx.coerceIn(-32768, 32767).toShort()
+            scaledDy = stepDy.coerceIn(-32768, 32767).toShort()
+        }
 
         if ((scaledDx != 0.toShort()) || (scaledDy != 0.toShort())) {
             dispatchEvent(InputEvent.RelativeMove(scaledDx, scaledDy))
@@ -145,13 +159,15 @@ class RemoteInputEngine(
      * WHEEL_DELTA ticks (each tick == 120 wheel units), so keep it small.
      */
     fun processScrollDrag(rawDy: Float) {
-        accumulatedScroll += (rawDy * SCROLL_BASE_SCALE * scrollSensitivity)
-        val stepScroll = accumulatedScroll.toInt()
-        accumulatedScroll -= stepScroll
-        val scrollAmount = stepScroll
-
-            .coerceIn(-32768, 32767)
-            .toShort()
+        val scrollAmount: Short
+        synchronized(accumulatorLock) {
+            accumulatedScroll += (rawDy * SCROLL_BASE_SCALE * scrollSensitivity)
+            val stepScroll = accumulatedScroll.toInt()
+            accumulatedScroll -= stepScroll
+            scrollAmount = stepScroll
+                .coerceIn(-32768, 32767)
+                .toShort()
+        }
         if (scrollAmount != 0.toShort()) {
             dispatchEvent(InputEvent.ScrollDelta(scrollAmount))
         }
@@ -196,22 +212,22 @@ class RemoteInputEngine(
         when (vkCode) {
             VK_CONTROL -> {
                 isCtrlLatched = !isCtrlLatched
-                val state = if (isCtrlLatched) BUTTON_STATE_DOWN else BUTTON_STATE_UP
+                val state = if (isCtrlLatched) KEY_STATE_DOWN else KEY_STATE_UP
                 dispatchEvent(InputEvent.VirtualKey(VK_CONTROL, state))
             }
             VK_MENU -> {
                 isAltLatched = !isAltLatched
-                val state = if (isAltLatched) BUTTON_STATE_DOWN else BUTTON_STATE_UP
+                val state = if (isAltLatched) KEY_STATE_DOWN else KEY_STATE_UP
                 dispatchEvent(InputEvent.VirtualKey(VK_MENU, state))
             }
             VK_SHIFT -> {
                 isShiftLatched = !isShiftLatched
-                val state = if (isShiftLatched) BUTTON_STATE_DOWN else BUTTON_STATE_UP
+                val state = if (isShiftLatched) KEY_STATE_DOWN else KEY_STATE_UP
                 dispatchEvent(InputEvent.VirtualKey(VK_SHIFT, state))
             }
             VK_LWIN -> {
                 isWinLatched = !isWinLatched
-                val state = if (isWinLatched) BUTTON_STATE_DOWN else BUTTON_STATE_UP
+                val state = if (isWinLatched) KEY_STATE_DOWN else KEY_STATE_UP
                 dispatchEvent(InputEvent.VirtualKey(VK_LWIN, state))
             }
             else -> triggerKeyTap(vkCode)
@@ -294,16 +310,18 @@ class RemoteInputEngine(
 
             val rawDx = -gyroZ * GYRO_GAIN * airMouseSensitivity
             val rawDy = -gyroX * GYRO_GAIN * airMouseSensitivity
-            accumulatedDx += rawDx
-            accumulatedDy += rawDy
-            val stepDx = accumulatedDx.toInt()
-            val stepDy = accumulatedDy.toInt()
-            accumulatedDx -= stepDx
-            accumulatedDy -= stepDy
-            val deltaX = stepDx
-    .coerceIn(-32768, 32767).toShort()
-            val deltaY = stepDy
-    .coerceIn(-32768, 32767).toShort()
+            val deltaX: Short
+            val deltaY: Short
+            synchronized(accumulatorLock) {
+                accumulatedDx += rawDx
+                accumulatedDy += rawDy
+                val stepDx = accumulatedDx.toInt()
+                val stepDy = accumulatedDy.toInt()
+                accumulatedDx -= stepDx
+                accumulatedDy -= stepDy
+                deltaX = stepDx.coerceIn(-32768, 32767).toShort()
+                deltaY = stepDy.coerceIn(-32768, 32767).toShort()
+            }
 
             if ((deltaX != 0.toShort()) || (deltaY != 0.toShort())) {
                 dispatchEvent(InputEvent.RelativeMove(deltaX, deltaY))

@@ -53,6 +53,7 @@ fun FileTransferScreen(
 
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deletePermanent by remember { mutableStateOf(false) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -259,13 +260,7 @@ fun FileTransferScreen(
                             Icon(Icons.Default.CreateNewFolder, contentDescription = "New Folder", tint = TextPrimary)
                         }
                         IconButton(onClick = {
-                            coroutineScope.launch {
-                                if (hostIp != null && token != null) {
-                                    try {
-                                        FileTransferClient.emptyRecycleBin(hostIp, token!!, context)
-                                    } catch (_: Exception) {}
-                                }
-                            }
+                            showEmptyTrashConfirm = true
                         }) {
                             Icon(Icons.Default.DeleteSweep, contentDescription = "Empty Recycle Bin", tint = AlertRed)
                         }
@@ -671,11 +666,43 @@ fun FileTransferScreen(
         )
     }
 
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            title = { Text("Empty Recycle Bin?", color = TextPrimary) },
+            text = { Text("This permanently deletes all items in the host recycle bin.", color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEmptyTrashConfirm = false
+                        coroutineScope.launch {
+                            if (hostIp != null && token != null) {
+                                try {
+                                    if (FileTransferClient.emptyRecycleBin(hostIp, token!!, context)) {
+                                        refreshFileList()
+                                    } else {
+                                        errorMessage = "Failed to empty recycle bin"
+                                    }
+                                } catch (e: Exception) {
+                                    errorMessage = e.message ?: "Failed to empty recycle bin"
+                                }
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AlertRed)
+                ) { Text("Empty", color = DeepSpace, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     // Delete Dialog
     if (showDeleteDialog && selectedItemForAction != null) {
         val target = selectedItemForAction!!
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = { showDeleteDialog = false; deletePermanent = false },
             title = { Text("Delete Confirmation", color = TextPrimary) },
             text = {
                 Column {
@@ -699,12 +726,13 @@ fun FileTransferScreen(
                             coroutineScope.launch {
                                 try {
                                     val ok = FileTransferClient.deleteFile(hostIp, target.path, deletePermanent, token!!, context)
-                                    if (ok) refreshFileList()
+                                    if (ok) refreshFileList() else errorMessage = "Delete failed"
                                 } catch (e: Exception) {
                                     errorMessage = e.message
                                 }
                             }
                             showDeleteDialog = false
+                            deletePermanent = false
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AlertRed)

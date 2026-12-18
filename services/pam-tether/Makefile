@@ -1,6 +1,7 @@
 CC ?= gcc
-CFLAGS ?= -O2 -Wall -Wextra -Werror -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Iinclude
-LDFLAGS ?= -shared -Wl,-z,relro,-z,now -Llib
+override CFLAGS += -O2 -Wall -Wextra -Werror -fPIC -fstack-protector-strong -fstack-clash-protection -D_FORTIFY_SOURCE=2 -Wformat-security
+LDFLAGS ?=
+HARDEN_LDFLAGS = -Wl,-z,relro,-z,now,-z,noexecstack,-z,defs
 
 TARGET = pam_tether.so
 TEST_TARGET = test_pam_tether
@@ -8,10 +9,10 @@ TEST_TARGET = test_pam_tether
 all: $(TARGET) $(TEST_TARGET)
 
 $(TARGET): pam_tether.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ pam_tether.c -lpam
+	$(CC) $(CFLAGS) -shared $(HARDEN_LDFLAGS) -o $@ pam_tether.c -lpam $(LDFLAGS)
 
 $(TEST_TARGET): test_pam_tether.c pam_tether.c
-	$(CC) $(CFLAGS) -Llib -o $@ test_pam_tether.c pam_tether.c -lpam
+	$(CC) $(CFLAGS) -DTETHER_PAM_TESTING -o $@ test_pam_tether.c pam_tether.c -lpam $(LDFLAGS)
 
 test: $(TEST_TARGET)
 	./$(TEST_TARGET)

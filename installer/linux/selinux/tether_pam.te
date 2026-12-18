@@ -1,15 +1,21 @@
 module tether_pam 1.0;
 
 require {
-    type var_run_t;
     type xdm_t;
     type unconfined_service_t;
-    class dir { search getattr read open };
-    class sock_file { write getattr open read };
+    class dir { search getattr read open add_name write remove_name };
+    class sock_file { create unlink write getattr open read setattr };
     class unix_stream_socket connectto;
 }
 
-# Allow GDM (xdm_t) to connect to Tether's PAM authentication socket in /run/tether
-allow xdm_t var_run_t:dir { search getattr read open };
-allow xdm_t var_run_t:sock_file { write getattr open read };
+# Dedicated type for Tether's runtime directory and PAM authentication socket.
+type tether_var_run_t;
+
+# The display manager / greeter may only reach Tether's own runtime socket type.
+allow xdm_t tether_var_run_t:dir { search getattr read open };
+allow xdm_t tether_var_run_t:sock_file { write getattr open read };
 allow xdm_t unconfined_service_t:unix_stream_socket connectto;
+
+# The Tether daemon manages its own runtime directory/socket.
+allow unconfined_service_t tether_var_run_t:dir { search add_name write remove_name getattr open read };
+allow unconfined_service_t tether_var_run_t:sock_file { create unlink write getattr open read setattr };

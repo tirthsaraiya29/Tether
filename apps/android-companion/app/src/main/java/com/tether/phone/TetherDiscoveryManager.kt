@@ -60,7 +60,9 @@ fun isPrivateAddress(address: InetAddress): Boolean {
     } else if (address is Inet6Address) {
         val bytes = address.address
         val firstOctet = bytes[0].toInt() and 0xFF
+        val secondOctet = bytes[1].toInt() and 0xFF
         if ((firstOctet and 0xFE) == 0xFC) return true // ULA fc00::/7
+        if (firstOctet == 0xFE && (secondOctet and 0xC0) == 0x80) return true // link-local fe80::/10
     }
     return false
 }
@@ -140,7 +142,7 @@ fun calculateSubnetBroadcast(addr: Inet4Address, prefixLength: Short): InetAddre
     return try { InetAddress.getByAddress(bcastBytes) } catch (_: Exception) { null }
 }
 
-fun generateSubnetCandidateIps(addr: Inet4Address, prefixLength: Short, maxCandidates: Int = 32): List<InetAddress> {
+fun generateSubnetCandidateIps(addr: Inet4Address, prefixLength: Short, maxCandidates: Int = 128): List<InetAddress> {
     val prefix = prefixLength.toInt()
     if (prefix !in 16..30) return emptyList()
 
@@ -174,9 +176,10 @@ fun generateSubnetCandidateIps(addr: Inet4Address, prefixLength: Short, maxCandi
                 candidateInts.add(h)
             }
         }
-        // Alternate vendor DHCP pool
+        // Adaptive DHCP pool sweep: cover vendor .100-.200 range so random hotspot
+        // leases (for example .180) are discovered instead of a tiny fixed subset.
         val midBase = firstHost + 99
-        for (h in midBase..(midBase + 15)) {
+        for (h in midBase..(midBase + 100)) {
             if (h in firstHost..lastHost && h != ipInt) {
                 candidateInts.add(h)
             }
@@ -298,7 +301,7 @@ class DiscoveryRateLimiter(
     val trackedSourceCount: Int
         get() = synchronized(lock) { sources.size }
 
-    fun checkAllowed(sourceIp: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun checkAllowed(sourceIp: String, nowMs: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
         if (sourceIp.isBlank()) return false
         synchronized(lock) {
             // 1. Global limit checked first (prevents source rotation DoS bypass)
@@ -410,7 +413,8 @@ fun validateDiscoveryResponse(
     senderAddr: InetAddress,
     ownPhoneId: String,
 ): DiscoveredDevice? {
-    if (senderAddr !is Inet4Address || !isPrivateAddress(senderAddr) || senderAddr.isLoopbackAddress) {
+    if ((senderAddr !is Inet4Address && senderAddr !is Inet6Address) ||
+        !isPrivateAddress(senderAddr) || senderAddr.isLoopbackAddress) {
         return null
     }
     val hostAddr = senderAddr.hostAddress ?: return null
@@ -455,6 +459,9 @@ class NsdResolveQueue(
 
     private val queue = ArrayDeque<PendingResolve>()
     private var isResolving = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var activeCallback: NsdManager.ServiceInfoCallback? = null
+    private var activeTimeout: Runnable? = null
 
     fun resolveOrEnqueue(
         serviceInfo: NsdServiceInfo,
@@ -475,9 +482,21 @@ class NsdResolveQueue(
     }
 
     fun clear() {
+        val cb: NsdManager.ServiceInfoCallback?
+        val timeout: Runnable?
         synchronized(lock) {
             queue.clear()
             isResolving = false
+            cb = activeCallback
+            timeout = activeTimeout
+            activeCallback = null
+            activeTimeout = null
+        }
+        timeout?.let { handler.removeCallbacks(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            cb?.let {
+                try { nsdManager.unregisterServiceInfoCallback(it) } catch (_: Exception) {}
+            }
         }
     }
 
@@ -488,30 +507,39 @@ class NsdResolveQueue(
         }
         isResolving = true
         val item = queue.first()
+        var completed = false
+        var callbackRef: NsdManager.ServiceInfoCallback? = null
+
+        fun finish(errorCode: Int, errorInfo: NsdServiceInfo?) {
+            synchronized(lock) {
+                if (completed) return
+                completed = true
+                val timeout = activeTimeout
+                activeTimeout = null
+                if (timeout != null) handler.removeCallbacks(timeout)
+                val cb = activeCallback
+                activeCallback = null
+                if (cb != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    try { nsdManager.unregisterServiceInfoCallback(cb) } catch (_: Exception) {}
+                }
+                if (errorInfo != null) {
+                    try { item.onError(errorInfo, errorCode) } catch (_: Exception) {}
+                }
+                if (queue.isNotEmpty()) queue.removeFirst()
+                processNextLocked()
+            }
+        }
 
         val resolveListener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
-                try {
-                    item.onError(serviceInfo, errorCode)
-                } finally {
-                    onComplete()
-                }
+                finish(errorCode, serviceInfo ?: item.serviceInfo)
             }
 
             override fun onServiceResolved(resolvedInfo: NsdServiceInfo?) {
                 try {
                     resolvedInfo?.let { item.onResolved(it) }
                 } finally {
-                    onComplete()
-                }
-            }
-
-            private fun onComplete() {
-                synchronized(lock) {
-                    if (queue.isNotEmpty()) {
-                        queue.removeFirst()
-                    }
-                    processNextLocked()
+                    finish(0, null)
                 }
             }
         }
@@ -521,19 +549,31 @@ class NsdResolveQueue(
                 val executor = androidx.core.content.ContextCompat.getMainExecutor(context)
                 val callback = object : NsdManager.ServiceInfoCallback {
                     override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
-                        resolveListener.onResolveFailed(item.serviceInfo, errorCode)
+                        finish(errorCode, item.serviceInfo)
                     }
 
                     override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                        resolveListener.onServiceResolved(serviceInfo)
                         try {
-                            nsdManager.unregisterServiceInfoCallback(this)
-                        } catch (_: Exception) {}
+                            item.onResolved(serviceInfo)
+                        } finally {
+                            finish(0, null)
+                        }
                     }
 
-                    override fun onServiceLost() {}
+                    override fun onServiceLost() {
+                        finish(-1, item.serviceInfo)
+                    }
 
                     override fun onServiceInfoCallbackUnregistered() {}
+                }
+                callbackRef = callback
+                synchronized(lock) {
+                    activeCallback = callback
+                    val timeout = Runnable {
+                        finish(-2, item.serviceInfo)
+                    }
+                    activeTimeout = timeout
+                    handler.postDelayed(timeout, 5000L)
                 }
                 nsdManager.registerServiceInfoCallback(item.serviceInfo, executor, callback)
             } else {
@@ -541,16 +581,12 @@ class NsdResolveQueue(
                     nsdManager.resolveService(item.serviceInfo, resolveListener)
                 } catch (e: Exception) {
                     Log.e("NsdResolveQueue", "Legacy resolveService failed: ${e.message}")
+                    finish(-1, item.serviceInfo)
                 }
             }
         } catch (e: Exception) {
             Log.e("NsdResolveQueue", "Exception invoking resolveService: ${e.message}")
-            synchronized(lock) {
-                if (queue.isNotEmpty()) {
-                    queue.removeFirst()
-                }
-                processNextLocked()
-            }
+            finish(-1, item.serviceInfo)
         }
     }
 }
@@ -582,6 +618,8 @@ class TetherDiscoveryManager(
 
     private var udpSocket: DatagramSocket? = null
     private var udpWorkerThread: Thread? = null
+    @Volatile private var probeThread: Thread? = null
+    private var probeExecutor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private val discoveredDevices = ConcurrentHashMap<String, DiscoveredDevice>()
     private var externalListener: TetherDiscoveryListener? = null
@@ -613,6 +651,7 @@ class TetherDiscoveryManager(
                 isSearching = false
                 releaseMulticastLock()
                 discoveryListener = null
+                externalListener?.onDiscoveryError(errorCode, "mDNS discovery start failed")
             }
 
             override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {
@@ -620,6 +659,7 @@ class TetherDiscoveryManager(
                 isSearching = false
                 releaseMulticastLock()
                 discoveryListener = null
+                externalListener?.onDiscoveryError(errorCode, "mDNS discovery stop failed")
             }
 
             override fun onDiscoveryStarted(serviceType: String?) {
@@ -647,9 +687,12 @@ class TetherDiscoveryManager(
                 if (serviceInfo == null) return
                 Log.i(TAG, "Service lost: ${serviceInfo.serviceName}")
                 val lostName = serviceInfo.serviceName
-                val lostDevice = discoveredDevices.values.firstOrNull { (_, name) -> name == lostName }
+                val lostDevice = discoveredDevices.values.firstOrNull {
+                    it.deviceId == lostName || it.name == lostName ||
+                        it.deviceId.replace(":", "").equals(lostName.replace(":", ""), ignoreCase = true)
+                }
                 val deviceId = lostDevice?.deviceId ?: lostName
-                discoveredDevices.remove(deviceId)
+                if (lostDevice != null) discoveredDevices.remove(deviceId, lostDevice)
                 mainHandler.post { externalListener?.onDeviceLost(deviceId) }
             }
         }
@@ -701,7 +744,7 @@ class TetherDiscoveryManager(
             }
             udpSocket = socket
 
-            val probeThread = Thread {
+            probeThread = Thread {
                 while (isSearching && !Thread.currentThread().isInterrupted) {
                     try {
                         val interfaceTargets = resolveInterfaceDiscoveryTargets()
@@ -738,7 +781,8 @@ class TetherDiscoveryManager(
                     if (recvPacket.length < 10 || recvPacket.length > 1024) continue
 
                     val senderAddr = recvPacket.address
-                    if (senderAddr !is Inet4Address || !isPrivateAddress(senderAddr) || senderAddr.isLoopbackAddress) {
+                    if ((senderAddr !is Inet4Address && senderAddr !is Inet6Address) ||
+                        !isPrivateAddress(senderAddr) || senderAddr.isLoopbackAddress) {
                         continue
                     }
 
@@ -782,7 +826,8 @@ class TetherDiscoveryManager(
                 }
             }
 
-            try { probeThread.interrupt() } catch (_: Exception) {}
+            try { probeThread?.interrupt() } catch (_: Exception) {}
+            probeThread = null
         }.apply { start() }
     }
 
@@ -872,11 +917,11 @@ class TetherDiscoveryManager(
             serviceName = deviceName
             serviceType = SERVICE_TYPE
             setPort(port)
-            setAttribute("v", "2.0")
+            setAttribute("v", "3.0")
             setAttribute("id", phoneId)
             setAttribute("name", deviceName)
             setAttribute("caps", "FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED")
-            setAttribute("pqc", "false")
+            setAttribute("pqc", "true")
         }
 
         val listener = object : NsdManager.RegistrationListener {
@@ -924,8 +969,12 @@ class TetherDiscoveryManager(
         } catch (_: Exception) {}
         udpSocket = null
 
+        try { probeThread?.interrupt() } catch (_: Exception) {}
+        probeThread = null
         udpWorkerThread?.interrupt()
         udpWorkerThread = null
+        try { probeExecutor.shutdownNow() } catch (_: Exception) {}
+        probeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
         discoveryListener?.let { listener ->
             try { nsdManager.stopServiceDiscovery(listener) } catch (_: Exception) {}
@@ -977,12 +1026,14 @@ class TetherDiscoveryManager(
             put("tcpPort", DEFAULT_PORT)
         }
         val probeBytes = probeJson.toString().toByteArray(StandardCharsets.UTF_8)
-        Thread {
-            try {
-                val sendPacket = DatagramPacket(probeBytes, probeBytes.size, targetAddr, port)
-                currentSocket.send(sendPacket)
-            } catch (_: Exception) {}
-        }.start()
+        try {
+            probeExecutor.execute {
+                try {
+                    val sendPacket = DatagramPacket(probeBytes, probeBytes.size, targetAddr, port)
+                    currentSocket.send(sendPacket)
+                } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
     }
 
     fun getDiscoveredDevices(): List<DiscoveredDevice> {

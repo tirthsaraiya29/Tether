@@ -27,6 +27,8 @@ const websitePaths = [
   'icon-512.png',
   'docs/assets/',
   'scripts/vercel-ignore-build.cjs',
+  'api/',
+  'middleware.ts',
 ];
 
 function git(args) {

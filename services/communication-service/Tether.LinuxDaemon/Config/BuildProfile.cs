@@ -13,6 +13,7 @@ public static class BuildProfile
     public const string DefaultSystemConfigPath = "/etc/tether/tether.dev.conf";
     public const string DefaultSystemDataDir = "/var/lib/tether-dev";
     public const string DefaultSystemLogDir = "/var/log/tether-dev";
+    public const string DefaultSystemRunDir = "/run/tether-dev";
     public const string TrustStoreFileName = "trust.dev.json";
     public const string TrustKeyFileName = "trust.dev.key";
 #else
@@ -22,6 +23,7 @@ public static class BuildProfile
     public const string DefaultSystemConfigPath = "/etc/tether/tether.conf";
     public const string DefaultSystemDataDir = "/var/lib/tether";
     public const string DefaultSystemLogDir = "/var/log/tether";
+    public const string DefaultSystemRunDir = "/run/tether";
     public const string TrustStoreFileName = "trust.json";
     public const string TrustKeyFileName = "trust.key";
 #endif

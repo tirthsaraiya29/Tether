@@ -29,7 +29,7 @@ using Tether.Shared.Security;
 
 namespace Tether.LinuxDaemon.FileTransfer;
 
-public sealed class LinuxFileTransferServer : IHostedService
+public sealed class LinuxFileTransferServer : IHostedService, IDisposable
 {
 
     private static bool IsSha512Hex(string value) =>
@@ -43,30 +43,52 @@ public sealed class LinuxFileTransferServer : IHostedService
         return CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
-    private static async Task<string?> ComputeBufferedContentSha512Async(HttpContext context)
+    private static (string? hash, bool tooLarge) ComputeBufferedContentSha512(HttpContext context)
     {
-        if (context.Request.ContentLength > MaxSignedControlBodyBytes) return null;
+        if (context.Request.ContentLength is > MaxSignedControlBodyBytes) return (null, true);
+        if (!context.Request.Body.CanSeek) context.Request.EnableBuffering();
 
-        context.Request.EnableBuffering();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
         byte[] buffer = new byte[8192];
         long total = 0;
         try
         {
             int read;
-            while ((read = await context.Request.Body.ReadAsync(buffer.AsMemory(), context.RequestAborted)) > 0)
+            while ((read = context.Request.Body.ReadAsync(buffer.AsMemory(), context.RequestAborted).AsTask().GetAwaiter().GetResult()) > 0)
             {
                 total += read;
-                if (total > MaxSignedControlBodyBytes) return null;
+                if (total > MaxSignedControlBodyBytes) return (null, true);
                 hash.AppendData(buffer.AsSpan(0, read));
             }
-            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+            return (Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(), false);
         }
         finally
         {
             if (context.Request.Body.CanSeek) context.Request.Body.Position = 0;
             CryptographicOperations.ZeroMemory(buffer);
         }
+    }
+
+    /// <summary>
+    /// Maps every API route to the exact capability it requires. Unknown /api routes return null
+    /// (fail closed). Matches the Windows FileTransferAuthMiddleware route table.
+    /// </summary>
+    internal static string? RequiredCapabilityForPath(string normalizedPath)
+    {
+        if (!normalizedPath.StartsWith("/api/", StringComparison.Ordinal)) return "";
+
+        if (normalizedPath == "/api/fs" || normalizedPath.StartsWith("/api/fs/", StringComparison.Ordinal))
+            return TetherCapabilities.Files;
+
+        if (normalizedPath.StartsWith("/api/desktop/stream", StringComparison.Ordinal) ||
+            normalizedPath.StartsWith("/api/desktop/screenshot", StringComparison.Ordinal))
+            return TetherCapabilities.Input;
+
+        if (normalizedPath.StartsWith("/api/desktop/windows", StringComparison.Ordinal) ||
+            normalizedPath.StartsWith("/api/apps/catalog", StringComparison.Ordinal))
+            return TetherCapabilities.AppManagement;
+
+        return null;
     }
 
     internal static bool IsLoopbackLocalUiRequest(IPAddress? remoteIp) =>
@@ -82,9 +104,14 @@ public sealed class LinuxFileTransferServer : IHostedService
     private readonly LinuxTrustStore? _trustStore;
     private readonly LinuxDesktopManager _desktopManager;
     private const int MaxSeenProofs = 4096;
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _seenProofs = new();
+    private const int MaxSeenProofsPerDevice = 256;
+    private readonly Dictionary<string, (DateTimeOffset expiry, string quotaKey)> _seenProofs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _seenProofsPerDevice = new(StringComparer.Ordinal);
     private readonly object _proofCacheLock = new();
+    private readonly ConcurrentDictionary<string, (string hash, long length, long lastWriteTicks)> _downloadHashCache = new();
+    private readonly SemaphoreSlim _uploadSlots = new(4, 4);
     private WebApplication? _app;
+    internal int BoundPort { get; private set; }
 
     [DllImport("libc", SetLastError = true, EntryPoint = "realpath")]
     private static extern IntPtr realpath(string path, IntPtr resolvedPath);
@@ -114,13 +141,13 @@ public sealed class LinuxFileTransferServer : IHostedService
 
         builder.WebHost.ConfigureKestrel(options =>
         {
-            options.Listen(IPAddress.IPv6Any, _config.FileTransferPort, listenOptions =>
+            options.ListenAnyIP(_config.FileTransferPort, listenOptions =>
             {
                 listenOptions.UseHttps(new HttpsConnectionAdapterOptions
                 {
                     ServerCertificate = _identity.Certificate,
                     ClientCertificateMode = ClientCertificateMode.NoCertificate,
-                    SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+                    SslProtocols = SslProtocols.Tls13
                 });
             });
             options.Limits.MaxRequestBodySize = MaxUploadSizeBytes;
@@ -161,9 +188,34 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            // Capability check: explicit FILES grant (no wildcard or orphaned aliases).
-            bool hasCap = TetherCapabilities.HasExactCapability(tokenInfo.Capabilities, TetherCapabilities.Files);
-            if (!hasCap)
+            string requestPath = context.Request.Path.Value ?? "";
+            string? requiredCapability = RequiredCapabilityForPath(requestPath);
+            if (requiredCapability == null)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { error = "Forbidden: Unknown API endpoint" });
+                return;
+            }
+
+            bool isLoopback = IsLoopbackLocalUiRequest(context.Connection.RemoteIpAddress);
+            if (isLoopback && tokenInfo.DeviceFingerprint == "LOCAL_UI")
+            {
+                // LOCAL_UI is strictly denied direct filesystem endpoints and unknown routes.
+                if (requiredCapability.Length > 0 || requestPath.StartsWith("/api/fs", StringComparison.Ordinal))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    await context.Response.WriteAsJsonAsync(new { error = "Forbidden: Local UI token is not authorized for this endpoint" });
+                    return;
+                }
+                context.Items["TokenInfo"] = tokenInfo;
+                context.Items["DeviceFingerprint"] = tokenInfo.DeviceFingerprint;
+                await next();
+                return;
+            }
+
+            // Per-route capability check (token must hold the exact endpoint capability).
+            if (requiredCapability.Length > 0 &&
+                !TetherCapabilities.HasExactCapability(tokenInfo.Capabilities, requiredCapability))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 await context.Response.WriteAsJsonAsync(new { error = "Forbidden: Token lacks required capability" });
@@ -181,14 +233,6 @@ public sealed class LinuxFileTransferServer : IHostedService
             }
 
             // TETH-SEC-LNX-003: Mandatory Cryptographic Client Proof & Timestamp Validation (Strict Fail-Closed)
-            bool isLoopback = IsLoopbackLocalUiRequest(context.Connection.RemoteIpAddress);
-            if (isLoopback && tokenInfo.DeviceFingerprint == "LOCAL_UI")
-            {
-                context.Items["TokenInfo"] = tokenInfo;
-                context.Items["DeviceFingerprint"] = tokenInfo.DeviceFingerprint;
-                await next();
-                return;
-            }
 
             if (!context.Request.Headers.TryGetValue("X-Tether-Client-Proof", out var proofHeader) ||
                 !context.Request.Headers.TryGetValue("X-Tether-Client-Timestamp", out var tsHeader))
@@ -210,6 +254,32 @@ public sealed class LinuxFileTransferServer : IHostedService
                 _logger.Warning($"LinuxFileTransferServer: Empty client proof header from {context.Connection.RemoteIpAddress}");
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Empty client proof" });
+                return;
+            }
+
+            // Canonical base64 only: reject internal whitespace and non-canonical encodings that
+            // would otherwise allow the same signature bytes to bypass the replay cache.
+            if (proofBase64.Any(char.IsWhiteSpace))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Non-canonical client proof encoding" });
+                return;
+            }
+            byte[] proofBytes;
+            try
+            {
+                proofBytes = Convert.FromBase64String(proofBase64);
+            }
+            catch (FormatException)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Non-canonical client proof encoding" });
+                return;
+            }
+            if (proofBytes.Length == 0 || !string.Equals(Convert.ToBase64String(proofBytes), proofBase64, StringComparison.Ordinal))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Non-canonical client proof encoding" });
                 return;
             }
 
@@ -274,6 +344,13 @@ public sealed class LinuxFileTransferServer : IHostedService
                 await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Device not paired or untrusted" });
                 return;
             }
+            if (requiredCapability.Length > 0 &&
+                !TetherCapabilities.HasExactCapability(pairedPhone.Capabilities, requiredCapability))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { error = "Forbidden: Device lacks required capability" });
+                return;
+            }
 
             string hostSpki = _identity.GetPublicKeySpkiBase64();
             // The mobile client signs the exact pinned host identity. Require that identity
@@ -298,30 +375,41 @@ public sealed class LinuxFileTransferServer : IHostedService
             string contentSha512 = context.Request.Headers["X-Tether-Content-SHA512"].ToString().Trim().ToLowerInvariant();
             if (!IsSha512Hex(contentSha512))
             {
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Missing or malformed content digest" });
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await context.Response.WriteAsJsonAsync(new { error = "Bad Request: Missing or malformed content digest" });
                 return;
             }
 
-            string requestPath = context.Request.Path.Value ?? "";
             if (HttpMethods.IsPost(context.Request.Method) &&
                 string.Equals(requestPath, "/api/fs/upload", StringComparison.OrdinalIgnoreCase))
             {
                 string fileDigest = context.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
+                if (!IsSha512Hex(fileDigest))
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    await context.Response.WriteAsJsonAsync(new { error = "Bad Request: Missing or malformed file digest" });
+                    return;
+                }
                 if (!FixedTimeHexEquals(contentSha512, fileDigest))
                 {
-                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                    await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Request content digest mismatch" });
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    await context.Response.WriteAsJsonAsync(new { error = "Bad Request: Request content digest mismatch" });
                     return;
                 }
             }
             else
             {
-                string? actualContentSha512 = await ComputeBufferedContentSha512Async(context);
+                var (actualContentSha512, tooLarge) = ComputeBufferedContentSha512(context);
+                if (tooLarge)
+                {
+                    context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                    await context.Response.WriteAsJsonAsync(new { error = "Payload Too Large: Signed control body exceeds limit" });
+                    return;
+                }
                 if (actualContentSha512 == null || !FixedTimeHexEquals(contentSha512, actualContentSha512))
                 {
-                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                    await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Request content digest mismatch" });
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    await context.Response.WriteAsJsonAsync(new { error = "Bad Request: Request content digest mismatch" });
                     return;
                 }
             }
@@ -349,22 +437,51 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            // Only authenticated proofs enter the replay cache. Reserve atomically and bound
-            // memory use so concurrent requests cannot reuse one proof or grow the cache forever.
+            // Only authenticated proofs enter the replay cache. Key on SHA-256 of decoded
+            // signature bytes with per-device quotas and atomic duplicate detection.
+            string replayKey = Convert.ToHexString(SHA256.HashData(proofBytes));
             bool replayed;
             bool cacheFull;
+            bool quotaExceeded;
             lock (_proofCacheLock)
             {
                 DateTimeOffset now = DateTimeOffset.UtcNow;
                 DateTimeOffset cutoff = now.AddMinutes(-6);
-                foreach (string stale in _seenProofs.Where(kv => kv.Value < cutoff).Select(kv => kv.Key).ToArray())
-                    _seenProofs.TryRemove(stale, out _);
+                var expired = _seenProofs.Where(kv => kv.Value.expiry < cutoff).Select(kv => kv.Key).ToList();
+                foreach (string stale in expired)
+                {
+                    if (_seenProofs.Remove(stale, out var entry) && entry.quotaKey.Length > 0 &&
+                        _seenProofsPerDevice.TryGetValue(entry.quotaKey, out int count))
+                    {
+                        if (count <= 1) _seenProofsPerDevice.Remove(entry.quotaKey);
+                        else _seenProofsPerDevice[entry.quotaKey] = count - 1;
+                    }
+                }
 
+                string quotaKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tokenInfo.DeviceFingerprint ?? "")));
+                _seenProofsPerDevice.TryGetValue(quotaKey, out int quotaCount);
+                quotaExceeded = quotaCount >= MaxSeenProofsPerDevice;
                 cacheFull = _seenProofs.Count >= MaxSeenProofs;
-                replayed = !cacheFull && !_seenProofs.TryAdd(proofBase64, now);
+                if (!quotaExceeded && !cacheFull)
+                {
+                    if (_seenProofs.ContainsKey(replayKey))
+                    {
+                        replayed = true;
+                    }
+                    else
+                    {
+                        _seenProofs[replayKey] = (now.AddMinutes(6), quotaKey);
+                        _seenProofsPerDevice[quotaKey] = quotaCount + 1;
+                        replayed = false;
+                    }
+                }
+                else
+                {
+                    replayed = false;
+                }
             }
 
-            if (cacheFull)
+            if (cacheFull || quotaExceeded)
             {
                 context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                 await context.Response.WriteAsJsonAsync(new { error = "Authentication replay cache is temporarily full; retry shortly." });
@@ -379,8 +496,24 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return;
             }
 
-            context.Items["TokenInfo"] = tokenInfo;
-            context.Items["DeviceFingerprint"] = tokenInfo.DeviceFingerprint;
+            // Consume one token use atomically only after all proof checks succeed.
+            if (!_tokenStore.ValidateAndConsumeToken(token, null, tokenInfo.DeviceFingerprint, out var consumedToken) ||
+                consumedToken == null)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized: Transfer token exhausted or expired" });
+                return;
+            }
+
+            if (requiredCapability.Length > 0 && GetUserAllowedBaseDirectory() == "/nonexistent-tether-home")
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                await context.Response.WriteAsJsonAsync(new { error = "Service Unavailable: no active user home directory" });
+                return;
+            }
+
+            context.Items["TokenInfo"] = consumedToken;
+            context.Items["DeviceFingerprint"] = consumedToken.DeviceFingerprint;
 
             await next();
         });
@@ -401,9 +534,9 @@ public sealed class LinuxFileTransferServer : IHostedService
                 });
             }
 
-            if (!TryResolveClientPath(path, baseDir, out string targetDir))
+            if (!TryResolveClientPath(path, baseDir, out string targetDir) || !ValidateFsTarget(targetDir, baseDir))
             {
-                return Results.BadRequest(new { error = "Access denied: path is outside the allowed directory." });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             if (!Directory.Exists(targetDir))
@@ -458,7 +591,11 @@ public sealed class LinuxFileTransferServer : IHostedService
             if (string.IsNullOrWhiteSpace(path)) return Results.BadRequest(new { error = "Missing file path" });
 
             string baseDir = GetUserAllowedBaseDirectory();
-            if (!TryResolveClientPath(path, baseDir, out string targetFile) || !File.Exists(targetFile))
+            if (!TryResolveClientPath(path, baseDir, out string targetFile) || !ValidateFsTarget(targetFile, baseDir))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+            if (!File.Exists(targetFile))
             {
                 return Results.NotFound(new { error = "File not found or access restricted" });
             }
@@ -466,27 +603,51 @@ public sealed class LinuxFileTransferServer : IHostedService
             // Keep the Linux daemon's download contract identical to Windows:
             // Android verifies both the exact byte count and this SHA-512 header before
             // it writes anything to the user-selected destination.
+            FileStream? stream = null;
             try
             {
-                var stream = new FileStream(targetFile, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
-                byte[] digest = await SHA512.HashDataAsync(stream, ctx.RequestAborted);
-                string hashHex = Convert.ToHexString(digest).ToLowerInvariant();
-                stream.Position = 0;
+                var fileInfo = new FileInfo(targetFile);
+                long length = fileInfo.Length;
+                long ticks = fileInfo.LastWriteTimeUtc.Ticks;
+                string? hashHex = null;
+                if (_downloadHashCache.TryGetValue(targetFile, out var cached) &&
+                    cached.length == length && cached.lastWriteTicks == ticks)
+                {
+                    hashHex = cached.hash;
+                }
+                else
+                {
+                    stream = new FileStream(targetFile, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                    byte[] digest = await SHA512.HashDataAsync(stream, ctx.RequestAborted);
+                    hashHex = Convert.ToHexString(digest).ToLowerInvariant();
+                    stream.Position = 0;
+                    if (_downloadHashCache.Count > 256) _downloadHashCache.Clear();
+                    _downloadHashCache[targetFile] = (hashHex, length, ticks);
+                }
+
+                if (stream == null)
+                {
+                    stream = new FileStream(targetFile, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                }
 
                 ctx.Response.Headers["X-Tether-File-SHA512"] = hashHex;
                 ctx.Response.ContentLength = stream.Length;
+                var toStream = stream;
+                stream = null;
                 return Results.Stream(
-                    stream,
+                    toStream,
                     "application/octet-stream",
                     fileDownloadName: Path.GetFileName(targetFile),
                     enableRangeProcessing: true);
             }
             catch (OperationCanceledException)
             {
+                stream?.Dispose();
                 throw;
             }
             catch (Exception ex)
             {
+                stream?.Dispose();
                 _logger.Warning($"LinuxFileTransferServer: download failed for '{targetFile}': {ex.Message}");
                 return Results.Problem("File download failed");
             }
@@ -537,9 +698,10 @@ public sealed class LinuxFileTransferServer : IHostedService
             // Lexical containment before creating any directory, then canonical verification.
             // The deepest existing ancestor is checked first so a symlinked parent cannot
             // redirect the root daemon's directory creation outside the home.
-            if (!IsLexicallyInside(destPath, baseDir) || !TryEnsureSafeDirectory(destDir, baseDir))
+            if (!IsLexicallyInside(destPath, baseDir) || !TryEnsureSafeDirectory(destDir, baseDir) ||
+                !ValidateFsTarget(destPath, baseDir))
             {
-                return Results.BadRequest(new { error = "Access denied: destination is outside the allowed directory" });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             // Match Windows' 4 GiB per-transfer ceiling and fail closed on
@@ -553,10 +715,29 @@ public sealed class LinuxFileTransferServer : IHostedService
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             }
 
-            string tempPath = Path.Combine(destDir, $".tether_upload_{Guid.NewGuid():N}.tmp");
+            if (!_uploadSlots.Wait(0))
+            {
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
             try
             {
-                using var hasher = SHA512.Create();
+                if (ctx.Request.ContentLength is long requestedLength)
+                {
+                    try
+                    {
+                        var drive = new DriveInfo(Path.GetPathRoot(destDir) ?? "/");
+                        if (drive.AvailableFreeSpace < requestedLength + 64L * 1024L * 1024L)
+                        {
+                            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                        }
+                    }
+                    catch { }
+                }
+
+                string tempPath = Path.Combine(destDir, $".tether_upload_{Guid.NewGuid():N}.tmp");
+                try
+                {
+                    using var hasher = SHA512.Create();
                 await using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
                 {
                     var buffer = new byte[81920];
@@ -595,21 +776,31 @@ public sealed class LinuxFileTransferServer : IHostedService
                     try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
                 }
 
-                // A concurrent local process may have created the destination
-                // after the preflight check. overwrite:false preserves its contents.
-                File.Move(tempPath, destPath, overwrite: false);
-                return Results.Ok(new { success = true, fileName = safeName, path = destPath });
+                    // A concurrent local process may have created the destination
+                    // after the preflight check. overwrite:false preserves its contents.
+                    File.Move(tempPath, destPath, overwrite: false);
+                    return Results.Ok(new { success = true, fileName = safeName, path = destPath });
+                }
+                catch (OperationCanceledException)
+                {
+                    try { File.Delete(tempPath); } catch { }
+                    throw;
+                }
+                catch (IOException) when (File.Exists(destPath))
+                {
+                    try { File.Delete(tempPath); } catch { }
+                    return Results.StatusCode(StatusCodes.Status409Conflict);
+                }
+                catch (Exception ex)
+                {
+                    try { File.Delete(tempPath); } catch { }
+                    _logger.Warning($"LinuxFileTransferServer: upload failed: {ex.Message}");
+                    return Results.Problem("Upload failed");
+                }
             }
-            catch (OperationCanceledException)
+            finally
             {
-                try { File.Delete(tempPath); } catch { }
-                throw;
-            }
-            catch (Exception ex)
-            {
-                try { File.Delete(tempPath); } catch { }
-                _logger.Warning($"LinuxFileTransferServer: upload failed: {ex.Message}");
-                return Results.Problem("Upload failed");
+                _uploadSlots.Release();
             }
         });
 
@@ -620,9 +811,9 @@ public sealed class LinuxFileTransferServer : IHostedService
 
             string baseDir = GetUserAllowedBaseDirectory();
             if (!TryResolveClientPath(string.IsNullOrWhiteSpace(path) ? baseDir : path, baseDir, out string searchRoot) ||
-                !Directory.Exists(searchRoot))
+                !ValidateFsTarget(searchRoot, baseDir) || !Directory.Exists(searchRoot))
             {
-                return Results.BadRequest(new { error = "Invalid search path or access restricted" });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             int limit = Math.Clamp(maxResults ?? 200, 1, 2000);
@@ -671,15 +862,16 @@ public sealed class LinuxFileTransferServer : IHostedService
             if (!IsValidEntryName(name)) return Results.BadRequest(new { error = "Invalid directory name" });
 
             string baseDir = GetUserAllowedBaseDirectory();
-            if (!TryResolveClientPath(parent, baseDir, out string parentDir) || !Directory.Exists(parentDir))
+            if (!TryResolveClientPath(parent, baseDir, out string parentDir) ||
+                !ValidateFsTarget(parentDir, baseDir) || !Directory.Exists(parentDir))
             {
-                return Results.BadRequest(new { error = "Invalid parent path" });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             string newDir = Path.Combine(parentDir, name);
-            if (!IsLexicallyInside(newDir, baseDir) || !IsPathSafe(newDir, baseDir))
+            if (!IsLexicallyInside(newDir, baseDir) || !ValidateFsTarget(newDir, baseDir))
             {
-                return Results.BadRequest(new { error = "Invalid directory path or access restricted" });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             try { Directory.CreateDirectory(newDir); return Results.Ok(new { success = true, path = newDir }); }
@@ -696,19 +888,22 @@ public sealed class LinuxFileTransferServer : IHostedService
             if (!IsValidEntryName(newName)) return Results.BadRequest(new { error = "Invalid new file name" });
 
             string baseDir = GetUserAllowedBaseDirectory();
-            if (!TryResolveClientPath(path, baseDir, out string fullPath) || (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
+            if (!TryResolveClientPath(path, baseDir, out string fullPath) ||
+                !ValidateFsTarget(fullPath, baseDir) || (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
             {
-                return Results.BadRequest(new { error = "Invalid path or access restricted" });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             string? dir = Path.GetDirectoryName(fullPath);
             if (string.IsNullOrEmpty(dir)) return Results.BadRequest(new { error = "Invalid path" });
             string newPath = Path.Combine(dir, newName);
-            if (!IsPathSafe(newPath, baseDir)) return Results.BadRequest(new { error = "Invalid new path or access restricted" });
+            if (!ValidateFsTarget(newPath, baseDir)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (File.Exists(newPath) || Directory.Exists(newPath))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
 
             try
             {
-                if (File.Exists(fullPath)) File.Move(fullPath, newPath, overwrite: true);
+                if (File.Exists(fullPath)) File.Move(fullPath, newPath, overwrite: false);
                 else Directory.Move(fullPath, newPath);
                 return Results.Ok(new { success = true, newPath });
             }
@@ -724,25 +919,28 @@ public sealed class LinuxFileTransferServer : IHostedService
             string destination = req.Value.TryGetProperty("destinationPath", out var d) ? d.GetString() ?? "" : "";
 
             string baseDir = GetUserAllowedBaseDirectory();
-            if (!TryResolveClientPath(source, baseDir, out string srcPath) || (!File.Exists(srcPath) && !Directory.Exists(srcPath)) ||
-                !TryResolveClientPath(destination, baseDir, out string dstPath))
+            if (!TryResolveClientPath(source, baseDir, out string srcPath) || !ValidateFsTarget(srcPath, baseDir) ||
+                (!File.Exists(srcPath) && !Directory.Exists(srcPath)) ||
+                !TryResolveClientPath(destination, baseDir, out string dstPath) || !ValidateFsTarget(dstPath, baseDir))
             {
-                return Results.BadRequest(new { error = "Invalid source or destination path" });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             string finalDst = Directory.Exists(dstPath) ? Path.Combine(dstPath, Path.GetFileName(srcPath)) : dstPath;
-            if (!IsLexicallyInside(finalDst, baseDir) || !IsPathSafe(finalDst, baseDir))
+            if (!IsLexicallyInside(finalDst, baseDir) || !ValidateFsTarget(finalDst, baseDir))
             {
-                return Results.BadRequest(new { error = "Invalid destination path" });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
+            if (File.Exists(finalDst) || Directory.Exists(finalDst))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
 
             try
             {
                 if (!TryEnsureSafeDirectory(Path.GetDirectoryName(finalDst)!, baseDir))
                 {
-                    return Results.BadRequest(new { error = "Invalid destination path" });
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
                 }
-                if (File.Exists(srcPath)) File.Move(srcPath, finalDst, overwrite: true);
+                if (File.Exists(srcPath)) File.Move(srcPath, finalDst, overwrite: false);
                 else Directory.Move(srcPath, finalDst);
                 return Results.Ok(new { success = true, destination = finalDst });
             }
@@ -758,9 +956,10 @@ public sealed class LinuxFileTransferServer : IHostedService
             bool permanent = req.Value.TryGetProperty("permanent", out var perm) && perm.ValueKind == JsonValueKind.True;
 
             string baseDir = GetUserAllowedBaseDirectory();
-            if (!TryResolveClientPath(path, baseDir, out string fullPath) || (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
+            if (!TryResolveClientPath(path, baseDir, out string fullPath) || !ValidateFsTarget(fullPath, baseDir) ||
+                (!File.Exists(fullPath) && !Directory.Exists(fullPath)))
             {
-                return Results.BadRequest(new { error = "Invalid path or access restricted" });
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
             if (string.Equals(fullPath.TrimEnd('/'), baseDir.TrimEnd('/'), StringComparison.Ordinal))
             {
@@ -789,12 +988,30 @@ public sealed class LinuxFileTransferServer : IHostedService
             string baseDir = GetUserAllowedBaseDirectory();
             try
             {
+                // Reject symlinked Trash path components so root can never delete outside the home.
+                string chain = baseDir;
+                foreach (string segment in new[] { ".local", "share", "Trash", "files", "info" })
+                {
+                    chain = Path.Combine(chain, segment);
+                    if (!File.Exists(chain) && !Directory.Exists(chain) && new FileInfo(chain).LinkTarget == null) continue;
+                    if (new FileInfo(chain).LinkTarget != null || new DirectoryInfo(chain).LinkTarget != null ||
+                        (File.GetAttributes(chain) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        return Results.StatusCode(StatusCodes.Status403Forbidden);
+                    }
+                }
+
                 foreach (var sub in new[] { ".local/share/Trash/files", ".local/share/Trash/info" })
                 {
                     string dir = Path.Combine(baseDir, sub);
                     if (!Directory.Exists(dir)) continue;
                     foreach (var entry in Directory.EnumerateFileSystemEntries(dir))
                     {
+                        if (new FileInfo(entry).LinkTarget != null || new DirectoryInfo(entry).LinkTarget != null ||
+                            (File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            return Results.StatusCode(StatusCodes.Status403Forbidden);
+                        }
                         if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
                         else File.Delete(entry);
                     }
@@ -855,7 +1072,22 @@ public sealed class LinuxFileTransferServer : IHostedService
         });
 
         await _app.StartAsync(cancellationToken);
-        _logger.Info($"Linux File Transfer & Desktop Streaming HTTPS server active on port {_config.FileTransferPort} (TLS 1.3).");
+        var serverAddresses = _app.Services
+            .GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
+            .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?
+            .Addresses;
+        if (serverAddresses != null)
+        {
+            foreach (string address in serverAddresses)
+            {
+                if (Uri.TryCreate(address, UriKind.Absolute, out var uri))
+                {
+                    BoundPort = uri.Port;
+                    break;
+                }
+            }
+        }
+        _logger.Info($"Linux File Transfer & Desktop Streaming HTTPS server active on port {(BoundPort > 0 ? BoundPort : _config.FileTransferPort)} (TLS 1.3).");
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -866,6 +1098,13 @@ public sealed class LinuxFileTransferServer : IHostedService
             await _app.DisposeAsync();
             _app = null;
         }
+    }
+
+    public void Dispose()
+    {
+        try { _app?.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
+        _app = null;
+        _uploadSlots.Dispose();
     }
 
     public static bool VerifyClientProofSignature(string? phonePqcPublicKeyBase64, byte[] data, string signatureBase64)
@@ -964,6 +1203,45 @@ public sealed class LinuxFileTransferServer : IHostedService
                name.IndexOfAny(new[] { '/', '\\', '\0' }) < 0;
     }
 
+    /// <summary>
+    /// Centralized filesystem target policy: confined to the user's home, symlink-safe, and
+    /// rejecting any hidden dotfile/dot-directory segment (both lexically and canonically).
+    /// </summary>
+    internal static bool ValidateFsTarget(string fullPath, string baseDir)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || string.IsNullOrWhiteSpace(baseDir)) return false;
+        if (!IsPathSafe(fullPath, baseDir)) return false;
+        try
+        {
+            string root = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string target = Path.GetFullPath(fullPath);
+            if (target != root)
+            {
+                string rel = Path.GetRelativePath(root, target);
+                if (rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel)) return false;
+                foreach (string seg in rel.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (seg.StartsWith('.')) return false;
+                }
+            }
+
+            string? canonicalBase = ResolveCanonicalPath(root);
+            string? canonicalTarget = ResolveCanonicalPath(target);
+            if (string.IsNullOrEmpty(canonicalBase)) return false;
+            if (!string.IsNullOrEmpty(canonicalTarget) && canonicalTarget != canonicalBase)
+            {
+                string relCanon = Path.GetRelativePath(canonicalBase, canonicalTarget);
+                if (relCanon.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relCanon)) return false;
+                foreach (string seg in relCanon.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (seg.StartsWith('.')) return false;
+                }
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
     private static async Task<(JsonElement? Body, IResult? Error)> ReadJsonBodyAsync(HttpContext ctx)
     {
         if (!ctx.Request.HasJsonContentType())
@@ -980,7 +1258,7 @@ public sealed class LinuxFileTransferServer : IHostedService
             {
                 if (buffered.Length + read > 64 * 1024)
                 {
-                    return (null, Results.BadRequest(new { error = "JSON payload too large" }));
+                    return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
                 }
                 buffered.Write(buffer, 0, read);
             }
@@ -1131,15 +1409,15 @@ public sealed class LinuxFileTransferServer : IHostedService
 
             string next = Path.Combine(canonicalBase, segment);
             string? linkTarget = null;
-            try { linkTarget = new DirectoryInfo(next).LinkTarget; }
+            try
+            {
+                linkTarget = new FileInfo(next).LinkTarget ?? new DirectoryInfo(next).LinkTarget;
+            }
             catch { }
 
             if (!string.IsNullOrEmpty(linkTarget))
             {
-                // Resolve even dangling symlinks. realpath(link) fails when its target does not
-                // exist; blindly appending the suffix would incorrectly treat it as inside base.
-                // Reject parent traversal inside link targets rather than risk lexical resolution
-                // changing the kernel's symlink/.. traversal semantics.
+                // Resolve symlinks strictly and fail closed on dangling links.
                 char[] separators = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
                 if (linkTarget.Split(separators, StringSplitOptions.RemoveEmptyEntries).Any(part => part == ".."))
                     return null;
@@ -1147,6 +1425,8 @@ public sealed class LinuxFileTransferServer : IHostedService
                 string targetPath = Path.IsPathRooted(linkTarget)
                     ? linkTarget
                     : Path.Combine(canonicalBase, linkTarget);
+                if (!File.Exists(targetPath) && !Directory.Exists(targetPath))
+                    return null;
                 string? resolvedTarget = ResolveCanonicalPath(targetPath, symlinkDepth + 1);
                 if (string.IsNullOrEmpty(resolvedTarget)) return null;
                 canonicalBase = resolvedTarget;
@@ -1164,32 +1444,62 @@ public sealed class LinuxFileTransferServer : IHostedService
     public static bool IsPathSafe(string fullPath, string baseDir)
     {
         if (string.IsNullOrWhiteSpace(fullPath) || string.IsNullOrWhiteSpace(baseDir)) return false;
+        StringComparison cmp = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
         string? canonicalBase = ResolveCanonicalPath(baseDir);
         if (string.IsNullOrEmpty(canonicalBase)) return false;
-
         string basePrefix = canonicalBase.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
         string? canonicalTarget = ResolveCanonicalPath(fullPath);
         if (string.IsNullOrEmpty(canonicalTarget))
         {
-            // Path does not exist yet (e.g. upload dest): validate parent directory
-            string? parent = Path.GetDirectoryName(fullPath);
-            if (string.IsNullOrEmpty(parent)) return false;
+            // Explicit fail-closed handling: if the path or any existing component cannot be
+            // resolved, reject. Only a genuinely non-existent, symlink-free tail below a
+            // canonical safe ancestor is accepted.
+            try
+            {
+                string full = Path.GetFullPath(fullPath);
+                if (full == canonicalBase) return true;
+                if (!full.StartsWith(basePrefix, cmp)) return false;
 
-            string? canonicalParent = ResolveCanonicalPath(parent);
-            if (string.IsNullOrEmpty(canonicalParent)) return false;
+                var missing = new Stack<string>();
+                string? existing = full;
+                while (!string.IsNullOrEmpty(existing) && !File.Exists(existing) && !Directory.Exists(existing))
+                {
+                    // A dangling symlink is not "missing": refuse it outright.
+                    if (new FileInfo(existing).LinkTarget != null || new DirectoryInfo(existing).LinkTarget != null)
+                        return false;
+                    string? parent = Path.GetDirectoryName(existing);
+                    if (string.IsNullOrEmpty(parent) || string.Equals(parent, existing, StringComparison.Ordinal)) return false;
+                    string leaf = Path.GetFileName(existing);
+                    if (string.IsNullOrEmpty(leaf)) return false;
+                    missing.Push(leaf);
+                    existing = parent;
+                }
+                if (string.IsNullOrEmpty(existing)) return false;
 
-            string parentWithSep = canonicalParent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            bool parentSafe = parentWithSep.StartsWith(basePrefix, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)
-                              || string.Equals(canonicalParent, canonicalBase, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
-            if (!parentSafe) return false;
+                string? canonicalAncestor = ResolveCanonicalPath(existing);
+                if (string.IsNullOrEmpty(canonicalAncestor)) return false;
+                bool ancestorSafe = string.Equals(canonicalAncestor, canonicalBase, cmp) ||
+                                    string.Equals(canonicalAncestor.TrimEnd('/') + "/", basePrefix, cmp);
+                if (!ancestorSafe) return false;
 
-            string fileName = Path.GetFileName(fullPath);
-            if (fileName.Contains('\0') || fileName.Contains('/') || fileName.Contains('\\') || fileName == ".." || fileName == ".")
-                return false;
-
-            canonicalTarget = Path.Combine(canonicalParent, fileName);
+                string resolved = canonicalAncestor;
+                while (missing.Count > 0)
+                {
+                    string segment = missing.Pop();
+                    if (string.IsNullOrWhiteSpace(segment) || segment is "." or ".." ||
+                        segment.Contains('\0') || segment.Contains('/') || segment.Contains('\\'))
+                        return false;
+                    // Check any intermediate path that exists (including dangling symlink).
+                    resolved = Path.Combine(resolved, segment);
+                    if (!File.Exists(resolved) && !Directory.Exists(resolved) &&
+                        (new FileInfo(resolved).LinkTarget != null || new DirectoryInfo(resolved).LinkTarget != null))
+                        return false;
+                }
+                canonicalTarget = resolved;
+            }
+            catch { return false; }
         }
 
         // Disallow system directories
@@ -1205,7 +1515,6 @@ public sealed class LinuxFileTransferServer : IHostedService
         }
 
         string targetWithSep = canonicalTarget.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        return targetWithSep.StartsWith(basePrefix, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)
-               || string.Equals(canonicalTarget, canonicalBase, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+        return targetWithSep.StartsWith(basePrefix, cmp) || string.Equals(canonicalTarget, canonicalBase, cmp);
     }
 }

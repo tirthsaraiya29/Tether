@@ -106,7 +106,7 @@ public sealed class LinuxPairingCommitAndAttestationTests : IDisposable
             using var doc = JsonDocument.Parse(raw!);
             Assert.Equal("PAIRING_COMMIT_RESULT", doc.RootElement.GetProperty("type").GetString());
             Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
-            Assert.Null(session.Device);
+            Assert.False(session.HasPendingPairingCommit);
         }
     }
 

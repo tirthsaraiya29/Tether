@@ -7,7 +7,7 @@ Tether Linux implements high-performance desktop screen sharing, screenshot capt
 
 ## Streaming Protocol & Endpoints
 
-All desktop streaming endpoints run over HTTP/TLS on port 37123 and require client cryptographic proof:
+All desktop streaming endpoints run over HTTP/TLS on port 37124 and require client cryptographic proof:
 
 | Endpoint | Method | Response Content-Type | Description |
 | :--- | :--- | :--- | :--- |
@@ -18,22 +18,24 @@ All desktop streaming endpoints run over HTTP/TLS on port 37123 and require clie
 ---
 
 ## Cryptographic Client Proof Authentication
-To prevent unauthorized network entities from accessing the desktop stream, all requests MUST include cryptographic proof headers signed by the paired Android companion device's private ECDSA P-256 key:
+To prevent unauthorized network entities from accessing the desktop stream, all requests MUST include cryptographic proof headers signed by the paired Android companion device's private ML-DSA-87 key:
 
 ```http
 GET /api/desktop/stream HTTP/1.1
-Host: 192.168.1.100:37123
-X-Tether-Client-Proof: MEQCIEv3vK9f2pP... (Base64 ECDSA Signature)
+Host: 192.168.1.100:37124
+Authorization: Bearer <transferToken>
+X-Tether-Client-Proof: <canonical Base64 ML-DSA-87 signature>
 X-Tether-Client-Timestamp: 1732398000000
+X-Tether-Client-WinSpki: <pinned host SubjectPublicKeyInfo Base64>
+X-Tether-Content-SHA512: <SHA-512 of request body/empty body>
 ```
 
 ### Signature Validation Invariant
-1. Signature string: `<transferToken>:<timestampMs>:<hostSpki>`, signed with the paired phone's ECDSA P-256 key.
+1. Signature transcript (canonical, length-prefixed): domain `TETHER-HTTP-REQUEST-PROOF-v2-MLDSA87`, transfer token, timestamp, host SPKI, HTTP method, exact raw target, and lowercase SHA-512 body digest (`FileTransferRequestProof.Build`).
 2. Timestamp skew check: `|UtcNow - ClientTimestamp| <= 5 minutes`.
-3. Replay protection: a proof signature is accepted only once inside the skew window.
-4. The token must be bound to a paired device fingerprint present in `LinuxTrustStore`, and the proof
-   must verify against that device's pinned public key.
-5. If any check fails, the server returns `HTTP 401 Unauthorized` without processing frames.
+3. Replay protection: canonical Base64 signature bytes are keyed by SHA-256 with per-device quotas and accepted only once inside the freshness window.
+4. The token must be bound to a paired device fingerprint present in `LinuxTrustStore`, carry the exact route capability (`INPUT` for stream/screenshot, `APP_MANAGEMENT` for windows/apps, `FILES` for `/api/fs/*`), and the proof must verify against that device's pinned ML-DSA-87 public key.
+5. If any check fails, the server returns `HTTP 401 Unauthorized` (or `403` for capability denial) without processing frames.
 
 ---
 
@@ -45,20 +47,20 @@ graph TD
     ProofCheck -->|No| Reject[HTTP 401 Unauthorized]
     ProofCheck -->|Yes| SessionCheck{Session Server Type}
 
-    SessionCheck -->|"X11, or Wayland with XWayland DISPLAY"| X11Capture[ffmpeg x11grab]
-    SessionCheck -->|"Pure Wayland (no DISPLAY)"| Refuse[503: portal ScreenCast grant required]
+    SessionCheck -->|"X11"| X11Capture[ffmpeg x11grab]
+    SessionCheck -->|"Wayland"| WaylandUtility[gnome-screenshot / spectacle / grim -> ffmpeg]
 
     X11Capture --> FrameStream[JPEG Compressor]
+    WaylandUtility --> FrameStream
     FrameStream --> Output[Multipart MJPEG Stream --frame]
 ```
 
-**Wayland:** native Wayland compositors expose screen content only through the XDG Desktop Portal
-`ScreenCast` interface, which returns a PipeWire stream after the user grants permission. Tether does
-not yet implement that portal client, so pure-Wayland sessions return `503` with an explanatory
-message instead of capturing. Tether deliberately does **not** fall back to root DRM/KMS (`kmsgrab`)
-capture, because that would bypass the compositor's security model and record content the user never
-consented to share. Wayland desktops that also run XWayland (the default for GNOME and KDE) can still
-be captured through `DISPLAY`, limited to XWayland windows.
+**Wayland:** Tether does not implement an XDG Desktop Portal / PipeWire ScreenCast client. Instead it
+captures at up to **5 FPS** through a supported desktop capture utility (`gnome-screenshot`,
+`spectacle`, or `grim`) running as the desktop user, then converts the PNG to JPEG with ffmpeg.
+Window enumeration and per-window capture require X11/XWayland (`wmctrl`). Wayland capture fails
+closed (HTTP 503) when no supported capture utility is installed or the active session is locked or
+not owned by an active local graphical user.
 
 **X11:** capture uses `ffmpeg -f x11grab` with the active session's `DISPLAY`/`XAUTHORITY`. When
 `ffmpeg` is missing or the capture fails, the endpoint returns an error rather than a synthetic frame.

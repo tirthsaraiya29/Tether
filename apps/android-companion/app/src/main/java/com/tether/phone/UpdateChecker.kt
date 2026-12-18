@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 data class UpdateInfo(
     val latestVersion: String,
@@ -23,6 +24,7 @@ data class UpdateInfo(
 object UpdateChecker {
 
     private const val TAG = "UpdateChecker"
+    private const val MAX_RESPONSE_BYTES = 1024 * 1024
     private const val OWNER = "tirthsaraiya29"
     private const val REPO = "Tether"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
@@ -55,10 +57,10 @@ object UpdateChecker {
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val cachedEtag = prefs.getString(KEY_CACHED_ETAG, null)
-
+        var conn: HttpsURLConnection? = null
         try {
             // nosemgrep: kotlin.lang.security.android.missing-certificate-pinning, java.android.security.certificate-pinning
-            val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpsURLConnection).apply {
+            conn = (URL(LATEST_RELEASE_API).openConnection() as HttpsURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "Tether-Android-UpdateChecker")
@@ -80,12 +82,12 @@ object UpdateChecker {
             }
 
             val newEtag = conn.getHeaderField("ETag")
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            // Persist the ETag only after the response body parsed successfully.
             if (!newEtag.isNullOrBlank()) {
                 prefs.edit { putString(KEY_CACHED_ETAG, newEtag) }
             }
-
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
 
             val tagName = json.optString("tag_name", "").trimStart('v', 'V')
             val htmlUrl = json.optString("html_url", "")
@@ -97,7 +99,10 @@ object UpdateChecker {
                 assets = assets,
                 tagName = tagName,
                 bypassBuild = BuildConfig.BYPASS_BUILD,
-            )
+            )?.takeIf { url ->
+                val parsed = url.toHttpUrlOrNull()
+                parsed != null && parsed.isHttps && parsed.host.equals("github.com", ignoreCase = true)
+            }
 
             val info = UpdateInfo(
                 latestVersion = tagName,
@@ -111,6 +116,8 @@ object UpdateChecker {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to fetch latest release: ${e.message}", e)
             null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 
@@ -138,8 +145,11 @@ object UpdateChecker {
 
             val downloadUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
                 ?: return null
-            // Release assets must be served over HTTPS from GitHub's release host.
-            return downloadUrl.takeIf { it.startsWith("https://github.com/", ignoreCase = true) }
+            // Release assets must be served over HTTPS from GitHub's exact release host.
+            val parsed = downloadUrl.toHttpUrlOrNull() ?: return null
+            return downloadUrl.takeIf {
+                parsed.isHttps && parsed.host.equals("github.com", ignoreCase = true)
+            }
         }
         return null
     }

@@ -23,7 +23,6 @@ class TetherBootReceiver : BroadcastReceiver() {
 
         when (action) {
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             "android.intent.action.QUICKBOOT_POWERON",
             "com.htc.intent.action.QUICKBOOT_POWERON" -> {
@@ -32,6 +31,7 @@ class TetherBootReceiver : BroadcastReceiver() {
                 }
                 try {
                     ContextCompat.startForegroundService(context, serviceIntent)
+                    UpdateCheckService.schedulePeriodic(context)
                     UpdateCheckService.startCheck(context)
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed starting TetherLanService on boot: ${e.message}")

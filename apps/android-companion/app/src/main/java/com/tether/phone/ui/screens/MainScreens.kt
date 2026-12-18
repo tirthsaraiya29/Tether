@@ -139,6 +139,24 @@ fun TetherAppScreen(
                 onDismiss = onDismissPermissionsBanner
             )
         }
+        if (statusText.isNotBlank()) {
+            Text(
+                text = statusText,
+                color = statusColor,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
+        }
+        if (grantedCapabilities.isNotEmpty()) {
+            Text(
+                text = "Granted: " + grantedCapabilities.sorted().joinToString(", "),
+                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = tween(durationMillis = 1000)) + 
@@ -290,7 +308,7 @@ fun TetherAppScreen(
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "Browse PC & Phone Storage • QUIC / TLS 1.3",
+                                    text = "Browse PC & Phone Storage • HTTPS / TLS 1.3",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -629,7 +647,22 @@ fun SettingsScreen(
 
     val scrollState = rememberScrollState()
     var visible by remember { mutableStateOf(value = false) }
+    var showForgetConfirm by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
+
+    if (showForgetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showForgetConfirm = false },
+            title = { Text("Forget Trusted Host?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text("This revokes the stored host identity and requires pairing again.", color = TextSecondary) },
+            confirmButton = {
+                Button(onClick = { showForgetConfirm = false; onForgetTrust() }, colors = ButtonDefaults.buttonColors(containerColor = AlertRed)) {
+                    Text("FORGET", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = { OutlinedButton(onClick = { showForgetConfirm = false }) { Text("Cancel") } }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -701,7 +734,7 @@ fun SettingsScreen(
                         TacticalAction(
                             label = stringResource(R.string.label_forget_trust),
                             accentColor = AlertRed,
-                            onClick = onForgetTrust
+                            onClick = { showForgetConfirm = true }
                         )
                     }
                 }
@@ -846,20 +879,32 @@ fun SettingsScreen(
 @Composable
 fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = false, integrityBypassReason: String = "") {
     val evaluator = remember { DeviceIntegrityRegistry(context = context) }
-    val report by produceState(
-        initialValue = IntegrityReport(
-            isBootloaderLocked = false,
-            isNotRooted = false,
-            isDevOptionsDisabled = false,
-            isUsbDebuggingDisabled = false,
-            isAppIntegrityValid = false,
-            isSecureLockscreenEnabled = false,
-        ),
-    ) {
+    val report by produceState<IntegrityReport?>(initialValue = null) {
         value = evaluator.runAttestationPipelineAsync()
     }
 
-    ProfessionalGlassSurface(tint = if (report.allChecksPassed) IntegrityGreen else AlertRed, blur = 20f) {
+    if (report == null) {
+        ProfessionalGlassSurface(tint = LiquidCyan, blur = 20f) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.header_integrity_core),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = LiquidCyan,
+                    letterSpacing = 2.sp,
+                )
+                Text(
+                    text = "EVALUATING DEVICE INTEGRITY...",
+                    color = LiquidCyan,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        return
+    }
+    val reportValue = report!!
+
+    ProfessionalGlassSurface(tint = if (reportValue.allChecksPassed) IntegrityGreen else AlertRed, blur = 20f) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = stringResource(R.string.header_integrity_core),
@@ -868,20 +913,20 @@ fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = fa
                 letterSpacing = 2.sp,
             )
             Text(
-                text = if (report.allChecksPassed) "ALL MANDATORY CHECKS PASSED" else "ACCESS RESTRICTED — MANDATORY CHECK FAILED",
-                color = if (report.allChecksPassed) IntegrityGreen else AlertRed,
+                text = if (reportValue.allChecksPassed) "ALL MANDATORY CHECKS PASSED" else "ACCESS RESTRICTED — MANDATORY CHECK FAILED",
+                color = if (reportValue.allChecksPassed) IntegrityGreen else AlertRed,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            MetricRow(label = stringResource(R.string.label_bootloader), pass = report.isBootloaderLocked)
-            MetricRow(label = stringResource(R.string.label_root), pass = report.isNotRooted)
-            MetricRow(label = stringResource(R.string.label_dev_module), pass = report.isDevOptionsDisabled)
-            MetricRow(label = stringResource(R.string.label_adb), pass = report.isUsbDebuggingDisabled)
-            MetricRow(label = "APK SIGNING IDENTITY", pass = report.isAppIntegrityValid)
-            MetricRow(label = "SECURE DEVICE LOCKSCREEN", pass = report.isSecureLockscreenEnabled)
+            MetricRow(label = stringResource(R.string.label_bootloader), pass = reportValue.isBootloaderLocked)
+            MetricRow(label = stringResource(R.string.label_root), pass = reportValue.isNotRooted)
+            MetricRow(label = stringResource(R.string.label_dev_module), pass = reportValue.isDevOptionsDisabled)
+            MetricRow(label = stringResource(R.string.label_adb), pass = reportValue.isUsbDebuggingDisabled)
+            MetricRow(label = "APK SIGNING IDENTITY", pass = reportValue.isAppIntegrityValid)
+            MetricRow(label = "SECURE DEVICE LOCKSCREEN", pass = reportValue.isSecureLockscreenEnabled)
         }
         if (integrityBypassEnabled) {
             Spacer(modifier = Modifier.height(18.dp))

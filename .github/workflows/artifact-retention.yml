@@ -26,6 +26,7 @@ jobs:
             .[].artifacts[]
             | select(.expired == false)
             | select((.created_at | fromdateiso8601) < $cutoff)
+            | select((.name | test("^Tether-v[0-9]|^Tether-Linux|^tether-linux-|^tether-security-audit-|^tether-git-analytics$|-test-results$") | not))
             | .id
           ' <<< "$ARTIFACT_PAGES")"
 

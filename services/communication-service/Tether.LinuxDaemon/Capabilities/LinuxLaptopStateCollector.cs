@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Protocol;
 using Tether.Shared.Logging;
@@ -22,6 +26,7 @@ public static class LinuxLaptopStateCollector
     {
         int batteryLevel = -1;
         bool isCharging = false;
+        bool batteryExplicitlyNotCharging = false;
 
         try
         {
@@ -29,7 +34,6 @@ public static class LinuxLaptopStateCollector
             {
                 var dirs = Directory.GetDirectories("/sys/class/power_supply");
 
-                // Check battery level
                 foreach (var dir in dirs)
                 {
                     string name = Path.GetFileName(dir);
@@ -54,13 +58,17 @@ public static class LinuxLaptopStateCollector
                             {
                                 isCharging = true;
                             }
+                            else if (status.Equals("Discharging", StringComparison.OrdinalIgnoreCase) ||
+                                     status.Equals("Not charging", StringComparison.OrdinalIgnoreCase))
+                            {
+                                batteryExplicitlyNotCharging = true;
+                            }
                         }
                         break;
                     }
                 }
 
-                // Check AC adapter if not already detected charging
-                if (!isCharging)
+                if (!isCharging && !batteryExplicitlyNotCharging)
                 {
                     foreach (var dir in dirs)
                     {
@@ -69,14 +77,10 @@ public static class LinuxLaptopStateCollector
                             name.StartsWith("ADP", StringComparison.OrdinalIgnoreCase))
                         {
                             string onlineFile = Path.Combine(dir, "online");
-                            if (File.Exists(onlineFile))
+                            if (File.Exists(onlineFile) && File.ReadAllText(onlineFile).Trim() == "1")
                             {
-                                string onlineStr = File.ReadAllText(onlineFile).Trim();
-                                if (onlineStr == "1")
-                                {
-                                    isCharging = true;
-                                    break;
-                                }
+                                isCharging = true;
+                                break;
                             }
                         }
                     }
@@ -96,106 +100,79 @@ public static class LinuxLaptopStateCollector
         try
         {
             var session = PlatformDetection.GetActiveSessionInfo();
-            if (session.SessionId == 0)
+            if (session.SessionId == 0) return "UNKNOWN";
+            string? output = RunBoundedCapture(
+                "loginctl",
+                new[] { "show-session", session.SessionId.ToString(CultureInfo.InvariantCulture), "-p", "LockedHint", "--value" },
+                TimeSpan.FromSeconds(2), 4096);
+            if (output != null)
             {
-                return "UNKNOWN";
-            }
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = "loginctl",
-                Arguments = $"show-session {session.SessionId} -p LockedHint --value",
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var p = Process.Start(psi);
-            if (p != null)
-            {
-                string output = p.StandardOutput.ReadToEnd().Trim();
-                p.WaitForExit(1000);
-                if (output.Equals("yes", StringComparison.OrdinalIgnoreCase))
-                {
-                    return "LOCKED";
-                }
-                if (output.Equals("no", StringComparison.OrdinalIgnoreCase))
-                {
-                    return "UNLOCKED";
-                }
+                string trimmed = output.Trim();
+                if (trimmed.Equals("yes", StringComparison.OrdinalIgnoreCase)) return "LOCKED";
+                if (trimmed.Equals("no", StringComparison.OrdinalIgnoreCase)) return "UNLOCKED";
             }
         }
         catch (Exception ex)
         {
             logger?.Debug($"LinuxLaptopStateCollector: Lock state check failed: {ex.Message}");
         }
-
         return "UNKNOWN";
     }
+
+    private static bool IsSupportedImageFile(string path) =>
+        path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
 
     public static string? DetectWallpaperPath(ITetherLogger? logger = null)
     {
         var session = PlatformDetection.GetActiveSessionInfo();
 
-        // 1. Try GNOME gsettings if session user is available
-        if (!string.IsNullOrEmpty(session.UserName))
+        if (!string.IsNullOrEmpty(session.UserName) && PlatformDetection.IsSafeNonRootDesktopSession(session))
         {
             try
             {
-                string uidStr = session.Uid > 0 ? session.Uid.ToString() : "1000";
-                string dbusBus = $"unix:path=/run/user/{uidStr}/bus";
-
-                string[] keys = { "picture-uri-dark", "picture-uri" };
-                foreach (var key in keys)
+                foreach (string key in new[] { "picture-uri-dark", "picture-uri" })
                 {
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "gsettings",
-                        Arguments = $"get org.gnome.desktop.background {key}",
-                        RedirectStandardOutput = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    psi.EnvironmentVariables["DBUS_SESSION_BUS_ADDRESS"] = dbusBus;
-
-                    using var p = Process.Start(psi);
-                    if (p != null)
-                    {
-                        string outStr = p.StandardOutput.ReadToEnd().Trim();
-                        p.WaitForExit(1000);
-                        outStr = outStr.Trim('\'', '\"');
-                        if (outStr.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
-                        {
-                            outStr = Uri.UnescapeDataString(outStr.Substring(7));
-                        }
-                        if (File.Exists(outStr))
-                        {
-                            return outStr;
-                        }
-                    }
+                    var psi = PlatformDetection.CreateSessionProcessInfo(
+                        "gsettings",
+                        new[] { "get", "org.gnome.desktop.background", key },
+                        session,
+                        redirectOutput: true);
+                    string? outStr = RunProcessCapture(psi, TimeSpan.FromSeconds(2), 8192)?.Trim();
+                    if (string.IsNullOrEmpty(outStr)) continue;
+                    outStr = outStr.Trim('\'', '"');
+                    if (outStr.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                        outStr = Uri.UnescapeDataString(outStr.Substring(7));
+                    if (!IsSupportedImageFile(outStr)) continue;
+                    if (SessionFileReader.TryNormalizeSafePath(outStr, out string safePath) && File.Exists(safePath))
+                        return safePath;
                 }
             }
             catch { }
         }
 
-        // 2. Try KDE Plasma config
         try
         {
-            string plasmaConfig = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".config/plasma-org.kde.plasma.desktop-appletsrc");
-            if (File.Exists(plasmaConfig))
+            string? home = !string.IsNullOrEmpty(session.UserName)
+                ? PlatformDetection.GetUserHomeDirectory(session.UserName)
+                : null;
+            if (!string.IsNullOrEmpty(home))
             {
-                foreach (var line in File.ReadLines(plasmaConfig))
+                string plasmaConfig = Path.Combine(home, ".config/plasma-org.kde.plasma.desktop-appletsrc");
+                if (SessionFileReader.TryNormalizeSafePath(plasmaConfig, out string safeConfig) && File.Exists(safeConfig))
                 {
-                    if (line.TrimStart().StartsWith("Image=", StringComparison.OrdinalIgnoreCase))
+                    foreach (var line in File.ReadLines(safeConfig))
                     {
-                        string path = line.Substring(line.IndexOf('=') + 1).Trim();
-                        if (path.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                        if (line.TrimStart().StartsWith("Image=", StringComparison.OrdinalIgnoreCase))
                         {
-                            path = Uri.UnescapeDataString(path.Substring(7));
-                        }
-                        if (File.Exists(path))
-                        {
-                            return path;
+                            string path = line.Substring(line.IndexOf('=') + 1).Trim();
+                            if (path.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                                path = Uri.UnescapeDataString(path.Substring(7));
+                            if (!IsSupportedImageFile(path)) continue;
+                            if (SessionFileReader.TryNormalizeSafePath(path, out string safePath) && File.Exists(safePath))
+                                return safePath;
                         }
                     }
                 }
@@ -203,7 +180,6 @@ public static class LinuxLaptopStateCollector
         }
         catch { }
 
-        // 3. Try standard Fedora / Linux background directories
         string[] searchDirs = { "/usr/share/backgrounds/gnome", "/usr/share/backgrounds", "/usr/share/wallpapers" };
         foreach (var sDir in searchDirs)
         {
@@ -212,9 +188,9 @@ public static class LinuxLaptopStateCollector
                 var files = Directory.GetFiles(sDir);
                 var validFile = files.FirstOrDefault(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
                                                           f.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
-                                                          f.EndsWith(".jxl", StringComparison.OrdinalIgnoreCase) ||
                                                           f.EndsWith(".webp", StringComparison.OrdinalIgnoreCase));
-                if (validFile != null) return validFile;
+                if (validFile != null && SessionFileReader.TryNormalizeSafePath(validFile, out string safePath))
+                    return safePath;
             }
         }
 
@@ -230,7 +206,10 @@ public static class LinuxLaptopStateCollector
                 string? wallpaperPath = DetectWallpaperPath(logger);
                 if (string.IsNullOrEmpty(wallpaperPath) || !File.Exists(wallpaperPath))
                 {
-                    return (_cachedWallpaperB64, _cachedWallpaperHash);
+                    _cachedWallpaperPath = null;
+                    _cachedWallpaperB64 = null;
+                    _cachedWallpaperHash = null;
+                    return (null, null);
                 }
 
                 var fileInfo = new FileInfo(wallpaperPath);
@@ -241,68 +220,23 @@ public static class LinuxLaptopStateCollector
                     return (_cachedWallpaperB64, _cachedWallpaperHash);
                 }
 
-                // If it's already a small jpg/png, read directly; otherwise use magick / convert / ffmpeg
-                byte[]? thumbBytes = null;
-                string tempOut = Path.Combine(Path.GetTempPath(), $"tether_wp_{Guid.NewGuid():N}.jpg");
+                var session = PlatformDetection.GetActiveSessionInfo();
+                byte[]? source = SessionFileReader.ReadBoundedAsync(
+                    wallpaperPath, 16 * 1024 * 1024, session, logger, requireImageMagic: true).GetAwaiter().GetResult();
+                if (source == null) return (null, null);
 
-                try
-                {
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "magick",
-                        Arguments = $"\"{wallpaperPath}\" -resize 640x400> \"{tempOut}\"",
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    using (var p = Process.Start(psi))
-                    {
-                        p?.WaitForExit(2000);
-                    }
+                byte[]? thumbBytes = source.Length <= 800_000
+                    ? source
+                    : ConvertWallpaperViaStdinAsync(source, session, logger).GetAwaiter().GetResult();
 
-                    if (!File.Exists(tempOut) || new FileInfo(tempOut).Length == 0)
-                    {
-                        // Fallback to ffmpeg
-                        var psiFfmpeg = new ProcessStartInfo
-                        {
-                            FileName = "ffmpeg",
-                            Arguments = $"-y -i \"{wallpaperPath}\" -vf \"scale=640:-1\" -vframes 1 \"{tempOut}\"",
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-                        using var pFf = Process.Start(psiFfmpeg);
-                        pFf?.WaitForExit(2000);
-                    }
-
-                    if (File.Exists(tempOut) && new FileInfo(tempOut).Length > 0)
-                    {
-                        thumbBytes = File.ReadAllBytes(tempOut);
-                    }
-                }
-                finally
-                {
-                    try { if (File.Exists(tempOut)) File.Delete(tempOut); } catch { }
-                }
-
-                if (thumbBytes == null || thumbBytes.Length == 0)
-                {
-                    // If resize tool failed, and original file is <= 800KB, read directly
-                    if (fileInfo.Length <= 800_000)
-                    {
-                        thumbBytes = File.ReadAllBytes(wallpaperPath);
-                    }
-                }
-
-                if (thumbBytes != null && thumbBytes.Length > 0)
+                if (thumbBytes != null && thumbBytes.Length > 0 && SessionFileReader.HasImageMagic(thumbBytes))
                 {
                     string b64 = Convert.ToBase64String(thumbBytes);
-                    byte[] hashBytes = SHA256.HashData(thumbBytes);
-                    string hash = Convert.ToHexString(hashBytes);
-
+                    string hash = Convert.ToHexString(SHA256.HashData(thumbBytes));
                     _cachedWallpaperPath = wallpaperPath;
                     _cachedWallpaperMtime = fileInfo.LastWriteTimeUtc;
                     _cachedWallpaperB64 = b64;
                     _cachedWallpaperHash = hash;
-
                     return (b64, hash);
                 }
             }
@@ -313,6 +247,110 @@ public static class LinuxLaptopStateCollector
 
             return (null, null);
         }
+    }
+
+    private static async Task<byte[]?> ConvertWallpaperViaStdinAsync(byte[] source, LinuxSessionInfo session, ITetherLogger? logger)
+    {
+        string inputPrefix = source.Length >= 8 && source[0] == 0x89 && source[1] == 0x50 ? "png:-"
+            : source.Length >= 3 && source[0] == 0xFF && source[1] == 0xD8 ? "jpeg:-"
+            : source.Length >= 12 && source[8] == 'W' && source[9] == 'E' ? "webp:-"
+            : "";
+        if (inputPrefix.Length == 0) return null;
+
+        try
+        {
+            var psi = PlatformDetection.CreateSessionProcessInfo(
+                "magick",
+                new[] { inputPrefix, "-resize", "640x400>", "jpeg:-" },
+                session,
+                redirectOutput: true);
+            psi.RedirectStandardInput = true;
+            using var process = Process.Start(psi);
+            if (process == null) return null;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            var writeTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await process.StandardInput.BaseStream.WriteAsync(source, cts.Token);
+                    process.StandardInput.Close();
+                }
+                catch { }
+            });
+            using var ms = new MemoryStream();
+            var stdout = process.StandardOutput.BaseStream;
+            byte[] buffer = new byte[8192];
+            try
+            {
+                while (true)
+                {
+                    int read = await stdout.ReadAsync(buffer.AsMemory(0, buffer.Length), cts.Token);
+                    if (read == 0) break;
+                    if (ms.Length + read > 2_000_000) return null;
+                    ms.Write(buffer, 0, read);
+                }
+                await process.WaitForExitAsync(cts.Token);
+            }
+            catch
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return null;
+            }
+            finally
+            {
+                try { await writeTask; } catch { }
+            }
+            if (process.ExitCode != 0) return null;
+            byte[] result = ms.ToArray();
+            return SessionFileReader.HasImageMagic(result) ? result : null;
+        }
+        catch (Exception ex)
+        {
+            logger?.Debug($"LinuxLaptopStateCollector: Wallpaper conversion rejected: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static string? RunProcessCapture(ProcessStartInfo psi, TimeSpan timeout, int maxBytes)
+    {
+        using var process = Process.Start(psi);
+        if (process == null) return null;
+        using var cts = new CancellationTokenSource(timeout);
+        using var ms = new MemoryStream();
+        var stdout = process.StandardOutput.BaseStream;
+        byte[] buffer = new byte[2048];
+        try
+        {
+            while (true)
+            {
+                int read = stdout.ReadAsync(buffer.AsMemory(0, buffer.Length), cts.Token).AsTask().GetAwaiter().GetResult();
+                if (read == 0) break;
+                if (ms.Length + read > maxBytes) return null;
+                ms.Write(buffer, 0, read);
+            }
+            process.WaitForExitAsync(cts.Token).GetAwaiter().GetResult();
+        }
+        catch
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            return null;
+        }
+        return process.ExitCode == 0 ? Encoding.UTF8.GetString(ms.ToArray()) : null;
+    }
+
+    private static string? RunBoundedCapture(string tool, IReadOnlyList<string> args, TimeSpan timeout, int maxBytes)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = tool,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (string arg in args) psi.ArgumentList.Add(arg);
+        psi.Environment["LC_ALL"] = "C";
+        return RunProcessCapture(psi, timeout, maxBytes);
     }
 
     public static LaptopStateFrame GetLaptopState(ITetherLogger logger)

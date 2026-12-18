@@ -22,15 +22,15 @@ This matrix describes implementation coverage visible in the repository. **Imple
 | **Display Managers** | Winlogon | GDM, SDDM, LightDM | Display agnostic | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
 | **Password Fallback** | Native Password Tile switch | Seamless `PAM_AUTHINFO_UNAVAIL` -> `pam_unix` | Automatic fallback | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
 | **Synthetic Input** | Win32 `SendInput` API | Linux `/dev/uinput` kernel interface | Touchpad, Mouse, Keyboard | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
-| **Screen Streaming** | Desktop Duplication API (DXGI) | MJPEG Stream (`/api/desktop/stream`) over X11/XWayland | `RemoteDesktopScreen` | `IMPLEMENTED (scope/limitations noted)` (X11/XWayland). Pure Wayland needs the portal ScreenCast client, not yet implemented; returns 503 |
+| **Screen Streaming** | Desktop Duplication API (DXGI) | MJPEG Stream (`/api/desktop/stream`) over X11/XWayland | `RemoteDesktopScreen` | `IMPLEMENTED (scope/limitations noted)` (X11/XWayland). uses 5 FPS desktop capture utility fallback (gnome-screenshot/spectacle/grim), no portal/PipeWire |
 | **Screen Capture** | GDI / Direct3D JPEG | Snapshot (`/api/desktop/screenshot`) via ffmpeg x11grab | Remote desktop viewer | `IMPLEMENTED (scope/limitations noted)` (X11/XWayland) |
 | **Window Listing** | Win32 `EnumWindows` | `wmctrl` -l (X11/XWayland only) | `RemoteDesktopScreen` windows list | `IMPLEMENTED (scope/limitations noted)` (X11/XWayland; Wayland windows are not enumerable by design) |
 | **Window Control** | `SetForegroundWindow` / Close | `wmctrl -i -a` / `wmctrl -i -c` / Process Kill | Close and switch windows | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
 | **Audio Controls** | CoreAudio / WASAPI Endpoints | PipeWire / WirePlumber (`wpctl`) + `pactl` | Master volume, mic gain, mute | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
 | **Audio Devices** | IMMDeviceEnumerator endpoints | `wpctl status` Sinks & Sources | Device selector list | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
 | **Panic Lockdown** | Win32 `LockWorkStation` + Mute | `loginctl lock-session` + `wpctl` Mute | Panic button trigger | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
-| **File Transfer** | HTTPS TLS 1.3 chunked upload/download | HTTPS TLS 1.3 chunked upload/download | Shared file transfer client | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
-| **Remote Terminal** | ConPTY + PowerShell | POSIX pipes to the active user's login shell from `/etc/passwd` (bash/zsh/sh/fish/dash/ksh; never PowerShell unless explicitly requested and installed) | Terminal screen & keyboard | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
+| **File Transfer** | HTTPS TLS 1.3 upload/download | HTTPS TLS 1.3 chunked upload/download | Shared file transfer client | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
+| **Remote Terminal** | ConPTY + PowerShell | POSIX PTY (`script` on /dev/ptmx) to the active user login shell from `/etc/passwd` (bash/zsh/sh/fish/dash/ksh; never PowerShell unless explicitly requested and installed) | Terminal screen & keyboard | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
 | **System Telemetry** | WMI / Performance Counters | `/proc`, `/sys/class`, `NetworkInterface`; disks via `DriveInfo` | Admin page: CPU, RAM, disks, NICs, GPU, uptime | `IMPLEMENTED (see tests; deployment validation is environment-specific)` |
 | **Power Profiles** | `powercfg` schemes | `powerprofilesctl` (power-profiles-daemon) → ACPI `platform_profile` → validated cpufreq governors; apply is confirmed by re-reading state | Power tab | `IMPLEMENTED (scope/limitations noted)` (unit-tested fallbacks) |
 | **Updates** | Windows Update Agent | Distro detection: apt, dnf, zypper, pacman (read-only checks; no root, no install) | Updates card | `IMPLEMENTED (scope/limitations noted)` (unit-tested contract) |
@@ -43,9 +43,9 @@ This matrix describes implementation coverage visible in the repository. **Imple
 
 | Desktop Environment | Display Server | Greeter / PAM Support | Screen Capture | Input Injection | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **GNOME 45+** | Wayland | GDM (`gdm-password`) | XWayland windows only | `/dev/uinput` | Input/terminal/audio full; pure-Wayland screen capture requires a portal ScreenCast grant (not implemented) |
+| **GNOME 45+** | Wayland | GDM (`gdm-password`) | XWayland windows only | `/dev/uinput` | Input/terminal/audio full; pure-Wayland capture uses 5 FPS desktop utilities (no portal/PipeWire) |
 | **GNOME 40+** | X11 | GDM (`gdm-password`) | Direct X11 / ffmpeg | `/dev/uinput` | Full support |
-| **KDE Plasma 5/6** | Wayland | SDDM (`sddm`) | XWayland windows only | `/dev/uinput` | Input/terminal/audio full; pure-Wayland screen capture requires a portal ScreenCast grant (not implemented) |
+| **KDE Plasma 5/6** | Wayland | SDDM (`sddm`) | XWayland windows only | `/dev/uinput` | Input/terminal/audio full; pure-Wayland capture uses 5 FPS desktop utilities (no portal/PipeWire) |
 | **KDE Plasma 5** | X11 | SDDM (`sddm`) | Direct X11 / ffmpeg | `/dev/uinput` | Full support |
 | **XFCE / MATE** | X11 | LightDM (`lightdm`) | Direct X11 / xwd | `/dev/uinput` | Full support on Debian, Mint, Arch |
 
@@ -53,6 +53,6 @@ This matrix describes implementation coverage visible in the repository. **Imple
 ## Validation scope
 
 - Linux release/install support is constrained by the architecture, libc, systemd and PAM requirements documented in [INSTALLATION.md](INSTALLATION.md).
-- Pure Wayland screen capture is not implemented as a portal-based capture client; XWayland/X11 behavior must not be generalized to all Wayland sessions.
+- Pure Wayland screen capture uses a 5 FPS desktop-utility fallback (GNOME Screenshot / Spectacle / grim) rather than XDG Desktop Portal/PipeWire; window enumeration/control remains X11/XWayland-only and behavior must not be generalized to all Wayland sessions.
 - Capability presence in the Android UI or protocol is not proof of host support or authorization. Check the Linux router and capability manager.
 - Before calling a combination supported, validate the actual release artifact on that distribution, display manager, desktop session and hardware.

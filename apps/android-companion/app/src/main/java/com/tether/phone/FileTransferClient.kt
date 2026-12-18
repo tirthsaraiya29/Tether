@@ -6,6 +6,8 @@ import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.*
+import okhttp3.ConnectionSpec
+import okhttp3.TlsVersion
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okio.BufferedSink
 import okio.Buffer
@@ -151,7 +153,12 @@ object FileTransferClient {
     private val clientCache = ConcurrentHashMap<String, OkHttpClient>()
 
     fun clearCache() {
+        val clients = clientCache.values.toList()
         clientCache.clear()
+        for (client in clients) {
+            try { client.connectionPool.evictAll() } catch (_: Exception) {}
+            try { client.dispatcher.executorService.shutdown() } catch (_: Exception) {}
+        }
     }
 
     fun resolveContext(providedContext: Context?): Context? {
@@ -197,7 +204,9 @@ object FileTransferClient {
         customPinnedKey: ByteArray?
     ) {
         val timestampMs = System.currentTimeMillis().toString()
-        val pinnedKey = resolvePinnedKey(context, customPinnedKey)
+        val resolvedContext = resolveContext(context)
+            ?: throw IllegalStateException("Android context is required for the PQ identity key.")
+        val pinnedKey = resolvePinnedKey(resolvedContext, customPinnedKey)
             ?: throw IllegalStateException("Cannot execute file transfer request: Host public key is not pinned or resolved.")
 
         val unsignedRequest = builder.build()
@@ -233,7 +242,7 @@ object FileTransferClient {
             token, timestampMs, winSpkiBase64, unsignedRequest.method, requestTarget, contentSha512
         )
         val signatureBytes = try {
-            ProductionSecurityEngine().signWithPqcIdentityKey(context ?: throw IllegalStateException("Android context is required for the PQ identity key."), proofData)
+            ProductionSecurityEngine().signWithPqcIdentityKey(resolvedContext, proofData)
         } catch (e: Exception) {
             throw IllegalStateException("Failed to sign request client proof with device identity key: ${e.message}", e)
         } finally {
@@ -339,7 +348,7 @@ object FileTransferClient {
                 }
             }
 
-            val sslContext = SSLContext.getInstance("TLS").apply {
+            val sslContext = SSLContext.getInstance("TLSv1.3").apply {
                 init(arrayOf<KeyManager>(customKeyManager), arrayOf<TrustManager>(trustManager), SecureRandom())
             }
 
@@ -371,6 +380,11 @@ object FileTransferClient {
 
             OkHttpClient.Builder()
                 .sslSocketFactory(sslContext.socketFactory, trustManager)
+                .connectionSpecs(listOf(
+                    ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+                        .tlsVersions(TlsVersion.TLS_1_3)
+                        .build()
+                ))
                 .hostnameVerifier(hostnameVerifier)
                 .certificatePinner(pinnerBuilder.build())
                 .connectTimeout(30, TimeUnit.SECONDS)
@@ -551,9 +565,6 @@ object FileTransferClient {
                 }
                 val body = response.body ?: throw IOException("Empty response body")
                 val totalBytes = body.contentLength()
-                if (totalBytes < 0L) {
-                    throw IOException("Host did not provide a valid file length; refusing an unverifiable download")
-                }
 
                 val expectedHashHex = response.header("X-Tether-File-SHA512")
                     ?.trim()
@@ -567,6 +578,10 @@ object FileTransferClient {
                 val startTime = System.currentTimeMillis()
                 var lastProgressTime = 0L
                 var totalBytesRead = 0L
+                val freeCacheBytes = context.cacheDir.usableSpace
+                if (totalBytes > 0 && freeCacheBytes < totalBytes + 16L * 1024L * 1024L) {
+                    throw IOException("Insufficient free storage to stage the download safely")
+                }
                 stagingFile = java.io.File.createTempFile("tether-download-", ".part", context.cacheDir)
 
                 // Never expose unverified network bytes at the user-selected destination.
@@ -577,21 +592,22 @@ object FileTransferClient {
                         var bytesRead: Int
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                             totalBytesRead += bytesRead
-                            if (totalBytesRead > totalBytes) {
+                            if (totalBytes >= 0L && totalBytesRead > totalBytes) {
                                 throw IOException("Downloaded content exceeded the advertised file length")
                             }
                             outputStream.write(buffer, 0, bytesRead)
                             digest.update(buffer, 0, bytesRead)
 
                             val now = System.currentTimeMillis()
-                            if (now - lastProgressTime >= 250 || totalBytesRead >= totalBytes) {
+                            if (now - lastProgressTime >= 250 || (totalBytes > 0L && totalBytesRead >= totalBytes)) {
                                 lastProgressTime = now
                                 val elapsedSec = (now - startTime).coerceAtLeast(1) / 1000.0
                                 val speedBps = (totalBytesRead / elapsedSec).toLong()
-                                val etaSec = if (speedBps > 0 && totalBytes > totalBytesRead) (totalBytes - totalBytesRead) / speedBps else 0L
-                                onProgress?.invoke(totalBytesRead, totalBytes, speedBps, etaSec)
+                                val effectiveTotal = if (totalBytes > 0L) totalBytes else totalBytesRead
+                                val etaSec = if (speedBps > 0 && effectiveTotal > totalBytesRead) (effectiveTotal - totalBytesRead) / speedBps else 0L
+                                onProgress?.invoke(totalBytesRead, effectiveTotal, speedBps, etaSec)
                                 FileTransferNotificationManager.showProgress(
-                                    context, transferId, resolvedFileName, false, totalBytesRead, totalBytes, speedBps, etaSec
+                                    context, transferId, resolvedFileName, false, totalBytesRead, effectiveTotal, speedBps, etaSec
                                 )
                             }
                         }
@@ -599,7 +615,7 @@ object FileTransferClient {
                     outputStream.fd.sync()
                 }
 
-                if (totalBytesRead != totalBytes) {
+                if (totalBytes >= 0L && totalBytesRead != totalBytes) {
                     throw IOException("Downloaded file length mismatch: expected $totalBytes bytes, received $totalBytesRead")
                 }
 
@@ -659,12 +675,12 @@ object FileTransferClient {
         val resolvedFileName = queryDisplayName(context, sourceUri)
         val transferId = UUID.randomUUID().hashCode() and Int.MAX_VALUE
         // An empty destination means "use the host's default Downloads folder".
-        // Do not turn it into a relative filename: Windows path validation correctly
-        // rejects relative destinations, which previously surfaced as HTTP 400.
+        // Preserve the host path separator: POSIX hosts use '/', Windows hosts use '\'.
+        val separator = if (destPath.endsWith("/")) "/" else "\\"
         val effectiveDestPath = when {
             destPath.isBlank() -> ""
             destPath.endsWith("\\") || destPath.endsWith("/") ->
-                destPath.trimEnd('\\', '/') + "\\" + resolvedFileName
+                destPath.trimEnd('\\', '/') + separator + resolvedFileName
             else -> destPath
         }
 
@@ -686,6 +702,9 @@ object FileTransferClient {
 
         val stagedFile = java.io.File.createTempFile("tether-upload-", ".part", context.cacheDir)
         try {
+            if (expectedSourceSize > 0 && context.cacheDir.usableSpace < expectedSourceSize + 16L * 1024L * 1024L) {
+                throw IOException("Insufficient free storage to stage the upload safely")
+            }
             val digest = MessageDigest.getInstance("SHA-512")
             var stagedBytes = 0L
             contentResolver.openInputStream(sourceUri)?.use { input ->
@@ -740,11 +759,18 @@ object FileTransferClient {
                 }
             }
 
+            val headerFileName = resolvedFileName
+                .map { c -> if (c.code in 0x20..0x7E && c != '/' && c != '\\' && c != '"' && c != ';') c else '_' }
+                .joinToString("")
+                .trim()
+                .trim('.')
+                .ifBlank { "upload.bin" }
+                .take(200)
             val requestBuilder = Request.Builder()
                 .url(url)
                 .post(requestBody)
                 .header("X-Tether-File-SHA512", fileHashHex)
-                .header("X-Tether-File-Name", resolvedFileName)
+                .header("X-Tether-File-Name", headerFileName)
             addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
 
             try {

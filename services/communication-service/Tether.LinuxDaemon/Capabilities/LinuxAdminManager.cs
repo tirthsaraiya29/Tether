@@ -137,6 +137,7 @@ public sealed class LinuxAdminManager
 
     private static ulong _lastTotalJiffies;
     private static ulong _lastIdleJiffies;
+    private static readonly object CpuSampleLock = new();
     private static DateTime _lastCpuCheck = DateTime.MinValue;
     private static int _cachedCpuUsage = 0;
 
@@ -227,48 +228,53 @@ public sealed class LinuxAdminManager
 
     public int GetCpuUsage()
     {
-        try
+        lock (CpuSampleLock)
         {
-            if (!File.Exists("/proc/stat")) return _cachedCpuUsage;
-
-            var now = DateTime.UtcNow;
-            if ((now - _lastCpuCheck).TotalMilliseconds < 500)
+            try
             {
-                return _cachedCpuUsage;
-            }
+                if (!File.Exists("/proc/stat")) return _cachedCpuUsage;
 
-            string firstLine = File.ReadLines("/proc/stat").FirstOrDefault() ?? "";
-            if (firstLine.StartsWith("cpu "))
-            {
-                var tokens = firstLine.Substring(4).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                ulong idle = 0;
-                ulong total = 0;
-                for (int i = 0; i < tokens.Length; i++)
+                var now = DateTime.UtcNow;
+                if ((now - _lastCpuCheck).TotalMilliseconds < 500)
                 {
-                    if (ulong.TryParse(tokens[i], out ulong v))
+                    return _cachedCpuUsage;
+                }
+
+                string firstLine = File.ReadLines("/proc/stat").FirstOrDefault() ?? "";
+                if (firstLine.StartsWith("cpu "))
+                {
+                    var tokens = firstLine.Substring(4).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    ulong idle = 0;
+                    ulong total = 0;
+                    for (int i = 0; i < tokens.Length; i++)
                     {
-                        total += v;
-                        if (i == 3 || i == 4) idle += v;
+                        if (ulong.TryParse(tokens[i], out ulong v))
+                        {
+                            total += v;
+                            if (i == 3 || i == 4) idle += v;
+                        }
                     }
+
+                    if (total >= _lastTotalJiffies && idle >= _lastIdleJiffies)
+                    {
+                        ulong totalDiff = total - _lastTotalJiffies;
+                        ulong idleDiff = idle - _lastIdleJiffies;
+                        if (totalDiff > 0)
+                        {
+                            ulong nonIdleDiff = totalDiff > idleDiff ? totalDiff - idleDiff : 0;
+                            _cachedCpuUsage = Math.Clamp((int)Math.Round((nonIdleDiff * 100.0) / totalDiff), 0, 100);
+                        }
+                    }
+
+                    _lastTotalJiffies = total;
+                    _lastIdleJiffies = idle;
+                    _lastCpuCheck = now;
                 }
-
-                ulong totalDiff = total - _lastTotalJiffies;
-                ulong idleDiff = idle - _lastIdleJiffies;
-
-                if (totalDiff > 0)
-                {
-                    ulong nonIdleDiff = totalDiff > idleDiff ? totalDiff - idleDiff : 0;
-                    _cachedCpuUsage = Math.Clamp((int)Math.Round((nonIdleDiff * 100.0) / totalDiff), 0, 100);
-                }
-
-                _lastTotalJiffies = total;
-                _lastIdleJiffies = idle;
-                _lastCpuCheck = now;
             }
-        }
-        catch { }
+            catch { }
 
-        return _cachedCpuUsage;
+            return _cachedCpuUsage;
+        }
     }
 
     public static (ulong usedRamMb, ulong totalRamMb) GetRamUsage()
@@ -457,10 +463,10 @@ public sealed class LinuxAdminManager
                                                         l.Contains("3D controller", StringComparison.OrdinalIgnoreCase));
                 if (vgaLine != null)
                 {
-                    var idx = vgaLine.IndexOf(':');
-                    if (idx > 0 && idx < vgaLine.Length - 1)
+                    var idx = vgaLine.IndexOf(": ", StringComparison.Ordinal);
+                    if (idx > 0 && idx < vgaLine.Length - 2)
                     {
-                        name = vgaLine.Substring(idx + 1).Trim();
+                        name = vgaLine.Substring(idx + 2).Trim();
                     }
                 }
             }
@@ -562,19 +568,22 @@ public sealed class LinuxAdminManager
     {
         try
         {
-            using var p = Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = file,
-                Arguments = arguments,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
-            });
+            };
+            foreach (string arg in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                psi.ArgumentList.Add(arg);
+            psi.Environment["LC_ALL"] = "C";
+            using var p = Process.Start(psi);
             if (p == null) return null;
 
             var stdoutTask = ReadBoundedAsync(p.StandardOutput, MaxCapturedChars);
-            _ = p.StandardError.ReadToEndAsync();
+            _ = ReadBoundedAsync(p.StandardError, 64 * 1024);
 
             bool exited = p.WaitForExit(timeoutMs);
             if (!exited)
@@ -855,10 +864,17 @@ public sealed class LinuxAdminManager
     private static readonly HashSet<string> ProtectedUnits = new(StringComparer.OrdinalIgnoreCase)
     {
         "systemd-logind", "systemd-journald", "systemd-oomd", "systemd-udevd",
-        "dbus", "dbus-broker", "polkit", "tether",
+        "dbus", "dbus-broker", "polkit", "tether", "tether-dev",
+        "gdm", "gdm3", "sddm", "lightdm", "systemd-homed", "polkitd", "auditd",
+        "apparmor", "fail2ban", "chronyd",
         "sshd", "ssh", "firewalld", "ufw", "nftables",
         "NetworkManager", "systemd-networkd", "systemd-resolved"
     };
+
+    private static bool IsProtectedUnit(string name) =>
+        ProtectedUnits.Contains(name) ||
+        name.StartsWith("tether@", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("tether-dev@", StringComparison.OrdinalIgnoreCase);
 
     public bool ControlService(string serviceName, string action)
     {
@@ -876,7 +892,7 @@ public sealed class LinuxAdminManager
             _logger.Warning($"LinuxAdminManager: Rejected malformed service name '{name}'.");
             return false;
         }
-        if (ProtectedUnits.Contains(name))
+        if (IsProtectedUnit(name))
         {
             _logger.Warning($"LinuxAdminManager: Refusing to control protected unit '{name}'.");
             return false;
@@ -910,19 +926,23 @@ public sealed class LinuxAdminManager
     {
         try
         {
-            using var p = Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = file,
-                Arguments = arguments,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
-            });
+            };
+            foreach (string arg in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                psi.ArgumentList.Add(arg);
+            psi.Environment["LC_ALL"] = "C";
+            using var p = Process.Start(psi);
             if (p == null) return (-1, "");
 
             var stdoutTask = ReadBoundedAsync(p.StandardOutput, MaxCapturedChars);
-            _ = p.StandardError.ReadToEndAsync();
+            var stderrTask = ReadBoundedAsync(p.StandardError, 64 * 1024);
+            _ = stderrTask;
 
             bool exited = p.WaitForExit(timeoutMs);
             if (!exited)
@@ -985,7 +1005,12 @@ public sealed class LinuxAdminManager
         output.Split('\n')
             .Select(l => l.Trim())
             .Where(l => l.StartsWith("v ", StringComparison.Ordinal) || l.StartsWith("| ", StringComparison.Ordinal))
-            .Select(l => l.TrimStart('v', '|', ' '))
+            .Select(l =>
+            {
+                if (l.StartsWith("v ", StringComparison.Ordinal)) return l.Substring(2).Trim();
+                string[] cells = l.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                return cells.Length > 0 ? cells[0] : "";
+            })
             .Where(l => l.Length > 0 && !l.StartsWith("Name", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
@@ -1047,7 +1072,7 @@ public sealed class LinuxAdminManager
             return new LinuxUpdateInfo { PackageManager = "zypper", PendingUpdatesCount = -1, CheckSucceeded = false, StatusMessage = "Update check failed: zypper returned an error." };
         }
 
-        if (ExecutableExists("checkupdates"))
+        if (ExecutableExists("checkupdates") && !PlatformDetection.IsRoot)
         {
             var (exit, output) = RunCapture("checkupdates", "", 30000);
             // checkupdates exits 2 when there is nothing to do.

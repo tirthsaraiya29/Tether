@@ -55,11 +55,12 @@ class TetherCapabilityManager {
         )
     }
 
+    // Fail closed until capabilities are actively negotiated with the authenticated peer.
     @Volatile
-    private var negotiatedCapabilities: Set<TetherCapability> = DEFAULT_WINDOWS_LEGACY_CAPABILITIES
+    private var negotiatedCapabilities: Set<TetherCapability> = emptySet()
 
     @Volatile
-    private var peerOs: String = "windows"
+    private var peerOs: String = ""
 
     fun negotiateCapabilities(peerCapsString: String, os: String = "windows"): Set<TetherCapability> {
         val normalizedOs = os.trim().lowercase(java.util.Locale.US).ifEmpty { "windows" }
@@ -100,6 +101,7 @@ class TetherCapabilityManager {
 
     fun clearCapabilities() {
         negotiatedCapabilities = emptySet()
+        peerOs = ""
     }
 
     fun isCapabilityGranted(capability: TetherCapability): Boolean {

@@ -206,8 +206,9 @@ public static class ProcessImageTrust
             if (AuthenticodeVerifier.VerifyFileAuthenticode(imagePath)) return true;
 
             // A signature that is present but invalid (tampered, wrong publisher, expired) is never
-            // downgraded to the unsigned path.
-            if (HasEmbeddedSignature(imagePath)) return false;
+            // downgraded to the unsigned path. Any uncertainty about the PE signature table fails closed.
+            if (!TryHasEmbeddedSignature(imagePath, out bool hasEmbeddedSignature)) return false;
+            if (hasEmbeddedSignature) return false;
 
             string? directory = Path.GetDirectoryName(imagePath);
             return directory != null && IsDirectoryProtectedFromSid(directory, clientSid);
@@ -218,14 +219,41 @@ public static class ProcessImageTrust
         }
     }
 
-    public static bool HasEmbeddedSignature(string imagePath)
+    public static bool HasEmbeddedSignature(string imagePath) =>
+        TryHasEmbeddedSignature(imagePath, out bool hasSignature) && hasSignature;
+
+    private static bool TryHasEmbeddedSignature(string imagePath, out bool hasSignature)
     {
+        hasSignature = false;
         try
         {
-#pragma warning disable SYSLIB0057
-            using var cert = X509Certificate.CreateFromSignedFile(imagePath);
-            return cert != null;
-#pragma warning restore SYSLIB0057
+            using var fs = new FileStream(imagePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (fs.Length < 0x40) return false;
+            using var reader = new BinaryReader(fs);
+            if (reader.ReadUInt16() != 0x5A4D) return false; // MZ
+            fs.Position = 0x3C;
+            int peOffset = reader.ReadInt32();
+            if (peOffset <= 0 || peOffset + 24 > fs.Length) return false;
+            fs.Position = peOffset;
+            if (reader.ReadUInt32() != 0x00004550) return false; // PE\0\0
+            fs.Position = peOffset + 20;
+            ushort optionalHeaderSize = reader.ReadUInt16();
+            if (optionalHeaderSize < 128 || peOffset + 24L + optionalHeaderSize > fs.Length) return false;
+            fs.Position = peOffset + 24;
+            ushort magic = reader.ReadUInt16();
+            long dataDirOffset;
+            if (magic == 0x10B) dataDirOffset = peOffset + 24 + 96;      // PE32
+            else if (magic == 0x20B) dataDirOffset = peOffset + 24 + 112; // PE32+
+            else return false;
+            long securityDirOffset = dataDirOffset + 4 * 8; // IMAGE_DIRECTORY_ENTRY_SECURITY
+            if (securityDirOffset + 8 > peOffset + 24L + optionalHeaderSize) return false;
+            fs.Position = securityDirOffset;
+            uint certificateTableOffset = reader.ReadUInt32();
+            uint certificateTableSize = reader.ReadUInt32();
+            if (certificateTableOffset == 0 || certificateTableSize == 0) return true;
+            if ((long)certificateTableOffset + certificateTableSize > fs.Length) return false;
+            hasSignature = true;
+            return true;
         }
         catch
         {

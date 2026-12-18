@@ -21,7 +21,7 @@ public static class PakeProtocol
     public const string AuthKeyDomain = "TETHER-PAIRING-JPAKE-v5-CNSA2-MLKEM1024-MLDSA87";
     private static readonly JPakePrimeOrderGroup Group = JPakePrimeOrderGroups.NIST_3072;
 
-    public static string ServerParticipantId(string hostFingerprint) => "TETHER-WINDOWS:" + hostFingerprint;
+    public static string ServerParticipantId(string hostFingerprint) => "TETHER-HOST:" + hostFingerprint;
     public static string PhoneParticipantId(string phoneFingerprint) => "TETHER-PHONE:" + phoneFingerprint;
 
     public static JPakeParticipant CreateParticipant(string participantId, string pin)

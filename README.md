@@ -160,10 +160,10 @@ This automated installation:
 
 ### Linux Integration
 
-- **Linux Communication Daemon (`Tether.LinuxDaemon`):** Production-ready background daemon built on .NET 10, supervised by systemd (`tether.service`) with baseline sandboxing (`ProtectSystem=full`, `ProtectHome=no`, `PrivateTmp=yes`). Linux trust and identity secrets require systemd-creds TPM 2.0 sealing; daemon startup performs a seal/unseal self-test and refuses to run without a usable TPM. Legacy host-file-sealed material is rewrapped under TPM during migration, and new production writes have no software-key fallback. The current unit retains writable home-directory access for file-transfer operations and privileged capabilities for supported device operations; review the shipped unit for the exact security boundary rather than assuming strict filesystem isolation or `NoNewPrivileges`.
+- **Linux Communication Daemon (`Tether.LinuxDaemon`):** Production background daemon built on .NET 10, supervised by systemd (`tether.service`) with hardened sandboxing (`ProtectSystem=strict`, `ProtectHome=no`, `NoNewPrivileges=true`, `RuntimeDirectory=tether`, restricted device/capability sets, `PrivateTmp=false` for X11 auth). Linux trust and identity secrets require systemd-creds TPM 2.0 sealing; daemon startup performs a seal/unseal self-test and refuses to run without a usable TPM. Legacy host-file-sealed material is rewrapped to T2LN under TPM during migration; the legacy sealing key is retired only after both identity and trust keys are verified T2LN, and new production writes have no software-key fallback. The unit retains writable home-directory access for file-transfer operations and the minimal capabilities required for device operations; review the shipped unit for the exact security boundary.
 - **Native PAM Authentication Module (`pam_tether.so`):** Native C PAM module interfacing with Linux Display Managers (GDM, SDDM, LightDM) and screen lockers. Communicates securely with daemon via `/run/tether/auth.sock` UNIX domain socket with `SO_PEERCRED` root UID identity verification.
 - **Synthetic Input Injection (`/dev/uinput`):** Native Linux kernel input subsystem integration via `LinuxUinputInjector`. Creates virtual mouse and keyboard devices for sub-millisecond cursor movement, scrolling, clicks, virtual keys, and Unicode characters without X11/Wayland protocol dependencies.
-- **Pseudoterminal Session Manager:** Multi-session streaming Linux pseudoterminal (`/dev/ptmx` / `runuser`) supporting bash, sh, zsh, and fish with device owner isolation, directory tracking, and built-in command security filters.
+- **Pseudoterminal Session Manager:** Multi-session streaming Linux PTY (`script` over `/dev/ptmx` under `runuser`) supporting bash, sh, zsh, and fish with device owner isolation, per-device quotas, allowlisted child environment, real foreground process-group interaction (Ctrl+C), directory tracking, and a best-effort command filter. The filter is not an authorization boundary; remote terminal access requires the `TERMINAL` capability and valid attestation.
 - **MPRIS2 & Notification Integration:** Remote media control via D-Bus MPRIS2 / playerctl (play/pause, skip, scrubbing, album art), plus active session desktop notifications via `notify-send`.
 - **Hardware & Laptop State Collector:** Audio volume and mute via PipeWire (`wpctl`) or ALSA (`amixer`), screen brightness via `/sys/class/backlight/`, battery metrics from `/sys/class/power_supply/`, session lock/unlock via `loginctl`, and desktop wallpaper detection for GNOME and KDE.
 - **Administration & Diagnostics Telemetry:** Real-time CPU, RAM, disk, network throughput, systemd unit control, DNF/APT package update counts, and CPU governor switching.
@@ -521,9 +521,9 @@ The Windows desktop interface provides IPC diagnostics, system audio and display
 
 | Platform | Target Version | Architecture | Technology |
 |---|---|---|---|
-| Linux | Fedora 40+, RHEL 9+, Ubuntu 22.04+, Debian 12+, Arch | x64 / ARM64 | .NET 10, C (PAM), systemd, uinput, PipeWire, D-Bus |
+| Linux | Fedora 40+, RHEL 9+, Ubuntu 24.04+, Debian 12+, Arch | x64 / ARM64 | .NET 10, C (PAM), systemd, uinput, PipeWire, D-Bus |
 | Windows | Windows 10 / 11 | x64 | .NET 10, C++, Win32 APIs |
-| Android | Android 12 (API 31) and later | ARM64 / x86_64 | Kotlin, Jetpack Compose |
+| Android | Android 9 (API 28) and later | ARM64 / x86_64 | Kotlin, Jetpack Compose |
 
 ---
 
@@ -542,7 +542,7 @@ The Windows desktop interface provides IPC diagnostics, system audio and display
 - An active, verified backup login method on Windows (PIN, Password, or Windows Hello).
 
 ### Android Companion
-- Android device running Android 12+.
+- Android device running Android 9 (API 28)+.
 - Device lock screen configured (PIN, pattern, password, or biometrics).
 
 ### Network
@@ -564,7 +564,7 @@ tether devices
 # Emergency lock the Linux workstation immediately
 tether lock
 
-# Arm a 30-second mobile unlock grant for the active session user
+# Arm a 20-second mobile unlock grant for the active session user
 sudo tether unlock
 
 # Restart the background daemon service
@@ -594,7 +594,7 @@ tether logs -f
 All control traffic is encapsulated within TLS over direct TCP (37123). The Windows control channel requires TLS 1.3; TLS 1.2 is not accepted. File transfers operate over a dedicated HTTPS channel on TCP 37124 with short-lived tokens and certificate pinning. TLS certificate pinning still uses classical ECDSA P-256 transport certificates (`TetherIdentityKey_v3` on Android, `CN=Tether Windows Identity` on Windows). After TLS setup, the application handshake requires hybrid X25519 + ML-KEM-1024 key establishment; HKDF-SHA-512 derives session keys and AES-256-GCM protects application frames. Pairing/reconnect transcripts, biometric unlock identity proofs and file-transfer client proofs require ML-DSA-87 signatures. AES-256-GCM is not replaced by PQC: ML-KEM establishes symmetric keys and ML-DSA authenticates identities, while AES-256-GCM remains the appropriate bulk authenticated-encryption primitive. TLS certificate authentication remains classical ECDSA. Unlock now requires a StrongBox-backed ECDSA user-presence proof plus an ML-DSA-87 identity proof.
 
 ### 2. Hardware Keystore Binding
-Android identity, unlock, and AES-256 storage keys are provisioned with StrongBox explicitly required; key use verifies hardware security metadata (StrongBox security level on Android 12+, hardware-backed status on earlier supported versions). Devices without StrongBox provisioning fail closed. The Android app minimum SDK is 28. ML-KEM ephemeral secrets and ML-DSA signing seeds are processed in app memory. Windows/Linux keep the ML-DSA seed TPM-wrapped/sealed between operations and unseal temporary copies for each signature; Android wraps its seed with the StrongBox-backed storage key. Signing still occurs in application code, not inside the hardware module. Hardware attestation and server-side verification remain pending. Windows TPM-wrapped secret envelopes currently use classical RSA-OAEP, so PQ-safe Windows at-rest wrapping is also outstanding. The updater includes an ML-DSA-65 manifest verifier, but the production public-key pin and private-key custody/rotation are not yet provisioned; production releases still use the legacy ECDSA manifest signature.
+Android identity, unlock, and AES-256 storage keys are provisioned with StrongBox explicitly required; key use verifies hardware security metadata (StrongBox security level on Android 12+, hardware-backed status on earlier supported versions). Devices without StrongBox provisioning fail closed. The Android app minimum SDK is 28. ML-KEM ephemeral secrets and ML-DSA signing seeds are processed in app memory. Windows/Linux keep the ML-DSA seed TPM-wrapped/sealed between operations and unseal temporary copies for each signature; Android wraps its seed with the StrongBox-backed storage key. Signing still occurs in application code, not inside the hardware module. Android Key Attestation and server-side chain verification are implemented (hardware validation on real StrongBox devices remains release-gate work). Windows TPM-wrapped secret envelopes currently use classical RSA-OAEP, so PQ-safe Windows at-rest wrapping is also outstanding. The updater includes an ML-DSA-65 manifest verifier, but the production public-key pin and private-key custody/rotation are not yet provisioned; production releases still use the legacy ECDSA manifest signature.
 
 ### 3. Replay Protection & Freshness
 Control-channel state-changing commands use monotonically increasing request IDs, timestamp freshness checks, and one-use cryptographic challenges. Unlock challenges are bounded globally and per paired device; consumed and expired challenge nonces are cleared from memory.
@@ -623,7 +623,7 @@ There is no weighted trust score or partial-credit threshold. Any failed or unav
 
 ### 6. Windows Security Audit Trail
 
-When `TetherCommService` runs as a Windows service, sanitized security events are written to the Windows **Application** event log under source `TetherCommService`. Event IDs 6100–6104 cover pairing and trust changes, 6201–6203 cover unlock and authentication outcomes, and 6301–6302 cover panic lockdown transitions. Records contain bounded identifiers and reason codes only; they never contain passwords, PINs, bearer tokens, private keys, signatures, challenges, or raw protocol payloads.
+When `TetherCommService` runs as a Windows service, sanitized security events are written to the Windows **Application** event log under source `TetherCommService`. Event IDs 6100–6104 cover pairing and trust changes, 6201–6204 cover unlock and authentication outcomes, and 6301–6302 cover panic lockdown transitions. Records contain bounded identifiers and reason codes only; they never contain passwords, PINs, bearer tokens, private keys, signatures, challenges, or raw protocol payloads.
 
 The audit stream is observational telemetry only. Tether does not read log entries to make authorization decisions or store runtime state in the event log. Retention, access policy, and SIEM forwarding remain administrator-managed.
 

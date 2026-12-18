@@ -18,8 +18,8 @@ public static class TlsClientCertificateBinding
             return false;
         }
 
-        var now = DateTime.Now;
-        if (now < certificate.NotBefore.ToLocalTime() || now > certificate.NotAfter.ToLocalTime())
+        DateTime now = DateTime.UtcNow;
+        if (now < certificate.NotBefore.ToUniversalTime() || now > certificate.NotAfter.ToUniversalTime())
         {
             return false;
         }

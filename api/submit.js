@@ -40,7 +40,13 @@ function cleanStr(v, max = MAX_FIELD) {
 
 function mdEsc(s) {
   // Prevent Markdown/HTML injection into issue bodies: no leading headers/links forgery.
-  return String(s == null ? '' : s).replace(/^#/gm, '#​').replace(/</g, '&lt;');
+  return String(s == null ? '' : s)
+    .replace(/^#/gm, '#​')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
+    .replace(/\]\(/g, '\\]\\(');
 }
 
 function checkRate(ip) {
@@ -164,7 +170,14 @@ module.exports = async (req, res) => {
 
   const fields = body.fields && typeof body.fields === 'object' ? body.fields : {};
   const f = {};
-  for (const k of Object.keys(fields)) f[cleanStr(k, 40)] = cleanStr(fields[k]);
+  for (const k of Object.keys(fields)) {
+    const key = cleanStr(k, 40);
+    if (key === 'ack') {
+      f.ack = fields[k] === true;
+    } else {
+      f[key] = cleanStr(fields[k]);
+    }
+  }
 
   const email = cleanStr(body.contact_email, 200);
   const phone = cleanStr(body.contact_phone, 30);
@@ -177,7 +190,7 @@ module.exports = async (req, res) => {
     return json(res, 400, { ok: false, error: 'Invalid GitHub username format.' });
   }
 
-  const ref = `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const ref = `sub-${Date.now().toString(36)}-${require('crypto').randomBytes(4).toString('hex')}`;
   const contactsRepo = process.env.CONTACTS_REPO || 'tirthsaraiya29/tether-submissions';
 
   try {

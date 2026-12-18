@@ -55,7 +55,8 @@ public sealed record LinuxPairingCompletion(
     PakeRound1Wire? RetryRound1,
     string HostPqcSignatureBase64 = "",
     string ConsentStatus = "NONE",
-    string ConsentReason = "");
+    string ConsentReason = "",
+    TrustedPhoneRecord? PendingRecord = null);
 
 public sealed class LinuxPairingManager
 {
@@ -139,17 +140,6 @@ public sealed class LinuxPairingManager
         {
         CleanupExpired();
 
-        byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
-        byte[] phonePqcPublicKeyBytes = Convert.FromBase64String(phonePqcPublicKeyBase64);
-        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) ||
-            clientNonce is not { Length: 32 } ||
-            string.IsNullOrWhiteSpace(hybridX25519Pub) || string.IsNullOrWhiteSpace(hybridMlKem1024Ct))
-            throw new CryptographicException("Pairing requires a valid ML-DSA-87 identity and hybrid KEM transcript.");
-        serverNonce ??= RandomNumberGenerator.GetBytes(32);
-        if (serverNonce.Length != 32) throw new CryptographicException("Invalid server nonce length.");
-        string phoneFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
-            ?? throw new ArgumentException("Invalid phone public key base64.", nameof(phoneSpkiBase64));
-
         if (!string.Equals(pakeVersion, PakeProtocol.Version, StringComparison.Ordinal))
         {
             _logger.Warning($"LinuxPairingManager: Refusing insecure pairing downgrade (client PAKE='{pakeVersion}').");
@@ -166,6 +156,25 @@ public sealed class LinuxPairingManager
             };
             return (new PendingLinuxPairing(), denied, JsonSerializer.SerializeToUtf8Bytes(denied));
         }
+
+        byte[] phoneSpkiDer = Convert.FromBase64String(phoneSpkiBase64);
+        byte[] phonePqcPublicKeyBytes;
+        try
+        {
+            phonePqcPublicKeyBytes = Convert.FromBase64String(phonePqcPublicKeyBase64);
+        }
+        catch (FormatException)
+        {
+            throw new CryptographicException("Pairing requires a valid ML-DSA-87 identity and hybrid KEM transcript.");
+        }
+        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) ||
+            clientNonce is not { Length: 32 } ||
+            string.IsNullOrWhiteSpace(hybridX25519Pub) || string.IsNullOrWhiteSpace(hybridMlKem1024Ct))
+            throw new CryptographicException("Pairing requires a valid ML-DSA-87 identity and hybrid KEM transcript.");
+        serverNonce ??= RandomNumberGenerator.GetBytes(32);
+        if (serverNonce.Length != 32) throw new CryptographicException("Invalid server nonce length.");
+        string phoneFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpkiBase64)
+            ?? throw new ArgumentException("Invalid phone public key base64.", nameof(phoneSpkiBase64));
 
         int existingFromSamePhone = _pending.Values.Count(p =>
             string.Equals(p.PhoneFingerprint, phoneFingerprint, StringComparison.OrdinalIgnoreCase));
@@ -315,6 +324,12 @@ public sealed class LinuxPairingManager
                 return false;
             }
 
+            if (pending.ConsentInProgress)
+            {
+                reason = "Pairing consent is already in progress";
+                return false;
+            }
+
             if (pending.Pake == null || pending.ServerRound1 == null)
             {
                 reason = "Pairing PAKE state is unavailable";
@@ -457,6 +472,12 @@ public sealed class LinuxPairingManager
                 return Failure("Phone identity signature verification failed", 0);
             }
 
+            if (string.IsNullOrWhiteSpace(phonePqcSignatureBase64) || phonePqcSignatureBase64.Length > 8192)
+            {
+                CryptographicOperations.ZeroMemory(authKey);
+                RecordSourceFailure(pending.Source);
+                return Failure("Malformed or oversized phone ML-DSA-87 signature", Remaining(pending));
+            }
             byte[] pqcSignature;
             try { pqcSignature = Convert.FromBase64String(phonePqcSignatureBase64); }
             catch (FormatException)
@@ -508,13 +529,22 @@ public sealed class LinuxPairingManager
             }
             string[] capabilities = ResolveGrantedCapabilities(pending.RequestedCapabilities, approvedSensitive).ToArray();
 
-            _trustStore.AddOrUpdate(
-                deviceId: pending.PhoneFingerprint,
-                displayName: pending.DisplayName,
-                spkiBase64: pending.PhoneSpkiBase64,
-                capabilities: capabilities,
-                protocolVersion: "3.0",
-                pqcPublicKeyBase64: pending.PhonePqcPublicKeyBase64);
+            // Keep the pairing record strictly in-memory until attestation succeeds AND the
+            // phone acknowledges PAIRING_COMMIT_ACK. Never persist unattested trust here.
+            var pendingRecord = new TrustedPhoneRecord
+            {
+                DeviceId = pending.PhoneFingerprint,
+                DisplayName = pending.DisplayName,
+                PublicKeySpkiBase64 = pending.PhoneSpkiBase64,
+                PqcPublicKeyBase64 = pending.PhonePqcPublicKeyBase64,
+                Fingerprint = pending.PhoneFingerprint,
+                PairedAtUtc = DateTime.UtcNow,
+                LastSeenUtc = DateTime.UtcNow,
+                Capabilities = capabilities.ToList(),
+                ProtocolVersion = "3.0",
+                CapabilityConsentVersion = LinuxTrustStore.CurrentCapabilityConsentVersion,
+                TrustProfile = _trustStore.ExpectedTrustProfile
+            };
 
             byte[] hostProof = ComputeServerProof(authKey, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer);
             string hostProofBase64 = Convert.ToBase64String(hostProof);
@@ -524,8 +554,6 @@ public sealed class LinuxPairingManager
             CryptographicOperations.ZeroMemory(authKey);
 
             RemovePending(requestId);
-            _deviceManager.ReloadFromTrustStore();
-            _deviceManager.MarkConnected(pending.PhoneFingerprint);
 
             _eventBus.Publish(new TetherEvent
             {
@@ -552,7 +580,8 @@ public sealed class LinuxPairingManager
                 null,
                 hostPqcProofBase64,
                 consentStatus,
-                consentReason);
+                consentReason,
+                pendingRecord);
         }
     }
 
@@ -858,6 +887,10 @@ public sealed class LinuxPairingManager
 
     private void ShowSecurePairingPrompt(string phoneName, string pin)
     {
+        phoneName = new string((phoneName ?? "Unknown device")
+            .Where(c => !char.IsControl(c) && c != '\0').Take(64).ToArray());
+        if (string.IsNullOrWhiteSpace(phoneName)) phoneName = "Unknown device";
+
         // 1. Display strictly on the active console screen (per SECURITY.md pairing protocol mandate)
         try
         {
@@ -980,7 +1013,6 @@ public sealed class LinuxPairingManager
                             psiGui.ArgumentList.Add("env");
                             psiGui.ArgumentList.Add("LIBGL_ALWAYS_SOFTWARE=1");
                             psiGui.ArgumentList.Add("GSK_RENDERER=cairo");
-                            psiGui.ArgumentList.Add("GDK_DEBUG=gl-disable");
                             psiGui.ArgumentList.Add("NO_AT_BRIDGE=1");
                             psiGui.ArgumentList.Add($"XDG_RUNTIME_DIR={runtimeDir}");
                             psiGui.ArgumentList.Add($"DBUS_SESSION_BUS_ADDRESS={busAddr}");
@@ -999,21 +1031,25 @@ public sealed class LinuxPairingManager
                     else if (useKdialog)
                     {
                         temporaryPromptFile = Path.Combine(Path.GetTempPath(), $"tether-pairing-{Guid.NewGuid():N}.txt");
-                        using (var promptFile = new FileStream(
-                            temporaryPromptFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                        using (var writer = new StreamWriter(promptFile, new UTF8Encoding(false)))
+                        var promptOptions = new FileStreamOptions
                         {
+                            Mode = FileMode.CreateNew,
+                            Access = FileAccess.Write,
+                            Share = FileShare.None
+                        };
+                        if (OperatingSystem.IsLinux())
+                            promptOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                        using (var promptFile = new FileStream(temporaryPromptFile, promptOptions))
+                        {
+                            // Transfer ownership before writing any secret material so the file is
+                            // never world-readable and never readable by a different uid.
+                            if (OperatingSystem.IsLinux() && shouldDropPrivileges &&
+                                Chown(temporaryPromptFile, session.Uid, uint.MaxValue) != 0)
+                                throw new IOException("Could not transfer the protected pairing prompt to the active desktop user.");
+                            using var writer = new StreamWriter(promptFile, new UTF8Encoding(false));
                             writer.Write(body);
                             writer.Flush();
                             promptFile.Flush(flushToDisk: true);
-                        }
-
-                        if (OperatingSystem.IsLinux())
-                        {
-                            File.SetUnixFileMode(temporaryPromptFile,
-                                UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                            if (shouldDropPrivileges && Chown(temporaryPromptFile, session.Uid, uint.MaxValue) != 0)
-                                throw new IOException("Could not transfer the protected pairing prompt to the active desktop user.");
                         }
 
                         psiGui = new ProcessStartInfo
@@ -1054,7 +1090,6 @@ public sealed class LinuxPairingManager
                         {
                             psiGui.EnvironmentVariables["LIBGL_ALWAYS_SOFTWARE"] = "1";
                             psiGui.EnvironmentVariables["GSK_RENDERER"] = "cairo";
-                            psiGui.EnvironmentVariables["GDK_DEBUG"] = "gl-disable";
                             psiGui.EnvironmentVariables["NO_AT_BRIDGE"] = "1";
                         }
 

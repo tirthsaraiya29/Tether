@@ -523,7 +523,7 @@ class TetherPairingManager(
                 )
 
                 val serverRound1 = round1FromJson(JSONObject(serverRound1Json))
-                val expectedServerId = "TETHER-WINDOWS:" +
+                val expectedServerId = "TETHER-HOST:" +
                     securityEngine.computePublicKeyFingerprint(winEcPubKeyBytes)
                 if (serverRound1.participantId != expectedServerId) {
                     Log.e(TAG, "SECURITY ALERT: PAKE server participant id does not match the pairing identity.")

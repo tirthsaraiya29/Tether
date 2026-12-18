@@ -82,9 +82,13 @@ printf '%s\n' "${RUNTIME_ID}" > "${BUNDLE_DIR}/RUNTIME_ID"
 printf '%s\n' "${COMMIT_HASH}" > "${BUNDLE_DIR}/COMMIT_HASH"
 date -u +"%Y-%m-%dT%H:%M:%SZ" > "${BUNDLE_DIR}/BUILD_TIMESTAMP_UTC"
 cp -f "${SCRIPT_DIR}/install_dev.sh" "${SCRIPT_DIR}/uninstall.sh" "${SCRIPT_DIR}/lib_tether_linux.sh" "${BUNDLE_DIR}/"
-chmod +x "${BUNDLE_DIR}/install_dev.sh" "${BUNDLE_DIR}/uninstall.sh"
+cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/tether.service" "${BUNDLE_DIR}/tether.service"
+cp -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" "${BUNDLE_DIR}/tether-greeter"
+chmod +x "${BUNDLE_DIR}/install_dev.sh" "${BUNDLE_DIR}/uninstall.sh" "${BUNDLE_DIR}/tether-greeter"
+mkdir -p "${BUNDLE_DIR}/selinux"
+cp -a "${REPO_ROOT}/installer/linux/selinux/." "${BUNDLE_DIR}/selinux/"
 
-(cd "${BUNDLE_DIR}" && sha256sum BUILD_PROFILE RUNTIME_ID COMMIT_HASH daemon/Tether.LinuxDaemon cli/tetherctl pam_tether.so > SHA256SUMS)
+(cd "${BUNDLE_DIR}" && { find daemon cli selinux -type f; printf '%s\n' BUILD_PROFILE RUNTIME_ID COMMIT_HASH BUILD_TIMESTAMP_UTC install_dev.sh uninstall.sh lib_tether_linux.sh pam_tether.so tether.service tether-greeter; } | sort | xargs -d '\n' sha256sum > SHA256SUMS)
 
 echo "[4/4] Android Debug APK..."
 if [[ "${SKIP_ANDROID}" -eq 1 ]]; then

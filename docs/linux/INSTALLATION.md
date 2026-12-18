@@ -4,7 +4,7 @@
 
 - **Architectures:** x86_64 (`linux-x64`) and AArch64 (`linux-arm64`).
 - **Userspace:** glibc-based Linux distributions with systemd 250+ and PAM, including Fedora, RHEL/CentOS Stream 9+, Ubuntu 24.04+, Debian 12+, and Arch Linux. Stock Ubuntu 22.04 (systemd 249) is below the TPM2 systemd-creds requirement.
-- **Display servers:** X11; Wayland capture depends on a supported desktop capture utility being installed (GNOME Screenshot, Spectacle, or grim).
+- **Display servers:** X11; Wayland capture depends on a supported desktop capture utility being installed (GNOME Screenshot, Spectacle, or grim), runs at up to 5 FPS, and does not use an XDG Desktop Portal/PipeWire ScreenCast client.
 - **Display managers:** GDM, SDDM, and LightDM PAM stacks are configured when present.
 
 Alpine/musl, non-systemd distributions, other architectures, and non-listed display managers are not currently covered by the release bundles. Do not interpret “Linux” as every distribution/desktop combination.

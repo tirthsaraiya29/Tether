@@ -79,7 +79,6 @@ public static class LinuxApplicationManager
     private static LinuxInstalledApp? ParseDesktopFile(string path)
     {
         string? name = null;
-        string? exec = null;
         string? icon = null;
         bool noDisplay = false;
         bool isApplication = false;
@@ -102,10 +101,6 @@ public static class LinuxApplicationManager
             else if (line.StartsWith("Name=", StringComparison.OrdinalIgnoreCase) && name == null)
             {
                 name = line.Substring(5).Trim();
-            }
-            else if (line.StartsWith("Exec=", StringComparison.OrdinalIgnoreCase) && exec == null)
-            {
-                exec = line.Substring(5).Trim();
             }
             else if (line.StartsWith("Icon=", StringComparison.OrdinalIgnoreCase) && icon == null)
             {
@@ -137,26 +132,35 @@ public static class LinuxApplicationManager
         };
     }
 
+    private static readonly Regex SafeIconNamePattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.Compiled);
+
     private static string? ResolveIconBase64(string? iconName)
     {
         if (string.IsNullOrWhiteSpace(iconName)) return null;
+        string icon = iconName.Trim();
+        if (icon.Contains("..", StringComparison.Ordinal) || icon.Contains('/') || icon.Contains('\\')) return null;
+        if (!SafeIconNamePattern.IsMatch(icon)) return null;
 
+        var session = PlatformDetection.GetActiveSessionInfo();
         try
         {
-            // If already absolute path
-            if (File.Exists(iconName))
+            var candidates = new List<string> { $"/usr/share/pixmaps/{icon}.png" };
+            if (!string.IsNullOrEmpty(session.UserName))
             {
-                if (iconName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && new FileInfo(iconName).Length <= 200_000)
+                string? home = PlatformDetection.GetUserHomeDirectory(session.UserName);
+                if (!string.IsNullOrWhiteSpace(home))
                 {
-                    return Convert.ToBase64String(File.ReadAllBytes(iconName));
+                    candidates.Add(Path.Combine(home, ".local", "share", "icons", $"{icon}.png"));
                 }
             }
 
-            // Check /usr/share/pixmaps
-            string pixmapPath = $"/usr/share/pixmaps/{iconName}.png";
-            if (File.Exists(pixmapPath) && new FileInfo(pixmapPath).Length <= 200_000)
+            foreach (string candidate in candidates)
             {
-                return Convert.ToBase64String(File.ReadAllBytes(pixmapPath));
+                if (!SessionFileReader.TryNormalizeSafePath(candidate, out string safePath)) continue;
+                byte[]? data = SessionFileReader.ReadBoundedAsync(
+                    safePath, 200_000, session, null, requireImageMagic: false).GetAwaiter().GetResult();
+                if (SessionFileReader.HasPngMagic(data))
+                    return Convert.ToBase64String(data!);
             }
         }
         catch { }

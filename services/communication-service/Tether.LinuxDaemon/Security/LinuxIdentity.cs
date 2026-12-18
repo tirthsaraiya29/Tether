@@ -36,13 +36,103 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         byte[] seed = UnsealPqcSeed();
         try { _pqcPublicKey = MlDsa87Signature.GetPublicKey(seed); }
         finally { CryptographicOperations.ZeroMemory(seed); }
-        if (!_config.AllowSoftwareSealingForTests)
-        {
-            string legacySealingKey = Path.Combine(_config.DataDir, "secret-sealing.key");
-            try { if (File.Exists(legacySealingKey)) File.Delete(legacySealingKey); }
-            catch (Exception ex) { throw new IOException("Could not retire the migrated legacy Linux software-sealing key.", ex); }
-        }
         _logger.Info($"Tether Linux identity ready. Fingerprint={_fingerprint}");
+    }
+
+    /// <summary>
+    /// Retires the legacy software sealing key only after BOTH the identity and trust
+    /// key files have been verified to carry the T2LN (TPM2-sealed) format.
+    /// </summary>
+    public void RetireLegacySealingKeyIfMigrated()
+    {
+        if (_config.AllowSoftwareSealingForTests) return;
+        string legacySealingKey = Path.Combine(_config.DataDir, "secret-sealing.key");
+        if (!File.Exists(legacySealingKey)) return;
+
+        string identityKey = Path.Combine(_config.DataDir, "identity.key");
+        string trustKey = Path.Combine(_config.DataDir, BuildProfile.TrustKeyFileName);
+        if (!HasT2LnMagic(identityKey) || !HasT2LnMagic(trustKey))
+        {
+            _logger.Warning("LinuxIdentity: Legacy sealing key retained because identity/trust keys are not both T2LN-sealed yet.");
+            return;
+        }
+
+        try
+        {
+            byte[] rawIdentity = File.ReadAllBytes(identityKey);
+            byte[] rawTrust = File.ReadAllBytes(trustKey);
+            try
+            {
+                byte[] identityPwd = Tpm2LinuxSealer.UnsealSecret(rawIdentity, "tether-linux-identity");
+                CryptographicOperations.ZeroMemory(identityPwd);
+                byte[] trustMaster = Tpm2LinuxSealer.UnsealSecret(rawTrust, "tether-linux-trust");
+                CryptographicOperations.ZeroMemory(trustMaster);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(rawIdentity);
+                CryptographicOperations.ZeroMemory(rawTrust);
+            }
+            File.Delete(legacySealingKey);
+            _logger.Info("LinuxIdentity: Retired legacy software-sealing key after verified T2LN migration.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"LinuxIdentity: Legacy sealing key not retired; T2LN verification failed: {ex.Message}");
+        }
+    }
+
+    private static bool HasT2LnMagic(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return false;
+            var info = new FileInfo(path);
+            if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            using var stream = File.OpenRead(path);
+            Span<byte> magic = stackalloc byte[4];
+            return stream.Read(magic) == 4 && magic.SequenceEqual("T2LN"u8);
+        }
+        catch { return false; }
+    }
+
+    private static void WriteAtomicPrivateFile(string path, byte[] data)
+    {
+        string? directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory)) throw new IOException("Invalid identity storage path.");
+        Directory.CreateDirectory(directory);
+        if (File.Exists(path))
+        {
+            var existing = new FileInfo(path);
+            if (existing.LinkTarget != null || (existing.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Refusing to overwrite a symbolic link in identity storage.");
+        }
+
+        string tempPath = Path.Combine(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                Options = FileOptions.WriteThrough
+            };
+            if (OperatingSystem.IsLinux())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var stream = new FileStream(tempPath, options))
+            {
+                stream.Write(data);
+                stream.Flush(flushToDisk: true);
+            }
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(tempPath, path, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+        }
     }
 
     public X509Certificate2 Certificate => _certificate;
@@ -151,12 +241,18 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
 
         if (File.Exists(certPath))
         {
+            var certInfo = new FileInfo(certPath);
+            if (certInfo.LinkTarget != null || (certInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Identity certificate must not be a symbolic link.");
             try
             {
                 byte[]? pwdBytes = null;
                 string pwd = "";
                 if (File.Exists(keyFile))
                 {
+                    var keyInfo = new FileInfo(keyFile);
+                    if (keyInfo.LinkTarget != null || (keyInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidOperationException("Identity key must not be a symbolic link.");
                     byte[] rawKey = File.ReadAllBytes(keyFile);
                     try
                     {
@@ -164,7 +260,7 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
                         if (rawKey.AsSpan(0, Math.Min(4, rawKey.Length)).SequenceEqual("S3LN"u8))
                         {
                             byte[] rewrapped = Tpm2LinuxSealer.SealSecret(pwdBytes, "tether-linux-identity", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests);
-                            try { File.WriteAllBytes(keyFile, rewrapped); }
+                            try { WriteAtomicPrivateFile(keyFile, rewrapped); }
                             finally { CryptographicOperations.ZeroMemory(rewrapped); }
                         }
                         pwd = System.Text.Encoding.UTF8.GetString(pwdBytes);
@@ -182,11 +278,13 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
                     }
                 }
                 var cert = X509CertificateLoader.LoadPkcs12FromFile(certPath, pwd, X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
-                if (cert.HasPrivateKey && cert.NotAfter > DateTime.UtcNow.AddDays(30) && CanSign(cert))
+                if (!cert.HasPrivateKey || cert.NotAfter <= DateTime.UtcNow.AddDays(30) || !CanSign(cert))
                 {
-                    _logger.Info($"Loaded existing identity certificate from {certPath}");
-                    return cert;
+                    cert.Dispose();
+                    throw new CryptographicException("Existing identity certificate is expired, lacks a private key, or cannot sign. Automatic regeneration disabled to prevent invalidating paired mobile devices.");
                 }
+                _logger.Info($"Loaded existing identity certificate from {certPath}");
+                return cert;
             }
             catch (Exception ex)
             {
@@ -246,25 +344,17 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
 
         byte[] pfxBytes = generatedCert.Export(X509ContentType.Pfx, certPassword);
 
-        string tmpCert = certPath + ".tmp";
-        string tmpKey = keyFile + ".tmp";
-
-        File.WriteAllBytes(tmpCert, pfxBytes);
-        CryptographicOperations.ZeroMemory(pfxBytes);
-        File.WriteAllBytes(tmpKey, sealedPwd);
-
-        if (OperatingSystem.IsLinux())
+        try
         {
-            try
-            {
-                File.SetUnixFileMode(tmpCert, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                File.SetUnixFileMode(tmpKey, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-            catch { }
+            WriteAtomicPrivateFile(certPath, pfxBytes);
+            CryptographicOperations.ZeroMemory(pfxBytes);
+            WriteAtomicPrivateFile(keyFile, sealedPwd);
         }
-
-        File.Move(tmpCert, certPath, overwrite: true);
-        File.Move(tmpKey, keyFile, overwrite: true);
+        finally
+        {
+            CryptographicOperations.ZeroMemory(pfxBytes);
+            CryptographicOperations.ZeroMemory(sealedPwd);
+        }
 
         return X509CertificateLoader.LoadPkcs12FromFile(certPath, certPassword, X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
     }

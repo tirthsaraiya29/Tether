@@ -3,9 +3,15 @@
     <cloud-backup>
         <exclude domain="sharedpref" path="." />
         <exclude domain="database" path="." />
+        <exclude domain="file" path="laptop_wallpaper.jpg" />
+        <exclude domain="file" path="laptop_wallpaper.png" />
+        <exclude domain="file" path="." />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="." />
         <exclude domain="database" path="." />
+        <exclude domain="file" path="laptop_wallpaper.jpg" />
+        <exclude domain="file" path="laptop_wallpaper.png" />
+        <exclude domain="file" path="." />
     </device-transfer>
 </data-extraction-rules>

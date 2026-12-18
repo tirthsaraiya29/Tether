@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Makaretu.Dns;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
@@ -23,8 +24,12 @@ public sealed class LinuxMdnsAdvertiser : IDisposable
             Stop();
 
             _discovery = new ServiceDiscovery();
-            _profile = new ServiceProfile(InstanceName, ServiceBaseName, (ushort)port);
-            _profile.AddProperty("v", "2.0");
+            string shortId = string.IsNullOrWhiteSpace(id)
+                ? "host"
+                : new string(id.Where(char.IsLetterOrDigit).Take(8).ToArray());
+            string instanceName = $"{InstanceName}-{shortId}";
+            _profile = new ServiceProfile(instanceName, ServiceBaseName, (ushort)port);
+            _profile.AddProperty("v", "3.0");
             _profile.AddProperty("id", id);
             _profile.AddProperty("name", name);
             _profile.AddProperty("caps", caps);
@@ -36,7 +41,7 @@ public sealed class LinuxMdnsAdvertiser : IDisposable
             }
 
             _discovery.Advertise(_profile);
-            _logger.Info($"Linux mDNS advertised: {InstanceName}._{ServiceBaseName}._tcp.local on port {port} (id={id}, os=linux).");
+            _logger.Info($"Linux mDNS advertised: {instanceName}._{ServiceBaseName}._tcp.local on port {port} (id={id}, os=linux).");
         }
         catch (Exception ex)
         {

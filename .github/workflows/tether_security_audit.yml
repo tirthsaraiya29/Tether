@@ -27,7 +27,7 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write
+  actions: read
 
 jobs:
   security-audit:
@@ -38,7 +38,6 @@ jobs:
     env:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       AUDIT_REPO_TOKEN: ${{ secrets.AUDIT_REPO_TOKEN }}
-      TETHER_ADVISORY_TOKEN: ${{ secrets.TETHER_ADVISORY_TOKEN }}
 
       OPENROUTER_MODEL_ID: deepseek/deepseek-v4.1-flash-1017
 
@@ -92,8 +91,7 @@ jobs:
 
           for secret_name in \
             OPENROUTER_API_KEY \
-            AUDIT_REPO_TOKEN \
-            TETHER_ADVISORY_TOKEN
+            AUDIT_REPO_TOKEN
           do
             value="${!secret_name:-}"
 
@@ -228,8 +226,14 @@ jobs:
       - name: Validate GitHub advisory permissions
         id: advisory_preflight
         shell: bash
+        env:
+          TETHER_ADVISORY_TOKEN: ${{ secrets.TETHER_ADVISORY_TOKEN }}
         run: |
           set -euo pipefail
+          if [[ -z "${TETHER_ADVISORY_TOKEN:-}" ]]; then
+            echo "::error::Required secret TETHER_ADVISORY_TOKEN is missing."
+            exit 1
+          fi
 
           python .github/scripts/submit_advisories.py --preflight
 
@@ -380,7 +384,7 @@ jobs:
             echo "DeepSeek V4.1 Flash 1017 was not invoked. No inference tokens were requested."
           } >> "$REPORT_PATH"
 
-      - name: Install OpenCode
+      - name: Install OpenCode (pinned package, no remote shell script)
         if: github.event_name == 'schedule' || inputs.run_mode == 'audit'
         id: opencode_install
         shell: bash
@@ -388,12 +392,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          curl -fsSL https://opencode.ai/install | bash
-
-          if [[ -x "$HOME/.opencode/bin/opencode" ]]; then
-            echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.opencode/bin:$PATH"
-          fi
+          # Install a pinned npm package version with lifecycle scripts disabled.
+          # Never execute an unpinned remote shell script in a job holding secrets.
+          npm install --global --ignore-scripts opencode-ai@1.0.0
 
           if ! command -v opencode >/dev/null 2>&1; then
             echo "::error::OpenCode installation did not produce an executable."
@@ -642,15 +643,16 @@ jobs:
           fi
 
           if [[ -s "$STDERR_LOG" ]]; then
+            REDACTED_DIAG="$(python3 -c 'import os,sys; d=open(sys.argv[1],encoding="utf-8",errors="replace").read(); s=os.environ.get("OPENROUTER_API_KEY",""); print(d.replace(s,"[REDACTED]") if s else d)' "$STDERR_LOG")"
             echo "::group::OpenCode Diagnostics"
-            sed "s/${OPENROUTER_API_KEY}/[REDACTED]/g" "$STDERR_LOG"
+            printf '%s\n' "$REDACTED_DIAG"
             echo "::endgroup::"
             {
               echo ""
               echo "## OpenCode Diagnostics"
               echo ""
               echo '```text'
-              sed "s/${OPENROUTER_API_KEY}/[REDACTED]/g" "$STDERR_LOG"
+              printf '%s\n' "$REDACTED_DIAG"
               echo '```'
             } >> "$REPORT_PATH"
           fi
@@ -658,7 +660,8 @@ jobs:
           if [[ "$STATUS" -ne 0 ]]; then
             echo "::error::OpenCode/DeepSeek V4.1 Flash 1017 audit failed with exit code $STATUS."
             if [[ -s "$STDERR_LOG" ]]; then
-              echo "::error::OpenCode stderr summary: $(grep -i 'error' "$STDERR_LOG" | head -n 3 | sed "s/${OPENROUTER_API_KEY}/[REDACTED]/g")"
+              SUMMARY="$(grep -i 'error' "$STDERR_LOG" | head -n 3 | python3 -c 'import os,sys; d=sys.stdin.read(); s=os.environ.get("OPENROUTER_API_KEY",""); print(d.replace(s,"[REDACTED]") if s else d)')"
+              echo "::error::OpenCode stderr summary: $SUMMARY"
             fi
             exit "$STATUS"
           fi
@@ -691,6 +694,7 @@ jobs:
         shell: bash
         env:
           AUDIT_COMMIT_SHA: ${{ steps.baseline.outputs.target_sha }}
+          TETHER_ADVISORY_TOKEN: ${{ secrets.TETHER_ADVISORY_TOKEN }}
         run: |
           set -euo pipefail
 

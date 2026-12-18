@@ -53,6 +53,7 @@ public sealed class DaemonWorker : BackgroundService
 
         using var identity = new LinuxIdentity(_logger, config);
         var trustStore = new LinuxTrustStore(_logger, config);
+        identity.RetireLegacySealingKeyIfMigrated();
         var deviceManager = new LinuxDeviceManager(_logger, trustStore);
         var pairingManager = new LinuxPairingManager(_eventBus, _logger, identity, deviceManager, trustStore);
         var sessionManager = new LinuxSessionManager(_logger);
@@ -61,27 +62,53 @@ public sealed class DaemonWorker : BackgroundService
         using var inputInjector = new LinuxUinputInjector(_logger);
         using var terminalManager = new LinuxTerminalManager(_logger);
         var adminManager = new LinuxAdminManager(_logger);
+        LinuxPamAuthServer? pamServerRef = null;
         using var pamServer = new LinuxPamAuthServer(_logger, config)
         {
             PhoneConnectedProvider = () => sessionManager.GetAllSessions().Count > 0,
-            ConnectedDeviceNameProvider = () => sessionManager.GetAllSessions().FirstOrDefault()?.Device?.DisplayName ?? "",
-            ConnectedDeviceFingerprintProvider = () => sessionManager.GetAllSessions().FirstOrDefault()?.Device?.Fingerprint ?? "",
+            ConnectedDeviceNameProvider = () => sessionManager.GetAllSessions()
+                .Where(s => !s.HasPendingPairingCommit && s.Device != null)
+                .OrderByDescending(s => s.Device!.DisplayName)
+                .FirstOrDefault()?.Device?.DisplayName ?? "",
+            ConnectedDeviceFingerprintProvider = () => sessionManager.GetAllSessions()
+                .Where(s => !s.HasPendingPairingCommit && s.Device != null)
+                .OrderByDescending(s => s.Device!.Fingerprint)
+                .FirstOrDefault()?.Device?.Fingerprint ?? "",
             RequestPhoneAuthHandler = (user) =>
             {
-                var sessions = sessionManager.GetAllSessions();
-                if (sessions.Count > 0)
+                var unlockChallenge = new
                 {
-                    var unlockChallenge = new
-                    {
-                        type = "UNLOCK_CHALLENGE",
-                        targetUser = user,
-                        hostname = Environment.MachineName,
-                        timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                    };
-                    _ = sessionManager.BroadcastJsonAsync(unlockChallenge, CancellationToken.None);
-                }
+                    type = "UNLOCK_CHALLENGE",
+                    targetUser = user,
+                    hostname = Environment.MachineName,
+                    timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                };
+                _ = sessionManager.BroadcastToAuthorizedAsync(
+                    s => s.Device != null &&
+                         !s.HasPendingPairingCommit &&
+                         TetherCapabilities.HasExactCapability(s.Device.Capabilities, TetherCapabilities.Lock),
+                    unlockChallenge,
+                    CancellationToken.None);
+            },
+            ListDevicesProvider = () => trustStore.All()
+                .Select(d => new AdminDeviceInfo(d.DeviceId, d.DisplayName, d.Fingerprint, d.PairedAtUtc))
+                .ToList(),
+            UnpairDeviceHandler = target =>
+            {
+                var record = trustStore.All().FirstOrDefault(d =>
+                    string.Equals(d.DeviceId, target, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(d.Fingerprint, target, StringComparison.OrdinalIgnoreCase));
+                if (record == null) return null;
+                if (!trustStore.Remove(record.Fingerprint)) return null;
+
+                var removed = new AdminDeviceInfo(record.DeviceId, record.DisplayName, record.Fingerprint, record.PairedAtUtc);
+                sessionManager.RemoveSessionsForDevice(record.Fingerprint, "Device unpaired via tetherctl");
+                pamServerRef?.InvalidateDeviceGrants(record.Fingerprint);
+                deviceManager.ReloadFromTrustStore();
+                return removed;
             }
         };
+        pamServerRef = pamServer;
 
         var router = new LinuxPacketRouter(
             sessionManager,
@@ -149,7 +176,12 @@ public sealed class DaemonWorker : BackgroundService
                     await Task.Delay(3000, stoppingToken);
                     loopCount++;
 
-                    if (sessionManager.GetAllSessions().Count > 0)
+                    bool hasTelemetrySubscribers = sessionManager.GetAllSessions().Any(s =>
+                        s.Device != null &&
+                        !s.HasPendingPairingCommit &&
+                        TetherCapabilities.HasExactCapability(s.Device.Capabilities, TetherCapabilities.Media));
+
+                    if (hasTelemetrySubscribers)
                     {
                         var currentState = LinuxLaptopStateCollector.GetLaptopState(_logger);
 
@@ -191,6 +223,7 @@ public sealed class DaemonWorker : BackgroundService
             try { udpDiscovery.Stop(); } catch { }
             try { tcpServer.Stop(); } catch { }
             try { await fileTransferServer.StopAsync(CancellationToken.None); } catch { }
+            try { fileTransferServer.Dispose(); } catch { }
             try { pamServer.Stop(); } catch { }
             _logger.Info("DaemonWorker: Graceful shutdown complete.");
         }

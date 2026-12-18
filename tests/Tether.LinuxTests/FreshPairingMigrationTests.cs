@@ -75,6 +75,34 @@ public sealed class FreshPairingMigrationTests : IDisposable
         Assert.Equal("current-sealing-key", File.ReadAllText(Path.Combine(_config.DataDir, "secret-sealing.key")));
     }
 
+    [Fact]
+    public void FreshPairingMigration_ClearsDevelopmentTrustStoreWithProfileBinding()
+    {
+        var devTrust = new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config, "development");
+        using var identityKey = System.Security.Cryptography.ECDsa.Create(
+            System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        string spki = Convert.ToBase64String(identityKey.ExportSubjectPublicKeyInfo());
+        devTrust.AddOrUpdate("dev-phone", "Dev Phone", spki, new[] { "MEDIA" }, "3.0");
+        Assert.False(devTrust.IsEmpty);
+
+        FreshPairingMigration.Apply(_config, _logger);
+
+        var reloaded = new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config, "development");
+        Assert.True(reloaded.IsEmpty);
+    }
+
+    [Fact]
+    public void FreshPairingMigration_RejectsSymlinkedTrustFile()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        string target = Path.Combine(_testDir, "real-trust.json");
+        File.WriteAllText(target, "[]");
+        File.CreateSymbolicLink(Path.Combine(_testDir, "trust.json"), target);
+
+        Assert.Throws<IOException>(() => FreshPairingMigration.Apply(_config, _logger));
+        Assert.True(File.Exists(target));
+    }
+
     public void Dispose()
     {
         try { if (Directory.Exists(_testDir)) Directory.Delete(_testDir, recursive: true); } catch { }

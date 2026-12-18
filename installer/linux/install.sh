@@ -64,19 +64,24 @@ rollback_install() {
         echo "[ROLLBACK] Installation did not complete; restoring the previous Tether installation."
         systemctl stop tether.service >/dev/null 2>&1 || true
 
-        if [[ -d "${PREVIOUS_DAEMON}" ]]; then
-            rm -rf -- "${OPT_DIR}/daemon"
-            mv "${PREVIOUS_DAEMON}" "${OPT_DIR}/daemon"
+        if [[ -f "${BUILD_DIR}/opt-tether.had" && -d "${BUILD_DIR}/opt-tether.previous" ]]; then
+            rm -rf -- "${OPT_DIR}"
+            cp -a "${BUILD_DIR}/opt-tether.previous" "${OPT_DIR}"
         else
-            rm -rf -- "${OPT_DIR}/daemon"
-            rm -f -- "${BIN_DIR}/tether-daemon"
-        fi
-        if [[ -d "${PREVIOUS_CLI}" ]]; then
-            rm -rf -- "${OPT_DIR}/cli"
-            mv "${PREVIOUS_CLI}" "${OPT_DIR}/cli"
-        else
-            rm -rf -- "${OPT_DIR}/cli"
-            rm -f -- "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether"
+            if [[ -d "${PREVIOUS_DAEMON}" ]]; then
+                rm -rf -- "${OPT_DIR}/daemon"
+                mv "${PREVIOUS_DAEMON}" "${OPT_DIR}/daemon"
+            else
+                rm -rf -- "${OPT_DIR}/daemon"
+                rm -f -- "${BIN_DIR}/tether-daemon"
+            fi
+            if [[ -d "${PREVIOUS_CLI}" ]]; then
+                rm -rf -- "${OPT_DIR}/cli"
+                mv "${PREVIOUS_CLI}" "${OPT_DIR}/cli"
+            else
+                rm -rf -- "${OPT_DIR}/cli"
+                rm -f -- "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether"
+            fi
         fi
 
         if [[ -f "${BUILD_DIR}/pam_tether.previous.so" ]]; then
@@ -148,6 +153,12 @@ if [[ -n "${PREBUILT_DIR}" ]]; then
     cp -a "${PREBUILT_DIR}/daemon" "${BUILD_DIR}/daemon"
     cp -a "${PREBUILT_DIR}/cli" "${BUILD_DIR}/cli"
     install -m 0644 "${PREBUILT_DIR}/pam_tether.so" "${BUILD_DIR}/pam_tether.so"
+    [[ -f "${PREBUILT_DIR}/tether.service" ]] && cp -f "${PREBUILT_DIR}/tether.service" "${BUILD_DIR}/tether.service"
+    [[ -f "${PREBUILT_DIR}/tether-greeter" ]] && install -m 0755 "${PREBUILT_DIR}/tether-greeter" "${BUILD_DIR}/tether-greeter"
+    if [[ -d "${PREBUILT_DIR}/selinux" ]]; then
+        mkdir -p "${BUILD_DIR}/selinux"
+        cp -a "${PREBUILT_DIR}/selinux/." "${BUILD_DIR}/selinux/"
+    fi
 else
     dotnet publish "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj" \
         -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/daemon" --nologo -v q
@@ -165,23 +176,23 @@ fi
 [[ -x "${BUILD_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Daemon publish did not produce an executable apphost."; exit 1; }
 [[ -x "${BUILD_DIR}/cli/tetherctl" ]] || { echo "[ERROR] CLI publish did not produce an executable apphost."; exit 1; }
 [[ -s "${BUILD_DIR}/pam_tether.so" ]] || { echo "[ERROR] PAM module is missing from the build output."; exit 1; }
+# Ensure source builds also stage service, policy, and greeter assets.
+[[ -f "${BUILD_DIR}/tether.service" ]] || cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/tether.service" "${BUILD_DIR}/tether.service"
+if [[ ! -d "${BUILD_DIR}/selinux" && -d "${REPO_ROOT}/installer/linux/selinux" ]]; then
+    mkdir -p "${BUILD_DIR}/selinux"
+    cp -a "${REPO_ROOT}/installer/linux/selinux/." "${BUILD_DIR}/selinux/"
+fi
+[[ -f "${BUILD_DIR}/tether-greeter" ]] || cp -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" "${BUILD_DIR}/tether-greeter"
+chmod +x "${BUILD_DIR}/tether-greeter"
 if [[ "$("${BUILD_DIR}/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo unknown)" != "production" ]]; then
     echo "[ERROR] Refusing to install a non-production daemon via the production installer."; exit 1
 fi
 
-INSTALLED_PROFILE="$(tether_get_installed_profile)"
-if [[ "${INSTALLED_PROFILE}" == "development" ]]; then
-    echo "[INFO] Detected existing 'development' installation — performing clean transition to production..."
-    tether_cleanup_installation --purge-dev
+# Snapshot all mutable state BEFORE any destructive cleanup/transition.
+if [[ -d "${OPT_DIR}" ]]; then
+    cp -a "${OPT_DIR}" "${BUILD_DIR}/opt-tether.previous"
+    touch "${BUILD_DIR}/opt-tether.had"
 fi
-
-# Prepare complete replacement directories on the target filesystem before stopping
-# the service. Replacing directories instead of overlay-copying prevents stale vulnerable DLLs.
-rm -rf -- "${OPT_DIR}/daemon.next" "${OPT_DIR}/cli.next" "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
-cp -a "${BUILD_DIR}/daemon" "${OPT_DIR}/daemon.next"
-cp -a "${BUILD_DIR}/cli" "${OPT_DIR}/cli.next"
-
-# Snapshot files that the installer mutates so a failed service start can be rolled back.
 for pam_name in gdm-password sddm lightdm; do
     if [[ -f "/etc/pam.d/${pam_name}" ]]; then
         cp -a "/etc/pam.d/${pam_name}" "${PAM_STACK_BACKUP}/${pam_name}"
@@ -204,15 +215,29 @@ if [[ -f /etc/udev/rules.d/99-tether-uinput.rules ]]; then
 else
     touch "${BUILD_DIR}/udev.was-absent"
 fi
-
-# Preserve the prior enabled/active state for transactional rollback.
 if systemctl is-enabled --quiet tether.service; then
     SERVICE_WAS_ENABLED=1
 fi
+if systemctl is-active --quiet tether.service; then
+    SERVICE_WAS_ACTIVE=1
+fi
+
+INSTALLED_PROFILE="$(tether_get_installed_profile)"
+if [[ "${INSTALLED_PROFILE}" == "development" ]]; then
+    echo "[INFO] Detected existing 'development' installation — performing clean transition to production..."
+    tether_cleanup_installation --purge-dev
+fi
+
+# Prepare complete replacement directories on the target filesystem before stopping
+# the service. Replacing directories instead of overlay-copying prevents stale vulnerable DLLs.
+rm -rf -- "${OPT_DIR}/daemon.next" "${OPT_DIR}/cli.next" "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
+cp -a "${BUILD_DIR}/daemon" "${OPT_DIR}/daemon.next"
+cp -a "${BUILD_DIR}/cli" "${OPT_DIR}/cli.next"
+chown -R root:root "${OPT_DIR}/daemon.next" "${OPT_DIR}/cli.next"
+chmod -R go-w "${OPT_DIR}/daemon.next" "${OPT_DIR}/cli.next"
 
 # Stop only after every build and snapshot has succeeded.
 if systemctl is-active --quiet tether.service; then
-    SERVICE_WAS_ACTIVE=1
     systemctl stop tether.service
 fi
 
@@ -256,23 +281,24 @@ tether_configure_pam_service "lightdm"
 # Configure SELinux policy if SELinux is active
 if command -v semodule >/dev/null 2>&1 && command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
     echo "  Configuring SELinux policy for PAM unlock..."
-    if command -v checkmodule >/dev/null 2>&1 && command -v semodule_package >/dev/null 2>&1; then
-        SELINUX_TMP=$(mktemp -d /tmp/tether_selinux.XXXXXX)
-        checkmodule -M -m -o "${SELINUX_TMP}/tether_pam.mod" "${REPO_ROOT}/installer/linux/selinux/tether_pam.te" >/dev/null 2>&1 || true
-        if [[ -f "${SELINUX_TMP}/tether_pam.mod" ]]; then
-            semodule_package -o "${SELINUX_TMP}/tether_pam.pp" -m "${SELINUX_TMP}/tether_pam.mod" >/dev/null 2>&1 || true
-            if [[ -f "${SELINUX_TMP}/tether_pam.pp" ]]; then
-                semodule -i "${SELINUX_TMP}/tether_pam.pp" >/dev/null 2>&1 || true
-                echo "  SELinux tether_pam policy module loaded."
-            fi
-        fi
-        rm -rf "${SELINUX_TMP}"
+    command -v checkmodule >/dev/null 2>&1 && command -v semodule_package >/dev/null 2>&1 || {
+        echo "[ERROR] SELinux is active but checkmodule/semodule_package are unavailable." >&2; exit 1;
+    }
+    SELINUX_TMP=$(mktemp -d /tmp/tether_selinux.XXXXXX)
+    if ! checkmodule -M -m -o "${SELINUX_TMP}/tether_pam.mod" "${BUILD_DIR}/selinux/tether_pam.te"; then
+        rm -rf "${SELINUX_TMP}"; echo "[ERROR] Failed to compile SELinux policy." >&2; exit 1
+    fi
+    if [[ -f "${BUILD_DIR}/selinux/tether_pam.fc" ]]; then
+        semodule_package -o "${SELINUX_TMP}/tether_pam.pp" -m "${SELINUX_TMP}/tether_pam.mod" -f "${BUILD_DIR}/selinux/tether_pam.fc" || { rm -rf "${SELINUX_TMP}"; echo "[ERROR] Failed to package SELinux file contexts." >&2; exit 1; }
     else
-        echo "  [WARN] SELinux is active, but checkmodule/semodule_package are not installed; skipping custom policy compilation."
+        semodule_package -o "${SELINUX_TMP}/tether_pam.pp" -m "${SELINUX_TMP}/tether_pam.mod" || { rm -rf "${SELINUX_TMP}"; echo "[ERROR] Failed to package SELinux policy." >&2; exit 1; }
     fi
-    if command -v restorecon >/dev/null 2>&1; then
-        restorecon -RF "${OPT_DIR}" "${BIN_DIR}/tether-daemon" "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether" "${PAM_DIR}/pam_tether.so" "${DATA_DIR}" "${RUN_DIR}" >/dev/null 2>&1 || true
-    fi
+    semodule -i "${SELINUX_TMP}/tether_pam.pp" || { rm -rf "${SELINUX_TMP}"; echo "[ERROR] Failed to load SELinux policy." >&2; exit 1; }
+    rm -rf "${SELINUX_TMP}"
+    echo "  SELinux tether_pam policy module loaded."
+    command -v restorecon >/dev/null 2>&1 && {
+        restorecon -RF "${OPT_DIR}" "${BIN_DIR}/tether-daemon" "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether" "${PAM_DIR}/pam_tether.so" "${DATA_DIR}" "${RUN_DIR}" || { echo "[ERROR] restorecon failed." >&2; exit 1; }
+    }
 fi
 
 echo "[5/7] Configuring dedicated udev rules for synthetic input..."
@@ -284,7 +310,7 @@ udevadm trigger --name-match=uinput >/dev/null 2>&1 || true
 
 
 echo "[6/7] Installing systemd service..."
-cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/tether.service" /etc/systemd/system/tether.service
+cp -f "${BUILD_DIR}/tether.service" /etc/systemd/system/tether.service
 
 systemctl daemon-reload
 systemctl enable --now tether.service
@@ -298,15 +324,15 @@ for attempt in {1..10}; do
     fi
     sleep 1
 done
+sleep 3
 systemctl is-active --quiet tether.service || {
-    echo "[ERROR] Tether daemon did not become active; rolling back."
+    echo "[ERROR] Tether daemon did not remain active through stabilization; rolling back."
     exit 1
 }
 
 # Install tether-greeter visual login helper
-if [[ -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" ]]; then
-    cp -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" "${BIN_DIR}/tether-greeter"
-    chmod 0755 "${BIN_DIR}/tether-greeter"
+if [[ -f "${BUILD_DIR}/tether-greeter" ]]; then
+    install -o root -g root -m 0755 "${BUILD_DIR}/tether-greeter" "${BIN_DIR}/tether-greeter"
     mkdir -p /usr/share/applications
     cat << 'EOF' > /usr/share/applications/tether-greeter.desktop
 [Desktop Entry]

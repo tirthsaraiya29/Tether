@@ -51,6 +51,52 @@ public sealed class LinuxTrustStore
     private readonly Dictionary<string, TrustedPhoneRecord> _byFingerprint = new(StringComparer.OrdinalIgnoreCase);
     private bool _loadFailed = false;
 
+    private byte[] GetTrustAad() => Encoding.UTF8.GetBytes("Tether_Linux_TrustStore_v2:" + _expectedTrustProfile);
+
+    private static TrustedPhoneRecord CloneRecord(TrustedPhoneRecord record) => record with
+    {
+        Capabilities = (record.Capabilities ?? new List<string>()).ToList()
+    };
+
+    private static void EnsureNotSymlink(string path)
+    {
+        if (!File.Exists(path)) return;
+        var info = new FileInfo(path);
+        if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Trust store file must not be a symbolic link or reparse point.");
+    }
+
+    private static void WriteAtomicPrivateFile(string path, byte[] data)
+    {
+        string? directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory)) throw new IOException("Invalid trust store path.");
+        string tmpPath = Path.Combine(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                Options = FileOptions.WriteThrough
+            };
+            if (OperatingSystem.IsLinux())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var stream = new FileStream(tmpPath, options))
+            {
+                stream.Write(data);
+                stream.Flush(flushToDisk: true);
+            }
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(tmpPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(tmpPath, path, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+        }
+    }
+
     public LinuxTrustStore(ITetherLogger logger, LinuxDaemonConfig config, string? expectedTrustProfile = null)
     {
         _logger = logger;
@@ -77,12 +123,12 @@ public sealed class LinuxTrustStore
 
     public IReadOnlyCollection<TrustedPhoneRecord> All()
     {
-        lock (_gate) return _byFingerprint.Values.ToArray();
+        lock (_gate) return _byFingerprint.Values.Select(CloneRecord).ToArray();
     }
 
     public TrustedPhoneRecord? FindByFingerprint(string fingerprint)
     {
-        lock (_gate) return _byFingerprint.TryGetValue(fingerprint, out var d) ? d : null;
+        lock (_gate) return _byFingerprint.TryGetValue(fingerprint, out var d) ? CloneRecord(d) : null;
     }
 
     public TrustedPhoneRecord? FindBySpkiBase64(string spkiBase64)
@@ -130,7 +176,7 @@ public sealed class LinuxTrustStore
 
         Save();
         _logger.Info($"Linux trust store: pinned phone {fingerprint} ('{displayName}').");
-        return entry;
+        return CloneRecord(entry);
     }
 
     /// <summary>Stores the separately biometric-gated unlock key for a paired phone.</summary>
@@ -217,24 +263,42 @@ public sealed class LinuxTrustStore
 
     public void Clear()
     {
-        lock (_gate) _byFingerprint.Clear();
-
-        // An explicit user-requested trust reset rotates the trust master key so
-        // previously captured trust ciphertext cannot be restored with the old key.
-        foreach (string file in new[] { _dataFile, _dataFile + ".bak", _keyFile, _keyFile + ".tmp" })
+        lock (_gate)
         {
-            if (File.Exists(file))
-                File.Delete(file);
-        }
+            _byFingerprint.Clear();
+            var snapshot = new Dictionary<string, byte[]>();
+            foreach (string file in new[] { _dataFile, _dataFile + ".bak", _keyFile })
+            {
+                if (File.Exists(file)) snapshot[file] = File.ReadAllBytes(file);
+            }
 
-        foreach (string tempFile in Directory.EnumerateFiles(
-            _config.DataDir,
-            Path.GetFileName(_dataFile) + ".*.tmp"))
-        {
-            File.Delete(tempFile);
-        }
+            try
+            {
+                foreach (string file in new[] { _dataFile, _dataFile + ".bak", _keyFile, _keyFile + ".tmp" })
+                {
+                    if (File.Exists(file)) File.Delete(file);
+                }
+                foreach (string tempFile in Directory.EnumerateFiles(
+                    _config.DataDir,
+                    Path.GetFileName(_dataFile) + ".*.tmp"))
+                {
+                    File.Delete(tempFile);
+                }
 
-        Save();
+                Save();
+            }
+            catch
+            {
+                // Restore prior trust material if the reset could not be persisted.
+                foreach (var kvp in snapshot)
+                {
+                    try { WriteAtomicPrivateFile(kvp.Key, kvp.Value); } catch { }
+                }
+                foreach (var kvp in snapshot) CryptographicOperations.ZeroMemory(kvp.Value);
+                throw;
+            }
+            foreach (var kvp in snapshot) CryptographicOperations.ZeroMemory(kvp.Value);
+        }
 
         if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
             throw new IOException("Linux trust store reset could not be persisted completely.");
@@ -286,13 +350,27 @@ public sealed class LinuxTrustStore
     {
         if (File.Exists(_keyFile))
         {
+            EnsureNotSymlink(_keyFile);
             try
             {
                 byte[] rawBlob = File.ReadAllBytes(_keyFile);
                 byte[] existingKey;
+                bool wasLegacySoftware = rawBlob.Length >= 4 && rawBlob.AsSpan(0, 4).SequenceEqual("S3LN"u8);
                 try
                 {
                     existingKey = Tpm2LinuxSealer.UnsealSecret(rawBlob, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests, allowLegacySoftwareUnseal: true);
+                    if (wasLegacySoftware && !_config.AllowSoftwareSealingForTests)
+                    {
+                        byte[] resealed = Tpm2LinuxSealer.SealSecret(
+                            existingKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"), false);
+                        try
+                        {
+                            if (!resealed.AsSpan(0, 4).SequenceEqual("T2LN"u8))
+                                throw new CryptographicException("Legacy trust key did not re-seal to T2LN format.");
+                            WriteAtomicPrivateFile(_keyFile, resealed);
+                        }
+                        finally { CryptographicOperations.ZeroMemory(resealed); }
+                    }
                 }
                 finally
                 {
@@ -316,28 +394,14 @@ public sealed class LinuxTrustStore
         byte[] freshKey = RandomNumberGenerator.GetBytes(32);
         try
         {
-            string tmpKeyFile = _keyFile + ".tmp";
             byte[] sealedKey = Tpm2LinuxSealer.SealSecret(freshKey, "tether-linux-trust", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests);
-            File.WriteAllBytes(tmpKeyFile, sealedKey);
-
-            if (OperatingSystem.IsLinux())
+            try
             {
-                try
-                {
-                    File.SetUnixFileMode(tmpKeyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                }
-                catch { }
+                WriteAtomicPrivateFile(_keyFile, sealedKey);
             }
-
-            File.Move(tmpKeyFile, _keyFile, overwrite: true);
-
-            if (OperatingSystem.IsLinux())
+            finally
             {
-                try
-                {
-                    File.SetUnixFileMode(_keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                }
-                catch { }
+                CryptographicOperations.ZeroMemory(sealedKey);
             }
         }
         catch (Exception ex)
@@ -390,8 +454,13 @@ public sealed class LinuxTrustStore
 
             try
             {
+                EnsureNotSymlink(_dataFile);
                 byte[] raw = File.ReadAllBytes(_dataFile);
-                if (raw.Length == 0) return;
+                if (raw.Length == 0)
+                {
+                    _loadFailed = true;
+                    throw new CryptographicException("Trust store file is empty or truncated; refusing to treat it as an empty store.");
+                }
 
                 string? json = null;
                 bool needsMigration = false;
@@ -404,16 +473,27 @@ public sealed class LinuxTrustStore
                 var cipher = raw.AsSpan(32);
                 var plain = new byte[cipher.Length];
                 byte[] v2Key = GetV2EncryptionKey();
+                byte[] aad = GetTrustAad();
                 try
                 {
                     using var aes = new AesGcm(v2Key, 16);
-                    aes.Decrypt(nonce, cipher, tag, plain);
+                    try
+                    {
+                        aes.Decrypt(nonce, cipher, tag, plain, aad);
+                    }
+                    catch (CryptographicException)
+                    {
+                        // Legacy stores written before AAD binding are migrated on read.
+                        aes.Decrypt(nonce, cipher, tag, plain);
+                        needsMigration = true;
+                    }
                     json = Encoding.UTF8.GetString(plain);
                 }
                 finally
                 {
                     CryptographicOperations.ZeroMemory(v2Key);
                     CryptographicOperations.ZeroMemory(plain);
+                    CryptographicOperations.ZeroMemory(aad);
                 }
 
                 if (!string.IsNullOrEmpty(json))
@@ -435,16 +515,12 @@ public sealed class LinuxTrustStore
                             }
 
                             // Enforce strict development vs production trust isolation.
-                            bool isDevStore = string.Equals(_expectedTrustProfile, "development", StringComparison.Ordinal);
                             if (string.IsNullOrWhiteSpace(record.TrustProfile))
                             {
-                                if (isDevStore)
-                                {
-                                    _logger.Warning($"Linux trust store: rejected untagged/production device record '{record.DisplayName}' in development trust store.");
-                                    continue;
-                                }
+                                _logger.Warning($"Linux trust store: rejected untagged device record '{record.DisplayName}'.");
+                                continue;
                             }
-                            else if (!string.Equals(record.TrustProfile, _expectedTrustProfile, StringComparison.OrdinalIgnoreCase))
+                            if (!string.Equals(record.TrustProfile, _expectedTrustProfile, StringComparison.OrdinalIgnoreCase))
                             {
                                 _logger.Warning($"Linux trust store: rejected device record '{record.DisplayName}' with mismatched trustProfile '{record.TrustProfile}' (expected '{_expectedTrustProfile}').");
                                 continue;
@@ -503,20 +579,23 @@ public sealed class LinuxTrustStore
                 var list = _byFingerprint.Values.ToList();
                 byte[] plainBytes = JsonSerializer.SerializeToUtf8Bytes(list, new JsonSerializerOptions { WriteIndented = false });
 
+                EnsureNotSymlink(_dataFile);
                 byte[] key = GetV2EncryptionKey();
                 byte[] nonce = RandomNumberGenerator.GetBytes(12);
                 byte[] tag = new byte[16];
                 byte[] cipher = new byte[plainBytes.Length];
+                byte[] aad = GetTrustAad();
 
                 try
                 {
                     using var aes = new AesGcm(key, 16);
-                    aes.Encrypt(nonce, plainBytes, cipher, tag);
+                    aes.Encrypt(nonce, plainBytes, cipher, tag, aad);
                 }
                 finally
                 {
                     CryptographicOperations.ZeroMemory(key);
                     CryptographicOperations.ZeroMemory(plainBytes);
+                    CryptographicOperations.ZeroMemory(aad);
                 }
 
                 byte[] result = new byte[4 + 12 + 16 + cipher.Length];
@@ -525,22 +604,8 @@ public sealed class LinuxTrustStore
                 Buffer.BlockCopy(tag, 0, result, 16, 16);
                 Buffer.BlockCopy(cipher, 0, result, 32, cipher.Length);
 
-                tmpFile = _dataFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllBytes(tmpFile, result);
-
-                if (OperatingSystem.IsLinux())
-                {
-                    try
-                    {
-                        File.SetUnixFileMode(tmpFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                    }
-                    catch { }
-                }
-
-                // Trust snapshots are security state, not recoverable user data. Do not
-                // retain an older copy that could restore a revoked device identity.
-                File.Move(tmpFile, _dataFile, overwrite: true);
-                tmpFile = null;
+                WriteAtomicPrivateFile(_dataFile, result);
+                CryptographicOperations.ZeroMemory(result);
             }
             catch (Exception ex)
             {

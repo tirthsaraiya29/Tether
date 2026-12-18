@@ -10,9 +10,8 @@
     <TieredPGO>true</TieredPGO>
   </PropertyGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\..\shared\Tether.Shared\Tether.Shared.csproj" />
-    <ProjectReference Include="..\..\services\communication-service\Tether.LinuxDaemon\Tether.LinuxDaemon.csproj" />
-  </ItemGroup>
+  <PropertyGroup Condition="'$(TetherDevBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);TETHER_DEV_BUILD</DefineConstants>
+  </PropertyGroup>
 
 </Project>

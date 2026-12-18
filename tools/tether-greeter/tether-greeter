@@ -10,42 +10,54 @@ import sys
 import json
 import socket
 import struct
-import time
 import argparse
+import pwd
+import threading
 
 SOCKET_PATH = "/run/tether/auth.sock"
 POLL_INTERVAL_MS = 1500
+MAX_RESPONSE_BYTES = 16384
+
+def current_username():
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except Exception:
+        return "tether-user"
 
 def query_daemon_status(username=None, socket_path=SOCKET_PATH, timeout=2.0):
     if not os.path.exists(socket_path):
         return {"status": "OFFLINE", "daemonRunning": False, "phoneConnected": False}
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(timeout)
-        s.connect(socket_path)
-        payload = {"action": "STATUS_REQUEST"}
-        if username:
-            payload["user"] = username
-        req = json.dumps(payload).encode("utf-8")
-        s.sendall(struct.pack(">I", len(req)) + req)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(socket_path)
+            payload = {"action": "STATUS_REQUEST"}
+            if username:
+                payload["user"] = username
+            req = json.dumps(payload).encode("utf-8")
+            s.sendall(struct.pack(">I", len(req)) + req)
 
-        len_data = s.recv(4)
-        if len(len_data) < 4:
-            s.close()
-            return {"status": "ERROR", "daemonRunning": True, "phoneConnected": False}
-        resp_len = struct.unpack(">I", len_data)[0]
-        if resp_len > 16384:
-            s.close()
-            return {"status": "ERROR", "daemonRunning": True, "phoneConnected": False}
+            len_data = b""
+            while len(len_data) < 4:
+                chunk = s.recv(4 - len(len_data))
+                if not chunk:
+                    break
+                len_data += chunk
+            if len(len_data) < 4:
+                return {"status": "ERROR", "daemonRunning": True, "phoneConnected": False}
+            resp_len = struct.unpack(">I", len_data)[0]
+            if resp_len <= 0 or resp_len > MAX_RESPONSE_BYTES:
+                return {"status": "ERROR", "daemonRunning": True, "phoneConnected": False, "error": "oversized response"}
 
-        body = b""
-        while len(body) < resp_len:
-            chunk = s.recv(min(4096, resp_len - len(body)))
-            if not chunk:
-                break
-            body += chunk
-        s.close()
-        return json.loads(body.decode("utf-8"))
+            body = b""
+            while len(body) < resp_len:
+                chunk = s.recv(min(4096, resp_len - len(body)))
+                if not chunk:
+                    break
+                body += chunk
+            if len(body) != resp_len:
+                return {"status": "ERROR", "daemonRunning": True, "phoneConnected": False, "error": "truncated response"}
+            return json.loads(body.decode("utf-8"))
     except Exception as e:
         return {"status": "ERROR", "daemonRunning": False, "phoneConnected": False, "error": str(e)}
 
@@ -53,37 +65,44 @@ def send_daemon_action(action, payload=None, socket_path=SOCKET_PATH, timeout=3.
     if not os.path.exists(socket_path):
         return {"status": "OFFLINE", "error": "Daemon socket not found"}
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(timeout)
-        s.connect(socket_path)
-        req_data = {"action": action}
-        if payload:
-            req_data.update(payload)
-        req_bytes = json.dumps(req_data).encode("utf-8")
-        s.sendall(struct.pack(">I", len(req_bytes)) + req_bytes)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(socket_path)
+            req_data = {"action": action}
+            if payload:
+                req_data.update(payload)
+            req_bytes = json.dumps(req_data).encode("utf-8")
+            s.sendall(struct.pack(">I", len(req_bytes)) + req_bytes)
 
-        len_data = s.recv(4)
-        if len(len_data) < 4:
-            s.close()
-            return {"status": "ERROR"}
-        resp_len = struct.unpack(">I", len_data)[0]
-        body = b""
-        while len(body) < resp_len:
-            chunk = s.recv(min(4096, resp_len - len(body)))
-            if not chunk:
-                break
-            body += chunk
-        s.close()
-        return json.loads(body.decode("utf-8"))
+            len_data = b""
+            while len(len_data) < 4:
+                chunk = s.recv(4 - len(len_data))
+                if not chunk:
+                    break
+                len_data += chunk
+            if len(len_data) < 4:
+                return {"status": "ERROR"}
+            resp_len = struct.unpack(">I", len_data)[0]
+            if resp_len <= 0 or resp_len > MAX_RESPONSE_BYTES:
+                return {"status": "ERROR", "error": "oversized response"}
+            body = b""
+            while len(body) < resp_len:
+                chunk = s.recv(min(4096, resp_len - len(body)))
+                if not chunk:
+                    break
+                body += chunk
+            if len(body) != resp_len:
+                return {"status": "ERROR", "error": "truncated response"}
+            return json.loads(body.decode("utf-8"))
     except Exception as e:
         return {"status": "ERROR", "error": str(e)}
 
 def run_cli_greeter():
-    user = os.environ.get("USER", "current-user")
+    user = current_username()
     print("\n" + "=" * 55)
     print("           TETHER LINUX LOGIN & GREETER TILE")
     print("=" * 55)
-    st = query_daemon_status()
+    st = query_daemon_status(user)
     daemon_running = st.get("daemonRunning", False)
     phone_connected = st.get("phoneConnected", False)
     dev_name = st.get("connectedDeviceName", "") or "No paired device connected"
@@ -95,10 +114,42 @@ def run_cli_greeter():
     print(f" Unlock Status:      {'ARMED (Tap Unlock on Phone)' if grant_active else ('STANDBY' if phone_connected else 'UNAVAILABLE')}")
     print("-" * 55)
     print(" Controls:")
-    print("  [U] Arm Mobile Unlock Grant (valid 30s)")
+    print("  [U] Arm Mobile Unlock Grant (valid 20s)")
     print("  [R] Restart Tether Service")
     print("  [F] Switch to Native Password Fallback")
-    print("=" * 55 + "\n")
+    print("  [Q] Quit")
+    print("=" * 55)
+
+    while True:
+        try:
+            choice = input("tether-greeter> ").strip().lower()
+        except EOFError:
+            break
+        if choice in ("q", "quit", "exit"):
+            return 0 if daemon_running else 1
+        if choice == "u":
+            res = send_daemon_action("REQUEST_PHONE_AUTH", {"user": user})
+            status = res.get("status", "ERROR")
+            if status == "PROMPTED":
+                print("Unlock request sent to phone.")
+            else:
+                print(f"Unlock request failed: {res.get('reason', status)}")
+                return 1
+        elif choice == "r":
+            res = send_daemon_action("RESTART_REQUEST")
+            if res.get("status") != "RESTARTING":
+                print(f"Restart failed: {res.get('status', 'ERROR')}")
+                return 1
+            print("Restart requested.")
+            return 0
+        elif choice == "f":
+            print("Native password fallback selected.")
+            return 0
+        elif choice == "":
+            continue
+        else:
+            print("Unknown option.")
+    return 0 if daemon_running else 1
 
 def run_gui_greeter():
     import gi
@@ -112,7 +163,7 @@ def run_gui_greeter():
             self.set_default_size(440, 560)
             self.set_resizable(False)
 
-            self.user = os.environ.get("USER", "tether-user")
+            self.user = current_username()
 
             # Outer box
             main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
@@ -188,7 +239,13 @@ def run_gui_greeter():
             GLib.timeout_add(POLL_INTERVAL_MS, self.poll_status)
 
         def poll_status(self):
-            st = query_daemon_status(self.user)
+            def worker():
+                st = query_daemon_status(self.user)
+                GLib.idle_add(self.apply_status, st)
+            threading.Thread(target=worker, daemon=True).start()
+            return True
+
+        def apply_status(self, st):
             daemon_running = st.get("daemonRunning", False)
             phone_connected = st.get("phoneConnected", False)
             dev_name = st.get("connectedDeviceName", "") or "No phone connected"
@@ -222,12 +279,16 @@ def run_gui_greeter():
                 self.message_label.set_text("Phone is disconnected or out of range.\nUse local password fallback or connect phone to Wi-Fi.")
                 self.btn_unlock.set_label("Prompt Phone Unlock")
                 self.btn_unlock.set_sensitive(False)
-
-            return True
+            return False
 
         def on_prompt_unlock_clicked(self, widget):
             self.message_label.set_text("Sending unlock prompt to your phone...")
-            res = send_daemon_action("REQUEST_PHONE_AUTH", {"user": self.user, "deviceId": "greeter-ui"})
+            def worker():
+                res = send_daemon_action("REQUEST_PHONE_AUTH", {"user": self.user})
+                GLib.idle_add(self.apply_prompt_result, res)
+            threading.Thread(target=worker, daemon=True).start()
+
+        def apply_prompt_result(self, res):
             if res.get("status") == "PROMPTED":
                 self.message_label.set_text("Unlock request sent to phone!\nOpen Tether and tap 'Unlock PC'.")
                 self.btn_unlock.set_label("Waiting for Phone Approval...")
@@ -236,13 +297,21 @@ def run_gui_greeter():
                 self.message_label.set_text("Phone is not connected.\nConnect phone to Wi-Fi or use password fallback.")
             else:
                 self.message_label.set_text(f"Unlock request failed: {res.get('reason', 'Unknown error')}")
-            self.poll_status()
+            return False
 
         def on_restart_clicked(self, widget):
             self.message_label.set_text("Restarting Tether background service...")
             self.btn_restart.set_sensitive(False)
-            res = send_daemon_action("RESTART_REQUEST")
-            GLib.timeout_add(3000, lambda: self.btn_restart.set_sensitive(True))
+            def worker():
+                res = send_daemon_action("RESTART_REQUEST")
+                GLib.idle_add(self.apply_restart_result, res)
+            threading.Thread(target=worker, daemon=True).start()
+
+        def apply_restart_result(self, res):
+            if res.get("status") != "RESTARTING":
+                self.message_label.set_text(f"Restart failed: {res.get('status', 'Unknown error')}")
+            self.btn_restart.set_sensitive(True)
+            return False
 
         def on_fallback_clicked(self, widget):
             self.message_label.set_text("Switching to native password fallback...\nPress Enter or Escape to type your local password.")
@@ -272,25 +341,23 @@ def main():
     if args.restart:
         res = send_daemon_action("RESTART_REQUEST")
         print(json.dumps(res, indent=2))
-        return 0
+        return 0 if res.get("status") == "RESTARTING" else 1
 
     if args.unlock:
-        user = os.environ.get("USER", "tether-user")
-        res = send_daemon_action("REQUEST_PHONE_AUTH", {"user": user, "deviceId": "cli-greeter"})
+        user = current_username()
+        res = send_daemon_action("REQUEST_PHONE_AUTH", {"user": user})
         print(json.dumps(res, indent=2))
-        return 0
+        return 0 if res.get("status") == "PROMPTED" else 1
 
     has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     if args.cli or not has_display:
-        run_cli_greeter()
-        return 0
+        return run_cli_greeter()
 
     try:
         return run_gui_greeter()
     except Exception as e:
         print(f"Warning: GUI mode failed ({e}), falling back to CLI greeter...")
-        run_cli_greeter()
-        return 0
+        return run_cli_greeter()
 
 if __name__ == "__main__":
     sys.exit(main() or 0)

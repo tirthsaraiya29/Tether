@@ -36,12 +36,21 @@ class TetherNotificationListenerService : NotificationListenerService() {
 
         // Skip ongoing persistent notifications (like Tether foreground service)
         if (sbn.isOngoing || sbn.packageName == packageName) return
+        // Never mirror notifications marked secret/locked or carrying OTP/verification codes.
+        if (sbn.notification.visibility == android.app.Notification.VISIBILITY_SECRET) return
 
         val extras = sbn.notification.extras
         val title = extras.getCharSequence("android.title")?.toString() ?: ""
         val text = extras.getCharSequence("android.text")?.toString() ?: ""
 
         if (title.isBlank() && text.isBlank()) return
+        if (extras.containsKey("android.otp") || extras.containsKey("android.app.extra.otp")) return
+        val combined = "$title $text"
+        if (Regex("(?i)\\b(otp|one[- ]time (code|password)|verification code|2fa code|security code)\\b").containsMatchIn(combined)) return
+        if (Regex("(?<!\\d)\\d{4,8}(?!\\d)").find(combined) != null && sbn.notification.category == android.app.Notification.CATEGORY_MESSAGE) {
+            // Messages commonly contain short numeric authentication codes; keep them on-device.
+            return
+        }
 
         val intent = Intent(ACTION_NOTIFICATION_POSTED).apply {
             putExtra(EXTRA_NOTIF_ID, sbn.id.toLong())

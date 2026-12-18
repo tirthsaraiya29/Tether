@@ -135,8 +135,10 @@ public class LinuxHardwareExecutorTests
             bool invalid = LinuxHardwareExecutor.ExecuteCommand("some_invalid_cmd_123", _logger, pamServer, out _);
             Assert.False(invalid);
 
-            // Unlock arms PAM grant
-            bool unlock = LinuxHardwareExecutor.ExecuteCommand("unlock", _logger, pamServer, out _);
+            // Unlock requires an authenticated device fingerprint and arms PAM grant
+            bool unlockWithoutFingerprint = LinuxHardwareExecutor.ExecuteCommand("unlock", _logger, pamServer, out _);
+            Assert.False(unlockWithoutFingerprint);
+            bool unlock = LinuxHardwareExecutor.ExecuteCommand("unlock", _logger, pamServer, out _, deviceFingerprint: "test-phone-fp");
             Assert.True(unlock);
 
             // Set volume parse

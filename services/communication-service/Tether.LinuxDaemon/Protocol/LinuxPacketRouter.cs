@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -80,10 +81,15 @@ public sealed class LinuxPacketRouter
             frameType.StartsWith("MIC_", StringComparison.Ordinal) ||
             frameType.StartsWith("SET_", StringComparison.Ordinal) ||
             frameType.StartsWith("GET_", StringComparison.Ordinal) ||
-            frameType is "GENERATE_BATTERY_REPORT" or "CONTROL_SERVICE" or "CHECK_UPDATES" or "GET_RUNNING_WINDOWS" or "GET_INSTALLED_APPS")
+            frameType is "LAPTOP_STATE_GET" or "GENERATE_BATTERY_REPORT" or "CONTROL_SERVICE" or "CHECK_UPDATES" or "GET_RUNNING_WINDOWS" or "GET_INSTALLED_APPS")
             return true;
         return false;
     }
+
+    private static bool IsAllowedBeforeCommit(string frameType) => frameType is
+        "PING" or "PONG" or
+        "ATTESTATION_CHALLENGE_REQUEST" or "ATTESTATION_RESPONSE" or
+        "PAIRING_COMMIT_ACK" or "PAIRING_REJECTED";
 
     private sealed class InputRateBucket
     {
@@ -208,9 +214,9 @@ public sealed class LinuxPacketRouter
         // 1. Synthetic Input binary packet (0x05) - requires authenticated session and INPUT capability
         if (span[0] == LinuxUinputInjector.PacketTypeInputEvent)
         {
-            if (session.Device == null)
+            if (session.Device == null || session.HasPendingPairingCommit)
             {
-                _logger.Warning($"LinuxPacketRouter: Dropped binary input from unauthenticated session [{session.SessionId}].");
+                _logger.Warning($"LinuxPacketRouter: Dropped binary input from unauthenticated or pre-commit session [{session.SessionId}].");
                 return;
             }
 
@@ -261,6 +267,21 @@ public sealed class LinuxPacketRouter
 
             string deviceId = session.Device?.DeviceId ?? session.Device?.Fingerprint ?? "unknown-device";
 
+            // Before pairing attestation + PAIRING_COMMIT_ACK succeed, only the narrow
+            // handshake/attestation/commit frame set is permitted.
+            if (session.HasPendingPairingCommit && !IsAllowedBeforeCommit(type))
+            {
+                _logger.Warning($"LinuxPacketRouter: Blocked pre-commit frame '{LinuxSecurityAudit.SafeIdentifier(type)}' on session [{session.SessionId}].");
+                await session.WriteJsonFrameSafeAsync(new
+                {
+                    type = "CONFIRM_ACTION",
+                    requestId = reqId,
+                    success = false,
+                    reason = "Unauthorized: Pairing commit not completed"
+                }, ct);
+                return;
+            }
+
             if (RequiresRemoteAttestation(type) && !IsAttestationSatisfiedForSensitiveOp(session))
             {
                 await session.WriteJsonFrameSafeAsync(new
@@ -280,13 +301,20 @@ public sealed class LinuxPacketRouter
                     bool enrolled = false;
                     string reason = "Unlock key enrollment requires a paired device and a writable trust store.";
                     var device = session.Device;
-                    if (device != null && _trustStore != null && !string.IsNullOrWhiteSpace(originalReqId) &&
+                    if (device != null && !HasCapability(device, "POWER_ELEVATED"))
+                    {
+                        reason = "Unauthorized: Unlock key enrollment requires POWER_ELEVATED capability";
+                    }
+                    else if (device != null && _trustStore != null && !string.IsNullOrWhiteSpace(originalReqId) &&
                         LinuxUnlockAuthorizationService.IsValidUnlockPublicKey(
                             doc.RootElement.TryGetProperty("unlockPublicKey", out var keyProp) ? keyProp.GetString() ?? "" : "",
                             device.PublicKeySpkiBase64))
                     {
                         string unlockSpki = doc.RootElement.GetProperty("unlockPublicKey").GetString() ?? "";
                         string signatureB64 = doc.RootElement.TryGetProperty("signature", out var sigProp) ? sigProp.GetString() ?? "" : "";
+                        string pqcSignatureB64 = doc.RootElement.TryGetProperty("pqcSignature", out var pqcEnrollProp) && pqcEnrollProp.ValueKind == JsonValueKind.String
+                            ? pqcEnrollProp.GetString() ?? ""
+                            : "";
                         long timestampMs = doc.RootElement.TryGetProperty("timestamp", out var tsProp) &&
                                            tsProp.TryGetInt64(out long parsedTs) ? parsedTs : 0;
                         DateTimeOffset timestamp;
@@ -311,8 +339,9 @@ public sealed class LinuxPacketRouter
                                 _seenUnlockEnrollments.TryRemove(expired.Key, out _);
 
                             byte[] transcript = Encoding.UTF8.GetBytes(
-                                $"TETHER-UNLOCK-ENROLL-v2-MLDSA87:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
+                                $"{LinuxUnlockAuthorizationService.EnrollTranscriptDomain}:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
                             bool validSignature = false;
+                            bool validPqcSignature = false;
                             try
                             {
                                 if (signatureB64.Length <= 4096)
@@ -322,12 +351,27 @@ public sealed class LinuxPacketRouter
                                         transcript,
                                         Convert.FromBase64String(signatureB64));
                                 }
+                                if (!string.IsNullOrWhiteSpace(pqcSignatureB64) && pqcSignatureB64.Length <= 8192 &&
+                                    !string.IsNullOrWhiteSpace(device.PqcPublicKeyBase64))
+                                {
+                                    byte[] pqcSig = Convert.FromBase64String(pqcSignatureB64);
+                                    try
+                                    {
+                                        validPqcSignature = MlDsa87Signature.Verify(
+                                            Convert.FromBase64String(device.PqcPublicKeyBase64), transcript, pqcSig);
+                                    }
+                                    finally { CryptographicOperations.ZeroMemory(pqcSig); }
+                                }
                             }
                             catch { }
 
                             if (!validSignature)
                             {
                                 reason = "Unlock key enrollment identity signature verification failed";
+                            }
+                            else if (!validPqcSignature)
+                            {
+                                reason = "Unlock key enrollment ML-DSA-87 identity signature verification failed";
                             }
                             else if (_seenUnlockEnrollments.Count >= 512 ||
                                      !_seenUnlockEnrollments.TryAdd(enrollmentKey, now))
@@ -413,8 +457,11 @@ public sealed class LinuxPacketRouter
                     else
                     {
                         _logger.Warning($"LinuxPacketRouter: Rejected PAIRING_COMMIT_ACK for '{deviceId}' (hasPending={session.HasPendingPairingCommit}, reqMatch={string.Equals(session.PendingPairingRequestId, originalReqId, StringComparison.Ordinal)}, attested={IsAttestationSatisfiedForSensitiveOp(session)}).");
-                        session.CancelPendingPairing();
-                        session.Abort("Pairing commit rejected");
+                        if (session.HasPendingPairingCommit)
+                        {
+                            session.CancelPendingPairing();
+                            session.Abort("Pairing commit rejected");
+                        }
                     }
                     break;
                 }
@@ -436,10 +483,6 @@ public sealed class LinuxPacketRouter
 
                 case "PONG":
                     session.RecordPongReceived();
-                    break;
-
-                case "HANDSHAKE_PROOF":
-                    await session.WriteJsonFrameSafeAsync(new { type = "HANDSHAKE_VERIFIED", status = "OK" }, ct);
                     break;
 
                 case "COMMAND_EXECUTE":
@@ -883,8 +926,10 @@ public sealed class LinuxPacketRouter
                         }, ct);
                         break;
                     }
-                    long? seek = doc.RootElement.TryGetProperty("seek", out var skProp) ? skProp.GetInt64()
-                        : (doc.RootElement.TryGetProperty("seekSeconds", out var sksProp) ? sksProp.GetInt64() : null);
+                    long? seek = doc.RootElement.TryGetProperty("seek", out var skProp) && skProp.ValueKind == JsonValueKind.Number &&
+                                 skProp.TryGetInt64(out long seekVal) ? seekVal
+                        : (doc.RootElement.TryGetProperty("seekSeconds", out var sksProp) && sksProp.ValueKind == JsonValueKind.Number &&
+                           sksProp.TryGetInt64(out long seekSecVal) ? seekSecVal : null);
                     bool mediaOk = await LinuxMediaController.ExecuteMediaControlAsync(mediaAction, seek, _logger);
                     await session.WriteJsonFrameSafeAsync(new
                     {
@@ -1265,7 +1310,8 @@ public sealed class LinuxPacketRouter
                         break;
                     }
                     string devId = doc.RootElement.TryGetProperty("deviceId", out var diProp) ? (diProp.GetString() ?? "") : "";
-                    bool isDevInput = doc.RootElement.TryGetProperty("isInput", out var iiProp) && iiProp.GetBoolean();
+                    bool isDevInput = doc.RootElement.TryGetProperty("isInput", out var iiProp) &&
+                                      iiProp.ValueKind == JsonValueKind.True;
                     bool devOk = LinuxHardwareExecutor.SetDefaultAudioDevice(devId, isDevInput, _logger);
                     await session.WriteJsonFrameSafeAsync(new
                     {
@@ -1297,8 +1343,12 @@ public sealed class LinuxPacketRouter
                         await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Unauthorized: Device lacks MEDIA capability" }, ct);
                         break;
                     }
-                    int micLvl = doc.RootElement.TryGetProperty("level", out var mlProp) ? mlProp.GetInt32() : (doc.RootElement.TryGetProperty("gain", out var gProp) ? gProp.GetInt32() : -1);
-                    bool? micMt = doc.RootElement.TryGetProperty("isMuted", out var mmProp) ? mmProp.GetBoolean() : (doc.RootElement.TryGetProperty("mute", out var muProp) ? muProp.GetBoolean() : null);
+                    int micLvl = doc.RootElement.TryGetProperty("level", out var mlProp) && mlProp.ValueKind == JsonValueKind.Number && mlProp.TryGetInt32(out int lvl) ? lvl
+                        : (doc.RootElement.TryGetProperty("gain", out var gProp) && gProp.ValueKind == JsonValueKind.Number && gProp.TryGetInt32(out int gain) ? gain : -1);
+                    bool? micMt = doc.RootElement.TryGetProperty("isMuted", out var mmProp) && mmProp.ValueKind is JsonValueKind.True or JsonValueKind.False
+                        ? mmProp.ValueKind == JsonValueKind.True
+                        : (doc.RootElement.TryGetProperty("mute", out var muProp) && muProp.ValueKind is JsonValueKind.True or JsonValueKind.False
+                            ? muProp.ValueKind == JsonValueKind.True : null);
                     bool micSetOk = LinuxHardwareExecutor.SetMicrophoneState(micLvl, micMt, _logger);
                     await session.WriteJsonFrameSafeAsync(new
                     {
@@ -1321,7 +1371,8 @@ public sealed class LinuxPacketRouter
                     bool appVolIsPid = !doc.RootElement.TryGetProperty("id", out _);
                     string appVolId = !appVolIsPid ? (doc.RootElement.GetProperty("id").GetString() ?? "")
                         : (doc.RootElement.TryGetProperty("pid", out var avpProp) ? avpProp.ToString() : "");
-                    int appVol = doc.RootElement.TryGetProperty("volume", out var avProp) ? avProp.GetInt32() : (doc.RootElement.TryGetProperty("volumePercent", out var avpctProp) ? avpctProp.GetInt32() : 100);
+                    int appVol = doc.RootElement.TryGetProperty("volume", out var avProp) && avProp.ValueKind == JsonValueKind.Number && avProp.TryGetInt32(out int vol1) ? vol1
+                        : (doc.RootElement.TryGetProperty("volumePercent", out var avpctProp) && avpctProp.ValueKind == JsonValueKind.Number && avpctProp.TryGetInt32(out int vol2) ? vol2 : 100);
                     bool avOk = LinuxHardwareExecutor.SetAppVolume(appVolId, appVol, _logger, appVolIsPid);
                     await session.WriteJsonFrameSafeAsync(new
                     {
@@ -1344,7 +1395,8 @@ public sealed class LinuxPacketRouter
                     bool appMtIsPid = !doc.RootElement.TryGetProperty("id", out _);
                     string appMtId = !appMtIsPid ? (doc.RootElement.GetProperty("id").GetString() ?? "")
                         : (doc.RootElement.TryGetProperty("pid", out var ampProp) ? ampProp.ToString() : "");
-                    bool appMt = doc.RootElement.TryGetProperty("isMuted", out var aimProp) ? aimProp.GetBoolean() : (doc.RootElement.TryGetProperty("mute", out var amProp) && amProp.GetBoolean());
+                    bool appMt = doc.RootElement.TryGetProperty("isMuted", out var aimProp) && aimProp.ValueKind == JsonValueKind.True ||
+                                 doc.RootElement.TryGetProperty("mute", out var amProp) && amProp.ValueKind == JsonValueKind.True;
                     bool amOk = LinuxHardwareExecutor.SetAppMute(appMtId, appMt, _logger, appMtIsPid);
                     await session.WriteJsonFrameSafeAsync(new
                     {
@@ -1358,7 +1410,7 @@ public sealed class LinuxPacketRouter
                     break;
 
                 default:
-                    _logger.Warning($"LinuxPacketRouter: Unhandled packet type '{type}'.");
+                    _logger.Warning($"LinuxPacketRouter: Unhandled packet type '{LinuxSecurityAudit.SafeIdentifier(type)}'.");
                     await session.WriteJsonFrameSafeAsync(new
                     {
                         type = "CONFIRM_ACTION",
@@ -1449,6 +1501,8 @@ public sealed class LinuxPacketRouter
         if (!TetherCapabilities.HasExactCapability(sanitized, TetherCapabilities.Terminal))
             _terminalManager.CloseDeviceSessions(fingerprint);
 
+        PurgePerDeviceState(fingerprint);
+
         var activeSessions = _sessionManager.GetAllSessions()
             .Where(s => s.Device != null &&
                         string.Equals(s.Device.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase))
@@ -1474,6 +1528,19 @@ public sealed class LinuxPacketRouter
         }
     }
 
+    private void PurgePerDeviceState(string fingerprint)
+    {
+        string prefix = fingerprint + "\n";
+        foreach (var key in _seenUnlockEnrollments.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            _seenUnlockEnrollments.TryRemove(key, out _);
+        _attestationChallenges.ClearForDevice(fingerprint);
+        foreach (var session in _sessionManager.GetAllSessions()
+                     .Where(s => s.Device != null && string.Equals(s.Device.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase)))
+        {
+            _inputRateLimits.TryRemove(session.SessionId, out _);
+        }
+    }
+
     public void RevokeDeviceImmediately(string fingerprint)
     {
         if (string.IsNullOrWhiteSpace(fingerprint)) return;
@@ -1482,6 +1549,7 @@ public sealed class LinuxPacketRouter
         _tokenStore.RevokeDeviceTokens(fingerprint);
         _pamServer.InvalidateDeviceGrants(fingerprint);
         _terminalManager.CloseDeviceSessions(fingerprint);
+        PurgePerDeviceState(fingerprint);
 
         var activeSessions = _sessionManager.GetAllSessions()
             .Where(s => s.Device != null &&

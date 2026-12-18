@@ -51,7 +51,12 @@ public static class LinuxHardwareExecutor
                     return false;
                 }
 
-                string fp = !string.IsNullOrEmpty(deviceFingerprint) ? deviceFingerprint : "phone-authorized-unlock";
+                if (string.IsNullOrWhiteSpace(deviceFingerprint))
+                {
+                    logger.Warning("LinuxHardwareExecutor: Refusing unlock grant without an authenticated device fingerprint.");
+                    return false;
+                }
+                string fp = deviceFingerprint.Trim();
                 pamServer.ArmUnlockGrant(user, fp, validitySeconds: 20);
                 logger.Info($"LinuxHardwareExecutor: Workstation unlock grant armed for user '{user}' from phone '{fp}'.");
                 return true;
@@ -86,12 +91,12 @@ public static class LinuxHardwareExecutor
 
             if (cmdLower is "brightness_get" or "get_brightness")
             {
-                return true;
+                return GetBrightnessLevel(logger) >= 0;
             }
 
             if (cmdLower is "laptop_state_get" or "get_laptop_state")
             {
-                return true;
+                return LinuxLaptopStateCollector.GetLaptopState(logger) != null;
             }
 
             // Volume controls
@@ -184,8 +189,9 @@ public static class LinuxHardwareExecutor
             psi.ArgumentList.Add("lock-session");
             psi.ArgumentList.Add(session.SessionId.ToString());
             using var p = Process.Start(psi);
-            p?.WaitForExit(2000);
-            if (p != null && p.ExitCode == 0)
+            bool exited = p != null && p.WaitForExit(2000);
+            if (!exited && p != null) { try { p.Kill(entireProcessTree: true); } catch { } }
+            if (exited && p != null && p.ExitCode == 0)
             {
                 logger.Info($"Locked session {session.SessionId} via loginctl.");
                 return true;
@@ -199,13 +205,14 @@ public static class LinuxHardwareExecutor
             var psiAll = new ProcessStartInfo
             {
                 FileName = "loginctl",
-                Arguments = "lock-sessions",
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            psiAll.ArgumentList.Add("lock-sessions");
             using var p = Process.Start(psiAll);
-            p?.WaitForExit(2000);
-            if (p != null && p.ExitCode == 0)
+            bool exited = p != null && p.WaitForExit(2000);
+            if (!exited && p != null) { try { p.Kill(entireProcessTree: true); } catch { } }
+            if (exited && p != null && p.ExitCode == 0)
             {
                 logger.Info("Locked sessions via loginctl lock-sessions.");
                 return true;
@@ -224,52 +231,11 @@ public static class LinuxHardwareExecutor
     private static ProcessStartInfo CreateAudioProcessInfo(string tool, IReadOnlyList<string> args)
     {
         var session = PlatformDetection.GetActiveSessionInfo();
-        var psi = new ProcessStartInfo
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-
-        if (PlatformDetection.IsRoot)
-        {
-            // PipeWire/PulseAudio belong to the logged-in user. A root daemon must not
-            // accidentally query or mutate root's unrelated audio session when logind has
-            // no verified non-root desktop session.
-            if (!PlatformDetection.IsSafeNonRootDesktopSession(session))
-            {
-                throw new InvalidOperationException(
-                    "No active non-root desktop session is available for audio control.");
-            }
-
-            psi.FileName = File.Exists("/usr/sbin/runuser") ? "/usr/sbin/runuser" : "/sbin/runuser";
-            if (!File.Exists(psi.FileName))
-                throw new FileNotFoundException("runuser is required for safe desktop audio access.");
-
-            psi.ArgumentList.Add("-u");
-            psi.ArgumentList.Add(session.UserName);
-            psi.ArgumentList.Add("--");
-        }
-        else
-        {
-            psi.FileName = tool;
-        }
-
-        // FileName already supplies argv[0] for direct execution. Only runuser
-        // needs the target tool inserted as its command argument.
-        if (PlatformDetection.IsRoot)
-        {
-            psi.ArgumentList.Add(tool);
-        }
-        foreach (var a in args) psi.ArgumentList.Add(a);
-
-        string runtimeDir = !string.IsNullOrEmpty(session.XdgRuntimeDir)
+        var psi = PlatformDetection.CreateSessionProcessInfo(tool, args, session, redirectOutput: true);
+        string runtimeDir = !string.IsNullOrEmpty(session.XdgRuntimeDir) && session.XdgRuntimeDir.StartsWith('/') &&
+                            !session.XdgRuntimeDir.Contains("..", StringComparison.Ordinal)
             ? session.XdgRuntimeDir
             : $"/run/user/{session.Uid}";
-        psi.Environment["XDG_RUNTIME_DIR"] = runtimeDir;
-        psi.Environment["DBUS_SESSION_BUS_ADDRESS"] = $"unix:path={runtimeDir}/bus";
-        // PulseAudio socket path; ignored by PipeWire-only systems.
         psi.Environment["PULSE_SERVER"] = $"unix:{runtimeDir}/pulse/native";
         return psi;
     }
@@ -456,12 +422,13 @@ public static class LinuxHardwareExecutor
         }
         catch { }
 
-        return 100;
+        return -1;
     }
 
     public static bool AdjustBrightness(ITetherLogger logger, int delta)
     {
         int cur = GetBrightnessLevel(logger);
+        if (cur < 0) cur = 50;
         return SetAbsoluteBrightness(logger, Math.Clamp(cur + delta, 0, 100));
     }
 
@@ -498,13 +465,16 @@ public static class LinuxHardwareExecutor
             var psi = new ProcessStartInfo
             {
                 FileName = "brightnessctl",
-                Arguments = $"set {percent}%",
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            psi.ArgumentList.Add("--");
+            psi.ArgumentList.Add("set");
+            psi.ArgumentList.Add($"{percent}%");
             using var p = Process.Start(psi);
-            p?.WaitForExit(1000);
-            return p != null && p.ExitCode == 0;
+            bool exited = p != null && p.WaitForExit(1000);
+            if (!exited && p != null) { try { p.Kill(entireProcessTree: true); } catch { } }
+            return exited && p != null && p.ExitCode == 0;
         }
         catch { }
 
@@ -529,8 +499,9 @@ public static class LinuxHardwareExecutor
             };
             psi.ArgumentList.Add(action);
             using var p = Process.Start(psi);
-            p?.WaitForExit(3000);
-            return p != null && p.ExitCode == 0;
+            bool exited = p != null && p.WaitForExit(3000);
+            if (!exited && p != null) { try { p.Kill(entireProcessTree: true); } catch { } }
+            return exited && p != null && p.ExitCode == 0;
         }
         catch (Exception ex)
         {
@@ -554,6 +525,12 @@ public static class LinuxHardwareExecutor
             while ((line = reader.ReadLine()) != null)
             {
                 string trimmed = line.Trim();
+                if (trimmed.StartsWith("Video", StringComparison.OrdinalIgnoreCase))
+                {
+                    inSinks = false;
+                    inSources = false;
+                    continue;
+                }
                 if (trimmed.Contains("Sinks:"))
                 {
                     inSinks = true;
@@ -655,7 +632,7 @@ public static class LinuxHardwareExecutor
         return list;
     }
 
-    private static readonly Regex SafeDeviceId = new(@"^[A-Za-z0-9_.:-]{1,128}$", RegexOptions.Compiled);
+    private static readonly Regex SafeDeviceId = new(@"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$", RegexOptions.Compiled);
 
     public static bool SetDefaultAudioDevice(string deviceId, bool isInput, ITetherLogger logger)
     {
@@ -664,7 +641,7 @@ public static class LinuxHardwareExecutor
 
         string subCmd = isInput ? "set-default-source" : "set-default-sink";
         return TryRunAudioMutation("wpctl", "set-default", deviceId)
-            || TryRunAudioMutation("pactl", subCmd, deviceId);
+            || TryRunAudioMutation("pactl", subCmd, "--", deviceId);
     }
 
     /// <summary>Returns gain 0..100 and mute state, or (-1, false) when unavailable.</summary>

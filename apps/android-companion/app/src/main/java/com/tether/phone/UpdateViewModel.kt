@@ -32,7 +32,8 @@ class UpdateViewModel : ViewModel() {
      * [currentVersion] should come from BuildConfig.VERSION_NAME.
      */
     fun checkForUpdate(currentVersion: String, context: Context, force: Boolean = false) {
-        if (!force && UpdateChecker.isDebugMode(context)) {
+        val appContext = context.applicationContext
+        if (!force && UpdateChecker.isDebugMode(appContext)) {
             Log.d("UpdateViewModel", "Debug mode active - background update checking bypassed.")
             return
         }
@@ -43,9 +44,9 @@ class UpdateViewModel : ViewModel() {
 
         // Check cached update info first for immediate UI if newer and not snoozed
         if (!force) {
-            val cached = UpdateChecker.getCachedUpdateInfo(context)
+            val cached = UpdateChecker.getCachedUpdateInfo(appContext)
             if (cached != null && UpdateChecker.isNewerVersion(local = currentVersion, remote = cached.latestVersion)) {
-                if (!UpdateChecker.isSnoozed(context, cached.latestVersion)) {
+                if (!UpdateChecker.isSnoozed(appContext, cached.latestVersion)) {
                     _updateInfo.value = cached
                     _dialogVisible.value = true
                 }
@@ -53,9 +54,9 @@ class UpdateViewModel : ViewModel() {
         }
 
         viewModelScope.launch {
-            val latest = UpdateChecker.fetchLatestRelease(context, force = force) ?: return@launch
+            val latest = UpdateChecker.fetchLatestRelease(appContext, force = force) ?: return@launch
             if (UpdateChecker.isNewerVersion(local = currentVersion, remote = latest.latestVersion)) {
-                if (force || !UpdateChecker.isSnoozed(context, latest.latestVersion)) {
+                if (force || !UpdateChecker.isSnoozed(appContext, latest.latestVersion)) {
                     Log.i("UpdateViewModel", "New version available: ${latest.latestVersion}")
                     _updateInfo.value = latest
                     _dialogVisible.value = true
@@ -67,7 +68,7 @@ class UpdateViewModel : ViewModel() {
     fun snooze(context: Context, hours: Int) {
         val version = _updateInfo.value?.latestVersion ?: ""
         if (version.isNotBlank()) {
-            UpdateChecker.snooze(context, version, hours)
+            UpdateChecker.snooze(context.applicationContext, version, hours)
         }
         _dialogVisible.value = false
     }

@@ -120,6 +120,7 @@ fun RemoteDesktopScreen(
                 ).use { response ->
                     if (!response.isSuccessful) {
                         streamError = "Stream connection failed: HTTP ${response.code}"
+                        isStreaming = false
                         return@use
                     }
                     val rawStream: InputStream = response.body?.byteStream() ?: return@use
@@ -458,6 +459,7 @@ fun RemoteDesktopScreen(
                                     Button(
                                         onClick = {
                                             streamError = null
+                                            isStreaming = false
                                             isStreaming = true
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = LiquidCyan)
@@ -488,7 +490,7 @@ fun RemoteDesktopScreen(
                             ) {
                                 Text("${targetFps} FPS", color = LiquidCyan, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isStreaming) "LIVE" else "PAUSED", color = if (isStreaming) IntegrityGreen else MatrixGold, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                                Text(if (isStreaming && streamError == null) "LIVE" else if (streamError != null) "STALLED" else "PAUSED", color = if (isStreaming && streamError == null) IntegrityGreen else MatrixGold, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                             }
                         }
                     }

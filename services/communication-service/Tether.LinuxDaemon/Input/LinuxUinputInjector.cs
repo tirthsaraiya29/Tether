@@ -60,6 +60,7 @@ public sealed class LinuxUinputInjector : IDisposable
 
     private const int O_WRONLY = 0x01;
     private const int O_NONBLOCK = 0x800;
+    private const int O_CLOEXEC = 0x80000;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct InputId
@@ -115,18 +116,19 @@ public sealed class LinuxUinputInjector : IDisposable
 
     private readonly ITetherLogger _logger;
     private int _fd = -1;
+    private readonly object _fdLock = new();
     private bool _deviceCreated;
     private readonly HashSet<ushort> _heldButtons = new();
     private readonly HashSet<ushort> _heldKeys = new();
     private readonly object _heldLock = new();
+    private ushort _lastAbsX;
+    private ushort _lastAbsY;
+    private bool _hasAbsPosition;
 
-    private readonly Channel<byte[]> _inputQueue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(2048)
-    {
-        SingleReader = true,
-        SingleWriter = false,
-        FullMode = BoundedChannelFullMode.DropOldest,
-        AllowSynchronousContinuations = true
-    });
+    private readonly object _queueLock = new();
+    private readonly Queue<byte[]> _inputQueue = new();
+    private readonly SemaphoreSlim _queueSignal = new(0);
+    private const int MaxQueuedFrames = 2048;
 
     private readonly Thread _workerThread;
     private readonly CancellationTokenSource _cts = new();
@@ -156,7 +158,7 @@ public sealed class LinuxUinputInjector : IDisposable
     {
         try
         {
-            _fd = open(UinputPath, O_WRONLY | O_NONBLOCK);
+            _fd = open(UinputPath, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
             if (_fd < 0)
             {
                 int errno = Marshal.GetLastWin32Error();
@@ -165,20 +167,26 @@ public sealed class LinuxUinputInjector : IDisposable
             }
 
             // Enable event types
-            ioctl(_fd, UI_SET_EVBIT, EV_SYN);
-            ioctl(_fd, UI_SET_EVBIT, EV_KEY);
-            ioctl(_fd, UI_SET_EVBIT, EV_REL);
+            if (ioctl(_fd, UI_SET_EVBIT, EV_SYN) < 0 ||
+                ioctl(_fd, UI_SET_EVBIT, EV_KEY) < 0 ||
+                ioctl(_fd, UI_SET_EVBIT, EV_REL) < 0)
+            {
+                _logger.Warning($"LinuxUinputInjector: Failed enabling uinput event types (errno={Marshal.GetLastWin32Error()}).");
+            }
 
             // Enable relative mouse movement and scroll
-            ioctl(_fd, UI_SET_RELBIT, REL_X);
-            ioctl(_fd, UI_SET_RELBIT, REL_Y);
-            ioctl(_fd, UI_SET_RELBIT, REL_WHEEL);
-            ioctl(_fd, UI_SET_RELBIT, REL_HWHEEL);
+            foreach (ushort rel in new[] { REL_X, REL_Y, REL_WHEEL, REL_HWHEEL })
+            {
+                if (ioctl(_fd, UI_SET_RELBIT, rel) < 0)
+                    _logger.Warning($"LinuxUinputInjector: UI_SET_RELBIT({rel}) failed (errno={Marshal.GetLastWin32Error()}).");
+            }
 
             // Enable mouse buttons
-            ioctl(_fd, UI_SET_KEYBIT, BTN_LEFT);
-            ioctl(_fd, UI_SET_KEYBIT, BTN_RIGHT);
-            ioctl(_fd, UI_SET_KEYBIT, BTN_MIDDLE);
+            foreach (ushort btn in new[] { BTN_LEFT, BTN_RIGHT, BTN_MIDDLE })
+            {
+                if (ioctl(_fd, UI_SET_KEYBIT, btn) < 0)
+                    _logger.Warning($"LinuxUinputInjector: UI_SET_KEYBIT({btn}) failed (errno={Marshal.GetLastWin32Error()}).");
+            }
 
             // Enable all standard keyboard keys (1 to 255)
             for (int k = 1; k < 255; k++)
@@ -234,7 +242,47 @@ public sealed class LinuxUinputInjector : IDisposable
     public void Enqueue(byte[] frame)
     {
         if (_disposed || frame == null || frame.Length < 2) return;
-        _inputQueue.Writer.TryWrite(frame);
+        lock (_queueLock)
+        {
+            if (_inputQueue.Count >= MaxQueuedFrames)
+            {
+                // Coalesce/drop only lossy pointer movement; never drop key/button state
+                // frames because doing so can leave modifier keys stuck down.
+                byte[]? droppable = null;
+                foreach (var queued in _inputQueue)
+                {
+                    if (queued.Length >= 2 &&
+                        (queued[1] == SubtypeRelativeMove || queued[1] == SubtypeScrollDelta || queued[1] == SubtypeAbsoluteMove))
+                    {
+                        droppable = queued;
+                        break;
+                    }
+                }
+                if (droppable == null)
+                {
+                    // Queue is saturated with reliable key/button events; reject the newest
+                    // frame rather than dropping an existing key-up.
+                    return;
+                }
+                else
+                {
+                    RemoveSpecific(queuedToRemove: droppable);
+                }
+            }
+            _inputQueue.Enqueue(frame);
+        }
+        _queueSignal.Release();
+    }
+
+    private void RemoveSpecific(byte[] queuedToRemove)
+    {
+        int count = _inputQueue.Count;
+        for (int i = 0; i < count; i++)
+        {
+            var item = _inputQueue.Dequeue();
+            if (!ReferenceEquals(item, queuedToRemove) && !ReferenceEquals(item, queuedToRemove))
+                _inputQueue.Enqueue(item);
+        }
     }
 
     public bool Handle(ReadOnlySpan<byte> frame)
@@ -248,21 +296,20 @@ public sealed class LinuxUinputInjector : IDisposable
 
     private void ProcessInputWorker()
     {
-        var reader = _inputQueue.Reader;
         var token = _cts.Token;
 
         while (!token.IsCancellationRequested && !_disposed)
         {
             try
             {
-                if (!reader.WaitToReadAsync(token).AsTask().GetAwaiter().GetResult())
+                if (!_queueSignal.Wait(100, token))
+                    continue;
+                byte[]? nextFrame = null;
+                lock (_queueLock)
                 {
-                    break;
+                    if (_inputQueue.Count > 0) nextFrame = _inputQueue.Dequeue();
                 }
-                while (reader.TryRead(out var nextFrame))
-                {
-                    DispatchFrame(nextFrame);
-                }
+                if (nextFrame != null) DispatchFrame(nextFrame);
             }
             catch (OperationCanceledException)
             {
@@ -350,7 +397,23 @@ public sealed class LinuxUinputInjector : IDisposable
 
     public void HandleAbsoluteMove(ushort nx, ushort ny)
     {
-        // For relative pointer, absolute norm coordinates can be tracked or simulated
+        // Emulate absolute pointer updates as relative deltas against a virtual 1920x1080 surface.
+        const double width = 1920.0;
+        const double height = 1080.0;
+        if (!_hasAbsPosition)
+        {
+            _lastAbsX = nx;
+            _lastAbsY = ny;
+            _hasAbsPosition = true;
+            EmitSyn();
+            return;
+        }
+        int dx = (int)Math.Round(((double)nx - _lastAbsX) / 65535.0 * width);
+        int dy = (int)Math.Round(((double)ny - _lastAbsY) / 65535.0 * height);
+        _lastAbsX = nx;
+        _lastAbsY = ny;
+        if (dx != 0) EmitEvent(EV_REL, REL_X, dx);
+        if (dy != 0) EmitEvent(EV_REL, REL_Y, dy);
         EmitSyn();
     }
 
@@ -454,16 +517,23 @@ public sealed class LinuxUinputInjector : IDisposable
     {
         OnEventInjected?.Invoke(type, code, value);
 
-        if (!_deviceCreated || _fd < 0) return;
-
-        var ev = new LinuxInputEvent
+        lock (_fdLock)
         {
-            type = type,
-            code = code,
-            value = value
-        };
+            if (!_deviceCreated || _fd < 0) return;
 
-        write(_fd, ref ev, (UIntPtr)Marshal.SizeOf<LinuxInputEvent>());
+            var ev = new LinuxInputEvent
+            {
+                type = type,
+                code = code,
+                value = value
+            };
+
+            IntPtr written = write(_fd, ref ev, (UIntPtr)Marshal.SizeOf<LinuxInputEvent>());
+            if (written.ToInt64() < 0)
+            {
+                _logger.Warning($"LinuxUinputInjector: write failed (errno={Marshal.GetLastWin32Error()}).");
+            }
+        }
     }
 
     public static ushort MapVkToLinuxKey(ushort vk)
@@ -605,24 +675,28 @@ public sealed class LinuxUinputInjector : IDisposable
         _disposed = true;
 
         _cts.Cancel();
-        _inputQueue.Writer.TryComplete();
+        _queueSignal.Release();
 
-        try { _workerThread.Join(500); } catch { }
+        try { _workerThread.Join(2000); } catch { }
 
         ReleaseAllHeld();
 
-        if (_deviceCreated && _fd >= 0)
+        lock (_fdLock)
         {
-            ioctl(_fd, UI_DEV_DESTROY);
-            _deviceCreated = false;
-        }
+            if (_deviceCreated && _fd >= 0)
+            {
+                ioctl(_fd, UI_DEV_DESTROY);
+                _deviceCreated = false;
+            }
 
-        if (_fd >= 0)
-        {
-            close(_fd);
-            _fd = -1;
+            if (_fd >= 0)
+            {
+                close(_fd);
+                _fd = -1;
+            }
         }
 
         _cts.Dispose();
+        _queueSignal.Dispose();
     }
 }

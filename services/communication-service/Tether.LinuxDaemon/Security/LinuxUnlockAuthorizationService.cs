@@ -17,7 +17,7 @@ public sealed class LinuxUnlockAuthorizationService
     public static readonly TimeSpan ProofMaxAge = TimeSpan.FromSeconds(60);
     public const int MaxPendingChallenges = 256;
     public const string UnlockTranscriptDomain = "TETHER-UNLOCK-v3-MLDSA87";
-    public const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v2-MLDSA87";
+    public const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v3-MLDSA87";
 
     private sealed record PendingChallenge(
         string DeviceFingerprint,

@@ -68,7 +68,7 @@
         "name": "Tether",
         "url": "https://tether-control.vercel.app/",
         "applicationCategory": "UtilitiesApplication",
-        "operatingSystem": "Android 12+, Windows 10/11, and supported Linux distributions",
+        "operatingSystem": "Android 9+, Windows 10/11, and supported Linux distributions",
         "description": "Tether is a free, open-source local-network companion platform for pairing Android devices with Windows and Linux computers. Its capabilities include remote input, file transfer, workstation controls, device trust workflows, and platform-specific sign-in integrations.",
         "downloadUrl": "https://github.com/tirthsaraiya29/Tether/releases",
         "license": "https://github.com/tirthsaraiya29/Tether/blob/main/LICENSE",
@@ -2295,7 +2295,7 @@ body{
           </details>
           <details class="faq-item">
             <summary>Which devices are supported?</summary>
-            <div class="faq-body"><p>The Android companion's current build configuration declares minSdk 27. Windows host support targets Windows 10/11; Linux host support is limited to the configurations documented in the repository. Linux host support is present in the repository as a separate daemon/PAM implementation. Distribution, architecture, display-manager and desktop-session support is limited; consult the Linux installation and compatibility guides before relying on it.</p></div>
+            <div class="faq-body"><p>The Android companion's current build configuration declares minSdk 28. Windows host support targets Windows 10/11; Linux host support is limited to the configurations documented in the repository. Linux host support is present in the repository as a separate daemon/PAM implementation. Distribution, architecture, display-manager and desktop-session support is limited; consult the Linux installation and compatibility guides before relying on it.</p></div>
           </details>
           <details class="faq-item">
             <summary>Is Tether free and open source?</summary>
@@ -2422,7 +2422,7 @@ body{
         <p>Your Android phone and supported Windows/Linux host, connected over a local network. No cloud account needed.</p>
         <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px;">
           <span class="chip">Windows 10 / 11 · Linux (supported configurations)</span>
-          <span class="chip">Android 12+</span>
+          <span class="chip">Android 9+</span>
           <span class="chip">.NET and Kotlin</span>
         </div>
       </div>
@@ -2464,8 +2464,8 @@ body{
     <p>Android to windows file transfer local. Android to windows file transfer no cloud. Android to pc file transfer wifi. Android to pc file sharing lan. Local file transfer android windows. LAN file transfer android windows. Fast file transfer android pc. Wireless file transfer android to windows. Android send file to windows wifi. Windows receive file from android. Android share file to windows local network. Phone to computer file transfer no cloud. Android windows direct file transfer. Android windows file share no internet. Android sideload file to pc wifi.</p>
     <p>Emergency pc lockdown android. Emergency pc lock phone. Lock windows from android. Lock pc from phone. Remote lock windows android. Android panic button pc. Android emergency lock computer. Remote workstation lock android. Lock windows 10 from phone. Lock windows 11 from phone. Android kill switch pc. Android security lockdown windows. Android remote security windows. Remote lock pc no cloud. Local remote lock windows.</p>
     <p>Android windows app free. Free android windows companion. Open source android windows app. Tether app download. Tether android app. Tether windows app. Tether apk download. Tether github download. Tether android companion. Tether windows service. Android windows bridge free download. Android to windows connection app free. Android pc companion no subscription. Android windows integration free. Android windows sync no cloud. Android windows pairing local. Android windows mdns pairing. Android windows automatic discovery. Zero config android windows. mDNS android windows. Bonjour android windows pairing.</p>
-    <p>TLS 1.3 android windows. Encrypted android windows. Secure android windows connection. Android windows ECDSA transport certificate. Android windows ML-DSA-65. ML-KEM-768 hybrid key exchange. Android StrongBox windows. TPM 2.0 CNG identity and trust store. TPM 2.0 account-password vault. Windows Event Log security audit trail. Windows registry android keys. Android windows cryptography. Android windows certificate pinning. Android windows replay protection. Android windows session security. Android windows local security. Session 0 android windows. Windows named pipe android. ACL windows android IPC. Windows service android control. Background service android windows connection.</p>
-    <p>Android 12 windows. Android 13 windows. Android 14 windows. Android 15 windows. Windows 10 android. Windows 11 android. Android API 31 windows. .NET 10 android. Kotlin android windows. CSharp windows android. CPP windows credential provider. Jetpack Compose android windows. WPF android windows. Kestrel android file transfer. dotnet android windows bridge.</p>
+    <p>TLS 1.3 android windows. Encrypted android windows. Secure android windows connection. Android windows ECDSA transport certificate. Android windows ML-DSA-87. ML-KEM-1024 hybrid key exchange. Android StrongBox windows. TPM 2.0 CNG identity and trust store. TPM 2.0 account-password vault. Windows Event Log security audit trail. Windows registry android keys. Android windows cryptography. Android windows certificate pinning. Android windows replay protection. Android windows session security. Android windows local security. Session 0 android windows. Windows named pipe android. ACL windows android IPC. Windows service android control. Background service android windows connection.</p>
+    <p>Android 9+ windows. Android 13 windows. Android 14 windows. Android 15 windows. Windows 10 android. Windows 11 android. Android API 28+ windows. .NET 10 android. Kotlin android windows. CSharp windows android. CPP windows credential provider. Jetpack Compose android windows. WPF android windows. Kestrel android file transfer. dotnet android windows bridge.</p>
   </article>
 
   <script>
@@ -2696,10 +2696,14 @@ body{
         }
 
         function findAsset(assets, ext) {
+          var fallback = null;
           for (var i = 0; i < assets.length; i++) {
-            if (assets[i].name && assets[i].name.toLowerCase().slice(-ext.length) === ext) return assets[i];
+            var name = assets[i].name ? assets[i].name.toLowerCase() : '';
+            if (name.slice(-ext.length) !== ext) continue;
+            if (ext === '.apk' && name.indexOf('-normal.apk') >= 0) return assets[i];
+            if (fallback === null) fallback = assets[i];
           }
-          return null;
+          return fallback;
         }
 
         var CACHE_KEY = 'tether-release-cache';
@@ -2725,7 +2729,7 @@ body{
 
           if (!os) {
             btn.textContent = 'Download not supported for this OS';
-            setMsg('Tether is available for Windows and Android only.');
+            setMsg('Tether is available for Windows, Android, and Linux (separate Linux daemon).');
             return;
           }
 
@@ -2856,7 +2860,7 @@ body{
               '</div>';
           }).join('');
           if (cat === 'security') {
-            html += '<p class="ask-note" style="border-left: 3px solid var(--warn); padding-left: 12px;"><strong>Do not open a public GitHub issue for security vulnerabilities.</strong> This form routes your report to GitHub’s private security advisory channel, where only the repository owner can read it.</p>';
+            html += '<p class="ask-note" style="border-left: 3px solid var(--warn); padding-left: 12px;"><strong>Do not open a public GitHub issue for security vulnerabilities.</strong> This form stores your report in a private repository readable only by the repository owner.</p>';
           }
           fieldsHost.innerHTML = html;
         }

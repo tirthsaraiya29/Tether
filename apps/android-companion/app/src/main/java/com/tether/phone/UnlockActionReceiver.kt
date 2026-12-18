@@ -4,12 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration.Companion.milliseconds
 
 class UnlockActionReceiver : BroadcastReceiver() {
 
@@ -18,8 +12,6 @@ class UnlockActionReceiver : BroadcastReceiver() {
         const val ACTION_UNLOCK = "com.tether.phone.ACTION_UNLOCK"
         const val ACTION_DISMISS = "com.tether.phone.ACTION_DISMISS"
         const val EXTRA_PEER_NAME = "extra_peer_name"
-
-        private val receiverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     }
 
     override fun onReceive(context: Context, intent: Intent?) {

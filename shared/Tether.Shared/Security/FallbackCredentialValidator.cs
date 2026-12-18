@@ -57,9 +57,9 @@ public static class FallbackCredentialValidator
             return new ValidationResult(false, CredentialStrength.VeryWeak, $"PIN must be at least {MinimumLength} digits.");
         }
 
-        if (!pin.All(char.IsDigit))
+        if (pin.Length > 32 || !pin.All(c => c >= '0' && c <= '9'))
         {
-            return new ValidationResult(false, CredentialStrength.VeryWeak, "PIN must contain only numbers (0-9).");
+            return new ValidationResult(false, CredentialStrength.VeryWeak, "PIN must contain only ASCII numbers (0-9).");
         }
 
         // Check for 3 or more repeated identical consecutive digits (e.g. "111")
@@ -67,7 +67,7 @@ public static class FallbackCredentialValidator
         {
             if (pin[i] == pin[i + 1] && pin[i] == pin[i + 2])
             {
-                return new ValidationResult(false, CredentialStrength.Weak, $"PIN contains repeated numbers ('{pin.Substring(i, 3)}').");
+                return new ValidationResult(false, CredentialStrength.Weak, "PIN contains repeated numbers.");
             }
         }
 
@@ -80,11 +80,11 @@ public static class FallbackCredentialValidator
 
             if (d1 == d0 + 1 && d2 == d1 + 1)
             {
-                return new ValidationResult(false, CredentialStrength.Weak, $"PIN contains sequential ascending numbers ('{pin.Substring(i, 3)}').");
+                return new ValidationResult(false, CredentialStrength.Weak, "PIN contains sequential ascending numbers.");
             }
             if (d1 == d0 - 1 && d2 == d1 - 1)
             {
-                return new ValidationResult(false, CredentialStrength.Weak, $"PIN contains sequential descending numbers ('{pin.Substring(i, 3)}').");
+                return new ValidationResult(false, CredentialStrength.Weak, "PIN contains sequential descending numbers.");
             }
         }
 
@@ -97,7 +97,7 @@ public static class FallbackCredentialValidator
                 string chunk2 = pin.Substring(i + chunkLen, chunkLen);
                 if (chunk1 == chunk2)
                 {
-                    return new ValidationResult(false, CredentialStrength.Weak, $"PIN contains repeating pattern ('{chunk1}{chunk2}').");
+                    return new ValidationResult(false, CredentialStrength.Weak, "PIN contains a repeating pattern.");
                 }
             }
         }
@@ -143,6 +143,10 @@ public static class FallbackCredentialValidator
         {
             return new ValidationResult(false, CredentialStrength.VeryWeak, $"Password must be at least {MinimumLength} characters.");
         }
+        if (password.Length > 256)
+        {
+            return new ValidationResult(false, CredentialStrength.VeryWeak, "Password exceeds the maximum supported length (256 characters).");
+        }
 
         if (CommonWeakPasswords.Contains(password))
         {
@@ -154,7 +158,7 @@ public static class FallbackCredentialValidator
         {
             if (password[i] == password[i + 1] && password[i] == password[i + 2])
             {
-                return new ValidationResult(false, CredentialStrength.Weak, $"Password contains repeated characters ('{password.Substring(i, 3)}').");
+                return new ValidationResult(false, CredentialStrength.Weak, "Password contains repeated characters.");
             }
         }
 
@@ -170,11 +174,11 @@ public static class FallbackCredentialValidator
             {
                 if (c1 == c0 + 1 && c2 == c1 + 1)
                 {
-                    return new ValidationResult(false, CredentialStrength.Weak, $"Password contains alphabetical sequence ('{password.Substring(i, 3)}').");
+                    return new ValidationResult(false, CredentialStrength.Weak, "Password contains an alphabetical sequence.");
                 }
                 if (c1 == c0 - 1 && c2 == c1 - 1)
                 {
-                    return new ValidationResult(false, CredentialStrength.Weak, $"Password contains reverse alphabetical sequence ('{password.Substring(i, 3)}').");
+                    return new ValidationResult(false, CredentialStrength.Weak, "Password contains a reverse alphabetical sequence.");
                 }
             }
         }
@@ -186,15 +190,15 @@ public static class FallbackCredentialValidator
             char c1 = lower[i + 1];
             char c2 = lower[i + 2];
 
-            if (char.IsDigit(c0) && char.IsDigit(c1) && char.IsDigit(c2))
+            if (char.IsAsciiDigit(c0) && char.IsAsciiDigit(c1) && char.IsAsciiDigit(c2))
             {
                 if (c1 == c0 + 1 && c2 == c1 + 1)
                 {
-                    return new ValidationResult(false, CredentialStrength.Weak, $"Password contains sequential digits ('{password.Substring(i, 3)}').");
+                    return new ValidationResult(false, CredentialStrength.Weak, "Password contains sequential digits.");
                 }
                 if (c1 == c0 - 1 && c2 == c1 - 1)
                 {
-                    return new ValidationResult(false, CredentialStrength.Weak, $"Password contains sequential digits ('{password.Substring(i, 3)}').");
+                    return new ValidationResult(false, CredentialStrength.Weak, "Password contains sequential digits.");
                 }
             }
         }
@@ -221,7 +225,7 @@ public static class FallbackCredentialValidator
                 string chunk2 = lower.Substring(i + chunkLen, chunkLen);
                 if (chunk1 == chunk2)
                 {
-                    return new ValidationResult(false, CredentialStrength.Weak, $"Password contains repeating substring ('{password.Substring(i, chunkLen * 2)}').");
+                    return new ValidationResult(false, CredentialStrength.Weak, "Password contains a repeating substring.");
                 }
             }
         }
@@ -229,7 +233,7 @@ public static class FallbackCredentialValidator
         // Character diversity checks
         bool hasUpper = password.Any(char.IsUpper);
         bool hasLower = password.Any(char.IsLower);
-        bool hasDigit = password.Any(char.IsDigit);
+        bool hasDigit = password.Any(char.IsAsciiDigit);
         bool hasSpecial = password.Any(c => !char.IsLetterOrDigit(c));
 
         int categoryCount = (hasUpper ? 1 : 0) + (hasLower ? 1 : 0) + (hasDigit ? 1 : 0) + (hasSpecial ? 1 : 0);

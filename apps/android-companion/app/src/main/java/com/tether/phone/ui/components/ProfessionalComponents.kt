@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -775,8 +776,13 @@ fun CompromisedEnvironmentOverlay(
 fun CommandConfirmationDialog(
     command: String,
     isConfirmed: Boolean,
+    success: Boolean? = null,
+    reason: String? = null,
     onDismiss: () -> Unit,
 ) {
+    val terminal = isConfirmed && success != null
+    val failed = terminal && success == false
+    val accent = if (failed) AlertRed else if (terminal) IntegrityGreen else LiquidCyan
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -786,13 +792,13 @@ fun CommandConfirmationDialog(
     ) {
         ProfessionalGlassSurface(
             modifier = Modifier.width(360.dp),
-            tint = if (isConfirmed) IntegrityGreen else LiquidCyan,
+            tint = accent,
             alpha = 0.3f,
             blur = 60f,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (isConfirmed) {
+                    if (terminal && !failed) {
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
@@ -803,6 +809,13 @@ fun CommandConfirmationDialog(
                                     scaleX = 1.1f
                                     scaleY = 1.1f
                                 },
+                        )
+                    } else if (failed) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = AlertRed,
+                            modifier = Modifier.size(80.dp),
                         )
                     } else {
                         CircularProgressIndicator(
@@ -816,9 +829,13 @@ fun CommandConfirmationDialog(
                 Spacer(modifier = Modifier.height(32.dp))
 
                 Text(
-                    text = if (isConfirmed) "Handshake Verified" else "Transmitting Cryptographic Token...",
+                    text = when {
+                        failed -> "Command Failed"
+                        terminal -> "Command Completed"
+                        else -> "Transmitting Cryptographic Token..."
+                    },
                     style = MaterialTheme.typography.titleLarge,
-                    color = if (isConfirmed) IntegrityGreen else LiquidCyan,
+                    color = accent,
                     textAlign = TextAlign.Center,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -827,10 +844,11 @@ fun CommandConfirmationDialog(
 
                 val displayName = command.uppercase().replace("_", " ")
                 Text(
-                    text = if (isConfirmed)
-                        "Secure execution link established for $displayName."
-                    else
-                        "Negotiating encrypted handshake for $displayName...",
+                    text = when {
+                        failed -> reason?.takeIf { it.isNotBlank() } ?: "Host rejected $displayName."
+                        terminal -> "Secure execution link established for $displayName."
+                        else -> "Negotiating encrypted handshake for $displayName..."
+                    },
                     style = MaterialTheme.typography.bodyLarge,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,

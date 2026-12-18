@@ -71,11 +71,7 @@ class ProductionSecurityEngine {
         @Volatile
         private var cachedPublicKeyBytes: ByteArray? = null
         @Volatile
-        private var cachedPinnedKeyBytes: ByteArray? = null
-        @Volatile
         private var cachedPinnedKeyResult: PinnedKeyResult? = null
-        @Volatile
-        private var pinnedKeyLoaded = false
     }
 
     private val keyStore: KeyStore by lazy {
@@ -135,12 +131,9 @@ class ProductionSecurityEngine {
         if (keyStore.containsAlias("TetherStorageKey_v2")) keyStore.deleteEntry("TetherStorageKey_v2")
 
         cachedPublicKeyBytes?.fill(0)
-        cachedPinnedKeyBytes?.fill(0)
         (cachedPinnedKeyResult as? PinnedKeyResult.Present)?.keyBytes?.fill(0)
         cachedPublicKeyBytes = null
-        cachedPinnedKeyBytes = null
         cachedPinnedKeyResult = PinnedKeyResult.Unprovisioned
-        pinnedKeyLoaded = false
 
         FileTransferClient.clearCache()
         if (!LaptopStateCache.clearAll(context)) {
@@ -194,48 +187,21 @@ class ProductionSecurityEngine {
 
         if (keyStore.containsAlias(EC_IDENTITY_ALIAS)) {
             try {
+                // Never delete an existing identity key in response to a transient Keystore
+                // error: that would permanently invalidate trust with paired hosts.
                 val privateKey = keyStore.getKey(EC_IDENTITY_ALIAS, null) as? PrivateKey
-                if (privateKey != null) {
-                    try {
-                        // Conscrypt delegates TLS 1.3 ECDSA CertificateVerify signing to
-                        // NONEwithECDSA: the TLS stack hashes the transcript first and the
-                        // Keystore key must be authorized to sign the precomputed digest.
-                        // A SHA256withECDSA-only self-test misses this TLS-specific requirement.
-                        val certificate = keyStore.getCertificate(EC_IDENTITY_ALIAS) as? X509Certificate
-                            ?: throw IllegalStateException("Identity certificate is unavailable")
-                        val digest = ByteArray(32) { (it + 1).toByte() }
-                        val tlsSigner = Signature.getInstance("NONEwithECDSA")
-                        tlsSigner.initSign(privateKey)
-                        tlsSigner.update(digest)
-                        val tlsSignature = tlsSigner.sign()
-
-                        val tlsVerifier = Signature.getInstance("NONEwithECDSA")
-                        tlsVerifier.initVerify(certificate.publicKey)
-                        tlsVerifier.update(digest)
-                        if (!tlsVerifier.verify(tlsSignature)) {
-                            throw IllegalStateException("TLS-compatible identity-key self-test did not verify")
-                        }
-                    } catch (_: UserNotAuthenticatedException) {
-                        // Key is intact; only the auth gate blocked the self-test.
-                    }
-                } else {
-                    keyStore.deleteEntry(EC_IDENTITY_ALIAS)
-                    cachedPublicKeyBytes = null
-                }
+                    ?: throw SecurityException("Existing Tether identity private key is unavailable; refusing to rotate automatically.")
+                verifyStrongBoxKey(privateKey, EC_IDENTITY_ALIAS)
+                return
             } catch (e: UserNotAuthenticatedException) {
-                // Same as above — do not destroy the key over an auth gate.
+                // Key is intact; surface the recoverable diagnostic to the caller.
+                return
+            } catch (e: SecurityException) {
+                Log.e(TAG, "Existing Tether identity key is inaccessible: ${e.message}")
+                throw e
             } catch (e: Exception) {
-                // Android Keystore authorizations are immutable. If an older identity key
-                // cannot perform raw ECDSA digest signing, it cannot authenticate TLS 1.3.
-                // Rotate only this unusable identity key; do not weaken TLS or export key
-                // material. The resulting identity fingerprint changes and peers must re-pair.
-                Log.w(TAG, "Existing identity key is not compatible with TLS 1.3 raw ECDSA signing; rotating the unusable key. Existing paired peers will need to re-pair.", e)
-                try {
-                    keyStore.deleteEntry(EC_IDENTITY_ALIAS)
-                    cachedPublicKeyBytes = null
-                } catch (deleteError: Exception) {
-                    throw IllegalStateException("Unable to replace TLS-incompatible Android identity key", deleteError)
-                }
+                Log.e(TAG, "Transient failure reading existing Tether identity key; preserving it.", e)
+                throw SecurityException("Existing Tether identity key could not be accessed; re-pairing is NOT automatic. ${e.message}", e)
             }
         }
 
@@ -699,8 +665,6 @@ class ProductionSecurityEngine {
 
             Log.i(TAG, "Pinned Windows public identity key encrypted, saved, and verified in secure storage.")
             cachedPinnedKeyResult = PinnedKeyResult.Present(publicKeyBytes.copyOf())
-            cachedPinnedKeyBytes = publicKeyBytes.copyOf()
-            pinnedKeyLoaded = true
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to store pinned key securely: ${e.message}", e)
@@ -723,9 +687,7 @@ class ProductionSecurityEngine {
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit().remove(PINNED_WINDOWS_KEY_PREF).remove(PINNED_HOST_PQC_KEY_PREF).apply()
-            cachedPinnedKeyBytes = null
             cachedPinnedKeyResult = PinnedKeyResult.Unprovisioned
-            pinnedKeyLoaded = false
             FileTransferClient.clearCache()
             Log.i(TAG, "Cleared pinned Windows public keys from storage.")
         } catch (e: Exception) {

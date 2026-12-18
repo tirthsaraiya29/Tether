@@ -22,7 +22,7 @@ public sealed class UnlockAuthorizationService
 
     // Bumped when unlock moved from the device identity key to a dedicated biometric-gated key.
     internal const string UnlockTranscriptDomain = "TETHER-UNLOCK-v3-MLDSA87";
-    internal const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v2-MLDSA87";
+    internal const string EnrollTranscriptDomain = "TETHER-UNLOCK-ENROLL-v3-MLDSA87";
 
     private sealed record PendingChallenge(
         string SessionId,

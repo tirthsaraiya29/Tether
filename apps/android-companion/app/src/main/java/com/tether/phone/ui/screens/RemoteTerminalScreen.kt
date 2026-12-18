@@ -118,7 +118,7 @@ fun RemoteTerminalScreen(
                     TetherLanService.ACTION_TERMINAL_SESSION -> {
                         val type = intent.getStringExtra("type") ?: ""
                         val sessId = intent.getStringExtra("sessionId") ?: ""
-                        val shell = intent.getStringExtra("shellType") ?: "powershell"
+                        val shell = intent.getStringExtra("shellType") ?: defaultShell
                         val dir = intent.getStringExtra("workingDir") ?: ""
                         val success = intent.getBooleanExtra("success", true)
 
@@ -322,7 +322,7 @@ fun RemoteTerminalScreen(
                             shape = RoundedCornerShape(4.dp)
                         ) {
                             Text(
-                                text = "NON-ADMIN SAFE",
+                                text = "REMOTE SHELL",
                                 color = IntegrityGreen,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
@@ -388,11 +388,14 @@ fun RemoteTerminalScreen(
                     onValueChange = { input ->
                         if (input.contains('\n') || input.contains('\r')) {
                             val cleanCmd = input.replace("\r", "").replace("\n", "")
-                            val targetId = if (currentSessionId != "default") currentSessionId else (activeSessions.firstOrNull { it.id != "default" }?.id ?: "default")
-                            service?.sendTerminalInput(targetId, cleanCmd + "\r\n")
-                            val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-                            sb.append(cleanCmd).append("\n")
-                            sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
+                            val targetId = currentSessionId.takeIf { it != "default" }
+                                ?: activeSessions.firstOrNull { it.id != "default" }?.id
+                            if (targetId != null) {
+                                service?.sendTerminalInput(targetId, cleanCmd + "\r\n")
+                                val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
+                                sb.append(cleanCmd).append("\n")
+                                sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
+                            }
                             currentInput = ""
                         } else {
                             currentInput = input
@@ -408,18 +411,21 @@ fun RemoteTerminalScreen(
                     ),
                     keyboardActions = KeyboardActions(
                         onSend = {
-                            val targetId = if (currentSessionId != "default") currentSessionId else (activeSessions.firstOrNull { it.id != "default" }?.id ?: "default")
-                            if (currentInput.isNotEmpty()) {
-                                service?.sendTerminalInput(targetId, currentInput + "\r\n")
-                                val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-                                sb.append(currentInput).append("\n")
-                                sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
-                                currentInput = ""
-                            } else {
-                                service?.sendTerminalInput(targetId, "\r\n")
-                                val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-                                sb.append("\n")
-                                sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
+                            val targetId = currentSessionId.takeIf { it != "default" }
+                                ?: activeSessions.firstOrNull { it.id != "default" }?.id
+                            if (targetId != null) {
+                                if (currentInput.isNotEmpty()) {
+                                    service?.sendTerminalInput(targetId, currentInput + "\r\n")
+                                    val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
+                                    sb.append(currentInput).append("\n")
+                                    sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
+                                    currentInput = ""
+                                } else {
+                                    service?.sendTerminalInput(targetId, "\r\n")
+                                    val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
+                                    sb.append("\n")
+                                    sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
+                                }
                             }
                         }
                     ),

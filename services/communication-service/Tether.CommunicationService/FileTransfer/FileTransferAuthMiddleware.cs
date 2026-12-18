@@ -141,6 +141,31 @@ public class FileTransferAuthMiddleware
                 return;
             }
 
+            // Canonical base64 only: reject whitespace/alternate encodings that would
+            // otherwise let the same signature bytes bypass the replay cache.
+            if (proofBase64.Any(char.IsWhiteSpace))
+            {
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Non-canonical proof encoding");
+                return;
+            }
+            byte[] proofBytes;
+            try
+            {
+                proofBytes = Convert.FromBase64String(proofBase64);
+            }
+            catch (FormatException)
+            {
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Non-canonical proof encoding");
+                return;
+            }
+            if (proofBytes.Length == 0 || !string.Equals(Convert.ToBase64String(proofBytes), proofBase64, StringComparison.Ordinal))
+            {
+                await DenyAsync(context, StatusCodes.Status401Unauthorized, "Unauthorized: Non-canonical proof encoding");
+                return;
+            }
+            string canonicalProofBase64 = Convert.ToBase64String(proofBytes);
+            string proofDigest = Convert.ToHexString(SHA256.HashData(proofBytes));
+
             DateTimeOffset clientTime;
             try
             {
@@ -275,7 +300,7 @@ public class FileTransferAuthMiddleware
                 }
 
                 bool proofValid;
-                try { proofValid = VerifyPqcSignature(pairedPhone.PqcPublicKeyBase64, proofData, proofBase64); }
+                try { proofValid = VerifyPqcSignature(pairedPhone.PqcPublicKeyBase64, proofData, canonicalProofBase64); }
                 finally { CryptographicOperations.ZeroMemory(proofData); }
                 if (!proofValid)
                 {
@@ -285,7 +310,7 @@ public class FileTransferAuthMiddleware
                 // Registration happens only after cryptographic verification succeeds. The cache
                 // performs the duplicate check and insertion atomically, so concurrent identical
                 // proofs cannot both proceed, and invalid signatures never consume capacity.
-                string proofKey = $"{token}\n{tsStr}\n{proofBase64}";
+                string proofKey = $"{token}\n{tsStr}\n{proofDigest}";
                 if (!_proofCache.TryRegister(proofKey, now, out string replayReason, quotaKey: token))
                 {
                     _logger?.Warning($"FileTransferAuthMiddleware: {replayReason} from {remoteIp}");

@@ -7,11 +7,9 @@
     <string name="toast_files_sending_to_pc">Sending %1$d files to PC&#8230;</string>
     <string name="title_tether_phone">🔒 Tether Phone</string>
     <string name="status_starting">Starting&#8230;</string>
-    <string name="status_ble_active">Wi-Fi LAN Active</string>
     <string name="btn_panic_mode">🚨 PANIC MODE</string>
     <string name="status_initializing">Initializing&#8230;</string>
     <string name="status_not_connected">Not connected to PC</string>
-    <string name="status_starting_ble">Starting LAN service&#8230;</string>
     <string name="status_tether_active">✅ Tether Active\nPhone ready</string>
     <string name="error_permissions_denied">Permissions denied - app cannot function</string>
     <string name="toast_panic_sent">PANIC sent to PC</string>
@@ -69,7 +67,6 @@
     <string name="toast_auth_chain_severed">AUTHENTICATION CHAIN SEVERED</string>
     <string name="notification_trust_restored_title">TRUST RESTORED</string>
     <string name="notification_trust_restored_text">Local validation pipeline successful.</string>
-    <string name="toast_bluetooth_offline">WI-FI DISCONNECTED</string>
     <string name="toast_no_paired_nodes">NO PAIRED NODES FOUND</string>
     <string name="dialog_select_host">SELECT TARGET HOST</string>
     <string name="toast_target_acquired">TARGET ACQUIRED: %1$s</string>

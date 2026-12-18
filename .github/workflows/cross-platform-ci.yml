@@ -144,7 +144,7 @@ jobs:
     steps:
       - name: Fetch push history for path comparison
         if: github.event_name == 'push'
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
         with:
           fetch-depth: 0
       - name: Classify changed platform paths
@@ -202,10 +202,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
       - name: Set up JDK for trusted Android signer fingerprint
         if: github.event_name != 'pull_request'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v4.2.0
         with:
           distribution: temurin
           java-version: "25"
@@ -238,7 +238,7 @@ jobs:
 
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.0.0
         with:
           dotnet-version: 10.0.x
 
@@ -259,6 +259,9 @@ jobs:
           make -C services/pam-tether clean
           make -C services/pam-tether test
           make -C services/pam-tether pam_tether.so
+
+      - name: Test tether-greeter helper
+        run: python3 -m unittest discover -s tests -p 'tether_greeter_test.py' -v
 
       - name: Restore Linux test project
         run: dotnet restore tests/Tether.LinuxTests/Tether.LinuxTests.csproj
@@ -281,16 +284,23 @@ jobs:
       - name: Package self-contained Linux x64 release bundle
         run: |
           BUNDLE="$RUNNER_TEMP/tether-linux-x64"
-          mkdir -p "$BUNDLE"
+          mkdir -p "$BUNDLE/selinux"
           install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
           printf '%s\n' "linux-x64" > "$BUNDLE/RUNTIME_ID"
-          (cd "$BUNDLE" && find daemon cli -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum pam_tether.so RUNTIME_ID >> SHA256SUMS)
+          printf 'production\n' > "$BUNDLE/BUILD_PROFILE"
+          printf '%s\n' "$(tr -d '[:space:]' < .version | sed 's/^v//')" > "$BUNDLE/VERSION"
+          cp services/communication-service/Tether.LinuxDaemon/systemd/tether.service "$BUNDLE/tether.service"
+          install -m 0755 tools/tether-greeter/tether-greeter "$BUNDLE/tether-greeter"
+          cp -a installer/linux/selinux/. "$BUNDLE/selinux/"
+          cp installer/linux/install.sh installer/linux/uninstall.sh installer/linux/lib_tether_linux.sh "$BUNDLE/"
+          chmod +x "$BUNDLE/install.sh" "$BUNDLE/uninstall.sh"
+          (cd "$BUNDLE" && find daemon cli selinux -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum pam_tether.so RUNTIME_ID BUILD_PROFILE VERSION tether.service tether-greeter install.sh uninstall.sh lib_tether_linux.sh >> SHA256SUMS)
           tar -czf "$RUNNER_TEMP/tether-linux-x64.tar.gz" -C "$BUNDLE" .
           sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
 
       - name: Upload Linux x64 release bundle
         if: inputs.suppress_artifacts != true && steps.signer.outputs.pin != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: tether-linux-x64-release
           path: |
@@ -300,7 +310,7 @@ jobs:
 
       - name: Upload test results
         if: always() && inputs.suppress_artifacts != true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: linux-test-results
           path: "**/linux-tests.trx"
@@ -314,11 +324,11 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
 
       - name: Set up JDK for trusted Android signer fingerprint
         if: github.event_name != 'pull_request'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v4.2.0
         with:
           distribution: temurin
           java-version: "25"
@@ -349,7 +359,7 @@ jobs:
           rm -f "$KEYSTORE" "$CERT"
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.0.0
         with:
           dotnet-version: 10.0.x
 
@@ -367,20 +377,27 @@ jobs:
       - name: Publish and package ARM64 release bundle
         run: |
           BUNDLE="$RUNNER_TEMP/tether-linux-arm64"
-          mkdir -p "$BUNDLE"
+          mkdir -p "$BUNDLE/selinux"
           dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/daemon" --nologo -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
           dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime linux-arm64 --self-contained true --output "$BUNDLE/cli" --nologo
           test -x "$BUNDLE/daemon/Tether.LinuxDaemon"
           test -x "$BUNDLE/cli/tetherctl"
           install -m 0644 services/pam-tether/pam_tether.so "$BUNDLE/pam_tether.so"
           printf '%s\n' "linux-arm64" > "$BUNDLE/RUNTIME_ID"
-          (cd "$BUNDLE" && find daemon cli -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum pam_tether.so RUNTIME_ID >> SHA256SUMS)
+          printf 'production\n' > "$BUNDLE/BUILD_PROFILE"
+          printf '%s\n' "$(tr -d '[:space:]' < .version | sed 's/^v//')" > "$BUNDLE/VERSION"
+          cp services/communication-service/Tether.LinuxDaemon/systemd/tether.service "$BUNDLE/tether.service"
+          install -m 0755 tools/tether-greeter/tether-greeter "$BUNDLE/tether-greeter"
+          cp -a installer/linux/selinux/. "$BUNDLE/selinux/"
+          cp installer/linux/install.sh installer/linux/uninstall.sh installer/linux/lib_tether_linux.sh "$BUNDLE/"
+          chmod +x "$BUNDLE/install.sh" "$BUNDLE/uninstall.sh"
+          (cd "$BUNDLE" && find daemon cli selinux -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum pam_tether.so RUNTIME_ID BUILD_PROFILE VERSION tether.service tether-greeter install.sh uninstall.sh lib_tether_linux.sh >> SHA256SUMS)
           tar -czf "$RUNNER_TEMP/tether-linux-arm64.tar.gz" -C "$BUNDLE" .
           sha256sum "$RUNNER_TEMP/tether-linux-arm64.tar.gz" > "$RUNNER_TEMP/tether-linux-arm64.tar.gz.sha256"
 
       - name: Upload Linux ARM64 release bundle
         if: github.workflow != 'Version-gated release bundle' && steps.signer.outputs.pin != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: tether-linux-arm64-release
           path: |
@@ -396,11 +413,11 @@ jobs:
     runs-on: ${{ fromJSON(needs.runner-route.outputs.windows_runner) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
 
       - name: Set up JDK for trusted Android signer fingerprint
         if: github.event_name != 'pull_request'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v4.2.0
         with:
           distribution: temurin
           java-version: "25"
@@ -430,13 +447,13 @@ jobs:
           Remove-Item $keyPath, $certPath -Force
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.0.0
         with:
           dotnet-version: 10.0.x
 
       # Resolve the installed Visual Studio Build Tools explicitly before native builds.
       - name: Set up MSBuild
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2.0.0
 
       - name: Restore and test Windows managed projects
         shell: pwsh
@@ -491,7 +508,7 @@ jobs:
 
       - name: Upload Windows test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: windows-test-results
           path: "**/windows-tests.trx"
@@ -504,13 +521,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Set up JDK 25
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v4.2.0
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "25"
 
       - name: Install Android 17 SDK
         shell: bash
@@ -528,7 +545,7 @@ jobs:
           echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4.0.0
 
       - name: Create ephemeral Android CI release signing identity
         shell: bash

@@ -13,7 +13,19 @@ object TetherNotificationChannels {
     const val CHANNEL_UPDATES = "tether_updates"
     const val CHANNEL_FILE_TRANSFER = "tether_file_transfer"
 
-    fun createAllChannels(context: Context) {
+    @Volatile
+private var channelsInitialized = false
+
+fun ensureChannels(context: Context) {
+    if (channelsInitialized) return
+    synchronized(TetherNotificationChannels::class.java) {
+        if (channelsInitialized) return
+        createAllChannels(context)
+        channelsInitialized = true
+    }
+}
+
+fun createAllChannels(context: Context) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         val channelsToCreate = mutableListOf<NotificationChannel>()

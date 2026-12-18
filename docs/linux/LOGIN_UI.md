@@ -57,7 +57,7 @@ The greeter communicates with the daemon over `/run/tether/auth.sock` via a stru
 ```json
 {
   "status": "ONLINE",
-  "version": "2.0-production",
+  "version": "3.0-production",
   "daemonRunning": true,
   "phoneConnected": true,
   "connectedDeviceName": "Pixel 9 Pro",

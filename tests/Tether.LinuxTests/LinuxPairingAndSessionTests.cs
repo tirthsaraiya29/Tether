@@ -290,15 +290,16 @@ public class LinuxPairingAndSessionTests : IDisposable
         CryptographicOperations.ZeroMemory(phonePqcSeed);
         CryptographicOperations.ZeroMemory(pqcSignature);
         Assert.NotNull(completion.ServerRound3);
-        var trustedPhone = _trustStore.FindByFingerprint(phoneFingerprint);
-        Assert.NotNull(trustedPhone);
-        Assert.Contains("MEDIA", trustedPhone!.Capabilities);
-        Assert.Contains("NOTIFICATIONS", trustedPhone.Capabilities);
-        Assert.Contains("LOCK", trustedPhone.Capabilities);
-        Assert.DoesNotContain("FILES", trustedPhone.Capabilities);
-        Assert.DoesNotContain("TERMINAL", trustedPhone.Capabilities);
-        Assert.DoesNotContain("POWER_ELEVATED", trustedPhone.Capabilities);
-        Assert.DoesNotContain("LINUX_ADMIN", trustedPhone.Capabilities);
+        Assert.NotNull(completion.PendingRecord);
+        Assert.Null(_trustStore.FindByFingerprint(phoneFingerprint));
+        var pendingRecord = completion.PendingRecord!;
+        Assert.Contains("MEDIA", pendingRecord.Capabilities);
+        Assert.Contains("NOTIFICATIONS", pendingRecord.Capabilities);
+        Assert.Contains("LOCK", pendingRecord.Capabilities);
+        Assert.DoesNotContain("FILES", pendingRecord.Capabilities);
+        Assert.DoesNotContain("TERMINAL", pendingRecord.Capabilities);
+        Assert.DoesNotContain("POWER_ELEVATED", pendingRecord.Capabilities);
+        Assert.DoesNotContain("LINUX_ADMIN", pendingRecord.Capabilities);
     }
 
     [Fact]
@@ -409,11 +410,16 @@ public class LinuxPairingAndSessionTests : IDisposable
             _trustStore,
             (_, _, _) => Task.CompletedTask);
 
-        // Test pipe stream to simulate client-server frames
-        using var clientToServer = new MemoryStream();
-        using var serverToClient = new MemoryStream();
+        // Simulate paired reconnect over a real loopback TLS connection.
+        var rng = new Org.BouncyCastle.Security.SecureRandom();
+        var xGen = new Org.BouncyCastle.Crypto.Generators.X25519KeyPairGenerator();
+        xGen.Init(new Org.BouncyCastle.Crypto.Parameters.X25519KeyGenerationParameters(rng));
+        var xPair = xGen.GenerateKeyPair();
+        var kemGen = new Org.BouncyCastle.Crypto.Generators.MLKemKeyPairGenerator();
+        kemGen.Init(new Org.BouncyCastle.Crypto.Parameters.MLKemKeyGenerationParameters(
+            rng, Org.BouncyCastle.Crypto.Parameters.MLKemParameters.ml_kem_1024));
+        var kemPair = kemGen.GenerateKeyPair();
 
-        // Simulate paired reconnect: client sends HANDSHAKE_INIT with trusted public key
         var initPayload = new HandshakeInit
         {
             Type = "HANDSHAKE_INIT",
@@ -423,6 +429,10 @@ public class LinuxPairingAndSessionTests : IDisposable
             PublicKey = phoneSpki,
             PqcPublicKey = phonePqcPublicKey,
             Nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            HybridX25519Pub = Convert.ToBase64String(
+                ((Org.BouncyCastle.Crypto.Parameters.X25519PublicKeyParameters)xPair.Public).GetEncoded()),
+            HybridMlKem1024Pub = Convert.ToBase64String(
+                ((Org.BouncyCastle.Crypto.Parameters.MLKemPublicKeyParameters)kemPair.Public).GetEncoded()),
             IsPairingRequested = false
         };
 
@@ -471,61 +481,39 @@ public class LinuxPairingAndSessionTests : IDisposable
             clientNonce = Convert.ToBase64String(clientNonce)
         });
 
-        // Set up client memory stream containing HANDSHAKE_INIT followed by fraudulent HANDSHAKE_PROOF
-        var simStream = new SimplexBidirectionalStream();
-        await FrameCodec.WriteJsonFrameAsync(simStream.ClientInput, initPayload, CancellationToken.None);
-        await FrameCodec.WriteFrameAsync(simStream.ClientInput, badProofFrame, CancellationToken.None);
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        using var tcpClient = new System.Net.Sockets.TcpClient();
+        await tcpClient.ConnectAsync(System.Net.IPAddress.Loopback, port);
+        using var tcpServer = await listener.AcceptTcpClientAsync();
 
-        session.SetStreamForTesting(simStream);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var runTask = session.RunAsync(tcpServer, cts.Token);
 
-        // Run session handshake with CTS timeout
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var runTask = session.RunAsync(new System.Net.Sockets.TcpClient(), cts.Token);
+        var certRequest = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+            "CN=TetherSpoofTest", phoneKey, HashAlgorithmName.SHA256);
+        using var clientCert = certRequest.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(5));
+        using var ssl = new System.Net.Security.SslStream(tcpClient.GetStream(), false, (_, _, _, _) => true);
+        await ssl.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions
+        {
+            TargetHost = "localhost",
+            EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls13,
+            ClientCertificates = new System.Security.Cryptography.X509Certificates.X509CertificateCollection { clientCert }
+        }, cts.Token);
 
-        // Await session completion - it MUST reject and not authenticate the attacker
-        await Task.WhenAny(runTask, Task.Delay(2000));
-        Assert.Null(session.Device); // Device must NOT be authenticated!
+        await FrameCodec.WriteJsonFrameAsync(ssl, initPayload, cts.Token);
+        using var responseDoc = await FrameCodec.ReadJsonFrameAsync(ssl, cts.Token);
+        Assert.NotNull(responseDoc);
+        Assert.Equal(HandshakeStatus.Paired, responseDoc.RootElement.GetProperty("status").GetString());
+        Assert.False(string.IsNullOrEmpty(responseDoc.RootElement.GetProperty("serverNonce").GetString()));
+
+        await FrameCodec.WriteFrameAsync(ssl, badProofFrame, cts.Token);
+        await ssl.FlushAsync(cts.Token);
+        await runTask.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(session.Device);
+        Assert.Null(_sessionManager.GetAllSessions().FirstOrDefault(s => ReferenceEquals(s, session)));
         CryptographicOperations.ZeroMemory(phonePqcSeed);
-    }
-
-    private sealed class SimplexBidirectionalStream : Stream
-    {
-        private readonly MemoryStream _in = new();
-        private readonly MemoryStream _out = new();
-        public Stream ClientInput => _in;
-        public Stream ClientOutput => _out;
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => true;
-        public override long Length => _in.Length;
-        public override long Position { get => _in.Position; set => _in.Position = value; }
-
-        public override void Flush() { }
-        public override void SetLength(long value) { _in.SetLength(value); }
-        public override long Seek(long offset, SeekOrigin origin) => _in.Seek(offset, origin);
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            long currPos = _in.Position;
-            _in.Seek(0, SeekOrigin.Begin);
-            int read = _in.Read(buffer, offset, count);
-            return read;
-        }
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            return await _in.ReadAsync(buffer, cancellationToken);
-        }
-
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            _out.Write(buffer, offset, count);
-        }
-
-        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        {
-            return _out.WriteAsync(buffer, offset, count, cancellationToken);
-        }
     }
 }

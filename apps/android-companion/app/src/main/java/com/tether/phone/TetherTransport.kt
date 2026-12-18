@@ -38,6 +38,9 @@ interface TetherTransport {
     fun enableHybridSessionCipher(cipher: HybridSessionCipher) {}
 }
 
+internal fun normalizeFingerprint(value: String): String =
+    value.replace(":", "").replace("-", "").uppercase(java.util.Locale.US)
+
 internal fun resolveAuthoritativePinnedKey(
     storedPinResult: PinnedKeyResult,
     expectedPeerPublicKey: ByteArray?,
@@ -158,8 +161,9 @@ class TetherTransportTrustManager(
         // 7, 8, 9, 10. First-contact Trust On First Use (TOFU) pairing path
         val expectedFp = expectedPeerFingerprint
         if (!expectedFp.isNullOrBlank()) {
-            val leafFp = securityEngine.computePublicKeyFingerprint(leafKeyBytes)
-            val expectedFpBytes = expectedFp.toByteArray(StandardCharsets.UTF_8)
+            val leafFp = normalizeFingerprint(securityEngine.computePublicKeyFingerprint(leafKeyBytes))
+            val expectedFpNorm = normalizeFingerprint(expectedFp)
+            val expectedFpBytes = expectedFpNorm.toByteArray(StandardCharsets.UTF_8)
             val leafFpBytes = leafFp.toByteArray(StandardCharsets.UTF_8)
             if (!MessageDigest.isEqual(expectedFpBytes, leafFpBytes)) {
                 throw CertificateException("Certificate pinning verification failed: fingerprint mismatch with discovered identity")
@@ -371,10 +375,12 @@ class TetherTlsTransport(
 
     override fun sendFrame(data: ByteArray) {
         if (!isConnected()) throw IllegalStateException("Transport disconnected")
-        val payload = hybridCipher?.encryptFrame(data) ?: data
-        if (payload.size > MAX_FRAME_SIZE) throw IllegalArgumentException("Frame size ${payload.size} exceeds maximum limit of $MAX_FRAME_SIZE bytes")
         val dos = dataOutputStream ?: throw IllegalStateException("OutputStream null")
         synchronized(dos) {
+            // Encryption increments the monotonic AES-GCM sequence number, so it must occur
+            // under the same write lock as the socket write to preserve wire ordering.
+            val payload = hybridCipher?.encryptFrame(data) ?: data
+            if (payload.size > MAX_FRAME_SIZE) throw IllegalArgumentException("Frame size ${payload.size} exceeds maximum limit of $MAX_FRAME_SIZE bytes")
             dos.writeInt(payload.size)
             dos.write(payload)
             dos.flush()

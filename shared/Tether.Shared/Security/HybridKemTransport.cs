@@ -77,7 +77,7 @@ public static class HybridKemExchange
 
             var clientMlKemPub = MLKemPublicKeyParameters.FromEncoding(MLKemParameters.ml_kem_1024, clientMlKemBytes);
             var kemEncap = new MLKemEncapsulator(MLKemParameters.ml_kem_1024);
-            kemEncap.Init(clientMlKemPub);
+            kemEncap.Init(new ParametersWithRandom(clientMlKemPub, rng));
             byte[] mlKemCt = new byte[MlKem1024CiphertextBytes];
             mlKemShared = new byte[32];
             kemEncap.Encapsulate(mlKemCt, 0, mlKemCt.Length, mlKemShared, 0, mlKemShared.Length);

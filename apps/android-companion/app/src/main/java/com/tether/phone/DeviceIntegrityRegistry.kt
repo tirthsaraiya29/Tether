@@ -160,6 +160,13 @@ class DeviceIntegrityRegistry(private val context: Context) {
             "/system/xbin/mu",
             "/system/bin/magisk",
             "/sbin/.magisk",
+            "/data/adb/magisk",
+            "/data/adb/ksud",
+            "/data/adb/apd",
+            "/data/adb/modules",
+            "/system/bin/ksud",
+            "/system/bin/apd",
+            "/debug_ramdisk/su",
         )
 
         rootIndicators.map { path ->
@@ -183,16 +190,19 @@ class DeviceIntegrityRegistry(private val context: Context) {
                 return false
             }
 
-            val certificate = CertificateFactory.getInstance("X.509")
-                .generateCertificate(signatures[0].toByteArray().inputStream()) as X509Certificate
-            val publicKeyBytes = certificate.publicKey.encoded
-            val computedHash = MessageDigest.getInstance("SHA-256")
-                .digest(publicKeyBytes)
-                .joinToString(":") { byte ->
-                    String.format(Locale.ROOT, "%02X", byte.toInt() and 0xFF)
-                }
-
-            val matches = AppSignaturePin.matches(expectedSigningPin, computedHash)
+            // Verify every signer certificate; a single matching entry among multiple
+            // signers must not be sufficient if any signature is unexpected.
+            val matches = signatures.all { signature ->
+                val certificate = CertificateFactory.getInstance("X.509")
+                    .generateCertificate(signature.toByteArray().inputStream()) as X509Certificate
+                val publicKeyBytes = certificate.publicKey.encoded
+                val computedHash = MessageDigest.getInstance("SHA-256")
+                    .digest(publicKeyBytes)
+                    .joinToString(":") { byte ->
+                        String.format(Locale.ROOT, "%02X", byte.toInt() and 0xFF)
+                    }
+                AppSignaturePin.matches(expectedSigningPin, computedHash)
+            }
             if (!matches) {
                 Log.e(TAG, "Installed APK signer does not match the configured GitHub Release signing identity.")
             }

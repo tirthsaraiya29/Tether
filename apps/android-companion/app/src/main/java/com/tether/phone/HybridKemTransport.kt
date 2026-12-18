@@ -144,6 +144,8 @@ class HybridSessionCipher(sendKey: ByteArray, recvKey: ByteArray) {
 
     private val sendKeyBytes = sendKey.copyOf()
     private val recvKeyBytes = recvKey.copyOf()
+    private val sendCipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    private val recvCipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
     private val sendLock = Any()
     private val recvLock = Any()
     private var sendSeq: ULong = 0uL
@@ -163,10 +165,9 @@ class HybridSessionCipher(sendKey: ByteArray, recvKey: ByteArray) {
             ByteBuffer.wrap(nonce).putInt(0, 0).putLong(4, seqBits)
             val aad = ByteBuffer.allocate(8).putLong(seqBits).array()
 
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(sendKeyBytes, "AES"), GCMParameterSpec(TAG_BITS, nonce))
-            cipher.updateAAD(aad)
-            val cipherAndTag = cipher.doFinal(plaintext)
+            sendCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(sendKeyBytes, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+            sendCipher.updateAAD(aad)
+            val cipherAndTag = sendCipher.doFinal(plaintext)
 
             val output = ByteArray(NONCE_SIZE + cipherAndTag.size)
             System.arraycopy(nonce, 0, output, 0, NONCE_SIZE)
@@ -190,10 +191,9 @@ class HybridSessionCipher(sendKey: ByteArray, recvKey: ByteArray) {
             }
             val aad = ByteBuffer.allocate(8).putLong(expectedBits).array()
 
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(recvKeyBytes, "AES"), GCMParameterSpec(TAG_BITS, nonce))
-            cipher.updateAAD(aad)
-            val plaintext = cipher.doFinal(encrypted, NONCE_SIZE, encrypted.size - NONCE_SIZE)
+            recvCipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(recvKeyBytes, "AES"), GCMParameterSpec(TAG_BITS, nonce))
+            recvCipher.updateAAD(aad)
+            val plaintext = recvCipher.doFinal(encrypted, NONCE_SIZE, encrypted.size - NONCE_SIZE)
             // Consume the sequence only after AES-GCM authentication succeeds.
             recvSeq = expectedSeq + 1uL
             return plaintext

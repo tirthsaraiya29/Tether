@@ -115,64 +115,108 @@ public sealed record AndroidAttestationPolicy(
     }
 
     private const string GoogleAttestationStatusUri = "https://android.googleapis.com/attestation/status";
-    private static TimeSpan RevocationRefreshFallback = TimeSpan.FromHours(6);
+    private static long RevocationRefreshTicks = TimeSpan.FromHours(6).Ticks;
     private static readonly TimeSpan RevocationMaximumAge = TimeSpan.FromHours(24);
     private static readonly object RevocationCacheGate = new();
+    private static (IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) _revocationSnapshot = (null, null);
+    private static int _revocationRefreshInProgress;
+
+    private static bool IsSnapshotFresh((IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) snapshot, DateTimeOffset now)
+    {
+        if (snapshot.Serials == null || snapshot.IssuedAt == null) return false;
+        long maxRefreshTicks = Interlocked.Read(ref RevocationRefreshTicks);
+        return now - snapshot.IssuedAt.Value < TimeSpan.FromTicks(maxRefreshTicks);
+    }
 
     private static (IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) LoadRevocationSnapshot()
     {
+        var now = DateTimeOffset.UtcNow;
+        (IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) current;
         lock (RevocationCacheGate)
         {
-            string cachePath = GetRevocationCachePath();
-            var cached = ReadRevocationCache(cachePath);
-            if (cached.Serials != null && cached.IssuedAt != null &&
-                DateTimeOffset.UtcNow - cached.IssuedAt.Value < RevocationRefreshFallback)
-                return cached;
+            current = _revocationSnapshot;
+        }
 
+        // Seed from the on-disk cache without blocking on network I/O.
+        if (current.Serials == null)
+        {
+            var cached = ReadRevocationCache(GetRevocationCachePath());
+            if (cached.Serials != null && cached.IssuedAt != null &&
+                now - cached.IssuedAt.Value <= RevocationMaximumAge)
+            {
+                lock (RevocationCacheGate)
+                {
+                    if (_revocationSnapshot.Serials == null) _revocationSnapshot = cached;
+                    current = _revocationSnapshot;
+                }
+            }
+        }
+
+        if (!IsSnapshotFresh(current, now) &&
+            Interlocked.CompareExchange(ref _revocationRefreshInProgress, 1, 0) == 0)
+        {
+            // Stale-while-revalidate: never hold a lock or block packet routing on HTTP.
+            _ = System.Threading.Tasks.Task.Run(RefreshRevocationSnapshotAsync);
+        }
+
+        // Only a snapshot within the hard freshness window may authorize attestation.
+        if (current.Serials != null && current.IssuedAt != null &&
+            now - current.IssuedAt.Value <= RevocationMaximumAge)
+            return current;
+        return (null, null);
+    }
+
+    private static async System.Threading.Tasks.Task RefreshRevocationSnapshotAsync()
+    {
+        try
+        {
+            string cachePath = GetRevocationCachePath();
             try
             {
                 using var handler = new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false };
                 using var client = new System.Net.Http.HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
                 using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, GoogleAttestationStatusUri);
                 request.Headers.UserAgent.ParseAdd("Tether-Android-Attestation/2.0");
-                using var response = client.Send(request);
+                using var response = await client.SendAsync(request).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 if (response.Headers.CacheControl?.MaxAge is TimeSpan serverMaxAge)
                 {
-                    // Respect Google's cache guidance while retaining a bounded refresh window.
-                    RevocationRefreshFallback = serverMaxAge < TimeSpan.FromMinutes(1)
+                    TimeSpan bounded = serverMaxAge < TimeSpan.FromMinutes(1)
                         ? TimeSpan.FromMinutes(1)
                         : serverMaxAge > TimeSpan.FromHours(24) ? TimeSpan.FromHours(24) : serverMaxAge;
+                    Interlocked.Exchange(ref RevocationRefreshTicks, bounded.Ticks);
                 }
                 if (response.Content.Headers.ContentLength is > 4 * 1024 * 1024)
                     throw new InvalidDataException("Android attestation status response exceeds the 4 MiB limit.");
 
-                byte[] bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                byte[] bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
                 if (bytes.Length == 0 || bytes.Length > 4 * 1024 * 1024)
                     throw new InvalidDataException("Android attestation status response is empty or too large.");
 
                 string json = Encoding.UTF8.GetString(bytes);
                 var serials = AndroidAttestationVerifier.ParseGoogleRevocationListJson(json);
                 var fetchedAt = DateTimeOffset.UtcNow;
+                lock (RevocationCacheGate)
+                {
+                    _revocationSnapshot = (serials, fetchedAt);
+                }
                 try
                 {
                     WriteRevocationCache(cachePath, json, fetchedAt);
                 }
                 catch
                 {
-                    // The live response is still trustworthy for this process; a failed
-                    // cache write only means the next check must refresh from Google again.
+                    // The live response is still trustworthy for this process.
                 }
-                return (serials, fetchedAt);
             }
             catch
             {
-                // A cached snapshot is usable only within the hard freshness window.
-                if (cached.Serials != null && cached.IssuedAt != null &&
-                    DateTimeOffset.UtcNow - cached.IssuedAt.Value <= RevocationMaximumAge)
-                    return cached;
-                return (null, null);
+                // Keep any previous snapshot; callers enforce the hard maximum age.
             }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _revocationRefreshInProgress, 0);
         }
     }
 
@@ -220,13 +264,29 @@ public sealed record AndroidAttestationPolicy(
         string? directory = Path.GetDirectoryName(path);
         if (string.IsNullOrWhiteSpace(directory)) return;
         Directory.CreateDirectory(directory);
+        if (!OperatingSystem.IsWindows())
+        {
+            try { File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+        }
         string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             string payload = JsonSerializer.Serialize(new { fetchedAtUtc = fetchedAt.ToString("O"), status = json });
-            using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None
+            };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var stream = new FileStream(temporaryPath, options))
             using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
                 writer.Write(payload);
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(temporaryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
             if (File.Exists(path))
             {
                 var existing = new FileInfo(path);
@@ -359,6 +419,22 @@ public sealed class AttestationChallengeStore
             string key = Convert.ToHexString(SHA256.HashData(challenge));
             _entries[key] = new Entry(deviceFingerprint, challenge, now.Add(ChallengeLifetime));
             return (byte[])challenge.Clone();
+        }
+    }
+
+    public void ClearForDevice(string deviceFingerprint)
+    {
+        if (string.IsNullOrWhiteSpace(deviceFingerprint)) return;
+        lock (_gate)
+        {
+            foreach (var kvp in _entries)
+            {
+                if (string.Equals(kvp.Value.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase) &&
+                    _entries.TryRemove(kvp.Key, out var removed))
+                {
+                    CryptographicOperations.ZeroMemory(removed.Challenge);
+                }
+            }
         }
     }
 
@@ -571,13 +647,14 @@ public static class AndroidAttestationVerifier
             if (policy.RequireVerifiedBoot && bootState != AndroidVerifiedBootState.Verified)
                 return Fail($"Device verified boot state is {bootState}, expected Verified.");
 
-            var (packageName, sigDigestsHex) = ParseAttestationApplicationId(softwareEnforced);
-            bool packageAllowed = string.Equals(packageName, policy.ExpectedPackageName, StringComparison.Ordinal) ||
+            var (packageNames, sigDigestsHex) = ParseAttestationApplicationId(softwareEnforced);
+            string? packageName = packageNames.FirstOrDefault(p =>
+                string.Equals(p, policy.ExpectedPackageName, StringComparison.Ordinal) ||
                 (policy.AdditionalAllowedPackageNames != null &&
-                 policy.AdditionalAllowedPackageNames.Any(allowed => string.Equals(packageName, allowed, StringComparison.Ordinal)));
-            if (!packageAllowed)
+                 policy.AdditionalAllowedPackageNames.Any(allowed => string.Equals(p, allowed, StringComparison.Ordinal))));
+            if (packageName == null)
             {
-                return Fail($"Attested application ID '{packageName ?? "null"}' does not match '{policy.ExpectedPackageName}'.");
+                return Fail($"Attested application ID '{packageNames.FirstOrDefault() ?? "null"}' does not match '{policy.ExpectedPackageName}'.");
             }
 
             if (sigDigestsHex.Count == 0 ||
@@ -633,8 +710,9 @@ public static class AndroidAttestationVerifier
         return (false, false, AndroidVerifiedBootState.Failed);
     }
 
-    private static (string? PackageName, List<string> SignatureDigestsHex) ParseAttestationApplicationId(Asn1Sequence softwareEnforced)
+    private static (List<string> PackageNames, List<string> SignatureDigestsHex) ParseAttestationApplicationId(Asn1Sequence softwareEnforced)
     {
+        var packageNames = new List<string>();
         var digests = new List<string>();
         foreach (Asn1Encodable item in softwareEnforced)
         {
@@ -644,10 +722,17 @@ public static class AndroidAttestationVerifier
                 using var stream = new Asn1InputStream(appIdBytes);
                 if (stream.ReadObject() is Asn1Sequence appIdSeq && appIdSeq.Count >= 2)
                 {
-                    string? pkgName = null;
-                    if (appIdSeq[0] is Asn1Set pkgSet && pkgSet.Count > 0 && pkgSet[0] is Asn1Sequence pkgInfo && pkgInfo.Count >= 1)
+                    if (appIdSeq[0] is Asn1Set pkgSet)
                     {
-                        pkgName = Encoding.UTF8.GetString(((Asn1OctetString)pkgInfo[0]).GetOctets());
+                        foreach (Asn1Encodable pkgObj in pkgSet)
+                        {
+                            if (pkgObj is Asn1Sequence pkgInfo && pkgInfo.Count >= 1 &&
+                                pkgInfo[0] is Asn1OctetString pkgOct)
+                            {
+                                string name = Encoding.UTF8.GetString(pkgOct.GetOctets());
+                                if (!string.IsNullOrEmpty(name)) packageNames.Add(name);
+                            }
+                        }
                     }
                     if (appIdSeq[1] is Asn1Set sigSet)
                     {
@@ -659,11 +744,11 @@ public static class AndroidAttestationVerifier
                             }
                         }
                     }
-                    return (pkgName, digests);
+                    return (packageNames, digests);
                 }
             }
         }
-        return (null, digests);
+        return (packageNames, digests);
     }
 
     public static IReadOnlySet<string> ParseGoogleRevocationListJson(string json)

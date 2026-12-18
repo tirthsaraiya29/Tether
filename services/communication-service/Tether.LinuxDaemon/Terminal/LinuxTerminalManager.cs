@@ -36,8 +36,10 @@ public sealed class LinuxTerminalManager : IDisposable
         public List<string> HistoryBuffer { get; } = new(500);
         public object Lock { get; } = new();
         public string OwnerDeviceId { get; }
+        public bool UsesPty { get; }
+        private int _historyChars;
 
-        public TerminalSession(string id, string shellType, string currentDirectory, Process process, StreamWriter stdin, string ownerDeviceId)
+        public TerminalSession(string id, string shellType, string currentDirectory, Process process, StreamWriter stdin, string ownerDeviceId, bool usesPty)
         {
             Id = id;
             ShellType = shellType;
@@ -45,17 +47,22 @@ public sealed class LinuxTerminalManager : IDisposable
             Process = process;
             Stdin = stdin;
             OwnerDeviceId = ownerDeviceId;
+            UsesPty = usesPty;
         }
 
         public void AppendHistory(string text)
         {
+            if (string.IsNullOrEmpty(text)) return;
             lock (Lock)
             {
-                if (HistoryBuffer.Count > 1000)
-                {
-                    HistoryBuffer.RemoveRange(0, 500);
-                }
+                if (text.Length > 65536) text = text[^65536..];
                 HistoryBuffer.Add(text);
+                _historyChars += text.Length;
+                while (_historyChars > 65536 && HistoryBuffer.Count > 1)
+                {
+                    _historyChars -= HistoryBuffer[0].Length;
+                    HistoryBuffer.RemoveAt(0);
+                }
             }
         }
 
@@ -94,7 +101,9 @@ public sealed class LinuxTerminalManager : IDisposable
     };
 
     private const int MaxActiveSessions = 8;
+    private const int MaxSessionsPerDevice = 4;
     private readonly object _sessionLock = new();
+    public Action<string, string>? OnSessionExited { get; set; }
     private readonly ConcurrentDictionary<string, TerminalSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly ITetherLogger _logger;
     private volatile bool _disposed;
@@ -103,8 +112,6 @@ public sealed class LinuxTerminalManager : IDisposable
     public Action<string, string, string, string>? OnOutputReceived { get; set; }
 
     // Callback: (sessionId, ownerDeviceId)
-    public Action<string, string>? OnSessionExited { get; set; }
-
     public LinuxTerminalManager(ITetherLogger logger)
     {
         _logger = logger;
@@ -133,6 +140,12 @@ public sealed class LinuxTerminalManager : IDisposable
             if (_sessions.Count >= MaxActiveSessions)
             {
                 throw new InvalidOperationException($"Maximum terminal session capacity ({MaxActiveSessions}) reached.");
+            }
+            int ownerCount = _sessions.Values.Count(s =>
+                string.Equals(s.OwnerDeviceId, effectiveOwner, StringComparison.OrdinalIgnoreCase));
+            if (ownerCount >= MaxSessionsPerDevice)
+            {
+                throw new InvalidOperationException($"Maximum terminal session quota ({MaxSessionsPerDevice}) reached for this device.");
             }
 
             string id;
@@ -194,6 +207,8 @@ public sealed class LinuxTerminalManager : IDisposable
                 : (Directory.Exists(userHome) ? userHome : (OperatingSystem.IsWindows() ? Environment.CurrentDirectory : "/"));
 
             string selectedShell = ResolveShell(shellType, GetUserLoginShell(targetUser));
+            string? scriptPath = OperatingSystem.IsLinux() && File.Exists("/usr/bin/script") ? "/usr/bin/script" : null;
+            bool usePty = scriptPath != null;
 
             ProcessStartInfo psi;
             if (isRoot)
@@ -207,7 +222,8 @@ public sealed class LinuxTerminalManager : IDisposable
                 string runuserPath = File.Exists("/usr/sbin/runuser") ? "/usr/sbin/runuser"
                     : (File.Exists("/sbin/runuser") ? "/sbin/runuser" : "runuser");
 
-                // Drop privileges to active session user via runuser with safe ArgumentList
+                // Drop privileges to active session user via runuser with safe ArgumentList.
+                // `script` allocates a real pseudoterminal so TUI applications and SIGINT work.
                 psi = new ProcessStartInfo
                 {
                     FileName = runuserPath,
@@ -223,14 +239,25 @@ public sealed class LinuxTerminalManager : IDisposable
                 psi.ArgumentList.Add("-u");
                 psi.ArgumentList.Add(targetUser);
                 psi.ArgumentList.Add("--");
-                psi.ArgumentList.Add(selectedShell);
+                if (usePty)
+                {
+                    psi.ArgumentList.Add(scriptPath!);
+                    psi.ArgumentList.Add("-q");
+                    psi.ArgumentList.Add("-f");
+                    psi.ArgumentList.Add("-c");
+                    psi.ArgumentList.Add(selectedShell);
+                    psi.ArgumentList.Add("/dev/null");
+                }
+                else
+                {
+                    psi.ArgumentList.Add(selectedShell);
+                }
             }
             else
             {
-                // Direct user-level execution
                 psi = new ProcessStartInfo
                 {
-                    FileName = selectedShell,
+                    FileName = usePty ? scriptPath! : selectedShell,
                     WorkingDirectory = workingDir,
                     RedirectStandardInput = true,
                     RedirectStandardOutput = true,
@@ -240,17 +267,19 @@ public sealed class LinuxTerminalManager : IDisposable
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
+                if (usePty)
+                {
+                    psi.ArgumentList.Add("-q");
+                    psi.ArgumentList.Add("-f");
+                    psi.ArgumentList.Add("-c");
+                    psi.ArgumentList.Add(selectedShell);
+                    psi.ArgumentList.Add("/dev/null");
+                }
             }
 
-            SanitizeChildEnvironment(psi);
-            psi.EnvironmentVariables["TERM"] = "xterm-256color";
-            psi.EnvironmentVariables["COLORTERM"] = "truecolor";
-            if (OperatingSystem.IsLinux())
-            {
-                psi.EnvironmentVariables["HOME"] = userHome;
-                psi.EnvironmentVariables["SHELL"] = selectedShell;
-                if (!string.IsNullOrEmpty(targetUser)) psi.EnvironmentVariables["USER"] = targetUser;
-            }
+            ApplyAllowlistedEnvironment(psi, sessionInfo, userHome, selectedShell, targetUser);
+            psi.Environment["TERM"] = "xterm-256color";
+            psi.Environment["COLORTERM"] = "truecolor";
 
             Process proc;
             try
@@ -264,15 +293,20 @@ public sealed class LinuxTerminalManager : IDisposable
             }
 
             var stdinWriter = proc.StandardInput;
-            var session = new TerminalSession(id, selectedShell, workingDir, proc, stdinWriter, effectiveOwner);
+            var session = new TerminalSession(id, selectedShell, workingDir, proc, stdinWriter, effectiveOwner, usePty);
             _sessions[id] = session;
 
             proc.EnableRaisingEvents = true;
             proc.Exited += (s, e) =>
             {
                 // Release the process and stdin handles when the shell dies on its own.
-                if (_sessions.TryRemove(id, out var dead)) dead.Dispose();
-                OnSessionExited?.Invoke(id, effectiveOwner);
+                TerminalSession? dead = null;
+                lock (_sessionLock)
+                {
+                    _sessions.TryRemove(id, out dead);
+                }
+                dead?.Dispose();
+                if (dead != null) OnSessionExited?.Invoke(id, effectiveOwner);
             };
 
             Task.Run(() => ReadStreamLoop(proc.StandardOutput, id, session));
@@ -311,9 +345,10 @@ public sealed class LinuxTerminalManager : IDisposable
             return false;
         }
 
-        // Redirected stdin is not a terminal: writing ETX does not generate SIGINT.
-        // Signal the shell directly and avoid racing process exit against a write to its closed pipe.
-        if (input == "\u0003" && OperatingSystem.IsLinux())
+        // In a real PTY, writing ETX invokes the line discipline and delivers SIGINT to the
+        // foreground process group without killing the shell itself. For the pipe fallback,
+        // signal the process directly.
+        if (input == "\u0003" && OperatingSystem.IsLinux() && !session.UsesPty)
         {
             try
             {
@@ -426,17 +461,27 @@ public sealed class LinuxTerminalManager : IDisposable
         if (string.IsNullOrWhiteSpace(ownerDeviceId)) return new();
         string effectiveOwner = ownerDeviceId.Trim();
 
-        return _sessions.Values
-            .Where(s => string.Equals(s.OwnerDeviceId, effectiveOwner, StringComparison.OrdinalIgnoreCase))
-            .Select(s => new TerminalSessionInfo
+        List<TerminalSession> snapshot;
+        lock (_sessionLock)
+        {
+            snapshot = _sessions.Values.ToList();
+        }
+        var result = new List<TerminalSessionInfo>();
+        foreach (var s in snapshot)
+        {
+            if (!string.Equals(s.OwnerDeviceId, effectiveOwner, StringComparison.OrdinalIgnoreCase)) continue;
+            bool alive;
+            try { alive = !s.Process.HasExited; } catch { alive = false; }
+            result.Add(new TerminalSessionInfo
             {
                 Id = s.Id,
                 ShellType = s.ShellType,
                 WorkingDir = s.CurrentDirectory,
-                IsAlive = !s.Process.HasExited,
+                IsAlive = alive,
                 OwnerDeviceId = s.OwnerDeviceId
-            })
-            .ToList();
+            });
+        }
+        return result;
     }
 
     private async Task ReadStreamLoop(StreamReader reader, string sessionId, TerminalSession session)
@@ -471,33 +516,19 @@ public sealed class LinuxTerminalManager : IDisposable
 
     private static string? GetInteractiveNonRootUser(LinuxSessionInfo sessionInfo)
     {
-        if (!string.IsNullOrEmpty(sessionInfo.UserName) && sessionInfo.UserName != "root")
+        if (PlatformDetection.IsRoot)
         {
-            return sessionInfo.UserName;
+            // A privileged daemon must only act on an explicitly identified active non-root session.
+            if (!string.IsNullOrEmpty(sessionInfo.UserName) && sessionInfo.UserName != "root" &&
+                PlatformDetection.IsSafeNonRootDesktopSession(sessionInfo))
+            {
+                return sessionInfo.UserName;
+            }
+            return null;
         }
 
-        if (OperatingSystem.IsLinux())
-        {
-            try
-            {
-                for (uint uid = 1000; uid < 1010; uid++)
-                {
-                    IntPtr ptr = getpwuid(uid);
-                    if (ptr != IntPtr.Zero)
-                    {
-                        IntPtr namePtr = Marshal.ReadIntPtr(ptr, 0);
-                        IntPtr dirPtr = Marshal.ReadIntPtr(ptr, 4 * IntPtr.Size);
-                        string? user = namePtr != IntPtr.Zero ? Marshal.PtrToStringUTF8(namePtr) : null;
-                        string? home = dirPtr != IntPtr.Zero ? Marshal.PtrToStringUTF8(dirPtr) : null;
-                        if (!string.IsNullOrEmpty(user) && user != "nobody" && !string.IsNullOrEmpty(home) && Directory.Exists(home))
-                        {
-                            return user;
-                        }
-                    }
-                }
-            }
-            catch { }
-        }
+        if (!string.IsNullOrEmpty(sessionInfo.UserName) && sessionInfo.UserName != "root")
+            return sessionInfo.UserName;
 
         return !string.IsNullOrEmpty(Environment.UserName) && Environment.UserName != "root"
             ? Environment.UserName
@@ -515,16 +546,19 @@ public sealed class LinuxTerminalManager : IDisposable
         if (string.IsNullOrEmpty(user) || !OperatingSystem.IsLinux()) return null;
         try
         {
-            IntPtr ptr = getpwnam(user);
-            if (ptr != IntPtr.Zero)
+            lock (PlatformDetection.NssLock)
             {
-                IntPtr shellPtr = Marshal.ReadIntPtr(ptr, 5 * IntPtr.Size);
-                if (shellPtr != IntPtr.Zero)
+                IntPtr ptr = getpwnam(user);
+                if (ptr != IntPtr.Zero)
                 {
-                    string? shell = Marshal.PtrToStringUTF8(shellPtr)?.Trim();
-                    if (!string.IsNullOrEmpty(shell) && shell.StartsWith('/') && !shell.Contains(' ') && File.Exists(shell))
+                    IntPtr shellPtr = Marshal.ReadIntPtr(ptr, 5 * IntPtr.Size);
+                    if (shellPtr != IntPtr.Zero)
                     {
-                        return AllowedShellNames.Contains(Path.GetFileName(shell)) ? shell : null;
+                        string? shell = Marshal.PtrToStringUTF8(shellPtr)?.Trim();
+                        if (!string.IsNullOrEmpty(shell) && shell.StartsWith('/') && !shell.Contains(' ') && File.Exists(shell))
+                        {
+                            return AllowedShellNames.Contains(Path.GetFileName(shell)) ? shell : null;
+                        }
                     }
                 }
             }
@@ -567,24 +601,37 @@ public sealed class LinuxTerminalManager : IDisposable
         catch { return false; }
     }
 
-    private static void SanitizeChildEnvironment(ProcessStartInfo psi)
+    private static void ApplyAllowlistedEnvironment(
+        ProcessStartInfo psi,
+        LinuxSessionInfo session,
+        string userHome,
+        string selectedShell,
+        string? targetUser)
     {
-        var keysToRemove = new List<string>();
-        foreach (string key in psi.Environment.Keys)
+        psi.Environment.Clear();
+        psi.Environment["PATH"] = "/usr/local/bin:/usr/bin:/bin";
+        psi.Environment["LANG"] = "C.UTF-8";
+        psi.Environment["HOME"] = userHome;
+        psi.Environment["SHELL"] = selectedShell;
+        if (!string.IsNullOrEmpty(targetUser))
         {
-            if (key.StartsWith("LD_", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("TETHER_", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase) ||
-                key.Equals("ENV", StringComparison.OrdinalIgnoreCase) ||
-                key.Equals("BASH_ENV", StringComparison.OrdinalIgnoreCase))
-            {
-                keysToRemove.Add(key);
-            }
+            psi.Environment["USER"] = targetUser;
+            psi.Environment["LOGNAME"] = targetUser;
         }
-        foreach (string key in keysToRemove)
+        if (!string.IsNullOrEmpty(session.XdgRuntimeDir) && session.XdgRuntimeDir.StartsWith('/') &&
+            !session.XdgRuntimeDir.Contains("..", StringComparison.Ordinal) &&
+            Directory.Exists(session.XdgRuntimeDir))
         {
-            psi.Environment.Remove(key);
+            psi.Environment["XDG_RUNTIME_DIR"] = session.XdgRuntimeDir;
+            psi.Environment["DBUS_SESSION_BUS_ADDRESS"] = $"unix:path={session.XdgRuntimeDir}/bus";
         }
+        if (!string.IsNullOrEmpty(session.DisplayName) && !session.DisplayName.Contains('\0'))
+            psi.Environment["DISPLAY"] = session.DisplayName;
+        if (!string.IsNullOrEmpty(session.WaylandDisplay) && !session.WaylandDisplay.Contains('\0'))
+            psi.Environment["WAYLAND_DISPLAY"] = session.WaylandDisplay;
+        if (!string.IsNullOrEmpty(session.XAuthority) && session.XAuthority.StartsWith('/') &&
+            !session.XAuthority.Contains("..", StringComparison.Ordinal))
+            psi.Environment["XAUTHORITY"] = session.XAuthority;
     }
 
     public static string ResolveShell(string requested, string? loginShell = null)
@@ -618,13 +665,15 @@ public sealed class LinuxTerminalManager : IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        List<TerminalSession> sessions;
         lock (_sessionLock)
         {
-            foreach (var kvp in _sessions)
-            {
-                kvp.Value.Dispose();
-            }
+            sessions = _sessions.Values.ToList();
             _sessions.Clear();
+        }
+        foreach (var s in sessions)
+        {
+            try { s.Dispose(); } catch { }
         }
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Tether.LinuxDaemon.Common;
 using Tether.Shared.Network;
 
 namespace Tether.LinuxDaemon.Config;
@@ -11,7 +12,7 @@ public sealed class LinuxDaemonConfig
     public const string DefaultSystemConfigPath = BuildProfile.DefaultSystemConfigPath;
     public const string DefaultSystemDataDir = BuildProfile.DefaultSystemDataDir;
     public const string DefaultSystemLogDir = BuildProfile.DefaultSystemLogDir;
-    public const string DefaultSystemRunDir = "/run/tether";
+    public const string DefaultSystemRunDir = BuildProfile.DefaultSystemRunDir;
 
     [JsonPropertyName("controlPort")]
     public int ControlPort { get; set; } = NetworkConstants.ControlPort;
@@ -71,14 +72,21 @@ public sealed class LinuxDaemonConfig
             {
                 string json = File.ReadAllText(path);
                 var loaded = JsonSerializer.Deserialize<LinuxDaemonConfig>(json);
-                if (loaded != null) return loaded;
+                if (loaded == null)
+                    throw new InvalidDataException("Tether configuration file deserialized to null.");
+                return loaded;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // Fail closed instead of silently reverting to AllowPairing=true defaults.
+                Console.Error.WriteLine($"Tether configuration file '{path}' is invalid: {ex.Message}");
+                throw new InvalidDataException($"Invalid Tether configuration file '{path}'.", ex);
+            }
         }
 
         // Return default configuration, adapted if running unprivileged as standard user
         var cfg = new LinuxDaemonConfig();
-        if (Environment.GetEnvironmentVariable("USER") != "root" && !File.Exists(DefaultSystemConfigPath))
+        if (!PlatformDetection.IsRoot && !File.Exists(DefaultSystemConfigPath))
         {
             string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string profileSuffix = BuildProfile.IsDevelopmentBuild ? "tether-dev" : "tether";
@@ -102,6 +110,7 @@ public sealed class LinuxDaemonConfig
             try
             {
                 File.SetUnixFileMode(DataDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                File.SetUnixFileMode(LogDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 File.SetUnixFileMode(RunDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
                                              UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                                              UnixFileMode.OtherRead | UnixFileMode.OtherExecute);

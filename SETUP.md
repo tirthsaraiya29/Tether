@@ -25,7 +25,7 @@ Before deploying Tether, verify that your hardware, operating systems, and local
 * **Backup Login**: Maintain an active, verified backup login method (Windows Hello PIN, local account password, or Microsoft Account password).
 
 ### Android Companion Device Requirements
-* **Operating System**: Android 12 (API Level 31) or higher.
+* **Operating System**: Android 9 (API Level 28) or higher.
 * **Hardware Requirements**: Biometric hardware (fingerprint sensor or facial recognition) and Wi-Fi capability.
 * **Security Settings**: Device lock screen (PIN, pattern, or password) must be configured.
 
@@ -67,7 +67,7 @@ msbuild TetherCredentialProvider\TetherCredentialProvider.vcxproj /p:Configurati
 ```
 
 ### Step 3: Package the Windows Installer
-Run the automated packaging steps to produce `installer\output\Tether-Setup-1.1.2.exe`:
+Run the automated packaging steps to produce `installer\output\Tether-Setup-1.2.6.exe`:
 
 ```powershell
 # Create staging directory
@@ -89,7 +89,7 @@ Copy-Item x64\Release\TetherCredentialProvider.dll installer\pack\
 & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" installer\Tether.iss
 ```
 
-The compiled installer will be created at `installer\output\Tether-Setup-1.1.2.exe`.
+The compiled installer will be created at `installer\output\Tether-Setup-1.2.6.exe`.
 
 ---
 
@@ -166,7 +166,7 @@ sudo pacman -S --needed dotnet-sdk gcc pam ufw
 Run the automated installer script:
 
 ```bash
-sudo ./scripts/install-linux.sh
+sudo ./installer/linux/install.sh
 ```
 
 The installer performs the following operations:
@@ -233,7 +233,7 @@ tether unpair <FINGERPRINT>
 # Lock the workstation immediately
 tether lock
 
-# Arm a 30-second mobile unlock grant
+# Arm a 20-second mobile unlock grant
 sudo tether unlock
 
 # Restart the daemon service
@@ -259,7 +259,7 @@ Connect your Android device via USB with USB Debugging enabled:
 cd apps/android-companion
 
 # Assemble Debug APK
-./gradlew assembleDebug
+./gradlew :app:assembleNormalDebug
 
 # Install on connected Android device
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -321,4 +321,4 @@ Once paired, test the primary workflows:
 | `Linux PAM Auth Failed` | Socket `/run/tether/auth.sock` missing or permission error. | Verify `tether.service` is active (`tether status`). Ensure `pam_tether.so` is placed in `/usr/lib64/security/` (or `/lib/x86_64-linux-gnu/security/`). |
 | `HELPER_NOT_FOUND` | `Tether.SessionHelper.exe` missing from installation path. | Reinstall Tether or verify file exists in `C:\Program Files\Tether\Tether.SessionHelper.exe`. |
 | `BIOMETRIC_FAILED` | Fingerprint or facial recognition canceled or unconfigured. | Enroll biometrics in Android System Settings and retry unlock prompt. |
-| `Windows Logon Tile Missing` | `TetherCredentialProvider.dll` not registered in Registry. | Re-run registry registration commands from Section 3 or re-run `Tether-Setup-1.1.2.exe`. |
+| `Windows Logon Tile Missing` | `TetherCredentialProvider.dll` not registered in Registry. | Re-run registry registration commands from Section 3 or re-run `Tether-Setup-1.2.6.exe`. |

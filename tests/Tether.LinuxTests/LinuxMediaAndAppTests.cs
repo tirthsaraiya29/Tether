@@ -26,11 +26,15 @@ public class LinuxMediaAndAppTests
     [Fact]
     public async Task NotificationController_DispatchesSafely()
     {
-        bool result = await LinuxNotificationController.ShowNotificationOnDesktopAsync(
-            "Tether Test Notification", "This is an automated test message", "TetherTest", _logger);
+        // Must fail closed or succeed without throwing regardless of whether a desktop bus is present.
+        Exception? ex = await Record.ExceptionAsync(() => LinuxNotificationController.ShowNotificationOnDesktopAsync(
+            "Tether Test Notification", "This is an automated test message", "TetherTest", _logger));
+        Assert.Null(ex);
 
-        // May return true if GUI session bus is active
-        Assert.True(result || !result); // Verification that call completes without throwing
+        // Arbitrary option-like titles must be passed after `--` via ArgumentList, not interpreted as flags.
+        Exception? injectionEx = await Record.ExceptionAsync(() => LinuxNotificationController.ShowNotificationOnDesktopAsync(
+            "--help", "--action=evil", "-u root", _logger));
+        Assert.Null(injectionEx);
     }
 
     [Fact]

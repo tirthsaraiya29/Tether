@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 
 object LaptopStateCache {
     private const val PREFS_NAME = "tether_laptop_cache"
@@ -436,6 +437,36 @@ object LaptopStateCache {
         }
     }
 
+    private fun iconCacheDir(context: Context): java.io.File {
+        val dir = java.io.File(context.cacheDir, "icons")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun storeIcon(context: Context, iconB64: String?, keyHint: String): String {
+        if (iconB64.isNullOrBlank()) return ""
+        return try {
+            val name = MessageDigest.getInstance("SHA-256")
+                .digest("$keyHint:$iconB64".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            val file = java.io.File(iconCacheDir(context), name)
+            if (!file.exists()) {
+                val bytes = android.util.Base64.decode(iconB64, android.util.Base64.DEFAULT)
+                file.writeBytes(bytes)
+            }
+            name
+        } catch (_: Exception) { "" }
+    }
+
+    private fun loadIcon(context: Context, ref: String): String? {
+        if (ref.isBlank()) return null
+        return try {
+            val file = java.io.File(iconCacheDir(context), ref)
+            if (!file.exists() || file.length() > 512 * 1024) null
+            else android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+        } catch (_: Exception) { null }
+    }
+
     fun saveWindows(context: Context, windows: List<DesktopWindow>) {
         val arr = JSONArray()
         windows.forEach { w ->
@@ -446,7 +477,7 @@ object LaptopStateCache {
                 put("processId", w.processId)
                 put("width", w.width)
                 put("height", w.height)
-                put("iconB64", w.iconB64 ?: "")
+                put("iconRef", storeIcon(context, w.iconB64, "window:${w.processName}:${w.title}"))
             })
         }
         prefs(context).edit { putString(KEY_WINDOWS, arr.toString()) }
@@ -467,6 +498,7 @@ object LaptopStateCache {
                     width = o.optInt("width", 0),
                     height = o.optInt("height", 0),
                     iconB64 = o.optString("iconB64", "").ifEmpty { null }
+                        ?: loadIcon(context, o.optString("iconRef", ""))
                 ))
             }
             list
@@ -481,7 +513,7 @@ object LaptopStateCache {
             arr.put(JSONObject().apply {
                 put("name", a.name)
                 put("path", a.path)
-                put("iconB64", a.iconB64 ?: "")
+                put("iconRef", storeIcon(context, a.iconB64, "app:${a.path}"))
             })
         }
         prefs(context).edit { putString(KEY_APPS, arr.toString()) }
@@ -498,6 +530,7 @@ object LaptopStateCache {
                     name = o.optString("name", ""),
                     path = o.optString("path", ""),
                     iconB64 = o.optString("iconB64", "").ifEmpty { null }
+                        ?: loadIcon(context, o.optString("iconRef", ""))
                 ))
             }
             list
@@ -690,6 +723,7 @@ object LaptopStateCache {
     }
 
     fun clearAll(context: Context): Boolean {
+        try { iconCacheDir(context).deleteRecursively() } catch (_: Exception) {}
         return prefs(context).edit().clear().commit()
     }
 }

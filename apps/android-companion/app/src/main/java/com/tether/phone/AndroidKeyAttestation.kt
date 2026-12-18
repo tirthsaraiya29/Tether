@@ -36,19 +36,38 @@ object AndroidKeyAttestation {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         try {
             val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
-            val spec = KeyGenParameterSpec.Builder(
-                alias,
-                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
-            )
-                .setCertificateSubject(X500Principal("CN=TetherAndroidAttestation, O=Tether, OU=Mobile"))
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .setKeySize(256)
-                .setAttestationChallenge(challenge)
-                .setIsStrongBoxBacked(true)
-                .build()
-
-            kpg.initialize(spec)
-            val keyPair = kpg.generateKeyPair()
+            fun buildSpec(strongBox: Boolean): KeyGenParameterSpec {
+                val builder = KeyGenParameterSpec.Builder(
+                    alias,
+                    KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+                )
+                    .setCertificateSubject(X500Principal("CN=TetherAndroidAttestation, O=Tether, OU=Mobile"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setKeySize(256)
+                    .setAttestationChallenge(challenge)
+                if (strongBox) {
+                    builder.setIsStrongBoxBacked(true)
+                }
+                return builder.build()
+            }
+            val keyPair = try {
+                kpg.initialize(buildSpec(strongBox = true))
+                kpg.generateKeyPair()
+            } catch (e: Exception) {
+                // Some devices/emulators do not expose StrongBox. Generate a TEE-backed
+                // attestation key so the host policy can evaluate its actual security level.
+                if (e is java.security.ProviderException ||
+                    e is java.security.InvalidAlgorithmParameterException ||
+                    e is IllegalStateException) {
+                    if (keyStore.containsAlias(alias)) {
+                        try { keyStore.deleteEntry(alias) } catch (_: Exception) {}
+                    }
+                    kpg.initialize(buildSpec(strongBox = false))
+                    kpg.generateKeyPair()
+                } else {
+                    throw e
+                }
+            }
 
             val chain = keyStore.getCertificateChain(alias)
                 ?: throw SecurityException("AndroidKeyStore did not return an attestation certificate chain.")

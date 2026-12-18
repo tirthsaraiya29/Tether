@@ -13,6 +13,7 @@ public sealed class LinuxSessionManager
 {
     private readonly ITetherLogger _logger;
     private readonly ConcurrentDictionary<string, LinuxSession> _activeSessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _registrationLock = new();
 
     public Action<LinuxSession>? OnSessionRemoved { get; set; }
 
@@ -23,25 +24,27 @@ public sealed class LinuxSessionManager
 
     public void RegisterSession(LinuxSession session)
     {
-        // A device that reconnects supersedes its previous transport. Leaving the old session
-        // registered would let it keep receiving broadcasts/responses meant for the new one.
-        if (session.Device != null)
+        // Registration is atomic: a reconnect supersedes any previous transport for the same
+        // fingerprint and at most one active session survives concurrent reconnects.
+        List<LinuxSession> stale = new();
+        lock (_registrationLock)
         {
-            var stale = _activeSessions.Values
-                .Where(s => !ReferenceEquals(s, session) &&
-                            s.Device != null &&
-                            string.Equals(s.Device.Fingerprint, session.Device.Fingerprint, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            foreach (var old in stale)
+            if (session.Device != null)
             {
-                if (_activeSessions.TryRemove(old.SessionId, out _))
-                {
-                    old.Abort("Replaced by a newer authenticated session");
-                }
+                stale = _activeSessions.Values
+                    .Where(s => !ReferenceEquals(s, session) &&
+                                s.Device != null &&
+                                string.Equals(s.Device.Fingerprint, session.Device.Fingerprint, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                foreach (var old in stale)
+                    _activeSessions.TryRemove(old.SessionId, out _);
             }
+            _activeSessions[session.SessionId] = session;
         }
 
-        _activeSessions[session.SessionId] = session;
+        foreach (var old in stale)
+            old.Abort("Replaced by a newer authenticated session");
+
         _logger.Info($"Registered active session {session.SessionId} (device={session.Device?.DisplayName ?? "unpaired"}). Total active={_activeSessions.Count}");
     }
 
@@ -52,6 +55,28 @@ public sealed class LinuxSessionManager
             _logger.Info($"Unregistered session {sessionId}. Total active={_activeSessions.Count}");
             try { OnSessionRemoved?.Invoke(session); } catch { }
         }
+    }
+
+    public void RemoveSessionsForDevice(string fingerprint, string reason)
+    {
+        if (string.IsNullOrWhiteSpace(fingerprint)) return;
+        var targets = _activeSessions.Values
+            .Where(s => s.Device != null &&
+                        string.Equals(s.Device.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        foreach (var session in targets)
+        {
+            session.Abort(reason);
+            UnregisterSession(session.SessionId);
+        }
+    }
+
+    public bool HasActiveSessionForDevice(string fingerprint, string? exceptSessionId = null)
+    {
+        return _activeSessions.Values.Any(s =>
+            !string.Equals(s.SessionId, exceptSessionId, StringComparison.OrdinalIgnoreCase) &&
+            s.Device != null &&
+            string.Equals(s.Device.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase));
     }
 
     public LinuxSession? GetSession(string sessionId)
@@ -114,7 +139,15 @@ public sealed class LinuxSessionManager
 
         foreach (var session in targetSessions)
         {
-            await session.WriteRawFrameSafeAsync(payload, ct);
+            try
+            {
+                await session.WriteRawFrameSafeAsync(payload, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                _logger.Debug($"LinuxSessionManager: Send to {session.SessionId} failed: {ex.Message}");
+            }
         }
     }
 }

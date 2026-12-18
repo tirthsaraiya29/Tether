@@ -62,9 +62,34 @@ tether_validate_pam_has_auth_fallback() {
     [[ -f "${pam_file}" && -s "${pam_file}" ]] || return 1
 
     grep -Eq '^[[:space:]]*[-@]?auth[[:space:]]+|^[[:space:]]*@include[[:space:]]+common-auth' "${pam_file}" || return 1
+    # Require a genuine non-Tether authentication fallback. A stack whose only
+    # remaining module is pam_deny.so must be rejected to avoid login lockout.
     grep -Ev '^[[:space:]]*#|pam_tether\.so' "${pam_file}" | \
-        grep -Eq '(substack|include|@include|pam_unix\.so|pam_sss\.so|pam_systemd_home\.so|pam_fprintd\.so|pam_faillock\.so|pam_env\.so|pam_deny\.so)' || return 1
+        grep -Eq '(substack|include|@include|pam_unix\.so|pam_sss\.so|pam_systemd_home\.so|pam_fprintd\.so|pam_faillock\.so|pam_env\.so)' || return 1
     return 0
+}
+
+tether_pam_apply_security_context() {
+    local pam_file="$1"
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon -F "${pam_file}" >/dev/null 2>&1 || true
+    fi
+}
+
+tether_pam_publish_staged() {
+    local staged="$1"
+    local target="$2"
+    # Preserve target ownership/mode when possible, with PAM configs always 0644.
+    if [[ -f "${target}" ]]; then
+        chmod --reference="${target}" "${staged}" 2>/dev/null || chmod 0644 "${staged}"
+        chown --reference="${target}" "${staged}" 2>/dev/null || true
+    else
+        chmod 0644 "${staged}"
+        chown root:root "${staged}" 2>/dev/null || true
+    fi
+    chmod 0644 "${staged}"
+    mv -f -T "${staged}" "${target}"
+    tether_pam_apply_security_context "${target}"
 }
 
 # Resolve upstream PAM service template across Fedora/RHEL (/usr/lib/pam.d),
@@ -123,13 +148,13 @@ tether_configure_pam_service() {
         local tmp_copy
         tmp_copy="$(mktemp "${pam_file}.tether-tmp.XXXXXX")"
         cp -p "${resolved}" "${tmp_copy}"
-        rm -f "${pam_file}"
-        mv "${tmp_copy}" "${pam_file}"
+        tether_pam_publish_staged "${tmp_copy}" "${pam_file}"
     elif [[ ! -f "${pam_file}" ]]; then
         local upstream_file
         if upstream_file="$(tether_find_upstream_pam_file "${pam_name}")"; then
             echo "  Copying upstream ${upstream_file} to ${pam_file}..."
             cp -p "${upstream_file}" "${pam_file}"
+            chmod 0644 "${pam_file}"
         else
             return 0
         fi
@@ -139,7 +164,7 @@ tether_configure_pam_service() {
         return 0
     fi
 
-    if grep -q "pam_tether\.so" "${pam_file}"; then
+    if grep -Eq '^[[:space:]]*[^#].*pam_tether\.so' "${pam_file}"; then
         echo "  [INFO] pam_tether.so already configured in ${pam_file}."
         return 0
     fi
@@ -178,7 +203,7 @@ tether_configure_pam_service() {
         return 1
     fi
 
-    mv "${staged}" "${pam_file}"
+    tether_pam_publish_staged "${staged}" "${pam_file}"
     echo "  Successfully configured ${pam_file}."
 }
 
@@ -199,18 +224,32 @@ tether_restore_pam_service() {
         orig_target="$(tr -d '\r\n' < "${symlink_record}")"
         if [[ -n "${orig_target}" ]]; then
             echo "  Restoring original PAM symlink ${pam_file} -> ${orig_target}..."
-            rm -f "${pam_file}" "${backup_file}" "${symlink_record}"
-            ln -s "${orig_target}" "${pam_file}"
+            local tmplink="${pam_file}.tether-link.$$"
+            rm -f "${tmplink}"
+            ln -s "${orig_target}" "${tmplink}"
+            mv -f -T "${tmplink}" "${pam_file}"
+            rm -f "${backup_file}" "${symlink_record}"
+            tether_pam_apply_security_context "${pam_file}"
             return 0
         fi
         rm -f "${symlink_record}"
     fi
 
     if [[ -f "${backup_file}" ]]; then
-        echo "  Restoring pristine backup ${backup_file} -> ${pam_file}..."
-        cp -fp "${backup_file}" "${pam_file}"
-        rm -f "${backup_file}"
-    elif [[ -f "${pam_file}" ]] && [[ ! -L "${pam_file}" ]] && grep -q "pam_tether\.so" "${pam_file}"; then
+        # If the distro replaced the PAM file since our backup, do not overwrite its
+        # newer security updates with the stale .tether-orig snapshot.
+        if [[ -f "${pam_file}" ]] && [[ ! -L "${pam_file}" ]] && ! grep -Eq '^[[:space:]]*[^#].*pam_tether\.so' "${pam_file}"; then
+            echo "  [INFO] ${pam_file} was replaced by the distribution; discarding stale backup."
+            rm -f "${backup_file}"
+        else
+            echo "  Restoring pristine backup ${backup_file} -> ${pam_file}..."
+            local restore_tmp
+            restore_tmp="$(mktemp "${pam_file}.tether-tmp.XXXXXX")"
+            cp -p "${backup_file}" "${restore_tmp}"
+            tether_pam_publish_staged "${restore_tmp}" "${pam_file}"
+            rm -f "${backup_file}"
+        fi
+    elif [[ -f "${pam_file}" ]] && [[ ! -L "${pam_file}" ]] && grep -Eq '^[[:space:]]*[^#].*pam_tether\.so' "${pam_file}"; then
         echo "  Cleaning pam_tether.so line from ${pam_file}..."
         local staged
         staged="$(mktemp "${pam_file}.tether-tmp.XXXXXX")"
@@ -220,7 +259,7 @@ tether_restore_pam_service() {
             echo "[ERROR] Refusing to empty ${pam_file} during PAM cleanup." >&2
             return 1
         fi
-        mv "${staged}" "${pam_file}"
+        tether_pam_publish_staged "${staged}" "${pam_file}"
     fi
 }
 
@@ -258,22 +297,27 @@ tether_configure_firewall() {
     local action="$1" # add or remove
     if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
         local flag="--${action}-port"
-        firewall-cmd --permanent "${flag}=37123/tcp" >/dev/null 2>&1 || true
-        firewall-cmd --permanent "${flag}=37124/tcp" >/dev/null 2>&1 || true
-        firewall-cmd --permanent "${flag}=37124/udp" >/dev/null 2>&1 || true
-        firewall-cmd --permanent "${flag}=5353/udp" >/dev/null 2>&1 || true
+        # Scope openings to the trusted/LAN zone instead of the public default zone.
+        firewall-cmd --permanent --zone=trusted "${flag}=37123/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent --zone=trusted "${flag}=37124/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent --zone=trusted "${flag}=37124/udp" >/dev/null 2>&1 || true
+        firewall-cmd --permanent --zone=trusted "${flag}=5353/udp" >/dev/null 2>&1 || true
         firewall-cmd --reload >/dev/null 2>&1 || true
     elif command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
         if [[ "${action}" == "add" ]]; then
-            ufw allow 37123/tcp >/dev/null 2>&1 || true
-            ufw allow 37124/tcp >/dev/null 2>&1 || true
-            ufw allow 37124/udp >/dev/null 2>&1 || true
-            ufw allow 5353/udp >/dev/null 2>&1 || true
+            for cidr in 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12; do
+                ufw allow from "${cidr}" to any port 37123 proto tcp >/dev/null 2>&1 || true
+                ufw allow from "${cidr}" to any port 37124 proto tcp >/dev/null 2>&1 || true
+                ufw allow from "${cidr}" to any port 37124 proto udp >/dev/null 2>&1 || true
+                ufw allow from "${cidr}" to any port 5353 proto udp >/dev/null 2>&1 || true
+            done
         else
-            ufw delete allow 37123/tcp >/dev/null 2>&1 || true
-            ufw delete allow 37124/tcp >/dev/null 2>&1 || true
-            ufw delete allow 37124/udp >/dev/null 2>&1 || true
-            ufw delete allow 5353/udp >/dev/null 2>&1 || true
+            for cidr in 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12; do
+                ufw delete allow from "${cidr}" to any port 37123 proto tcp >/dev/null 2>&1 || true
+                ufw delete allow from "${cidr}" to any port 37124 proto tcp >/dev/null 2>&1 || true
+                ufw delete allow from "${cidr}" to any port 37124 proto udp >/dev/null 2>&1 || true
+                ufw delete allow from "${cidr}" to any port 5353 proto udp >/dev/null 2>&1 || true
+            done
         fi
     fi
 }
@@ -361,9 +405,9 @@ tether_cleanup_installation() {
     echo "[5/6] Cleaning firewall rules..."
     tether_configure_firewall remove
 
-    echo "[6/6] Cleaning runtime sockets and stale temporary files..."
+    echo "[6/6] Cleaning runtime sockets..."
+    # Never glob-delete /tmp as root; installer staging directories are removed by their own trap.
     rm -rf /run/tether
-    rm -rf /tmp/tether_selinux.* /tmp/tether-release.* /tmp/tether-dev.* 2>/dev/null || true
 
     if [[ "${purge_dev}" -eq 1 ]]; then
         rm -rf /var/lib/tether-dev /var/log/tether-dev /etc/tether/tether.dev.conf

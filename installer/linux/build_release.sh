@@ -58,9 +58,13 @@ printf 'production\n' > "${BUNDLE_DIR}/BUILD_PROFILE"
 printf '%s\n' "${RUNTIME_ID}" > "${BUNDLE_DIR}/RUNTIME_ID"
 printf '%s\n' "${VERSION}" > "${BUNDLE_DIR}/VERSION"
 cp -f "${SCRIPT_DIR}/install.sh" "${SCRIPT_DIR}/uninstall.sh" "${SCRIPT_DIR}/lib_tether_linux.sh" "${BUNDLE_DIR}/"
-chmod +x "${BUNDLE_DIR}/install.sh" "${BUNDLE_DIR}/uninstall.sh"
+cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/tether.service" "${BUNDLE_DIR}/tether.service"
+cp -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" "${BUNDLE_DIR}/tether-greeter"
+chmod +x "${BUNDLE_DIR}/install.sh" "${BUNDLE_DIR}/uninstall.sh" "${BUNDLE_DIR}/tether-greeter"
+mkdir -p "${BUNDLE_DIR}/selinux"
+cp -a "${REPO_ROOT}/installer/linux/selinux/." "${BUNDLE_DIR}/selinux/"
 
-(cd "${BUNDLE_DIR}" && sha256sum BUILD_PROFILE RUNTIME_ID VERSION daemon/Tether.LinuxDaemon cli/tetherctl pam_tether.so > SHA256SUMS)
+(cd "${BUNDLE_DIR}" && { find daemon cli selinux -type f; printf '%s\n' BUILD_PROFILE RUNTIME_ID VERSION install.sh uninstall.sh lib_tether_linux.sh pam_tether.so tether.service tether-greeter; } | sort | xargs -d '\n' sha256sum > SHA256SUMS)
 
 echo ""
 echo "============================================================================"

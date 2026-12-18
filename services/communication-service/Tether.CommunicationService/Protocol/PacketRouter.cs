@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -164,13 +165,23 @@ public sealed class PacketRouter
                 {
                     enrollReason = "Remote hardware attestation is required before enrolling biometric unlock";
                 }
+                else if (!_capabilityManager.HasCapability(device, "POWER_ELEVATED"))
+                {
+                    enrollReason = "Unauthorized: Unlock key enrollment requires POWER_ELEVATED capability";
+                }
                 else if (device.TrustState == DeviceTrustState.Paired && _deviceManager != null)
                 {
-                    string unlockSpki = doc.RootElement.TryGetProperty("unlockPublicKey", out var upProp)
+                    string unlockSpki = doc.RootElement.TryGetProperty("unlockPublicKey", out var upProp) &&
+                                        upProp.ValueKind == JsonValueKind.String
                         ? (upProp.GetString() ?? "")
                         : "";
-                    string signatureB64 = doc.RootElement.TryGetProperty("signature", out var sigProp)
+                    string signatureB64 = doc.RootElement.TryGetProperty("signature", out var sigProp) &&
+                                          sigProp.ValueKind == JsonValueKind.String
                         ? (sigProp.GetString() ?? "")
+                        : "";
+                    string pqcSignatureB64 = doc.RootElement.TryGetProperty("pqcSignature", out var pqcEnrollProp) &&
+                                             pqcEnrollProp.ValueKind == JsonValueKind.String
+                        ? (pqcEnrollProp.GetString() ?? "")
                         : "";
                     long enrollTs = doc.RootElement.TryGetProperty("timestamp", out var etProp) &&
                                     etProp.ValueKind == JsonValueKind.Number &&
@@ -204,16 +215,29 @@ public sealed class PacketRouter
                             $"{UnlockAuthorizationService.EnrollTranscriptDomain}:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{enrollTs}");
 
                         bool signatureValid = false;
+                        bool pqcSignatureValid = false;
                         try
                         {
                             signatureValid = UnlockAuthorizationService.VerifyEcdsaSignature(
                                 device.PublicKeySpkiBase64, transcript, Convert.FromBase64String(signatureB64));
+                            if (!string.IsNullOrWhiteSpace(pqcSignatureB64) && pqcSignatureB64.Length <= 8192 &&
+                                !string.IsNullOrWhiteSpace(device.PqcPublicKeyBase64))
+                            {
+                                byte[] pub = Convert.FromBase64String(device.PqcPublicKeyBase64);
+                                byte[] sig = Convert.FromBase64String(pqcSignatureB64);
+                                try { pqcSignatureValid = MlDsa87Signature.Verify(pub, transcript, sig); }
+                                finally { CryptographicOperations.ZeroMemory(sig); CryptographicOperations.ZeroMemory(pub); }
+                            }
                         }
                         catch (FormatException) { }
 
                         if (!signatureValid)
                         {
                             enrollReason = "Unlock key enrollment signature verification failed";
+                        }
+                        else if (!pqcSignatureValid)
+                        {
+                            enrollReason = "Unlock key enrollment ML-DSA-87 signature verification failed";
                         }
                         else if (_deviceManager.SetUnlockPublicKey(device.Fingerprint, unlockSpki))
                         {

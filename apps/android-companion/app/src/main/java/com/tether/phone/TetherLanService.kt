@@ -52,7 +52,6 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -165,7 +164,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val networkExecutor = Executors.newCachedThreadPool()
 
     lateinit var securityEngine: ProductionSecurityEngine
     private lateinit var discoveryManager: TetherDiscoveryManager
@@ -1665,17 +1663,17 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
 
         val requestId = json.optString("requestId", "")
-        if (requestId.isNotEmpty() && processedRequestIds.containsKey(requestId)) {
-            val safeReqId = sanitizeLog(requestId)
-            Log.w(TAG, "Duplicate frame ignored: $safeReqId")
-            return
-        }
-        if (requestId.isNotEmpty()) {
-            processedRequestIds[requestId] = System.currentTimeMillis()
-        }
-
         val type = json.optString("type", "")
         val command = json.optString("command", "")
+        val dedupKey = if (requestId.isNotEmpty()) "$type:$requestId" else ""
+        if (dedupKey.isNotEmpty() && processedRequestIds.containsKey(dedupKey)) {
+            val safeReqId = sanitizeLog(requestId)
+            Log.w(TAG, "Duplicate frame ignored: $type:$safeReqId")
+            return
+        }
+        if (dedupKey.isNotEmpty()) {
+            processedRequestIds[dedupKey] = System.currentTimeMillis()
+        }
 
         val safeType = sanitizeLog(type)
         val safeCmd = sanitizeLog(command)
@@ -2052,10 +2050,26 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
             "FS_LIST" -> {
                 val reqPath = json.optString("path", "").trim()
+                if (!capabilityManager.isCapabilityGranted(TetherCapability.FILES) || !isAttestationValid()) {
+                    Log.w(TAG, "FS_LIST rejected: missing FILES capability or valid attestation")
+                    serviceScope.launch(Dispatchers.IO) {
+                        val denied = JSONObject().apply {
+                            put("type", "FS_LIST_RESULT")
+                            put("requestId", requestId)
+                            put("path", reqPath)
+                            put("error", "Unauthorized: FILES capability and remote attestation required")
+                        }
+                        try { transport.sendFrame(denied.toString().toByteArray(StandardCharsets.UTF_8)) } catch (_: Exception) {}
+                    }
+                    return
+                }
                 serviceScope.launch(Dispatchers.IO) {
                     try {
                         val itemsArray = JSONArray()
                         val isRootPath = reqPath.isEmpty() || reqPath == "/" || reqPath.equals("root", ignoreCase = true)
+                        if (!isRootPath && !isWithinAndroidExternalStorage(reqPath)) {
+                            throw SecurityException("Access to path outside external storage is restricted")
+                        }
 
                         if (isRootPath) {
                             val roots = mutableListOf<File>()
@@ -2070,7 +2084,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                     if (dir != null) {
                                         val rootPath = dir.absolutePath.substringBefore("/Android/")
                                         val rootFile = File(rootPath)
-                                        if (!roots.contains(rootFile) && rootFile.exists()) {
+                                        if (!roots.contains(rootFile) && rootFile.exists() && isWithinAndroidExternalStorage(rootFile.absolutePath)) {
                                             roots.add(rootFile)
                                         }
                                     }
@@ -2089,7 +2103,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                 itemsArray.put(item)
                             }
                         } else {
-                            val dir = File(reqPath)
+                            val dir = File(reqPath).canonicalFile
+                            if (!isWithinAndroidExternalStorage(dir.absolutePath)) {
+                                throw SecurityException("Access to path outside external storage is restricted")
+                            }
                             if (dir.exists() && dir.isDirectory) {
                                 val files = dir.listFiles()
                                 if (files != null) {
@@ -2154,10 +2171,17 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         val values = ContentValues().apply {
                             put(MediaStore.MediaColumns.DISPLAY_NAME, safeDisplayName)
                             put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
-                            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                            }
                         }
-                        val destUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                        } else {
+                            MediaStore.Files.getContentUri("external")
+                        }
+                        val destUri = contentResolver.insert(collection, values)
                             ?: throw IOException("Could not create a Downloads entry for the incoming file")
 
                         try {
@@ -2195,7 +2219,19 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 val androidPath = json.optString("androidPath", "")
                 val windowsDestPath = json.optString("windowsDestPath", "")
                 val token = json.optString("token", "")
-                
+                if (!capabilityManager.isCapabilityGranted(TetherCapability.FILES) || !isAttestationValid()) {
+                    Log.w(TAG, "FS_SEND_FILE rejected: missing FILES capability or valid attestation")
+                    serviceScope.launch(Dispatchers.IO) {
+                        val denied = JSONObject().apply {
+                            put("type", "FS_TRANSFER_STATUS")
+                            put("requestId", requestId)
+                            put("status", "ERROR")
+                            put("error", "Unauthorized: FILES capability and remote attestation required")
+                        }
+                        try { transport.sendFrame(denied.toString().toByteArray(StandardCharsets.UTF_8)) } catch (_: Exception) {}
+                    }
+                    return
+                }
                 serviceScope.launch(Dispatchers.IO) {
                     try {
                         val hostIp = connectedHostAddress ?: throw Exception("No connected host IP")
@@ -2203,9 +2239,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         if (!sourceFile.exists() || !sourceFile.isFile) throw Exception("Source file does not exist or is not a file")
 
                         val canonicalPath = sourceFile.canonicalPath
-                        val extStorage = Environment.getExternalStorageDirectory().canonicalPath
-                        if (!canonicalPath.startsWith(extStorage)) {
-                            throw SecurityException("Access to path outside storage is restricted: $canonicalPath")
+                        if (!isWithinAndroidExternalStorage(canonicalPath)) {
+                            throw SecurityException("Access to path outside storage is restricted")
                         }
 
                         val sourceUri = Uri.fromFile(sourceFile)
@@ -2700,6 +2735,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 return@withContext Result.failure(IllegalStateException("TLS session not connected (state=$currentState)"))
             }
             val normCmd = normalizeCommand(command)
+            if (!capabilityManager.canExecuteCommand(normCmd)) {
+                return@withContext Result.failure(SecurityException("Capability check failed for command"))
+            }
+            if (requiresValidAttestationForCommand(normCmd) && !isAttestationValid()) {
+                return@withContext Result.failure(SecurityException("Remote attestation is required for command"))
+            }
             val reqId = UUID.randomUUID().toString()
             val transport = activeTransport
                 ?: return@withContext Result.failure(IllegalStateException("Active transport is null"))
@@ -2873,9 +2914,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             val reqId = UUID.randomUUID().toString()
             val timestampMs = System.currentTimeMillis()
             val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
-            val transcript = "TETHER-UNLOCK-ENROLL-v2-MLDSA87:$fingerprint:$reqId:$unlockSpki:$timestampMs"
+            val transcript = "TETHER-UNLOCK-ENROLL-v3-MLDSA87:$fingerprint:$reqId:$unlockSpki:$timestampMs"
                 .toByteArray(StandardCharsets.UTF_8)
             val signature = engine.signWithIdentityKey(transcript)
+            val pqcSignature = engine.signWithPqcIdentityKey(applicationContext, transcript)
 
             val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
             pendingEnrollRequests[reqId] = deferred
@@ -2886,6 +2928,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     put("unlockPublicKey", unlockSpki)
                     put("timestamp", timestampMs)
                     put("signature", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
+                    put("pqcSignature", android.util.Base64.encodeToString(pqcSignature, android.util.Base64.NO_WRAP))
                 }
                 transport.sendFrame(requestJson.toString().toByteArray(StandardCharsets.UTF_8))
                 Result.success(kotlinx.coroutines.withTimeout(8000L) { deferred.await() })
@@ -3206,6 +3249,53 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private val inputFrameChannel = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.UNLIMITED)
     private var inputPumpJob: Job? = null
 
+    private fun isOperationalEgressAllowed(type: String): Boolean {
+        if (!::capabilityManager.isInitialized) return false
+        val transport = activeTransport
+        val ready = transport != null && transport.isConnected() &&
+            (currentState == TransportState.READY || currentState == TransportState.AUTHENTICATED)
+        if (!ready) return false
+        val requiredCap = capabilityForFrameType(type) ?: run {
+            Log.w(TAG, "Egress denied: unknown frame type '${sanitizeLog(type)}'")
+            return false
+        }
+        if (!capabilityManager.isCapabilityGranted(requiredCap)) {
+            Log.w(TAG, "Egress denied for '$type': missing ${requiredCap.scopeName} capability")
+            return false
+        }
+        if (!isAttestationValid()) {
+            Log.w(TAG, "Egress denied for '$type': remote attestation is not valid")
+            return false
+        }
+        return true
+    }
+
+    private fun capabilityForFrameType(type: String): TetherCapability? {
+        val upper = type.uppercase(java.util.Locale.US)
+        return when {
+            upper.startsWith("NOTIFICATION_") -> TetherCapability.NOTIFICATIONS
+            upper.startsWith("FS_") || upper == "FILE_TRANSFER_TOKEN_REQUEST" -> TetherCapability.FILES
+            upper.startsWith("TERMINAL_") -> TetherCapability.TERMINAL
+            upper.startsWith("INPUT_") -> TetherCapability.INPUT
+            upper.startsWith("AUDIO_") || upper.startsWith("MIC_") || upper.startsWith("MEDIA_") ||
+                upper.startsWith("VOLUME_") || upper.startsWith("BRIGHTNESS_") ||
+                upper in setOf("LAPTOP_STATE_GET", "GET_LAPTOP_STATE", "MUTE", "MUTE_ON", "MUTE_OFF",
+                    "SET_MUTE_ON", "SET_MUTE_OFF", "GET_VOLUME", "GET_BRIGHTNESS") ||
+                upper.startsWith("SET_VOLUME") || upper.startsWith("SET_BRIGHTNESS") ||
+                upper.startsWith("VOLUME_SET") || upper.startsWith("BRIGHTNESS_SET") -> TetherCapability.MEDIA
+            upper.startsWith("ADMIN_") || upper.startsWith("SERVICE_") || upper.startsWith("SERVICES_") ||
+                upper.startsWith("UPDATES_") || upper.startsWith("BATTERY_") ||
+                upper.startsWith("HARDWARE_SPECS_") || upper.startsWith("POWER_PLANS_") ||
+                upper.startsWith("SET_POWER_") || upper.startsWith("PRINTERS_") ||
+                upper.startsWith("USB_DEVICES_") || upper in setOf("CONTROL_SERVICE", "CHECK_UPDATES") ->
+                if (connectedPeerOs.equals("linux", ignoreCase = true)) TetherCapability.LINUX_ADMIN else TetherCapability.WINDOWS_ADMIN
+            upper.startsWith("APP_") || upper.startsWith("WINDOW_") ||
+                upper in setOf("GET_RUNNING_WINDOWS", "GET_INSTALLED_APPS") -> TetherCapability.APP_MANAGEMENT
+            upper.startsWith("LAUNCH") -> TetherCapability.APP_LAUNCH
+            else -> null
+        }
+    }
+
     fun sendInputFrame(data: ByteArray) {
         val transport = activeTransport
         val isReady = transport != null && transport.isConnected() &&
@@ -3217,6 +3307,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 lastNotReadyInputLogMs = now
                 Log.w(TAG, "Input frame discarded locally: Session not ready (transport=$transport, connected=${transport?.isConnected()}, state=$currentState)")
             }
+            return
+        }
+        if (!::capabilityManager.isInitialized || !capabilityManager.isCapabilityGranted(TetherCapability.INPUT) || !isAttestationValid()) {
+            Log.w(TAG, "Input frame discarded: INPUT capability and remote attestation are required")
             return
         }
 
@@ -3231,10 +3325,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     }
 
     fun sendDirectControlFrame(data: ByteArray) {
-        val transport = activeTransport
-        val isReady = transport != null && transport.isConnected() &&
-                (currentState == TransportState.READY || currentState == TransportState.AUTHENTICATED)
-        if (!isReady) return
+        val type = try {
+            JSONObject(String(data, StandardCharsets.UTF_8)).optString("type", "")
+        } catch (_: Exception) { "" }
+        if (!isOperationalEgressAllowed(type)) return
+        val transport = activeTransport ?: return
         serviceScope.launch(Dispatchers.IO) {
             try {
                 transport.sendFrame(data)
@@ -3256,6 +3351,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         try { unregisterReceiver(powerSaveReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(hotspotReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(notificationMirrorReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(debugStateReceiver) } catch (_: Exception) {}
         try { connectivityManager.unregisterNetworkCallback(wifiNetworkCallback) } catch (_: Exception) {}
 
         discoveryManager.stopDiscovery()
@@ -3263,13 +3359,43 @@ class TetherLanService : Service(), TetherDiscoveryListener {
 
         cancelAlarm()
         disconnectActiveSession("Service destroyed")
+        try { FileTransferClient.clearCache() } catch (_: Exception) {}
+        processedRequestIds.clear()
 
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
 
         mainHandler.removeCallbacksAndMessages(null)
-        networkExecutor.shutdown()
+        serviceJob.cancel()
         super.onDestroy()
+    }
+
+    private fun allowedAndroidStorageRoots(): List<String> {
+        val roots = linkedSetOf<String>()
+        try {
+            Environment.getExternalStorageDirectory()?.canonicalPath?.let { roots.add(it) }
+        } catch (_: Exception) {}
+        try {
+            getExternalFilesDirs(null).forEach { dir ->
+                if (dir != null) {
+                    val base = dir.canonicalPath.substringBefore("/Android/")
+                    if (base.isNotBlank()) roots.add(base)
+                }
+            }
+        } catch (_: Exception) {}
+        return roots.toList()
+    }
+
+    private fun isWithinAndroidExternalStorage(path: String): Boolean {
+        return try {
+            val canonical = File(path).canonicalPath
+            allowedAndroidStorageRoots().any { root ->
+                val normalizedRoot = root.trimEnd('/')
+                canonical == normalizedRoot || canonical.startsWith("$normalizedRoot/")
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun computeSha256(input: String): String {
@@ -3291,7 +3417,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             put("body", body)
             put("timestamp", timestamp)
         }
-        sendInputFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
+        sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
 
     fun sendNotificationDismiss(id: Long) {

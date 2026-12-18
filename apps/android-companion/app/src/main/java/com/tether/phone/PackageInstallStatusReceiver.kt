@@ -18,17 +18,26 @@ class PackageInstallStatusReceiver : BroadcastReceiver() {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirmedPackage = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME)
+                if (confirmedPackage != null && confirmedPackage != context.packageName) {
+                    Log.w(TAG, "Ignoring package-install confirmation for unexpected package")
+                    return
+                }
                 val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
-                if (confirmIntent != null) {
+                val targetPackage = confirmIntent?.component?.packageName
+                if (confirmIntent != null && (targetPackage == null ||
+                        targetPackage == context.packageName ||
+                        targetPackage == "com.google.android.packageinstaller" ||
+                        targetPackage == "com.android.packageinstaller")) {
                     confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(confirmIntent)
                 } else {
-                    Log.e(TAG, "EXTRA_INTENT missing in STATUS_PENDING_USER_ACTION broadcast")
+                    Log.e(TAG, "Invalid or missing installer confirmation intent")
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {

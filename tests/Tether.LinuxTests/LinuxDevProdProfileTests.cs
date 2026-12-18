@@ -90,8 +90,8 @@ public sealed class LinuxDevProdProfileTests : IDisposable
         File.Copy(Path.Combine(config.DataDir, "trust.dev.json"), Path.Combine(config.DataDir, "trust.json"), overwrite: true);
         File.Copy(Path.Combine(config.DataDir, "trust.dev.key"), Path.Combine(config.DataDir, "trust.key"), overwrite: true);
 
-        var reloadedProdStore = new LinuxTrustStore(_logger, config, expectedTrustProfile: "production");
-        Assert.Empty(reloadedProdStore.All());
+        Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(
+            () => new LinuxTrustStore(_logger, config, expectedTrustProfile: "production"));
     }
 
     [Fact]

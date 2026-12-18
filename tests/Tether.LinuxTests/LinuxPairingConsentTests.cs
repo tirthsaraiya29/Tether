@@ -127,8 +127,9 @@ public sealed class LinuxPairingConsentTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal("UNAVAILABLE_HEADLESS", result.ConsentStatus);
 
-        var stored = Assert.Single(trustStore.All());
-        Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, stored.Capabilities);
+        Assert.Empty(trustStore.All());
+        Assert.NotNull(result.PendingRecord);
+        Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, result.PendingRecord!.Capabilities);
     }
 
     [Fact]
@@ -153,8 +154,9 @@ public sealed class LinuxPairingConsentTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal("SESSION_LOCKED", result.ConsentStatus);
 
-        var stored = Assert.Single(trustStore.All());
-        Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, stored.Capabilities);
+        Assert.Empty(trustStore.All());
+        Assert.NotNull(result.PendingRecord);
+        Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, result.PendingRecord!.Capabilities);
     }
 
     [Fact]
@@ -186,8 +188,9 @@ public sealed class LinuxPairingConsentTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal("SESSION_CHANGED", result.ConsentStatus);
 
-        var stored = Assert.Single(trustStore.All());
-        Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, stored.Capabilities);
+        Assert.Empty(trustStore.All());
+        Assert.NotNull(result.PendingRecord);
+        Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, result.PendingRecord!.Capabilities);
     }
 
     [Fact]
@@ -214,8 +217,9 @@ public sealed class LinuxPairingConsentTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal("GRANTED", result.ConsentStatus);
 
-        var stored = Assert.Single(trustStore.All());
-        Assert.Contains("FILES", stored.Capabilities);
-        Assert.Contains("INPUT", stored.Capabilities);
+        Assert.Empty(trustStore.All());
+        Assert.NotNull(result.PendingRecord);
+        Assert.Contains("FILES", result.PendingRecord!.Capabilities);
+        Assert.Contains("INPUT", result.PendingRecord.Capabilities);
     }
 }

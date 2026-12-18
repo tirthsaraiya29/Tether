@@ -136,8 +136,8 @@ fun RemoteInputScreen(
             s?.isHeavyTaskActive = false
             s?.currentActiveScreen = null
             s?.triggerFullSyncIfNeeded()
-            inputEngine.stopAirMouse()
             inputEngine.releaseAllModifiers()
+            inputEngine.dispose()
         }
     }
 
@@ -732,9 +732,16 @@ fun TactileDeckButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
 
     LaunchedEffect(isPressed) {
-        if (isPressed) onPressDown() else onPressUp()
+        if (isPressed) {
+            wasPressed = true
+            onPressDown()
+        } else if (wasPressed) {
+            wasPressed = false
+            onPressUp()
+        }
     }
 
     Box(

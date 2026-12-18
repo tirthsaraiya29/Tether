@@ -247,7 +247,12 @@ class PowerEventActivity : FragmentActivity() {
             this.action = TetherLanService.ACTION_DISMISS_LOCK_SESSION
             putExtra(TetherLanService.EXTRA_LOCK_SESSION_ID, lockSessionId)
         }
-        startService(dismissIntent)
+        val running = TetherLanService.instance
+        if (running != null) {
+            running.onStartCommand(dismissIntent, 0, 0)
+        } else {
+            androidx.core.content.ContextCompat.startForegroundService(this, dismissIntent)
+        }
         val nm = NotificationManagerCompat.from(this)
         nm.cancel(PowerEventActionReceiver.POWER_EVENT_NOTIFICATION_ID)
         nm.cancel(UnlockPromptNotifier.UNLOCK_NOTIFICATION_ID)

@@ -205,7 +205,7 @@ int main(void)
     printf("[8/8] Testing pam_sm_setcred and pam_sm_acct_mgmt... ");
     snprintf(pamh.user, sizeof(pamh.user), "testuser");
     assert(pam_sm_setcred(&pamh, 0, 3, argv_valid) == PAM_SUCCESS);
-    assert(pam_sm_acct_mgmt(&pamh, 0, 3, argv_valid) == PAM_SUCCESS);
+    assert(pam_sm_acct_mgmt(&pamh, 0, 3, argv_valid) == PAM_IGNORE);
     printf("PASSED\n");
 
     g_mock_server_running = 0;

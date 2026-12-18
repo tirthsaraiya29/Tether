@@ -243,7 +243,7 @@ fun AdvancedAudioScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        if (mediaArtist.isNotEmpty()) mediaArtist else "Windows Media Session",
+                                        if (mediaArtist.isNotEmpty()) mediaArtist else "Media Session",
                                         color = LiquidCyan,
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 1,
@@ -458,8 +458,8 @@ fun AdvancedAudioScreen(
 
                 // Per-Application Items
                 items(appSessions) { app ->
-                    var vol by remember(app.volumePercent) { mutableIntStateOf(app.volumePercent) }
-                    var muted by remember(app.isMuted) { mutableStateOf(app.isMuted) }
+                    var vol by remember(app.pid, app.volumePercent) { mutableIntStateOf(app.volumePercent) }
+                    var muted by remember(app.pid, app.isMuted) { mutableStateOf(app.isMuted) }
                     var lastSentMs by remember { mutableLongStateOf(0L) }
 
                     ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {

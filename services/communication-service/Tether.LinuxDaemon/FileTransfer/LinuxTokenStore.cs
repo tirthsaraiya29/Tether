@@ -35,6 +35,7 @@ public sealed class LinuxTokenStore
     }
 
     private const int MaxActiveTokens = 1000;
+    private const int MaxTokensPerDevice = 64;
     private readonly ConcurrentDictionary<string, TokenMetaData> _tokens = new(StringComparer.Ordinal);
     private readonly object _cleanupGate = new();
 
@@ -45,34 +46,54 @@ public sealed class LinuxTokenStore
             validFor = TimeSpan.FromHours(24);
         }
 
-        Cleanup();
-
-        if (_tokens.Count >= MaxActiveTokens)
+        lock (_cleanupGate)
         {
-            // Evict oldest
-            var oldest = _tokens.OrderBy(kvp => kvp.Value.Expiry).Take(100).Select(kvp => kvp.Key).ToList();
-            foreach (var key in oldest) _tokens.TryRemove(key, out _);
+            PurgeExpiredLocked(DateTimeOffset.UtcNow);
+
+            // Enforce a per-device token quota so one device cannot evict other devices' tokens.
+            string? deviceKey = string.IsNullOrWhiteSpace(deviceFingerprint) ? null : deviceFingerprint;
+            if (deviceKey != null)
+            {
+                var deviceTokens = _tokens
+                    .Where(kvp => string.Equals(kvp.Value.DeviceFingerprint, deviceKey, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(kvp => kvp.Value.Expiry)
+                    .Select(kvp => kvp.Key)
+                    .ToList();
+                int excess = deviceTokens.Count - (MaxTokensPerDevice - 1);
+                for (int i = 0; i < excess; i++) _tokens.TryRemove(deviceTokens[i], out _);
+            }
+
+            if (_tokens.Count >= MaxActiveTokens)
+            {
+                // Never evict LOCAL_UI tokens during global pressure; evict oldest other tokens.
+                var oldest = _tokens
+                    .Where(kvp => !string.Equals(kvp.Value.DeviceFingerprint, "LOCAL_UI", StringComparison.Ordinal))
+                    .OrderBy(kvp => kvp.Value.Expiry)
+                    .Take(100)
+                    .Select(kvp => kvp.Key)
+                    .ToList();
+                foreach (var key in oldest) _tokens.TryRemove(key, out _);
+            }
+
+            byte[] bytes = new byte[32];
+            RandomNumberGenerator.Fill(bytes);
+            var token = Convert.ToHexString(bytes).ToLowerInvariant();
+
+            var capSet = capabilities != null
+                ? new HashSet<string>(capabilities.Where(c => !string.IsNullOrWhiteSpace(c)), StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Never issue a wildcard grant, even if a caller passes one.
+            capSet.Remove("*");
+
+            _tokens[token] = new TokenMetaData(DateTimeOffset.UtcNow.Add(validFor), deviceFingerprint, capSet, maxUses);
+            return token;
         }
-
-        byte[] bytes = new byte[32];
-        RandomNumberGenerator.Fill(bytes);
-        var token = Convert.ToHexString(bytes).ToLowerInvariant();
-
-        var capSet = capabilities != null
-            ? new HashSet<string>(capabilities.Where(c => !string.IsNullOrWhiteSpace(c)), StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // Never issue a wildcard grant, even if a caller passes one.
-        capSet.Remove("*");
-
-        _tokens[token] = new TokenMetaData(DateTimeOffset.UtcNow.Add(validFor), deviceFingerprint, capSet, maxUses);
-        return token;
     }
 
     public bool ValidateToken(string token, string? requiredCapability = null, string? deviceFingerprint = null)
     {
         if (string.IsNullOrWhiteSpace(token)) return false;
-
         if (!_tokens.TryGetValue(token, out var meta)) return false;
 
         if (DateTimeOffset.UtcNow > meta.Expiry)
@@ -95,6 +116,11 @@ public sealed class LinuxTokenStore
 
         lock (meta)
         {
+            if (meta.MaxUses > 0 && meta.UsedCount >= meta.MaxUses)
+            {
+                _tokens.TryRemove(token, out _);
+                return false;
+            }
             meta.UsedCount++;
             if (meta.MaxUses > 0 && meta.UsedCount >= meta.MaxUses)
             {
@@ -105,11 +131,50 @@ public sealed class LinuxTokenStore
         return true;
     }
 
+    /// <summary>
+    /// Atomically validates and consumes one token use. Enforces MaxUses under the per-token lock
+    /// so concurrent requests with MaxUses == 1 can never both succeed.
+    /// </summary>
+    public bool ValidateAndConsumeToken(string token, string? requiredCapability, string? deviceFingerprint, out LinuxTokenInfo? info)
+    {
+        info = null;
+        if (string.IsNullOrWhiteSpace(token)) return false;
+        if (!_tokens.TryGetValue(token, out var meta)) return false;
+
+        lock (meta)
+        {
+            if (DateTimeOffset.UtcNow > meta.Expiry)
+            {
+                _tokens.TryRemove(token, out _);
+                return false;
+            }
+            if (deviceFingerprint != null &&
+                (string.IsNullOrEmpty(meta.DeviceFingerprint) ||
+                 !string.Equals(meta.DeviceFingerprint, deviceFingerprint, StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+            if (requiredCapability != null && !meta.Capabilities.Contains(requiredCapability))
+                return false;
+            if (meta.MaxUses > 0 && meta.UsedCount >= meta.MaxUses)
+            {
+                _tokens.TryRemove(token, out _);
+                return false;
+            }
+            meta.UsedCount++;
+            info = new LinuxTokenInfo(token, meta.Expiry, meta.DeviceFingerprint, meta.Capabilities, meta.MaxUses, meta.UsedCount);
+            if (meta.MaxUses > 0 && meta.UsedCount >= meta.MaxUses)
+            {
+                _tokens.TryRemove(token, out _);
+            }
+            return true;
+        }
+    }
+
     public bool TryGetToken(string token, out LinuxTokenInfo? info)
     {
         info = null;
         if (string.IsNullOrWhiteSpace(token)) return false;
-
         if (!_tokens.TryGetValue(token, out var meta)) return false;
 
         if (DateTimeOffset.UtcNow > meta.Expiry)
@@ -148,17 +213,13 @@ public sealed class LinuxTokenStore
         }
     }
 
-    private void Cleanup()
+    private void PurgeExpiredLocked(DateTimeOffset now)
     {
-        lock (_cleanupGate)
+        foreach (var kvp in _tokens)
         {
-            var now = DateTimeOffset.UtcNow;
-            foreach (var kvp in _tokens)
+            if (now > kvp.Value.Expiry)
             {
-                if (now > kvp.Value.Expiry)
-                {
-                    _tokens.TryRemove(kvp.Key, out _);
-                }
+                _tokens.TryRemove(kvp.Key, out _);
             }
         }
     }

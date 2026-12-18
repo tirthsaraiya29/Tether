@@ -375,7 +375,17 @@ public sealed class PairingThrottleStore
                 }
                 else if (OperatingSystem.IsLinux())
                 {
-                    try { File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+                    try
+                    {
+                        // Never chmod shared system temp directories such as /tmp.
+                        string normalizedDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        string normalizedTemp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        if (!string.Equals(normalizedDir, normalizedTemp, StringComparison.Ordinal))
+                        {
+                            File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                        }
+                    }
+                    catch { }
                 }
             }
 
@@ -399,7 +409,17 @@ public sealed class PairingThrottleStore
             var signed = unsigned with { IntegritySha256Hex = ComputeEnvelopeIntegrityHex(unsigned) };
 
             tempPath = _stateFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            var fileOptions = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = 4096,
+                Options = FileOptions.WriteThrough
+            };
+            if (OperatingSystem.IsLinux())
+                fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var fs = new FileStream(tempPath, fileOptions))
             using (var writer = new StreamWriter(fs, Encoding.UTF8))
             {
                 writer.Write(JsonSerializer.Serialize(signed));

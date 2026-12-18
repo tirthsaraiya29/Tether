@@ -486,6 +486,14 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             LaunchedEffect(isPrivacyMaskEnabled.value, isBlockScreenReadingEnabled.value, isHideInRecentsEnabled.value) {
+                if (isBlockScreenReadingEnabled.value || isPrivacyMaskEnabled.value) {
+                    window.setFlags(
+                        WindowManager.LayoutParams.FLAG_SECURE,
+                        WindowManager.LayoutParams.FLAG_SECURE,
+                    )
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
             }
             TetherTheme {
                 Surface(
@@ -640,6 +648,8 @@ class MainActivity : FragmentActivity() {
                                     CommandConfirmationDialog(
                                         command = command,
                                         isConfirmed = isCommandConfirmed.value,
+                                        success = lastCommandSuccess.value,
+                                        reason = lastCommandReason.value,
                                     ) {
                                         activePendingCommand.value = null
                                     }
@@ -921,9 +931,15 @@ class MainActivity : FragmentActivity() {
         val commandType = intent.getStringExtra("command_type") ?: intent.getStringExtra("action_command")
         val action = intent.action
 
-        if ((commandType != null) || (action == "com.tether.phone.ACTION_VOICE_COMMAND")) {
-            val permission = "com.tether.phone.permission.VOICE_COMMAND"
-            if (checkCallingOrSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+        if ((commandType != null) || (action == "$packageName.ACTION_VOICE_COMMAND")) {
+            val permission = "$packageName.permission.VOICE_COMMAND"
+            val callerPackage = resolveVoiceCallerPackage(intent)
+            val permissionGranted = if (callerPackage != null && callerPackage != packageName) {
+                packageManager.checkPermission(permission, callerPackage) == PackageManager.PERMISSION_GRANTED
+            } else {
+                checkCallingOrSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+            }
+            if (!permissionGranted) {
                 Log.w("TetherActivity", "Caller lacks permission $permission for voice command execution")
                 return
             }
@@ -941,6 +957,26 @@ class MainActivity : FragmentActivity() {
                 finish()
             }
         }
+    }
+
+    private fun resolveVoiceCallerPackage(intent: Intent): String? {
+        try {
+            val referrerName = intent.getStringExtra("android.intent.extra.REFERRER_NAME")
+            if (!referrerName.isNullOrBlank()) {
+                val uri = Uri.parse(referrerName)
+                if (uri.scheme == "android-app" && !uri.host.isNullOrBlank()) return uri.host
+            }
+            val referrer = referrer
+            if (referrer != null && !referrer.host.isNullOrBlank()) return referrer.host
+            if (Build.VERSION.SDK_INT >= 34) {
+                val from = runCatching {
+                    val method = Activity::class.java.getMethod("getLaunchedFromPackage")
+                    method.invoke(this) as? String
+                }.getOrNull()
+                if (!from.isNullOrBlank() && from != "null") return from
+            }
+        } catch (_: Exception) {}
+        return null
     }
 
     override fun onStart() {
@@ -1870,12 +1906,32 @@ class MainActivity : FragmentActivity() {
                     id = Manifest.permission.POST_NOTIFICATIONS,
                     title = "System Notifications",
                     description = "Shows real-time connection status, background link activity, and file progress.",
-                    level = PermissionLevel.HIGH,
+                    level = PermissionLevel.CRITICAL,
                     isGranted = isNotifGranted,
                     actionText = "ALLOW",
                     onClick = {
                         if (!isNotifGranted) {
                             ActivityCompat.requestPermissions(context, arrayOf(Manifest.permission.POST_NOTIFICATIONS), requestPermissionsCode)
+                        }
+                    }
+                )
+            )
+        }
+
+        if (Build.VERSION.SDK_INT >= 36) {
+            val localNetworkPermission = "android.permission.ACCESS_LOCAL_NETWORK"
+            val isLocalNetworkGranted = ContextCompat.checkSelfPermission(context, localNetworkPermission) == PackageManager.PERMISSION_GRANTED
+            list.add(
+                PermissionItemState(
+                    id = localNetworkPermission,
+                    title = "Local Network Access",
+                    description = "Required on Android 16+ for local LAN discovery, pairing, and direct socket transfer.",
+                    level = PermissionLevel.CRITICAL,
+                    isGranted = isLocalNetworkGranted,
+                    actionText = "ALLOW",
+                    onClick = {
+                        if (!isLocalNetworkGranted) {
+                            ActivityCompat.requestPermissions(context, arrayOf(localNetworkPermission), requestPermissionsCode)
                         }
                     }
                 )

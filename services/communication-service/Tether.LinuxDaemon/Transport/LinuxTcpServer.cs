@@ -126,7 +126,7 @@ public sealed class LinuxTcpServer : IDisposable
         {
             _listener = new TcpListener(IPAddress.IPv6Any, _config.ControlPort);
             _listener.Server.DualMode = true;
-            _listener.Start(backlog: 8);
+            _listener.Start(backlog: 128);
             _startedTcs.TrySetResult(true);
         }
         catch (Exception ex)
@@ -153,6 +153,8 @@ public sealed class LinuxTcpServer : IDisposable
 
             var remoteEp = client.Client.RemoteEndPoint as IPEndPoint;
             var remoteIp = remoteEp?.Address;
+            if (remoteIp != null && remoteIp.IsIPv4MappedToIPv6)
+                remoteIp = remoteIp.MapToIPv4();
 
             if (remoteIp != null)
             {
@@ -169,6 +171,19 @@ public sealed class LinuxTcpServer : IDisposable
                             if (kvp.Value.Count == 0) stale.Add(kvp.Key);
                         }
                         foreach (var k in stale) _ratePerIp.TryRemove(k, out _);
+
+                        if (_ratePerIp.Count >= MaxTrackedIps)
+                        {
+                            int removeCount = Math.Max(1, _ratePerIp.Count / 2);
+                            foreach (var oldest in _ratePerIp
+                                         .OrderBy(kvp => kvp.Value.Count > 0 ? kvp.Value.Peek() : DateTime.MinValue)
+                                         .Take(removeCount)
+                                         .Select(kvp => kvp.Key)
+                                         .ToList())
+                            {
+                                _ratePerIp.TryRemove(oldest, out _);
+                            }
+                        }
                     }
 
                     var timestamps = _ratePerIp.GetOrAdd(remoteIp, _ => new Queue<DateTime>());

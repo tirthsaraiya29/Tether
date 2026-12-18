@@ -18,7 +18,9 @@ class TetherApplication : Application() {
         instance = this
 
         // Initialize all notification channels idempotently
-        TetherNotificationChannels.createAllChannels(this)
+        TetherNotificationChannels.ensureChannels(this)
+        // Schedule periodic update checks via WorkManager when not a debug build.
+        UpdateCheckService.schedulePeriodic(this)
 
         // Observe process lifecycle for logging foreground entry
         val observer = LifecycleEventObserver { _, event ->

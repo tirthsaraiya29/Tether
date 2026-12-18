@@ -57,6 +57,8 @@ public static class PlatformDetection
     [DllImport("libc", EntryPoint = "getpwnam")]
     private static extern IntPtr getpwnam(string name);
 
+    internal static readonly object NssLock = new();
+
     public static bool IsLinux => RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
 
     public static bool IsRoot => IsLinux && geteuid() == 0;
@@ -91,16 +93,21 @@ public static class PlatformDetection
         {
             try
             {
-                IntPtr ptr = getpwnam(userName);
-                if (ptr != IntPtr.Zero)
+                lock (NssLock)
                 {
-                    IntPtr dirPtr = Marshal.ReadIntPtr(ptr, 4 * IntPtr.Size);
-                    if (dirPtr != IntPtr.Zero)
+                    IntPtr ptr = getpwnam(userName);
+                    if (ptr != IntPtr.Zero)
                     {
-                        string? dir = Marshal.PtrToStringUTF8(dirPtr);
-                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                        IntPtr dirPtr = Marshal.ReadIntPtr(ptr, 4 * IntPtr.Size);
+                        if (dirPtr != IntPtr.Zero)
                         {
-                            return dir;
+                            string? dir = Marshal.PtrToStringUTF8(dirPtr);
+                            if (!string.IsNullOrEmpty(dir) && Path.IsPathRooted(dir) &&
+                                dir != "/" && !dir.Contains("..", StringComparison.Ordinal) &&
+                                Directory.Exists(dir))
+                            {
+                                return dir;
+                            }
                         }
                     }
                 }
@@ -202,6 +209,17 @@ public static class PlatformDetection
             RedirectStandardOutput = redirectOutput,
             RedirectStandardError = redirectOutput
         };
+        // Never leak the daemon's root environment (secrets, LD_*, TETHER_*, etc.) into
+        // user-session child processes.
+        psi.Environment.Clear();
+        psi.Environment["PATH"] = "/usr/local/bin:/usr/bin:/bin";
+        psi.Environment["LANG"] = "C.UTF-8";
+        if (!string.IsNullOrEmpty(session.UserName))
+        {
+            psi.Environment["HOME"] = GetUserHomeDirectory(session.UserName) ?? "/";
+            psi.Environment["USER"] = session.UserName;
+            psi.Environment["LOGNAME"] = session.UserName;
+        }
 
         if (IsRoot)
         {
@@ -248,7 +266,9 @@ public static class PlatformDetection
             foreach (string line in sessions.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 string[] fields = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (fields.Length == 0 || !uint.TryParse(fields[0], out uint id)) continue;
+                if (fields.Length == 0) continue;
+                string digits = new string(fields[0].Where(char.IsDigit).ToArray());
+                if (!uint.TryParse(digits, out uint id)) continue;
                 var candidate = QuerySessionDetails(id);
                 if (candidate != null && candidate.IsActive && !candidate.IsRemote &&
                     (string.IsNullOrWhiteSpace(candidate.SessionClass) ||
@@ -281,8 +301,6 @@ public static class PlatformDetection
         var server = !string.IsNullOrWhiteSpace(wayland) ? DisplayServer.Wayland
             : !string.IsNullOrWhiteSpace(display) ? DisplayServer.X11
             : DisplayServer.Headless;
-        if (string.IsNullOrWhiteSpace(wayland) && server == DisplayServer.Wayland)
-            wayland = FindWaylandSocket(runtime ?? $"/run/user/{uid}");
 
         return new LinuxSessionInfo
         {
@@ -384,17 +402,23 @@ public static class PlatformDetection
                 CreateNoWindow = true
             };
             foreach (string arg in args) psi.ArgumentList.Add(arg);
+            psi.Environment["LC_ALL"] = "C";
             using var process = Process.Start(psi);
             if (process == null) return "";
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            _ = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(1500))
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromMilliseconds(1500));
+            try
             {
-                try { process.Kill(true); } catch { }
+                process.WaitForExitAsync(cts.Token).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
                 try { process.WaitForExit(500); } catch { }
                 return "";
             }
-            return stdout.GetAwaiter().GetResult();
+            return stdoutTask.GetAwaiter().GetResult();
         }
         catch { return ""; }
     }
@@ -422,7 +446,9 @@ public static class PlatformDetection
         {
             return Directory.GetFiles(runtime, "wayland-*", SearchOption.TopDirectoryOnly)
                 .Select(Path.GetFileName)
-                .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+                .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name) &&
+                                        !name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) &&
+                                        !name.Contains(".lock.", StringComparison.OrdinalIgnoreCase));
         }
         catch { return null; }
     }
@@ -440,14 +466,17 @@ public static class PlatformDetection
         if (!IsLinux) return null;
         try
         {
-            IntPtr ptr = getpwuid(uid);
-            if (ptr != IntPtr.Zero)
+            lock (NssLock)
             {
-                IntPtr namePtr = Marshal.ReadIntPtr(ptr, 0);
-                if (namePtr != IntPtr.Zero)
+                IntPtr ptr = getpwuid(uid);
+                if (ptr != IntPtr.Zero)
                 {
-                    string? name = Marshal.PtrToStringUTF8(namePtr);
-                    if (!string.IsNullOrEmpty(name)) return name;
+                    IntPtr namePtr = Marshal.ReadIntPtr(ptr, 0);
+                    if (namePtr != IntPtr.Zero)
+                    {
+                        string? name = Marshal.PtrToStringUTF8(namePtr);
+                        if (!string.IsNullOrEmpty(name)) return name;
+                    }
                 }
             }
         }
@@ -460,6 +489,13 @@ public static class PlatformDetection
         if (desktop.Contains("GNOME", StringComparison.OrdinalIgnoreCase)) return DesktopEnvironment.Gnome;
         if (desktop.Contains("KDE", StringComparison.OrdinalIgnoreCase) || desktop.Contains("PLASMA", StringComparison.OrdinalIgnoreCase)) return DesktopEnvironment.Kde;
         if (desktop.Contains("XFCE", StringComparison.OrdinalIgnoreCase)) return DesktopEnvironment.Xfce;
+        if (desktop.Contains("SWAY", StringComparison.OrdinalIgnoreCase) ||
+            desktop.Contains("HYPRLAND", StringComparison.OrdinalIgnoreCase) ||
+            desktop.Contains("I3", StringComparison.OrdinalIgnoreCase) ||
+            desktop.Contains("CINNAMON", StringComparison.OrdinalIgnoreCase) ||
+            desktop.Contains("MATE", StringComparison.OrdinalIgnoreCase) ||
+            desktop.Contains("COSMIC", StringComparison.OrdinalIgnoreCase))
+            return DesktopEnvironment.Other;
         return string.IsNullOrWhiteSpace(desktop) ? DesktopEnvironment.Unknown : DesktopEnvironment.Other;
     }
 }

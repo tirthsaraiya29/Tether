@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.Common;
 using Tether.Shared.Logging;
@@ -12,67 +13,58 @@ public static class LinuxNotificationController
     {
         try
         {
-            var session = PlatformDetection.GetActiveSessionInfo();
-            string uidStr = session.Uid > 0 ? session.Uid.ToString() : "1000";
-            string busAddr = $"unix:path=/run/user/{uidStr}/bus";
-
-            string safeApp = string.IsNullOrWhiteSpace(app) ? "Phone" : app.Replace("\"", "\\\"");
-            string safeTitle = string.IsNullOrWhiteSpace(title) ? "Notification" : title.Replace("\"", "\\\"");
-            string safeBody = string.IsNullOrWhiteSpace(body) ? "" : body.Replace("\"", "\\\"");
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = "notify-send",
-                Arguments = $"-a \"{safeApp}\" \"{safeTitle}\" \"{safeBody}\"",
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.EnvironmentVariables["DBUS_SESSION_BUS_ADDRESS"] = busAddr;
-
-            using var p = Process.Start(psi);
-            if (p != null)
-            {
-                await p.WaitForExitAsync();
-                return p.ExitCode == 0;
-            }
+            string safeApp = string.IsNullOrWhiteSpace(app) ? "Phone" : app;
+            string safeTitle = string.IsNullOrWhiteSpace(title) ? "Notification" : title;
+            string safeBody = body ?? "";
+            var psi = PlatformDetection.CreateSessionProcessInfo(
+                "notify-send",
+                new[] { "-a", safeApp, "--", safeTitle, safeBody });
+            return await RunBoundedAsync(psi, logger);
         }
         catch (Exception ex)
         {
-            logger.Warning($"LinuxNotificationController: notify-send failed: {ex.Message}");
+            logger.Warning($"LinuxNotificationController: notify-send rejected: {ex.Message}");
+            return false;
         }
-
-        return false;
     }
 
     public static async Task<bool> DismissNotificationAsync(uint notifId, ITetherLogger logger)
     {
         try
         {
-            var session = PlatformDetection.GetActiveSessionInfo();
-            string uidStr = session.Uid > 0 ? session.Uid.ToString() : "1000";
-            string busAddr = $"unix:path=/run/user/{uidStr}/bus";
-
-            var psi = new ProcessStartInfo
-            {
-                FileName = "gdbus",
-                Arguments = $"call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.CloseNotification {notifId}",
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.EnvironmentVariables["DBUS_SESSION_BUS_ADDRESS"] = busAddr;
-
-            using var p = Process.Start(psi);
-            if (p != null)
-            {
-                await p.WaitForExitAsync();
-                return p.ExitCode == 0;
-            }
+            var psi = PlatformDetection.CreateSessionProcessInfo(
+                "gdbus",
+                new[]
+                {
+                    "call", "--session",
+                    "--dest", "org.freedesktop.Notifications",
+                    "--object-path", "/org/freedesktop/Notifications",
+                    "--method", "org.freedesktop.Notifications.CloseNotification",
+                    notifId.ToString()
+                });
+            return await RunBoundedAsync(psi, logger);
         }
         catch (Exception ex)
         {
-            logger.Debug($"LinuxNotificationController: Dismiss notification {notifId} error: {ex.Message}");
+            logger.Debug($"LinuxNotificationController: Dismiss notification {notifId} rejected: {ex.Message}");
+            return false;
         }
+    }
 
-        return false;
+    private static async Task<bool> RunBoundedAsync(ProcessStartInfo psi, ITetherLogger logger)
+    {
+        using var process = Process.Start(psi);
+        if (process == null) return false;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await process.WaitForExitAsync(cts.Token);
+            return process.ExitCode == 0;
+        }
+        catch
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            return false;
+        }
     }
 }

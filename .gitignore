@@ -128,3 +128,12 @@ dist/
 
 # Local forensic audit report
 TETHER_LINUX_ANDROID_FORENSIC_AUDIT.md
+
+# Test and local scratch artifacts
+TestResults/
+**/TestResults/
+**/build/
+__pycache__/
+*.pyc
+.tmp_*
+.swarm/

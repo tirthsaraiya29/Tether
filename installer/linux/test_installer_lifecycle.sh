@@ -163,9 +163,49 @@ UNIT_FILE="${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/system
 grep -q '^ExecStart=/usr/local/bin/tether-daemon$' "${UNIT_FILE}" || { echo "FAIL: Missing ExecStart"; exit 1; }
 grep -q '^Restart=on-failure$' "${UNIT_FILE}" || { echo "FAIL: Missing Restart=on-failure"; exit 1; }
 grep -q '/var/lib/tether-dev' "${UNIT_FILE}" || { echo "FAIL: Missing /var/lib/tether-dev in ReadWritePaths"; exit 1; }
+grep -q '^RuntimeDirectory=tether$' "${UNIT_FILE}" || { echo "FAIL: Missing RuntimeDirectory=tether"; exit 1; }
+grep -q '^NoNewPrivileges=true$' "${UNIT_FILE}" || { echo "FAIL: Missing NoNewPrivileges=true"; exit 1; }
+if grep -q 'CAP_SYS_ADMIN\|CAP_DAC_OVERRIDE\|char-input' "${UNIT_FILE}"; then
+    echo "FAIL: Service retains forbidden over-privileged capabilities/devices"; exit 1;
+fi
 if command -v systemd-analyze >/dev/null 2>&1; then
-    systemd-analyze verify "${UNIT_FILE}" >/dev/null 2>&1 || true
+    systemd-analyze verify "${UNIT_FILE}" >/dev/null
 fi
 echo "  -> Passed: systemd unit verified."
+
+echo "[Test 9] PAM safety validator rejects pam_deny-only stacks and preserves 0644..."
+DENY_ONLY="${MOCK_ETC_PAM}/deny-only-dm"
+cat << 'EOF' > "${DENY_ONLY}"
+auth     required      pam_deny.so
+EOF
+chmod 0600 "${DENY_ONLY}"
+tether_configure_pam_service "deny-only-dm" 2>/dev/null || true
+if grep -q "^[[:space:]]*auth.*pam_tether\.so" "${DENY_ONLY}"; then
+    echo "FAIL: Configured pam_tether into a pam_deny-only stack"; exit 1;
+fi
+cat << 'EOF' > "${DENY_ONLY}"
+auth     required      pam_unix.so
+auth     required      pam_deny.so
+account  include       common-account
+EOF
+chmod 0600 "${DENY_ONLY}"
+tether_configure_pam_service "deny-only-dm"
+[[ "$(stat -c '%a' "${DENY_ONLY}")" == "644" ]] || { echo "FAIL: PAM file mode was not normalized to 0644"; exit 1; }
+if grep -qE '^[[:space:]]*#.*pam_tether\.so' "${DENY_ONLY}"; then
+    : # commented references do not count as configured below
+fi
+cat << 'EOF' > "${MOCK_ETC_PAM}/commented-dm"
+# auth sufficient pam_tether.so
+auth     required      pam_unix.so
+account  include       common-account
+EOF
+tether_configure_pam_service "commented-dm"
+if [[ "$(grep -c '^[[:space:]]*auth.*pam_tether\.so' "${MOCK_ETC_PAM}/commented-dm")" -ne 1 ]]; then
+    echo "FAIL: Commented pam_tether.so line was mistaken for an active entry"; exit 1;
+fi
+if command -v restorecon >/dev/null 2>&1; then
+    grep -q 'tether_pam_apply_security_context' "${SCRIPT_DIR}/lib_tether_linux.sh" || { echo "FAIL: restorecon hook missing"; exit 1; }
+fi
+echo "  -> Passed: PAM validator, mode preservation, and commented-line handling verified."
 
 echo "=== All Installer, PAM Safety & Lifecycle Tests Passed! ==="

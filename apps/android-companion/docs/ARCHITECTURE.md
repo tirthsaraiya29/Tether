@@ -19,7 +19,7 @@ Being on the same Wi-Fi network grants **zero trust**. All authentication and au
 - **Service Type:** `_tether._tcp.local.`
 - **Implementation:** Native Android `NsdManager` and Windows `Makaretu.Dns` mDNS / DNS-SD.
 - **Untrusted Discovery Metadata (TXT Records):**
-  - `v`: Protocol version (`"2.0"`)
+  - `v`: Protocol version (`"3.0"`)
   - `id`: Long-lived device SHA-256 identity fingerprint
   - `name`: Display name (e.g., `Tether-Android-Pixel`)
   - `caps`: Capability string (`CLIPBOARD,FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED`)

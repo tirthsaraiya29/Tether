@@ -24,7 +24,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout complete history
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
         with:
           fetch-depth: 0
 
@@ -132,16 +132,66 @@ jobs:
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           fi
 
+  cross-platform-gate:
+    name: Cross-platform build and test gate
+    needs: version-check
+    if: needs.version-check.outputs.should_build == 'true'
+    uses: ./.github/workflows/cross-platform-ci.yml
+    with:
+      suppress_artifacts: true
+    secrets: inherit
+
+  linux-release-bundle:
+    name: Build Linux release bundle
+    needs: [version-check, cross-platform-gate]
+    if: needs.version-check.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libpam0g-dev
+
+      - name: Build production Linux bundle
+        run: |
+          chmod +x installer/linux/build_release.sh
+          ./installer/linux/build_release.sh
+
+      - name: Validate Linux bundle integrity and profile
+        run: |
+          BUNDLE="dist/linux-release-linux-x64-$(tr -d '[:space:]' < .version | sed 's/^v//')"
+          test -d "$BUNDLE"
+          (cd "$BUNDLE" && sha256sum --check --status SHA256SUMS)
+          grep -q '^production$' "$BUNDLE/BUILD_PROFILE"
+
+      - name: Upload Linux release bundle
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: Tether-${{ needs.version-check.outputs.version }}-linux-x64
+          path: dist/linux-release-linux-x64-*
+          if-no-files-found: error
+          retention-days: 3
+
   build-and-package:
     name: Build Windows and Android binaries into one release artifact
-    needs: version-check
+    needs: [version-check, cross-platform-gate]
     if: needs.version-check.outputs.should_build == 'true'
     runs-on: windows-2025
     permissions:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
 
       # Synchronize release metadata before any compilation or installer packing.
       # The repository's .version file is the single source of truth.
@@ -183,21 +233,21 @@ jobs:
           Write-Host "Synchronized installer AppVersion=$numericVersion, Android versionName=$numericVersion, versionCode=$versionCode"
 
       - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.0.0
         with:
           dotnet-version: 10.0.x
 
       - name: Add Visual Studio MSBuild to PATH
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2.0.0
 
       - name: Set up JDK 25 (required by the Android Gradle toolchain)
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v4.2.0
         with:
           distribution: temurin
           java-version: "25"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.0.0
         with:
           # setup-android@v3 defaults to the retired `tools` SDK package.
           # Install platform-tools here; AGP resolves the exact compileSdk
@@ -205,7 +255,7 @@ jobs:
           packages: platform-tools
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4.0.0
 
       - name: Restore Android release signing key
         shell: pwsh
@@ -334,7 +384,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          choco install innosetup --yes --no-progress
+          choco install innosetup --version=6.4.1 --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
           $iscc = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
@@ -472,7 +522,7 @@ jobs:
           $hashLines | Set-Content -Path (Join-Path $packageRoot "SHA256SUMS.txt") -Encoding ascii
 
       - name: Upload the single versioned Tether artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: Tether-${{ needs.version-check.outputs.version }}
           path: ${{ runner.temp }}/Tether-${{ needs.version-check.outputs.version }}/

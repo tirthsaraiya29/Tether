@@ -1,0 +1,2 @@
+/run/tether(/.*)? system_u:object_r:tether_var_run_t:s0
+/run/tether-dev(/.*)? system_u:object_r:tether_var_run_t:s0

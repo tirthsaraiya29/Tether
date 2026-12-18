@@ -32,11 +32,8 @@ class UpdateSnoozeReceiver : BroadcastReceiver() {
             }
             ACTION_SNOOZE_EXPIRED -> {
                 val version = intent.getStringExtra(EXTRA_VERSION) ?: ""
-                // Start UpdateCheckService to fetch and post the high priority notification
-                val serviceIntent = Intent(context, UpdateCheckService::class.java).apply {
-                    putExtra(EXTRA_VERSION, version)
-                }
-                context.startForegroundService(serviceIntent)
+                // Schedule a WorkManager update check to fetch and post the high-priority notification.
+                UpdateCheckService.startCheck(context)
             }
         }
     }

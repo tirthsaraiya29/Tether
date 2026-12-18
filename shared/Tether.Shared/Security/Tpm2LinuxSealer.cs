@@ -17,6 +17,16 @@ public static class Tpm2LinuxSealer
     private static readonly byte[] TpmMagic = "T2LN"u8.ToArray();
     private static readonly byte[] HostFileMagic = "S3LN"u8.ToArray();
     private static readonly object KeyFileGate = new();
+    private static readonly string SystemdCredsPath = ResolveSystemdCredsPath();
+
+    private static string ResolveSystemdCredsPath()
+    {
+        foreach (string candidate in new[] { "/usr/bin/systemd-creds", "/bin/systemd-creds" })
+        {
+            if (OperatingSystem.IsLinux() && File.Exists(candidate)) return candidate;
+        }
+        return "/usr/bin/systemd-creds";
+    }
 
     public static void EnsureTpm2Available()
     {
@@ -221,7 +231,9 @@ public static class Tpm2LinuxSealer
     {
         try
         {
-            var psi = new ProcessStartInfo("systemd-creds")
+            if (!File.Exists(SystemdCredsPath))
+                throw new PlatformNotSupportedException("systemd-creds is unavailable.");
+            var psi = new ProcessStartInfo(SystemdCredsPath)
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -229,11 +241,17 @@ public static class Tpm2LinuxSealer
                 CreateNoWindow = true
             };
             psi.ArgumentList.Add("--version");
+            psi.Environment["LC_ALL"] = "C";
             using var process = Process.Start(psi)
                 ?? throw new PlatformNotSupportedException("systemd-creds is unavailable.");
-            string versionText = process.StandardOutput.ReadToEnd();
-            if (!process.WaitForExit(3000) || process.ExitCode != 0)
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            if (!Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync()).Wait(TimeSpan.FromSeconds(3)) || process.ExitCode != 0)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
                 throw new PlatformNotSupportedException("Could not determine systemd-creds version.");
+            }
+            string versionText = stdoutTask.GetAwaiter().GetResult();
 
             string[] tokens = versionText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             int marker = Array.FindIndex(tokens, token => string.Equals(token, "systemd", StringComparison.OrdinalIgnoreCase));
@@ -281,7 +299,8 @@ public static class Tpm2LinuxSealer
         output = null;
         try
         {
-            var psi = new ProcessStartInfo("systemd-creds")
+            if (!File.Exists(SystemdCredsPath)) return false;
+            var psi = new ProcessStartInfo(SystemdCredsPath)
             {
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
@@ -291,34 +310,62 @@ public static class Tpm2LinuxSealer
             };
             psi.ArgumentList.Add(command);
             if (!string.IsNullOrEmpty(keyType))
+            {
                 psi.ArgumentList.Add($"--with-key={keyType}");
+                psi.ArgumentList.Add("--tpm2-pcrs=7");
+            }
+            else
+            {
+                psi.ArgumentList.Add("--refuse-null");
+            }
             psi.ArgumentList.Add($"--name={label}");
             psi.ArgumentList.Add("-");
             psi.ArgumentList.Add("-");
+            psi.Environment["LC_ALL"] = "C";
 
             using var process = Process.Start(psi);
             if (process == null) return false;
 
-            using var outputStream = new MemoryStream();
-            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            var outputStream = new MemoryStream();
+            Task<byte[]> auditDrainTask = process.StandardError.BaseStream.CopyToAsync(Stream.Null)
+                .ContinueWith(_ => Array.Empty<byte>(), TaskScheduler.Default);
             Task stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(outputStream);
             Task waitTask = process.WaitForExitAsync();
-
-            process.StandardInput.BaseStream.Write(input, 0, input.Length);
-            process.StandardInput.Close();
-
-            if (!Task.WhenAll(stderrTask, stdoutTask, waitTask).Wait(TimeSpan.FromSeconds(30)))
+            Task writeTask = Task.Run(() =>
             {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                try { process.WaitForExit(1000); } catch { }
-                return false;
+                try
+                {
+                    process.StandardInput.BaseStream.Write(input, 0, input.Length);
+                    process.StandardInput.Close();
+                }
+                catch { }
+            });
+
+            try
+            {
+                if (!Task.WhenAll(auditDrainTask, stdoutTask, waitTask, writeTask).Wait(TimeSpan.FromSeconds(30)))
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                    try { process.WaitForExit(1000); } catch { }
+                    return false;
+                }
+
+                if (process.ExitCode != 0 || outputStream.Length == 0)
+                    return false;
+
+                output = outputStream.ToArray();
+                return true;
             }
-
-            if (process.ExitCode != 0 || outputStream.Length == 0)
-                return false;
-
-            output = outputStream.ToArray();
-            return true;
+            finally
+            {
+                try
+                {
+                    byte[] buffer = outputStream.GetBuffer();
+                    CryptographicOperations.ZeroMemory(buffer);
+                }
+                catch { }
+                outputStream.Dispose();
+            }
         }
         catch
         {

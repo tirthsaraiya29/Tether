@@ -12,6 +12,8 @@ import java.io.File
 import java.net.URL
 import java.net.HttpURLConnection
 import java.security.MessageDigest
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Downloads the update APK to app-private storage, verifies it is signed with the
@@ -30,43 +32,130 @@ object InAppUpdateInstaller {
     fun hasInstallPermission(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
 
-    suspend fun downloadAndInstall(context: Context, apkUrl: String): DownloadResult = withContext(Dispatchers.IO) {
+    private const val MAX_REDIRECTS = 5
+    private const val MAX_APK_BYTES = 512L * 1024L * 1024L
+
+    private fun isAllowedUpdateHost(url: HttpUrl): Boolean {
+        if (!url.isHttps) return false
+        val host = url.host.lowercase(java.util.Locale.US)
+        return host == "github.com" || host == "objects.githubusercontent.com" ||
+            host == "github-releases.githubusercontent.com" || host == "release-assets.githubusercontent.com"
+    }
+
+    suspend fun downloadAndInstall(context: Context, apkUrl: String, expectedSha256: String? = null): DownloadResult = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        var outFile: File? = null
         try {
             if (!hasInstallPermission(context)) {
                 return@withContext DownloadResult(null, "install_permission_required")
             }
+            val parsed = apkUrl.toHttpUrlOrNull()
+                ?: return@withContext DownloadResult(null, "invalid_download_url")
+            if (!isAllowedUpdateHost(parsed)) {
+                return@withContext DownloadResult(null, "disallowed_download_host")
+            }
 
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val outFile = File(dir, FILE_NAME)
-            if (outFile.exists()) outFile.delete()
+            val targetFile = File(dir, FILE_NAME)
+            if (targetFile.exists()) targetFile.delete()
+            outFile = targetFile
 
-            val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "Tether-Android-Updater")
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                instanceFollowRedirects = true
+            var current = parsed
+            var response: java.net.HttpURLConnection? = null
+            var redirects = 0
+            while (true) {
+                val c = current.toUrl().openConnection() as? java.net.HttpURLConnection
+                    ?: return@withContext DownloadResult(null, "download_failed")
+                c.requestMethod = "GET"
+                c.setRequestProperty("User-Agent", "Tether-Android-Updater")
+                c.connectTimeout = 15_000
+                c.readTimeout = 30_000
+                c.instanceFollowRedirects = false
+                conn = c
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val location = c.getHeaderField("Location")
+                    c.disconnect()
+                    if (location.isNullOrBlank() || ++redirects > MAX_REDIRECTS) {
+                        return@withContext DownloadResult(null, "redirect_rejected")
+                    }
+                    val next = current.resolve(location) ?: return@withContext DownloadResult(null, "redirect_rejected")
+                    if (!isAllowedUpdateHost(next)) {
+                        return@withContext DownloadResult(null, "redirect_host_rejected")
+                    }
+                    current = next
+                    continue
+                }
+                response = c
+                break
             }
-            if (conn.responseCode !in 200..299) {
-                return@withContext DownloadResult(null, "download_failed_http_${conn.responseCode}")
+            val finalConn = response ?: return@withContext DownloadResult(null, "download_failed")
+            if (finalConn.responseCode !in 200..299) {
+                return@withContext DownloadResult(null, "download_failed_http_${finalConn.responseCode}")
             }
-
-            conn.inputStream.use { input ->
-                outFile.outputStream().use { output ->
-                    input.copyTo(output, DEFAULT_BUFFER_SIZE)
+            val declared = finalConn.contentLengthLong
+            if (declared > MAX_APK_BYTES) {
+                return@withContext DownloadResult(null, "download_too_large")
+            }
+            finalConn.inputStream.use { input ->
+                targetFile.outputStream().use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_APK_BYTES) {
+                            return@withContext DownloadResult(null, "download_too_large")
+                        }
+                        output.write(buffer, 0, read)
+                    }
                 }
             }
 
-            if (!isSameSignature(context, outFile)) {
-                outFile.delete()
+            if (!isSameSignature(context, targetFile)) {
+                targetFile.delete()
                 return@withContext DownloadResult(null, "signature_mismatch")
             }
 
-            installApk(context, outFile)
-            DownloadResult(outFile)
+            val pkgInfo = context.packageManager.getPackageArchiveInfo(
+                targetFile.absolutePath,
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+            )
+            val expectedPackage = context.packageName
+            if (pkgInfo == null || pkgInfo.packageName != expectedPackage) {
+                targetFile.delete()
+                return@withContext DownloadResult(null, "package_mismatch")
+            }
+            val installedVersionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            )
+            val incomingVersionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pkgInfo)
+            if (incomingVersionCode <= installedVersionCode) {
+                targetFile.delete()
+                return@withContext DownloadResult(null, "downgrade_rejected")
+            }
+
+            if (!expectedSha256.isNullOrBlank()) {
+                val actual = MessageDigest.getInstance("SHA-256").digest(targetFile.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+                if (!MessageDigest.isEqual(
+                        actual.lowercase(java.util.Locale.US).toByteArray(),
+                        expectedSha256.trim().lowercase(java.util.Locale.US).toByteArray(),
+                    )) {
+                    targetFile.delete()
+                    return@withContext DownloadResult(null, "hash_mismatch")
+                }
+            }
+
+            installApk(context, targetFile)
+            DownloadResult(targetFile)
         } catch (e: Exception) {
             Log.e(TAG, "Update download/install failed: ${e.message}", e)
+            try { outFile?.delete() } catch (_: Exception) {}
             DownloadResult(null, e.message)
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 

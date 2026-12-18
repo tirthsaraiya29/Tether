@@ -3,6 +3,7 @@ package com.tether.phone
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 
@@ -52,7 +53,13 @@ class PowerEventActionReceiver : BroadcastReceiver() {
                     this.action = TetherLanService.ACTION_DISMISS_LOCK_SESSION
                     putExtra(TetherLanService.EXTRA_LOCK_SESSION_ID, lockSessionId)
                 }
-                context.startService(dismissIntent)
+                val running = TetherLanService.instance
+                if (running != null) {
+                    running.onStartCommand(dismissIntent, 0, 0)
+                } else {
+                    // No active LAN service: dismiss state is meaningless without a session.
+                    Log.d("PowerEventActionReceiver", "Ignoring dismiss: TetherLanService is not running")
+                }
                 val nm = NotificationManagerCompat.from(context)
                 nm.cancel(POWER_EVENT_NOTIFICATION_ID)
                 nm.cancel(UnlockPromptNotifier.UNLOCK_NOTIFICATION_ID)

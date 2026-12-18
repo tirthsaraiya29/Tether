@@ -199,7 +199,8 @@ public sealed class LinuxPairingStressAndRegressionTests : IDisposable
         Assert.Equal("PAIRING_COMMIT_RESULT", doc.RootElement.GetProperty("type").GetString());
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.False(h.Session.HasPendingPairingCommit);
-        Assert.Null(h.TrustStore.FindByFingerprint(h.Device.Fingerprint));
+        // Existing trust for an already-paired device must not be deleted by a rejected commit.
+        Assert.NotNull(h.TrustStore.FindByFingerprint(h.Device.Fingerprint));
     }
 
     [Fact]
@@ -240,7 +241,7 @@ public sealed class LinuxPairingStressAndRegressionTests : IDisposable
 
         using var doc = ReadSingleResponse(h.OutStream);
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
-        Assert.Null(h.TrustStore.FindByFingerprint(h.Device.Fingerprint));
+        Assert.NotNull(h.TrustStore.FindByFingerprint(h.Device.Fingerprint));
     }
 
     [Fact]
@@ -257,7 +258,7 @@ public sealed class LinuxPairingStressAndRegressionTests : IDisposable
 
         using var doc = ReadSingleResponse(h.OutStream);
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
-        Assert.Null(h.TrustStore.FindByFingerprint(h.Device.Fingerprint));
+        Assert.NotNull(h.TrustStore.FindByFingerprint(h.Device.Fingerprint));
     }
 
     [Fact]
@@ -270,7 +271,8 @@ public sealed class LinuxPairingStressAndRegressionTests : IDisposable
         await h.Router.RouteFrameAsync(frame, h.Session, CancellationToken.None);
 
         Assert.False(h.Session.HasPendingPairingCommit);
-        Assert.Null(h.TrustStore.FindByFingerprint(h.Device.Fingerprint));
+        Assert.Null(h.Session.Device);
+        Assert.NotNull(h.TrustStore.FindByFingerprint(h.Device.Fingerprint));
     }
 
     [Fact]
@@ -324,7 +326,9 @@ public sealed class LinuxPairingStressAndRegressionTests : IDisposable
             pending.RequestId, PakeProtocol.ToWire(phoneR2), PakeProtocol.ToWire(phoneR3), sig, pqcSig, CancellationToken.None);
 
         Assert.True(completion.Success);
-        Assert.NotNull(h.TrustStore.FindByFingerprint(phoneFp));
+        Assert.NotNull(completion.PendingRecord);
+        // Pending pairing must remain in memory until attestation + PAIRING_COMMIT_ACK.
+        Assert.Null(h.TrustStore.FindByFingerprint(phoneFp));
     }
 
     [Theory]
@@ -588,8 +592,7 @@ public sealed class LinuxPairingStressAndRegressionTests : IDisposable
         File.Copy(srcData, dstData, overwrite: true);
         File.Copy(srcKey, dstKey, overwrite: true);
 
-        var reader = new LinuxTrustStore(_logger, cfg, readerProfile);
-        Assert.Empty(reader.All());
+        Assert.ThrowsAny<CryptographicException>(() => new LinuxTrustStore(_logger, cfg, readerProfile));
     }
 
     [Theory]
@@ -677,17 +680,27 @@ public sealed class LinuxPairingStressAndRegressionTests : IDisposable
         Assert.Contains("replayed", r2.RootElement.GetProperty("reason").GetString()!, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Theory]
-    [InlineData("PING", "PONG")]
-    [InlineData("HANDSHAKE_PROOF", "HANDSHAKE_VERIFIED")]
-    public async Task PacketRouter_BasicControlFrames_RespondCleanly(string reqType, string expectedType)
+    [Fact]
+    public async Task PacketRouter_BasicControlFrames_RespondCleanly()
     {
         var h = CreateHarness(attested: true, subDir: Guid.NewGuid().ToString("N"));
-        byte[] frame = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = reqType, requestId = "ctrl-1" }));
+        byte[] frame = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = "PING", requestId = "ctrl-1" }));
         await h.Router.RouteFrameAsync(frame, h.Session, CancellationToken.None);
 
         using var doc = ReadSingleResponse(h.OutStream);
-        Assert.Equal(expectedType, doc.RootElement.GetProperty("type").GetString());
+        Assert.Equal("PONG", doc.RootElement.GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task PacketRouter_StrayHandshakeProof_IsRejected()
+    {
+        var h = CreateHarness(attested: true, subDir: Guid.NewGuid().ToString("N"));
+        byte[] frame = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = "HANDSHAKE_PROOF", requestId = "ctrl-1" }));
+        await h.Router.RouteFrameAsync(frame, h.Session, CancellationToken.None);
+
+        using var doc = ReadSingleResponse(h.OutStream);
+        Assert.Equal("CONFIRM_ACTION", doc.RootElement.GetProperty("type").GetString());
+        Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
     }
 
     [Fact]

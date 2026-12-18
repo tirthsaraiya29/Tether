@@ -24,7 +24,7 @@ public static class PakeProtocol
 
     private static readonly JPakePrimeOrderGroup Group = JPakePrimeOrderGroups.NIST_3072;
 
-    public static string ServerParticipantId(string windowsFingerprint) => "TETHER-WINDOWS:" + windowsFingerprint;
+    public static string ServerParticipantId(string windowsFingerprint) => "TETHER-HOST:" + windowsFingerprint;
     public static string PhoneParticipantId(string phoneFingerprint) => "TETHER-PHONE:" + phoneFingerprint;
 
     public static JPakeParticipant CreateParticipant(string participantId, string pin)

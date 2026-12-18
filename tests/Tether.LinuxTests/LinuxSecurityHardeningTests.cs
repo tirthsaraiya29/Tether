@@ -120,8 +120,22 @@ public sealed class LinuxSecurityHardeningTests
             RequireRevocationList: true,
             RevocationListIssuedAtUtc: DateTimeOffset.UtcNow);
 
-        var res = AndroidAttestationVerifier.VerifyWithBinding(new List<byte[]> { leafCert.GetEncoded(), rootCert.GetEncoded() }, challenge, phoneSpki, bindingSig, policy);
+        var chain = new List<byte[]> { leafCert.GetEncoded(), rootCert.GetEncoded() };
+        var res = AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, phoneSpki, bindingSig, policy);
         Assert.True(res.IsValid, res.Reason);
+
+        // Negative attestation tests: tampered binding signature, replayed/wrong challenge,
+        // wrong package policy, and revoked attestation certificate must all fail closed.
+        byte[] tamperedBindingSig = (byte[])bindingSig.Clone();
+        tamperedBindingSig[0] ^= 0x01;
+        Assert.False(AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, phoneSpki, tamperedBindingSig, policy).IsValid);
+        var wrongChallenge = new byte[challenge!.Length];
+        wrongChallenge[0] ^= 0x01;
+        Assert.False(AndroidAttestationVerifier.VerifyWithBinding(chain, wrongChallenge, phoneSpki, bindingSig, policy).IsValid);
+        Assert.False(AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, phoneSpki, bindingSig,
+            policy with { ExpectedPackageName = "com.attacker.phone" }).IsValid);
+        Assert.False(AndroidAttestationVerifier.VerifyWithBinding(chain, challenge, phoneSpki, bindingSig,
+            policy with { RevokedSerialHexSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "2a" } }).IsValid);
 
         var revoked = AndroidAttestationVerifier.ParseGoogleRevocationListJson("{\"entries\":{\"2a\":{\"status\":\"REVOKED\"},\"ff\":{\"status\":\"VALID\"}}}");
         Assert.Contains("2a", revoked);
