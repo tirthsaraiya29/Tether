@@ -1749,8 +1749,8 @@ namespace Tether.DesktopUI
                     catch { }
                 }
 
-                // 3. Check secrets key if running elevated
-                if (authType == 0)
+                // 3. Consult protected-vault metadata only before the initialized machine state is authoritative.
+                if (authType == 0 && !machineVaultInitialized)
                 {
                     try
                     {

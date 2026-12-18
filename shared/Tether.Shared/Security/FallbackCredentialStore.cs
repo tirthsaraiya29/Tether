@@ -261,7 +261,7 @@ public static class FallbackCredentialStore
     public static bool PurgeLegacyMachineScopeVault(RegistryKey? rootKey = null)
     {
         var hive = rootKey ?? Registry.LocalMachine;
-        const string legacyPath = @"SOFTWARE\\Tether\\Secrets";
+        const string legacyPath = @"SOFTWARE\Tether\Secrets";
         bool containedSensitivePayload = false;
         using (var existing = hive.OpenSubKey(legacyPath, false))
         {
