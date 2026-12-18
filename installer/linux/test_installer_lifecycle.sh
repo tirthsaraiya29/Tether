@@ -169,21 +169,27 @@ if grep -q 'CAP_SYS_ADMIN\|CAP_DAC_OVERRIDE\|char-input' "${UNIT_FILE}"; then
     echo "FAIL: Service retains forbidden over-privileged capabilities/devices"; exit 1;
 fi
 if command -v systemd-analyze >/dev/null 2>&1; then
-    # Run verification against an isolated root with a stub ExecStart binary so the
-    # un-installed daemon on clean CI runners does not mask or trigger false failures,
-    # while unit syntax, unknown keys, and directive errors remain strict.
-    SYSTEMD_ROOT="$(mktemp -d "${TEST_DIR}/systemd-root.XXXXXX")"
-    mkdir -p "${SYSTEMD_ROOT}/etc/systemd/system" "${SYSTEMD_ROOT}/usr/local/bin"
-    cp "${UNIT_FILE}" "${SYSTEMD_ROOT}/etc/systemd/system/tether.service"
-    printf '#!/bin/sh\nexit 0\n' > "${SYSTEMD_ROOT}/usr/local/bin/tether-daemon"
-    chmod 0755 "${SYSTEMD_ROOT}/usr/local/bin/tether-daemon"
-    if ! VERIFY_OUTPUT="$(systemd-analyze verify --root="${SYSTEMD_ROOT}" etc/systemd/system/tether.service 2>&1)"; then
-        echo "FAIL: systemd-analyze verify failed: ${VERIFY_OUTPUT}" >&2
-        exit 1
-    fi
-    if [[ -n "${VERIFY_OUTPUT}" ]]; then
-        echo "FAIL: systemd-analyze verify reported issues: ${VERIFY_OUTPUT}" >&2
-        exit 1
+    # Isolate the unit search path from host unit files while keeping strict
+    # syntax, unknown-key, and directive validation. On clean runners where the
+    # daemon is not installed, only the exact missing-ExecStart warning is allowed.
+    SYSTEMD_UNIT_DIR="$(mktemp -d "${TEST_DIR}/systemd-units.XXXXXX")"
+    cp "${UNIT_FILE}" "${SYSTEMD_UNIT_DIR}/tether.service"
+    VERIFY_STATUS=0
+    VERIFY_OUTPUT="$(SYSTEMD_UNIT_PATH="${SYSTEMD_UNIT_DIR}" \
+        systemd-analyze verify "${SYSTEMD_UNIT_DIR}/tether.service" 2>&1)" || VERIFY_STATUS=$?
+    EXPECTED_MISSING_EXEC="tether.service: Command /usr/local/bin/tether-daemon is not executable: No such file or directory"
+    if [[ -x /usr/local/bin/tether-daemon ]]; then
+        if [[ "${VERIFY_STATUS}" -ne 0 || -n "${VERIFY_OUTPUT}" ]]; then
+            echo "FAIL: systemd-analyze verify failed: ${VERIFY_OUTPUT}" >&2
+            exit 1
+        fi
+    else
+        UNEXPECTED_LINES="$(printf '%s\n' "${VERIFY_OUTPUT}" | grep -Fvx "${EXPECTED_MISSING_EXEC}" || true)"
+        if [[ -n "${UNEXPECTED_LINES}" ||
+              ( "${VERIFY_STATUS}" -ne 0 && "${VERIFY_OUTPUT}" != "${EXPECTED_MISSING_EXEC}" ) ]]; then
+            echo "FAIL: systemd-analyze verify failed: ${VERIFY_OUTPUT}" >&2
+            exit 1
+        fi
     fi
 fi
 echo "  -> Passed: systemd unit verified."
