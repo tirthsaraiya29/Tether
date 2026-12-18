@@ -156,12 +156,32 @@ public class TETH_SEC_014_PipeIdentityAndAclTests
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
             object?[] tryArgs = { image, false };
             bool tryResult = (bool)tryMethod.Invoke(null, tryArgs)!;
+            string peDiag;
+            try
+            {
+                using var fs = new FileStream(image, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var br = new BinaryReader(fs);
+                ushort mz = br.ReadUInt16();
+                fs.Position = 0x3C;
+                int po = br.ReadInt32();
+                fs.Position = po;
+                uint sig = br.ReadUInt32();
+                fs.Position = po + 20;
+                ushort ohs = br.ReadUInt16();
+                fs.Position = po + 24;
+                ushort magic = br.ReadUInt16();
+                peDiag = $"mz={mz:X4} po={po} sig={sig:X8} ohs={ohs} magic={magic:X4} len={fs.Length}";
+            }
+            catch (Exception ex)
+            {
+                peDiag = $"{ex.GetType().Name}: {ex.Message}";
+            }
             Assert.True(trustedPortable,
                 $"trusted={trustedPortable} dirProtected={ProcessImageTrust.IsDirectoryProtectedFromSid(baseDir, callerSid)} " +
                 $"dirProtectedNoSid={ProcessImageTrust.IsDirectoryProtectedFromSid(baseDir, null)} " +
                 $"hasEmbedded={ProcessImageTrust.HasEmbeddedSignature(image)} tryResult={tryResult} hasSig={tryArgs[1]} " +
                 $"authenticode={AuthenticodeVerifier.VerifyFileAuthenticode(image)} " +
-                $"imageBytes={new FileInfo(image).Length}");
+                $"imageBytes={new FileInfo(image).Length} {peDiag}");
 
             // Truncated/corrupt PE files still fail closed even in a protected directory.
             Assert.False(ProcessImageTrust.IsTrustedImage(corruptImage, callerSid));
