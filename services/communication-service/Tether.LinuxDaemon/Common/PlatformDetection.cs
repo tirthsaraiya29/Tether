@@ -28,7 +28,7 @@ public enum DesktopEnvironment
 
 public sealed class LinuxSessionInfo
 {
-    public uint SessionId { get; init; }
+    public string SessionId { get; init; } = "";
     public uint Uid { get; init; }
     public string UserName { get; init; } = "";
     public DisplayServer DisplayServer { get; init; } = DisplayServer.Unknown;
@@ -267,8 +267,9 @@ public static class PlatformDetection
             {
                 string[] fields = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (fields.Length == 0) continue;
-                string digits = new string(fields[0].Where(char.IsDigit).ToArray());
-                if (!uint.TryParse(digits, out uint id)) continue;
+                string id = fields[0];
+                if (string.IsNullOrWhiteSpace(id) || id.Length > 64 ||
+                    !id.All(c => char.IsAsciiLetterOrDigit(c))) continue;
                 var candidate = QuerySessionDetails(id);
                 if (candidate != null && candidate.IsActive && !candidate.IsRemote &&
                     (string.IsNullOrWhiteSpace(candidate.SessionClass) ||
@@ -304,7 +305,7 @@ public static class PlatformDetection
 
         return new LinuxSessionInfo
         {
-            SessionId = 0,
+            SessionId = "",
             Uid = uid,
             UserName = user,
             DisplayServer = server,
@@ -317,11 +318,11 @@ public static class PlatformDetection
         };
     }
 
-    private static LinuxSessionInfo? QuerySessionDetails(uint sessionId)
+    private static LinuxSessionInfo? QuerySessionDetails(string sessionId)
     {
         try
         {
-            string output = RunLoginCtl("show-session", sessionId.ToString(), "--no-pager");
+            string output = RunLoginCtl("show-session", sessionId, "--no-pager");
             if (string.IsNullOrWhiteSpace(output)) return null;
 
             var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

@@ -90,7 +90,7 @@ public sealed class LinuxPairingStressAndRegressionTests : IDisposable
         var sessionManager = new LinuxSessionManager(_logger);
         var pairingManager = new LinuxPairingManager(eventBus, _logger, identity, deviceManager, trustStore)
         {
-            SessionInfoProviderForTesting = () => new LinuxSessionInfo { SessionId = 1, Uid = 1000, UserName = "test", DisplayServer = DisplayServer.Wayland, IsActive = true },
+            SessionInfoProviderForTesting = () => new LinuxSessionInfo { SessionId = "1", Uid = 1000, UserName = "test", DisplayServer = DisplayServer.Wayland, IsActive = true },
             ConsentPromptHandlerForTesting = (_, reqCaps, _, _) => Task.FromResult<(IReadOnlyList<string>, string, string)>((reqCaps, "GRANTED", "Test approved"))
         };
         var tokenStore = new LinuxTokenStore();

@@ -35,6 +35,11 @@ object InAppUpdateInstaller {
     private const val MAX_REDIRECTS = 5
     private const val MAX_APK_BYTES = 512L * 1024L * 1024L
 
+    private fun isValidSha256Hex(value: String): Boolean =
+        value.length == 64 && value.all { c ->
+            (c in '0'..'9') || (c in 'a'..'f') || (c in 'A'..'F')
+        }
+
     private fun isAllowedUpdateHost(url: HttpUrl): Boolean {
         if (!url.isHttps) return false
         val host = url.host.lowercase(java.util.Locale.US)
@@ -48,6 +53,13 @@ object InAppUpdateInstaller {
         try {
             if (!hasInstallPermission(context)) {
                 return@withContext DownloadResult(null, "install_permission_required")
+            }
+            val normalizedExpectedSha256 = expectedSha256?.trim()?.lowercase(java.util.Locale.US)
+            if (normalizedExpectedSha256 == null || normalizedExpectedSha256.isEmpty()) {
+                return@withContext DownloadResult(null, "hash_required")
+            }
+            if (!isValidSha256Hex(normalizedExpectedSha256)) {
+                return@withContext DownloadResult(null, "invalid_expected_hash")
             }
             val parsed = apkUrl.toHttpUrlOrNull()
                 ?: return@withContext DownloadResult(null, "invalid_download_url")
@@ -136,16 +148,22 @@ object InAppUpdateInstaller {
                 return@withContext DownloadResult(null, "downgrade_rejected")
             }
 
-            if (!expectedSha256.isNullOrBlank()) {
-                val actual = MessageDigest.getInstance("SHA-256").digest(targetFile.readBytes())
-                    .joinToString("") { "%02x".format(it) }
-                if (!MessageDigest.isEqual(
-                        actual.lowercase(java.util.Locale.US).toByteArray(),
-                        expectedSha256.trim().lowercase(java.util.Locale.US).toByteArray(),
-                    )) {
-                    targetFile.delete()
-                    return@withContext DownloadResult(null, "hash_mismatch")
+            val digest = MessageDigest.getInstance("SHA-256")
+            targetFile.inputStream().use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
                 }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!MessageDigest.isEqual(
+                    actual.lowercase(java.util.Locale.US).toByteArray(),
+                    normalizedExpectedSha256.toByteArray(),
+                )) {
+                targetFile.delete()
+                return@withContext DownloadResult(null, "hash_mismatch")
             }
 
             installApk(context, targetFile)

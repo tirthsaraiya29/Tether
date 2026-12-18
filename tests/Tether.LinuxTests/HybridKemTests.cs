@@ -220,6 +220,33 @@ public sealed class HybridKemTests
     }
 
     [Fact]
+    public void Tpm2LinuxSealer_RejectsHostAndNullKeyedCredentialHeaders()
+    {
+        byte[] hostHeader = { 0x5a, 0x1c, 0x6a, 0x86, 0xdf, 0x9d, 0x40, 0x96, 0xb1, 0xd5, 0xa6, 0x5e, 0x08, 0x62, 0xf1, 0x9a };
+        byte[] nullHeader = { 0x05, 0x84, 0x69, 0xda, 0xf6, 0xf5, 0x43, 0x24, 0x80, 0x05, 0x49, 0xda, 0x0f, 0x8e, 0xa2, 0xfb };
+        foreach (byte[] header in new[] { hostHeader, nullHeader })
+        {
+            byte[] credential = new byte[64];
+            Buffer.BlockCopy(header, 0, credential, 0, header.Length);
+            byte[] base64 = Encoding.ASCII.GetBytes(Convert.ToBase64String(credential));
+            byte[] blob = new byte[4 + base64.Length];
+            Buffer.BlockCopy("T2LN"u8.ToArray(), 0, blob, 0, 4);
+            Buffer.BlockCopy(base64, 0, blob, 4, base64.Length);
+            try
+            {
+                Assert.Throws<CryptographicException>(() =>
+                    Tpm2LinuxSealer.UnsealSecret(blob, "tether-host-key-rejection"));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(blob);
+                CryptographicOperations.ZeroMemory(base64);
+                CryptographicOperations.ZeroMemory(credential);
+            }
+        }
+    }
+
+    [Fact]
     public void Tpm2LinuxSealer_DoesNotCreateReplacementKeyWhenUnsealing()
     {
         string testDir = Path.Combine(Path.GetTempPath(), "tether_sealer_missing_" + Guid.NewGuid().ToString("N"));

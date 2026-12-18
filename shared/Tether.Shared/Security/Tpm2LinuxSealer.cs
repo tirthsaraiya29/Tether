@@ -16,6 +16,15 @@ public static class Tpm2LinuxSealer
 {
     private static readonly byte[] TpmMagic = "T2LN"u8.ToArray();
     private static readonly byte[] HostFileMagic = "S3LN"u8.ToArray();
+    // systemd-creds credential header UUIDs for TPM2-only key modes. Host-keyed,
+    // host+TPM2, and null-key blobs are intentionally not accepted.
+    private static readonly byte[][] Tpm2OnlyCredentialKeyIds =
+    {
+        new byte[] { 0x0c, 0x7c, 0xc0, 0x7b, 0x11, 0x76, 0x45, 0x91, 0x9c, 0x4b, 0x0b, 0xea, 0x08, 0xbc, 0x20, 0xfe },
+        new byte[] { 0xfa, 0xf7, 0xeb, 0x93, 0x41, 0xe3, 0x41, 0x2c, 0xa1, 0xa4, 0x36, 0xf9, 0x5a, 0x29, 0x36, 0x2f },
+        new byte[] { 0xd4, 0x06, 0x2d, 0xfb, 0x71, 0xad, 0x4c, 0x86, 0x80, 0x4b, 0x40, 0xef, 0x11, 0x80, 0xf1, 0xfc },
+        new byte[] { 0x5e, 0x2d, 0x5c, 0x76, 0x03, 0x72, 0x4e, 0xaf, 0x84, 0x3c, 0x6f, 0xb5, 0xf6, 0x40, 0x98, 0xf5 }
+    };
     private static readonly object KeyFileGate = new();
     private static readonly string SystemdCredsPath = ResolveSystemdCredsPath();
 
@@ -103,6 +112,8 @@ public static class Tpm2LinuxSealer
             byte[] credBytes = sealedBlob.AsSpan(TpmMagic.Length).ToArray();
             try
             {
+                if (!IsTpm2OnlyCredential(credBytes))
+                    throw new CryptographicException("TPM2-protected secret is not bound to a TPM2-only key; host-keyed or null-key blobs are rejected.");
                 if (TryUnsealWithSystemdTpm2(credBytes, label, out byte[]? plain) && plain != null)
                     return plain;
                 throw new CryptographicException("Failed to unseal TPM2-protected secret.");
@@ -279,7 +290,18 @@ public static class Tpm2LinuxSealer
         sealedBytes = null;
         if (!OperatingSystem.IsLinux() ||
             (!File.Exists("/dev/tpmrm0") && !File.Exists("/dev/tpm0"))) return false;
-        return TryRunSystemdCreds("encrypt", "tpm2", label, plaintext, out sealedBytes);
+        if (!TryRunSystemdCreds("encrypt", "tpm2", label, plaintext, out sealedBytes) || sealedBytes == null)
+        {
+            sealedBytes = null;
+            return false;
+        }
+        if (!IsTpm2OnlyCredential(sealedBytes))
+        {
+            CryptographicOperations.ZeroMemory(sealedBytes);
+            sealedBytes = null;
+            return false;
+        }
+        return true;
     }
 
     private static bool TryUnsealWithSystemdTpm2(byte[] credBytes, string label, out byte[]? plaintext)
@@ -287,6 +309,36 @@ public static class Tpm2LinuxSealer
         plaintext = null;
         if (!OperatingSystem.IsLinux()) return false;
         return TryRunSystemdCreds("decrypt", null, label, credBytes, out plaintext);
+    }
+
+    private static bool IsTpm2OnlyCredential(byte[] credentialBytes)
+    {
+        if (credentialBytes == null || credentialBytes.Length == 0) return false;
+        byte[] decoded;
+        try
+        {
+            decoded = Convert.FromBase64String(Encoding.ASCII.GetString(credentialBytes));
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (decoded.Length < 16) return false;
+            ReadOnlySpan<byte> id = decoded.AsSpan(0, 16);
+            foreach (byte[] candidate in Tpm2OnlyCredentialKeyIds)
+            {
+                if (CryptographicOperations.FixedTimeEquals(id, candidate))
+                    return true;
+            }
+            return false;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(decoded);
+        }
     }
 
     private static bool TryRunSystemdCreds(

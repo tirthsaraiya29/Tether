@@ -151,6 +151,57 @@ public sealed class LinuxSecurityHardeningTests
     }
 
     [Fact]
+    public void PairingThrottleStore_TamperedEnvelopeFailsClosed()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "tether_tamper_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        string tempFile = Path.Combine(tempDir, "throttle.json");
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var store = new PairingThrottleStore(tempFile);
+            store.RecordFailure("192.168.1.77", nowUtc: now);
+            Assert.False(store.IsInSafeFailureState);
+
+            string json = File.ReadAllText(tempFile);
+            File.WriteAllText(tempFile, json.Replace("\"GlobalCount\":1", "\"GlobalCount\":0"));
+            var tampered = new PairingThrottleStore(tempFile);
+            Assert.True(tampered.IsInSafeFailureState);
+            Assert.True(tampered.IsThrottled("192.168.1.77", nowUtc: now));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void PairingThrottleStore_RejectsSymlinkedLockFile()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        string tempDir = Path.Combine(Path.GetTempPath(), "tether_locklink_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        string tempFile = Path.Combine(tempDir, "throttle.json");
+        string lockTarget = Path.Combine(tempDir, "target.txt");
+        try
+        {
+            File.WriteAllText(lockTarget, "unchanged");
+            File.CreateSymbolicLink(tempFile + ".lock", lockTarget);
+
+            var store = new PairingThrottleStore(tempFile);
+            store.RecordFailure("192.168.1.88");
+
+            Assert.True(store.IsInSafeFailureState);
+            Assert.Equal("unchanged", File.ReadAllText(lockTarget));
+            Assert.False(File.Exists(tempFile));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void PairingThrottleStore_CorruptStateFailsClosed_AndBlocksDistributedGuessing()
     {
         string tempFile = Path.Combine(Path.GetTempPath(), $"tether_linux_corrupt_{Guid.NewGuid():N}.json");

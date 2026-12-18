@@ -66,18 +66,16 @@ internal static class FreshPairingMigration
                 {
                     int read = stream.Read(header, 0, header.Length);
                     bool isCurrent = read == 4 && header.AsSpan().SequenceEqual("TLTS"u8);
+                    stream.Dispose();
                     if (isCurrent)
                     {
-                        stream.Dispose();
-                        string expectedProfile = trustName == "trust.dev.json" ? "development" : "production";
-                        var trustStore = new LinuxTrustStore(logger, config, expectedProfile);
-                        trustStore.ClearPreservingWrappingKey();
-                        if (!trustStore.IsEmpty)
-                            throw new IOException("Could not revoke existing Linux device trust.");
+                        // Remove the encrypted trust records directly instead of instantiating
+                        // LinuxTrustStore, which would fail closed on a corrupt TLTS payload and
+                        // permanently brick migration. The wrapping key file is preserved.
+                        DeleteFileSafely(trustFile);
                     }
                     else
                     {
-                        stream.Dispose();
                         DeleteFileSafely(trustFile);
                         string trustKeyName = trustName == "trust.dev.json" ? "trust.dev.key" : "trust.key";
                         DeleteFileSafely(Path.Combine(config.DataDir, trustKeyName));

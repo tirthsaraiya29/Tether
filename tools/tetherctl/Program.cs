@@ -103,7 +103,7 @@ public static class Program
 
     private sealed class CliSessionInfo
     {
-        public uint SessionId { get; init; }
+        public string SessionId { get; init; } = "";
         public uint Uid { get; init; }
         public string UserName { get; init; } = "";
         public string DisplayServer { get; init; } = "Headless";
@@ -168,10 +168,11 @@ public static class Program
                 {
                     string[] fields = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
                     if (fields.Length == 0) continue;
-                    string digits = new string(fields[0].Where(char.IsDigit).ToArray());
-                    if (!uint.TryParse(digits, out uint id)) continue;
+                    string id = fields[0];
+                    if (string.IsNullOrWhiteSpace(id) || id.Length > 64 ||
+                        !id.All(c => char.IsAsciiLetterOrDigit(c))) continue;
 
-                    string output = RunCommand("loginctl", "show-session", id.ToString(), "--no-pager");
+                    string output = RunCommand("loginctl", "show-session", id, "--no-pager");
                     if (string.IsNullOrWhiteSpace(output)) continue;
                     var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (string raw in output.Split('\n'))
@@ -228,7 +229,7 @@ public static class Program
                 : "Headless";
             return new CliSessionInfo
             {
-                SessionId = 0,
+                SessionId = "",
                 Uid = currentUid,
                 UserName = GetUserNameForUid(currentUid) ?? Environment.UserName,
                 DisplayServer = fallbackServer,
@@ -681,7 +682,8 @@ Commands:
     {
         Console.WriteLine("Locking graphical session...");
         var session = CliPlatform.GetActiveSessionInfo();
-        if (TryRun("loginctl", new[] { "lock-session", session.SessionId.ToString() }))
+        if (!string.IsNullOrWhiteSpace(session.SessionId) &&
+            TryRun("loginctl", new[] { "lock-session", session.SessionId }))
         {
             Console.WriteLine("Workstation session locked.");
             return 0;

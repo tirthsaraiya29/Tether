@@ -100,10 +100,10 @@ public static class LinuxLaptopStateCollector
         try
         {
             var session = PlatformDetection.GetActiveSessionInfo();
-            if (session.SessionId == 0) return "UNKNOWN";
+            if (string.IsNullOrWhiteSpace(session.SessionId)) return "UNKNOWN";
             string? output = RunBoundedCapture(
                 "loginctl",
-                new[] { "show-session", session.SessionId.ToString(CultureInfo.InvariantCulture), "-p", "LockedHint", "--value" },
+                new[] { "show-session", session.SessionId, "-p", "LockedHint", "--value" },
                 TimeSpan.FromSeconds(2), 4096);
             if (output != null)
             {

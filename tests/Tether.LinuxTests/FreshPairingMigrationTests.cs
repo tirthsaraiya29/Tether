@@ -92,6 +92,21 @@ public sealed class FreshPairingMigrationTests : IDisposable
     }
 
     [Fact]
+    public void FreshPairingMigration_RemovesCorruptTltsTrustFileWithoutBricking()
+    {
+        string trustFile = Path.Combine(_config.DataDir, "trust.json");
+        string trustKeyFile = Path.Combine(_config.DataDir, "trust.key");
+        File.WriteAllBytes(trustFile, new byte[] { (byte)'T', (byte)'L', (byte)'T', (byte)'S', 1, 2, 3, 4 });
+        File.WriteAllBytes(trustKeyFile, new byte[] { 9, 8, 7, 6 });
+
+        FreshPairingMigration.Apply(_config, _logger);
+
+        Assert.False(File.Exists(trustFile));
+        Assert.Equal(new byte[] { 9, 8, 7, 6 }, File.ReadAllBytes(trustKeyFile));
+        Assert.True(new Tether.LinuxDaemon.Trust.LinuxTrustStore(_logger, _config).IsEmpty);
+    }
+
+    [Fact]
     public void FreshPairingMigration_RejectsSymlinkedTrustFile()
     {
         if (!OperatingSystem.IsLinux()) return;

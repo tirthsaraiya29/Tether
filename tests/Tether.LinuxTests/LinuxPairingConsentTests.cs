@@ -116,7 +116,7 @@ public sealed class LinuxPairingConsentTests : IDisposable
 
         pairingManager.SessionInfoProviderForTesting = () => new LinuxSessionInfo
         {
-            SessionId = 0,
+            SessionId = "",
             Uid = 1000,
             UserName = Environment.UserName,
             DisplayServer = DisplayServer.Headless,
@@ -140,7 +140,7 @@ public sealed class LinuxPairingConsentTests : IDisposable
 
         pairingManager.SessionInfoProviderForTesting = () => new LinuxSessionInfo
         {
-            SessionId = 2,
+            SessionId = "2",
             Uid = 1000,
             UserName = Environment.UserName,
             DisplayServer = DisplayServer.Wayland,
@@ -171,7 +171,7 @@ public sealed class LinuxPairingConsentTests : IDisposable
             callCount++;
             return new LinuxSessionInfo
             {
-                SessionId = callCount == 1 ? 2u : 3u,
+                SessionId = callCount == 1 ? "2" : "3",
                 Uid = 1000,
                 UserName = Environment.UserName,
                 DisplayServer = DisplayServer.X11,
@@ -201,7 +201,7 @@ public sealed class LinuxPairingConsentTests : IDisposable
 
         pairingManager.SessionInfoProviderForTesting = () => new LinuxSessionInfo
         {
-            SessionId = 2,
+            SessionId = "2",
             Uid = 1000,
             UserName = Environment.UserName,
             DisplayServer = DisplayServer.Wayland,

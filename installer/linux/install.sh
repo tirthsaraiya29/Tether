@@ -297,7 +297,7 @@ if command -v semodule >/dev/null 2>&1 && command -v selinuxenabled >/dev/null 2
     rm -rf "${SELINUX_TMP}"
     echo "  SELinux tether_pam policy module loaded."
     command -v restorecon >/dev/null 2>&1 && {
-        restorecon -RF "${OPT_DIR}" "${BIN_DIR}/tether-daemon" "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether" "${PAM_DIR}/pam_tether.so" "${DATA_DIR}" "${RUN_DIR}" || { echo "[ERROR] restorecon failed." >&2; exit 1; }
+        restorecon -RF "${OPT_DIR}" "${BIN_DIR}/tether-daemon" "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether" "${PAM_DIR}/pam_tether.so" "${DATA_DIR}" "${RUN_DIR}" "${LOG_DIR}" || { echo "[ERROR] restorecon failed." >&2; exit 1; }
     }
 fi
 

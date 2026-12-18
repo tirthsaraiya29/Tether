@@ -187,7 +187,7 @@ public static class LinuxHardwareExecutor
                 CreateNoWindow = true
             };
             psi.ArgumentList.Add("lock-session");
-            psi.ArgumentList.Add(session.SessionId.ToString());
+            psi.ArgumentList.Add(session.SessionId);
             using var p = Process.Start(psi);
             bool exited = p != null && p.WaitForExit(2000);
             if (!exited && p != null) { try { p.Kill(entireProcessTree: true); } catch { } }
@@ -520,33 +520,45 @@ public static class LinuxHardwareExecutor
         {
             bool inSinks = false;
             bool inSources = false;
+            bool inVideo = false;
             using var reader = new StringReader(wpOut);
             string? line;
             while ((line = reader.ReadLine()) != null)
             {
                 string trimmed = line.Trim();
+                if (trimmed.Equals("Audio", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.StartsWith("Audio:", StringComparison.OrdinalIgnoreCase))
+                {
+                    inVideo = false;
+                    inSinks = false;
+                    inSources = false;
+                    continue;
+                }
                 if (trimmed.StartsWith("Video", StringComparison.OrdinalIgnoreCase))
                 {
+                    inVideo = true;
                     inSinks = false;
                     inSources = false;
                     continue;
                 }
                 if (trimmed.Contains("Sinks:"))
                 {
-                    inSinks = true;
+                    inSinks = !inVideo;
                     inSources = false;
                     continue;
                 }
                 if (trimmed.Contains("Sources:"))
                 {
                     inSinks = false;
-                    inSources = true;
+                    inSources = !inVideo;
                     continue;
                 }
                 if (trimmed.Contains("Filters:") || trimmed.Contains("Streams:") || trimmed.Contains("Video:") || trimmed.Contains("Settings:"))
                 {
                     inSinks = false;
                     inSources = false;
+                    if (trimmed.Contains("Settings:", StringComparison.OrdinalIgnoreCase))
+                        inVideo = false;
                     continue;
                 }
 

@@ -66,6 +66,7 @@ fun RemoteDesktopScreen(
     var currentFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var isStreaming by remember { mutableStateOf(true) }
     var streamError by remember { mutableStateOf<String?>(null) }
+    var streamSessionKey by remember { mutableIntStateOf(0) }
     var targetFps by remember { mutableIntStateOf(30) }
     var targetQuality by remember { mutableIntStateOf(65) }
 
@@ -103,7 +104,7 @@ fun RemoteDesktopScreen(
     }
 
     // High-performance MJPEG Streaming coroutine
-    LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow) {
+    LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow, streamSessionKey) {
         val currentHost = hostIp ?: return@LaunchedEffect
         val currentToken = token ?: return@LaunchedEffect
         if (!isStreaming) return@LaunchedEffect
@@ -180,6 +181,7 @@ fun RemoteDesktopScreen(
 
                         if (eofDetected) {
                             streamError = "Stream closed by server"
+                            isStreaming = false
                             break
                         }
 
@@ -199,6 +201,7 @@ fun RemoteDesktopScreen(
                                 }
                             } else {
                                 streamError = "Stream connection truncated"
+                                isStreaming = false
                                 break
                             }
                         } else if (contentLength > 10_485_760) {
@@ -209,6 +212,7 @@ fun RemoteDesktopScreen(
             } catch (e: Exception) {
                 if (isActive) {
                     streamError = "Stream interrupted: ${e.message}"
+                    isStreaming = false
                 }
             }
         }
@@ -459,8 +463,8 @@ fun RemoteDesktopScreen(
                                     Button(
                                         onClick = {
                                             streamError = null
-                                            isStreaming = false
                                             isStreaming = true
+                                            streamSessionKey++
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = LiquidCyan)
                                     ) {

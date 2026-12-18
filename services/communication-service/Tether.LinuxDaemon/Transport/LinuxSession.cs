@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -732,9 +733,17 @@ public sealed class LinuxSession : IDisposable
                         return false;
                     }
 
+                    var pendingRecord = completion.PendingRecord;
                     var grantedDevice = _deviceManager.GetDevice(phoneFp) ??
-                                        LinuxDevice.FromRecord(_trustStore.FindByFingerprint(phoneFp)!);
-                    string grantedCapabilities = TetherCapabilities.FormatCapabilities(grantedDevice.Capabilities);
+                                        (pendingRecord != null
+                                            ? null
+                                            : _trustStore.FindByFingerprint(phoneFp) is { } existingRecord
+                                                ? LinuxDevice.FromRecord(existingRecord)
+                                                : null);
+                    string grantedCapabilities = TetherCapabilities.FormatCapabilities(
+                        pendingRecord != null
+                            ? pendingRecord.Capabilities
+                            : grantedDevice?.Capabilities ?? new List<string>());
 
                     await WriteJsonFrameSafeAsync(new
                     {
@@ -755,8 +764,8 @@ public sealed class LinuxSession : IDisposable
                     HasPendingPairingCommit = true;
                     PendingPairingRequestId = requestId;
                     PendingPairingRecord = completion.PendingRecord;
-                    Device = completion.PendingRecord != null
-                        ? LinuxDevice.FromRecord(completion.PendingRecord)
+                    Device = pendingRecord != null
+                        ? LinuxDevice.FromRecord(pendingRecord)
                         : grantedDevice;
                     _logger.Info($"LinuxSession [{SessionId}]: PAKE pairing completed for '{phoneFp}'; awaiting attestation & PAIRING_COMMIT_ACK.");
                     return true;

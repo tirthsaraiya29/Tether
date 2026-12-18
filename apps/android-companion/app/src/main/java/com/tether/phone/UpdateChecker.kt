@@ -19,12 +19,16 @@ data class UpdateInfo(
     val releaseUrl: String,
     val releaseNotes: String,
     val apkDownloadUrl: String?,
+    val expectedSha256: String? = null,
 )
 
 object UpdateChecker {
 
     private const val TAG = "UpdateChecker"
     private const val MAX_RESPONSE_BYTES = 1024 * 1024
+    private const val MAX_MANIFEST_BYTES = 512 * 1024
+    private const val MAX_REDIRECTS = 5
+    private const val UPDATE_MANIFEST_ASSET_NAME = "update-manifest.json"
     private const val OWNER = "tirthsaraiya29"
     private const val REPO = "Tether"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
@@ -34,6 +38,7 @@ object UpdateChecker {
     private const val KEY_CACHED_RELEASE_URL = "cached_release_url"
     private const val KEY_CACHED_RELEASE_NOTES = "cached_release_notes"
     private const val KEY_CACHED_APK_URL = "cached_apk_url"
+    private const val KEY_CACHED_APK_SHA256 = "cached_apk_sha256"
     private const val KEY_CACHED_APK_FLAVOR = "cached_apk_flavor"
     private const val KEY_CACHED_ETAG = "cached_github_etag"
     private const val KEY_SNOOZE_UNTIL_MS = "update_snooze_until_ms"
@@ -104,11 +109,22 @@ object UpdateChecker {
                 parsed != null && parsed.isHttps && parsed.host.equals("github.com", ignoreCase = true)
             }
 
+            // Require the release's update-manifest.json SHA-256 before offering an in-app install.
+            val expectedAssetName = expectedApkAssetName(tagName, BuildConfig.BYPASS_BUILD)
+            val manifestUrl = selectReleaseAssetUrl(assets, UPDATE_MANIFEST_ASSET_NAME, "github.com")
+            val expectedSha256 = if (apkUrl != null && manifestUrl != null) {
+                fetchManifestApkSha256(manifestUrl, expectedAssetName, tagName)
+            } else {
+                null
+            }
+            val verifiedApkUrl = apkUrl?.takeIf { !expectedSha256.isNullOrBlank() }
+
             val info = UpdateInfo(
                 latestVersion = tagName,
                 releaseUrl = htmlUrl,
                 releaseNotes = bodyText,
-                apkDownloadUrl = apkUrl,
+                apkDownloadUrl = verifiedApkUrl,
+                expectedSha256 = expectedSha256,
             )
 
             cacheUpdateInfo(context, info)
@@ -137,22 +153,132 @@ object UpdateChecker {
         bypassBuild: Boolean,
     ): String? {
         val expectedName = expectedApkAssetName(tagName, bypassBuild)
+        return selectReleaseAssetUrl(assets, expectedName, expectedHost = "github.com")
+    }
+
+    internal fun selectManifestDownloadUrl(assets: org.json.JSONArray?): String? =
+        selectReleaseAssetUrl(assets, UPDATE_MANIFEST_ASSET_NAME, expectedHost = "github.com")
+
+    internal fun selectReleaseAssetUrl(
+        assets: org.json.JSONArray?,
+        assetName: String,
+        expectedHost: String = "github.com",
+    ): String? {
         if (assets == null) return null
 
         for (index in 0 until assets.length()) {
             val asset = assets.optJSONObject(index) ?: continue
-            if (!asset.optString("name").equals(expectedName, ignoreCase = true)) continue
+            if (!asset.optString("name").equals(assetName, ignoreCase = true)) continue
 
             val downloadUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
                 ?: return null
-            // Release assets must be served over HTTPS from GitHub's exact release host.
+            // Release assets must be served over HTTPS from the exact known release host.
             val parsed = downloadUrl.toHttpUrlOrNull() ?: return null
             return downloadUrl.takeIf {
-                parsed.isHttps && parsed.host.equals("github.com", ignoreCase = true)
+                parsed.isHttps && parsed.host.equals(expectedHost, ignoreCase = true)
             }
         }
         return null
     }
+
+    private fun isAllowedReleaseRedirectHost(url: okhttp3.HttpUrl): Boolean {
+        if (!url.isHttps) return false
+        val host = url.host.lowercase(java.util.Locale.US)
+        return host == "github.com" ||
+            host == "objects.githubusercontent.com" ||
+            host == "github-releases.githubusercontent.com" ||
+            host == "release-assets.githubusercontent.com"
+    }
+
+    private fun readBoundedUtf8(connection: HttpsURLConnection, maxBytes: Int): String? {
+        val buffer = ByteArray(8192)
+        val output = java.io.ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (output.size() + read > maxBytes) return null
+                output.write(buffer, 0, read)
+            }
+        }
+        return output.toString(Charsets.UTF_8.name())
+    }
+
+    private fun fetchManifestApkSha256(
+        manifestUrl: String,
+        apkAssetName: String,
+        tagName: String,
+    ): String? {
+        var conn: HttpsURLConnection? = null
+        try {
+            var current = manifestUrl.toHttpUrlOrNull() ?: return null
+            if (!isAllowedReleaseRedirectHost(current)) return null
+            var redirects = 0
+            while (true) {
+                val connection = (current.toUrl().openConnection() as? HttpsURLConnection) ?: return null
+                conn = connection
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("User-Agent", "Tether-Android-UpdateChecker")
+                connection.connectTimeout = 8_000
+                connection.readTimeout = 8_000
+                connection.instanceFollowRedirects = false
+
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    val location = connection.getHeaderField("Location")
+                    connection.disconnect()
+                    if (location.isNullOrBlank() || ++redirects > MAX_REDIRECTS) return null
+                    val next = current.resolve(location) ?: return null
+                    if (!isAllowedReleaseRedirectHost(next)) return null
+                    current = next
+                    continue
+                }
+                if (code != HttpsURLConnection.HTTP_OK) return null
+                val manifestJson = readBoundedUtf8(connection, MAX_MANIFEST_BYTES) ?: return null
+                return selectApkSha256FromManifest(manifestJson, apkAssetName, tagName)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to fetch update manifest: ${e.message}")
+            return null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    internal fun selectApkSha256FromManifest(
+        manifestJson: String,
+        apkAssetName: String,
+        expectedVersion: String? = null,
+    ): String? {
+        return try {
+            val root = JSONObject(manifestJson)
+            val manifestVersion = root.optString("version", "").trim().trimStart('v', 'V')
+            val normalizedExpected = expectedVersion?.trim()?.trimStart('v', 'V') ?: ""
+            if (manifestVersion.isNotEmpty() && normalizedExpected.isNotEmpty() &&
+                !manifestVersion.equals(normalizedExpected, ignoreCase = true)) {
+                return null
+            }
+            val files = root.optJSONArray("files") ?: return null
+            val expectedName = apkAssetName.replace('\\', '/').substringAfterLast('/').lowercase(java.util.Locale.US)
+            for (index in 0 until files.length()) {
+                val entry = files.optJSONObject(index) ?: continue
+                val rawPath = entry.optString("path", "").ifBlank { entry.optString("name", "") }
+                val baseName = rawPath.replace('\\', '/').substringAfterLast('/').lowercase(java.util.Locale.US)
+                if (baseName != expectedName) continue
+                val sha = entry.optString("sha256", "").trim().lowercase(java.util.Locale.US)
+                if (isValidSha256Hex(sha)) return sha
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun isValidSha256Hex(value: String): Boolean =
+        value.length == 64 && value.all { c ->
+            (c in '0'..'9') || (c in 'a'..'f') || (c in 'A'..'F')
+        }
 
     /**
      * Compares dotted version strings (e.g. "1.1.5" vs "1.1.6").
@@ -226,6 +352,7 @@ object UpdateChecker {
             putString(KEY_CACHED_RELEASE_URL, info.releaseUrl)
             putString(KEY_CACHED_RELEASE_NOTES, info.releaseNotes)
             putString(KEY_CACHED_APK_URL, info.apkDownloadUrl)
+            putString(KEY_CACHED_APK_SHA256, info.expectedSha256)
             putString(KEY_CACHED_APK_FLAVOR, if (BuildConfig.BYPASS_BUILD) "bypass" else "normal")
         }
     }
@@ -239,8 +366,13 @@ object UpdateChecker {
         val expectedFlavor = if (BuildConfig.BYPASS_BUILD) "bypass" else "normal"
         val expectedAsset = expectedApkAssetName(version, BuildConfig.BYPASS_BUILD)
         val cachedUrl = prefs.getString(KEY_CACHED_APK_URL, null)
+        val cachedSha = prefs.getString(KEY_CACHED_APK_SHA256, null)
+            ?.trim()
+            ?.lowercase(java.util.Locale.US)
+            ?.takeIf { isValidSha256Hex(it) }
         val apkUrl = cachedUrl?.takeIf {
             cachedFlavor == expectedFlavor &&
+                cachedSha != null &&
                 it.substringBefore('?').substringAfterLast('/') == expectedAsset
         }
         return UpdateInfo(
@@ -248,6 +380,7 @@ object UpdateChecker {
             releaseUrl = releaseUrl,
             releaseNotes = releaseNotes,
             apkDownloadUrl = apkUrl,
+            expectedSha256 = if (apkUrl != null) cachedSha else null,
         )
     }
 }

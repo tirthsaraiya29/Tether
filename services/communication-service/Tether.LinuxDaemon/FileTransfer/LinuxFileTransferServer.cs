@@ -43,7 +43,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         return CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
-    private static (string? hash, bool tooLarge) ComputeBufferedContentSha512(HttpContext context)
+    private static async Task<(string? hash, bool tooLarge)> ComputeBufferedContentSha512Async(HttpContext context)
     {
         if (context.Request.ContentLength is > MaxSignedControlBodyBytes) return (null, true);
         if (!context.Request.Body.CanSeek) context.Request.EnableBuffering();
@@ -54,7 +54,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         try
         {
             int read;
-            while ((read = context.Request.Body.ReadAsync(buffer.AsMemory(), context.RequestAborted).AsTask().GetAwaiter().GetResult()) > 0)
+            while ((read = await context.Request.Body.ReadAsync(buffer.AsMemory(), context.RequestAborted)) > 0)
             {
                 total += read;
                 if (total > MaxSignedControlBodyBytes) return (null, true);
@@ -399,7 +399,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
             }
             else
             {
-                var (actualContentSha512, tooLarge) = ComputeBufferedContentSha512(context);
+                var (actualContentSha512, tooLarge) = await ComputeBufferedContentSha512Async(context);
                 if (tooLarge)
                 {
                     context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;

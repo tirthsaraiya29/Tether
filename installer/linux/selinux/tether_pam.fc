@@ -1,2 +1,7 @@
 /run/tether(/.*)? system_u:object_r:tether_var_run_t:s0
 /run/tether-dev(/.*)? system_u:object_r:tether_var_run_t:s0
+/opt/tether/daemon(/.*)? system_u:object_r:tether_exec_t:s0
+/var/lib/tether(/.*)? system_u:object_r:tether_var_lib_t:s0
+/var/lib/tether-dev(/.*)? system_u:object_r:tether_var_lib_t:s0
+/var/log/tether(/.*)? system_u:object_r:tether_log_t:s0
+/var/log/tether-dev(/.*)? system_u:object_r:tether_log_t:s0

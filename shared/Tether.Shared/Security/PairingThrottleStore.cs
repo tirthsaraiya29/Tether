@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
 
 namespace Tether.Shared.Security;
 
@@ -24,6 +26,27 @@ public sealed class PairingThrottleStore
     public const int MaxTrackedSources = 1024;
     public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
     private const int MaxStateFileBytes = 512 * 1024;
+    private const int O_RDWR = 0x2;
+    private const int O_CREAT = 0x40;
+    private const int O_NOFOLLOW = 0x20000;
+    private const int O_CLOEXEC = 0x80000;
+    private const int LOCK_EX = 2;
+    private const int LOCK_NB = 4;
+    private const int EINTR = 4;
+    private const int EAGAIN = 11;
+    private const uint PrivateFileMode = 0x180; // 0600 octal
+
+    [DllImport("libc", SetLastError = true, EntryPoint = "open")]
+    private static extern int LinuxOpen(string pathname, int flags, uint mode);
+
+    [DllImport("libc", SetLastError = true, EntryPoint = "flock")]
+    private static extern int LinuxFlock(int fd, int operation);
+
+    [DllImport("libc", SetLastError = true, EntryPoint = "close")]
+    private static extern int LinuxClose(int fd);
+
+    [DllImport("libc", SetLastError = true, EntryPoint = "fchmod")]
+    private static extern int LinuxFchmod(int fd, uint mode);
 
     private sealed record PersistedEntry(int Count, long WindowStartTicksUtc, long LockedUntilTicksUtc);
 
@@ -46,6 +69,7 @@ public sealed class PairingThrottleStore
     private DateTimeOffset _globalLockedUntil = DateTimeOffset.MinValue;
     private bool _stateCorrupted;
     private bool _persistenceFailed;
+    private byte[]? _integrityKey;
 
     public bool IsInSafeFailureState
     {
@@ -254,6 +278,13 @@ public sealed class PairingThrottleStore
         }
     }
 
+    private static void EnsureNotSymlinkOrReparse(string path)
+    {
+        var info = new FileInfo(path);
+        if (info.LinkTarget != null || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0))
+            throw new IOException($"Refusing to follow symbolic link or reparse point: {path}");
+    }
+
     private FileStream? AcquireProcessLockLocked()
     {
         if (string.IsNullOrWhiteSpace(_stateFilePath)) return null;
@@ -264,14 +295,63 @@ public sealed class PairingThrottleStore
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
             string lockPath = _stateFilePath + ".lock";
             DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            if (OperatingSystem.IsLinux())
+            {
+                while (true)
+                {
+                    int fd = LinuxOpen(lockPath, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, PrivateFileMode);
+                    if (fd < 0)
+                    {
+                        int errno = Marshal.GetLastWin32Error();
+                        throw new IOException($"Could not open throttle lock file '{lockPath}' (errno={errno}).");
+                    }
+
+                    if (LinuxFlock(fd, LOCK_EX | LOCK_NB) != 0)
+                    {
+                        int errno = Marshal.GetLastWin32Error();
+                        LinuxClose(fd);
+                        if ((errno == EAGAIN || errno == EINTR) && DateTime.UtcNow < deadline)
+                        {
+                            Thread.Sleep(25);
+                            continue;
+                        }
+                        throw new IOException($"Could not acquire throttle lock file '{lockPath}' (errno={errno}).");
+                    }
+
+                    try { LinuxFchmod(fd, PrivateFileMode); } catch { }
+                    try
+                    {
+                        return new FileStream(new SafeFileHandle((IntPtr)fd, ownsHandle: true), FileAccess.ReadWrite, 1, isAsync: false);
+                    }
+                    catch
+                    {
+                        LinuxClose(fd);
+                        throw;
+                    }
+                }
+            }
+
             while (true)
             {
                 try
                 {
+                    EnsureNotSymlinkOrReparse(lockPath);
                     var stream = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.WriteThrough);
-                    if (OperatingSystem.IsLinux())
+                    try
                     {
-                        try { File.SetUnixFileMode(lockPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+                        var info = new FileInfo(lockPath);
+                        if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            stream.Dispose();
+                            throw new IOException("Throttle lock file must not be a symbolic link or reparse point.");
+                        }
+                        if (OperatingSystem.IsLinux())
+                            File.SetUnixFileMode(lockPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                    }
+                    catch
+                    {
+                        stream.Dispose();
+                        throw;
                     }
                     return stream;
                 }
@@ -286,6 +366,78 @@ public sealed class PairingThrottleStore
             _persistenceFailed = true;
             return null;
         }
+    }
+
+    private string IntegrityKeyPath => _stateFilePath + ".key";
+
+    private byte[] GetOrCreateIntegrityKeyLocked()
+    {
+        if (_integrityKey != null) return _integrityKey;
+        string keyPath = IntegrityKeyPath;
+        EnsureNotSymlinkOrReparse(keyPath);
+        if (File.Exists(keyPath))
+        {
+            return LoadIntegrityKeyLocked(keyPath);
+        }
+
+        byte[] freshKey = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                Options = FileOptions.WriteThrough
+            };
+            if (OperatingSystem.IsLinux())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            try
+            {
+                using var stream = new FileStream(keyPath, options);
+                stream.Write(freshKey);
+                stream.Flush(flushToDisk: true);
+            }
+            catch (IOException) when (File.Exists(keyPath))
+            {
+                return LoadIntegrityKeyLocked(keyPath);
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                try { File.SetUnixFileMode(keyPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                TryApplyRestrictedWindowsFileAcl(keyPath);
+            }
+            _integrityKey = (byte[])freshKey.Clone();
+            return _integrityKey;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(freshKey);
+        }
+    }
+
+    private byte[] LoadIntegrityKeyLocked(string keyPath)
+    {
+        if (_integrityKey != null) return _integrityKey;
+        EnsureNotSymlinkOrReparse(keyPath);
+        if (!File.Exists(keyPath))
+            throw new CryptographicException("Throttle integrity key is missing; refusing to trust unkeyed state.");
+        byte[] key = File.ReadAllBytes(keyPath);
+        if (key.Length != 32)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw new CryptographicException("Throttle integrity key has an invalid length.");
+        }
+        if (OperatingSystem.IsLinux())
+        {
+            try { File.SetUnixFileMode(keyPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        }
+        _integrityKey = key;
+        return key;
     }
 
     private void LoadFromDiskLocked()
@@ -315,7 +467,8 @@ public sealed class PairingThrottleStore
                 return;
             }
 
-            string expectedHash = ComputeEnvelopeIntegrityHex(loaded with { IntegritySha256Hex = null });
+            byte[] integrityKey = LoadIntegrityKeyLocked(IntegrityKeyPath);
+            string expectedHash = ComputeEnvelopeIntegrityHex(loaded with { IntegritySha256Hex = null }, integrityKey);
             if (string.IsNullOrWhiteSpace(loaded.IntegritySha256Hex) ||
                 !CryptographicOperations.FixedTimeEquals(
                     Encoding.ASCII.GetBytes(expectedHash),
@@ -406,7 +559,8 @@ public sealed class PairingThrottleStore
                 Entries: payloadEntries,
                 IntegritySha256Hex: null);
 
-            var signed = unsigned with { IntegritySha256Hex = ComputeEnvelopeIntegrityHex(unsigned) };
+            byte[] integrityKey = GetOrCreateIntegrityKeyLocked();
+            var signed = unsigned with { IntegritySha256Hex = ComputeEnvelopeIntegrityHex(unsigned, integrityKey) };
 
             tempPath = _stateFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var fileOptions = new FileStreamOptions
@@ -449,10 +603,19 @@ public sealed class PairingThrottleStore
         }
     }
 
-    private static string ComputeEnvelopeIntegrityHex(PersistedEnvelope unsignedEnvelope)
+    private static string ComputeEnvelopeIntegrityHex(PersistedEnvelope unsignedEnvelope, byte[] integrityKey)
     {
+        if (integrityKey == null || integrityKey.Length != 32)
+            throw new CryptographicException("Throttle integrity key is unavailable.");
         byte[] jsonBytes = JsonSerializer.SerializeToUtf8Bytes(unsignedEnvelope);
-        return Convert.ToHexString(SHA256.HashData(jsonBytes));
+        try
+        {
+            return Convert.ToHexString(HMACSHA256.HashData(integrityKey, jsonBytes));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(jsonBytes);
+        }
     }
 
     private static void TryApplyRestrictedWindowsDirectoryAcl(string dirPath)

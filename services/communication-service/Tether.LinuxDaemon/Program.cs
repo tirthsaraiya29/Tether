@@ -59,7 +59,7 @@ public static class Program
             {
                 config.EnsureDirectories();
                 string lockPath = Path.Combine(config.RunDir, "tether.lock");
-                lockFd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+                lockFd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0x180);
                 if (lockFd < 0)
                 {
                     Log.Fatal("Could not open daemon single-instance lock {LockPath} (errno={Errno}).", lockPath, Marshal.GetLastWin32Error());

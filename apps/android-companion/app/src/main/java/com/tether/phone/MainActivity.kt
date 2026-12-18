@@ -670,7 +670,11 @@ class MainActivity : FragmentActivity() {
                                         if (!downloadUrl.isNullOrBlank()) {
                                             Toast.makeText(this@MainActivity, getString(R.string.update_downloading), Toast.LENGTH_SHORT).show()
                                             lifecycleScope.launch(Dispatchers.IO) {
-                                                val result = InAppUpdateInstaller.downloadAndInstall(this@MainActivity, downloadUrl)
+                                                val result = InAppUpdateInstaller.downloadAndInstall(
+                                                    this@MainActivity,
+                                                    downloadUrl,
+                                                    currentUpdateInfo.expectedSha256,
+                                                )
                                                 withContext(Dispatchers.Main) {
                                                     if (result.error == "install_permission_required") {
                                                         Toast.makeText(this@MainActivity, getString(R.string.update_install_permission_required), Toast.LENGTH_LONG).show()

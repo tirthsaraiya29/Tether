@@ -183,7 +183,10 @@ public sealed class DaemonWorker : BackgroundService
 
                     if (hasTelemetrySubscribers)
                     {
-                        var currentState = LinuxLaptopStateCollector.GetLaptopState(_logger);
+                        var currentState = await Task.Run(
+                                () => LinuxLaptopStateCollector.GetLaptopState(_logger),
+                                CancellationToken.None)
+                            .WaitAsync(TimeSpan.FromSeconds(10), stoppingToken);
 
                         bool shouldBroadcast = lastState == null ||
                                                loopCount % 5 == 0 ||

@@ -1,0 +1,286 @@
+{
+  "version": "1.2.6",
+  "publishedAt": "2026-11-21T17:38:43.3226008Z",
+  "files": [
+    {
+      "path": "aspnetcorev2_inprocess.dll",
+      "sha256": "c3be87653ea83a90114c6de2ed1b57f72dc34d8a2710a7d4625b9fc411049c1f",
+      "size": 392488,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Microsoft.Data.Sqlite.dll",
+      "sha256": "9f1fe804321767b6cc8db751ecedd56ab308e5f15492a7f40d7093bb61ab7638",
+      "size": 177464,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Microsoft.Windows.SDK.NET.dll",
+      "sha256": "9d69220d9d720c9a8ac4a052f62f3a9ca10c32e188e16bca8c4540fd57017ed6",
+      "size": 26216760,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Serilog.dll",
+      "sha256": "e6b551a75ff7fff20dd0024670d5c42dfb74afa16d54aa0201106dea400a9505",
+      "size": 162304,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Serilog.Sinks.Console.dll",
+      "sha256": "dc88002ddd9f5fd0ffec9a6568ef89954671f60f2c9161593ee78932538c1e3e",
+      "size": 38400,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Serilog.Sinks.File.dll",
+      "sha256": "4f4282671c2ac68284b4dc99f7a76eac9cbd4e659978cef642cff9e6c01b676d",
+      "size": 36864,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "SQLitePCLRaw.batteries_v2.dll",
+      "sha256": "bc69777001eb4db81c580f62835396f67e74aaa381eef446193a904499d5310b",
+      "size": 5120,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "SQLitePCLRaw.core.dll",
+      "sha256": "50c999a1ab2afeacc93bce5ac2948d3bb630d99d23efc3cfcbd8bc11d3426eb7",
+      "size": 51200,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "SQLitePCLRaw.provider.e_sqlite3.dll",
+      "sha256": "369ea2a63067ca06328774191e0e6dc604aec8621d09b7f7c283fbbcaf533265",
+      "size": 36864,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "System.Diagnostics.EventLog.dll",
+      "sha256": "06594f65ad71b2fe0d6bd98c1fbd46bdf0d4ebf2e426639a4267f5c29d48a75d",
+      "size": 54032,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "System.Security.Cryptography.ProtectedData.dll",
+      "sha256": "5e04d6cff3b6fe9706908970cd594861f0c08b3824f7827b2331b5f4fcee1bd1",
+      "size": 36616,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "System.ServiceProcess.ServiceController.dll",
+      "sha256": "6c655144e339e47fbaa5eb94c4be6d1b32616434c173a92be5afa6547fa21ba7",
+      "size": 35080,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.CommunicationService.exe",
+      "sha256": "2f6518fbb2699109024741f2a0a2acdb1383530a6fd19f7c565cb01da0aa29b1",
+      "size": 238871293,
+      "isService": true,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.DesktopUI.deps.json",
+      "sha256": "69f57d6f3b18a72413527e61a79bebaabe7ad6099deeb8babae736bb89d8ee6b",
+      "size": 12974,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.DesktopUI.dll",
+      "sha256": "1ae10d8c2d5c295a1972a85d755baabd19f4b86d91842f7a590dc6fc186a5aed",
+      "size": 380416,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.DesktopUI.exe",
+      "sha256": "542accc2d4f484df6eb6bc4f9ee0e263eb74940f9f505afbcdd541d7c8d5d535",
+      "size": 229888,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.DesktopUI.runtimeconfig.json",
+      "sha256": "0ef82b74a67068b140ae9532297b16928f21e844f2200ef51707255a0bba2d82",
+      "size": 705,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.EnforcementEngine.deps.json",
+      "sha256": "38c4376bbdc234071b491ed6c66053c4c480f5808bc1762332fba7cdec8a49f6",
+      "size": 4119,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.EnforcementEngine.dll",
+      "sha256": "c8d6876b43b88153617d3e910ee062c62bb4861a525f51119ba245f8e5c547fc",
+      "size": 5632,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.EventBus.deps.json",
+      "sha256": "1dba681b48bbbbaaf8a63b37231d6cc05ddd4452320ba4c23de197067dedc3fa",
+      "size": 3656,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.EventBus.dll",
+      "sha256": "f0dd11a8fc1729a323949398791a89b44353c9218e3f87567f8bc6232a512127",
+      "size": 6144,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.PanicEngine.deps.json",
+      "sha256": "d839ded2a5ed1a21f6903b18a2e8f4ee3acffde5d7179c3e893feb2c71fd32ff",
+      "size": 4789,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.PanicEngine.dll",
+      "sha256": "b5988e8d79015c873183aac9444bf312ae1dbb5f3782f5f3257a153c90104060",
+      "size": 34816,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.RecoveryEngine.deps.json",
+      "sha256": "adcbda096f85822f6a7f16f022406b639f2be8eddb5218e7be1d3a30c98a2ea3",
+      "size": 4110,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.RecoveryEngine.dll",
+      "sha256": "88dc3d75027b9496f09b686e13a4fb4f469d566eea4dcc3ceee238126ab935c3",
+      "size": 5120,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.SessionHelper.exe",
+      "sha256": "d5591ff8079402e3f1f15c39b7da67c128a529263949f752a79bb4feef598301",
+      "size": 200194350,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.Shared.deps.json",
+      "sha256": "1e71011a4dd39fe01afce79c288c861a8563f8037cd767ae965abd16d475bb1c",
+      "size": 3259,
+      "isService": true,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.Shared.dll",
+      "sha256": "0aad54643acc4c5ef1a9707f0e67fde88f9b986da8cb0c571b375374f5961651",
+      "size": 31232,
+      "isService": true,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.TrustEngine.deps.json",
+      "sha256": "efb94658d2dc88c1872889cac39d1fc0dee8776ee57e7d0d79801ee89fcfb882",
+      "size": 4101,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.TrustEngine.dll",
+      "sha256": "6ef76577bfa56843616fada49136bcc8baf7e0eca877872b0ff378ded63512d2",
+      "size": 5120,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.Updater.deps.json",
+      "sha256": "920960d3ce19e54429ce0fae97109dd89ae6c400e7ac6747a50663b3fd49670d",
+      "size": 6284,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.Updater.dll",
+      "sha256": "d69036874eabf23193945efade19319231331f820a035f33acf5f75be051dbc8",
+      "size": 90624,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.Updater.exe",
+      "sha256": "958dfe38223ce4dc653d1c5875b18368401eaebcefc17f9548d5b2032edb9d57",
+      "size": 229888,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "Tether.Updater.runtimeconfig.json",
+      "sha256": "3e965cd7cfd553c2ff4e842d8d8019aaae2da0a21d92ff85a87573dd8d1b95c6",
+      "size": 399,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "TetherCredentialProvider.dll",
+      "sha256": "0cc4f4e37283d6a18fe51b23d8e2a861613ea41c95b2ecfb526d44ebdaecd741",
+      "size": 347648,
+      "isService": false,
+      "isCredProv": true
+    },
+    {
+      "path": "WinRT.Runtime.dll",
+      "sha256": "42ac514d4aecdd3137b5f6513270de8082af81d9f205a62b7379f0f3f229319c",
+      "size": 598840,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "runtimes\\win\\lib\\net10.0\\System.Diagnostics.EventLog.dll",
+      "sha256": "3238054eca635f6b0b5be1dee8f8b59c703c4244f07eae8b8a2a94be7f1a47e5",
+      "size": 176912,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "runtimes\\win\\lib\\net10.0\\System.Diagnostics.EventLog.Messages.dll",
+      "sha256": "b7b798826d1bbca2c8b05114874deadfc5b420778c8cc1ced1ea53f76b2b16e1",
+      "size": 801040,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "runtimes\\win\\lib\\net10.0\\System.ServiceProcess.ServiceController.dll",
+      "sha256": "8a1fa55a76d81375c81de0cd11613861f364294bdd24bfdce4b47b36b472331d",
+      "size": 92472,
+      "isService": false,
+      "isCredProv": false
+    },
+    {
+      "path": "runtimes\\win-x64\\native\\e_sqlite3.dll",
+      "sha256": "b7385d722c83fb52142a00477a726723745916d22a555711ee89834c1111fb2e",
+      "size": 1978880,
+      "isService": false,
+      "isCredProv": false
+    }
+  ]
+}
