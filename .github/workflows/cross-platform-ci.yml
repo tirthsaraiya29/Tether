@@ -568,8 +568,11 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
           test -n "$AAPT"
 
-          NORMAL_APK="app/build/outputs/apk/normal/debug/app-normal-debug.apk"
-          BYPASS_APK="app/build/outputs/apk/bypass/debug/app-bypass-debug.apk"
+          # Debug variants intentionally append .dev to their application IDs.
+          # The shortcut resources target the production IDs, so validate the
+          # release APKs here rather than comparing them with debug-only IDs.
+          NORMAL_APK="app/build/outputs/apk/normal/release/app-normal-release.apk"
+          BYPASS_APK="app/build/outputs/apk/bypass/release/app-bypass-release.apk"
           "$AAPT" dump badging "$NORMAL_APK" | grep -F "package: name='com.tether.phone'"
           "$AAPT" dump badging "$BYPASS_APK" | grep -F "package: name='com.tether.phone.bypass'"
 
