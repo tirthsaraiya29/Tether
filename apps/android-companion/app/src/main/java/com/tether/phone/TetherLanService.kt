@@ -1577,7 +1577,15 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     clearPendingPairingState()
                     trustState = TrustState.UNPAIRED
                     disconnectActiveSession("Finalize pairing error: ${result.message}")
-                    scheduleReconnectWithBackoff("Finalize pairing error")
+                    mainHandler.post {
+                        val intent = Intent(ACTION_PAIRING_INVALID_PIN).apply {
+                            setPackage(packageName)
+                            putExtra(EXTRA_REMAINING_ATTEMPTS, 0)
+                            putExtra(EXTRA_ERROR_MESSAGE, result.message)
+                            putExtra(EXTRA_PAIRING_REQUEST_ID, effectiveReqId)
+                        }
+                        sendBroadcast(intent)
+                    }
                 }
                 else -> {
                     clearPendingPairingState()

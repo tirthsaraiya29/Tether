@@ -712,7 +712,8 @@ public static class AndroidAttestationVerifier
             if (sigDigestsHex.Count == 0 ||
                 (!policy.AllowAnySigningCertificateForDevelopment && !sigDigestsHex.Any(d => normalizedPins.Contains(d))))
             {
-                return Fail("Attested APK signing certificate digest does not match expected release pin.");
+                string received = sigDigestsHex.Count == 0 ? "none" : string.Join(", ", sigDigestsHex);
+                return Fail($"Attested APK signing certificate digest ({received}) does not match expected release pin.");
             }
 
             return new AndroidAttestationResult(
