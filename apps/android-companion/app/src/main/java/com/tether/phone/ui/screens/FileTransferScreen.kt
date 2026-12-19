@@ -27,6 +27,7 @@ import com.tether.phone.FileTransferNotificationManager
 import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -37,6 +38,7 @@ fun FileTransferScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var currentPath by remember { mutableStateOf<String?>(null) }
+    var homeDirectoryPath by remember { mutableStateOf<String?>(null) }
     var files by remember { mutableStateOf<List<FileNode>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -76,6 +78,12 @@ fun FileTransferScreen(
         }
     }
 
+    suspend fun getFreshToken(): String {
+        val fresh = service?.requestFileTransferToken() ?: throw IllegalStateException("Not connected to a host")
+        token = fresh
+        return fresh
+    }
+
     fun refreshFileList() {
         if (hostIp != null) {
             coroutineScope.launch {
@@ -98,10 +106,19 @@ fun FileTransferScreen(
                                 query = searchQuery,
                                 recursive = true,
                                 token = currentToken,
-                                context = context
+                                context = context,
+                                refreshToken = { getFreshToken() }
                             )
                         } else {
-                            files = FileTransferClient.listDirectory(hostIp, currentPath, currentToken, context)
+                            files = FileTransferClient.listDirectory(
+                                hostIp, currentPath, currentToken, context,
+                                refreshToken = { getFreshToken() }
+                            )
+                        }
+                        if (currentPath == null && !isSearchActive &&
+                            service?.connectedPeerOs.equals("linux", ignoreCase = true)) {
+                            homeDirectoryPath = files.firstOrNull { it.isDirectory && it.name.equals("Home", ignoreCase = true) }?.path
+                                ?: files.firstOrNull { it.isDirectory }?.path
                         }
                     } catch (e: Exception) {
                         val msg = e.message ?: ""
@@ -116,10 +133,14 @@ fun FileTransferScreen(
                                         query = searchQuery,
                                         recursive = true,
                                         token = freshToken,
-                                        context = context
+                                        context = context,
+                                        refreshToken = { getFreshToken() }
                                     )
                                 } else {
-                                    files = FileTransferClient.listDirectory(hostIp, currentPath, freshToken, context)
+                                    files = FileTransferClient.listDirectory(
+                                        hostIp, currentPath, freshToken, context,
+                                        refreshToken = { getFreshToken() }
+                                    )
                                 }
                                 return@launch
                             }
@@ -143,7 +164,10 @@ fun FileTransferScreen(
                 coroutineScope.launch {
                     try {
                         if (hostIp == null || token == null) throw Exception("Not connected or no token")
-                        FileTransferClient.downloadFile(hostIp, fileNode.path, destUri, context, token!!)
+                        FileTransferClient.downloadFile(
+                            hostIp, fileNode.path, destUri, context, token!!,
+                            refreshToken = { getFreshToken() }
+                        )
                     } catch (e: Exception) {
                         errorMessage = e.message
                     } finally {
@@ -162,7 +186,10 @@ fun FileTransferScreen(
                 try {
                     if (hostIp == null || token == null) throw Exception("Not connected or no token")
                     for (sourceUri in uris) {
-                        FileTransferClient.uploadFile(hostIp, sourceUri, currentPath ?: "", context, token!!)
+                        FileTransferClient.uploadFile(
+                            hostIp, sourceUri, currentPath ?: homeDirectoryPath ?: "", context, token!!,
+                            refreshToken = { getFreshToken() }
+                        )
                     }
                     refreshFileList()
                 } catch (e: Exception) {
@@ -174,6 +201,13 @@ fun FileTransferScreen(
 
     LaunchedEffect(currentPath, token) {
         refreshFileList()
+    }
+
+    LaunchedEffect(searchQuery, isSearchActive) {
+        if (isSearchActive && searchQuery.isNotBlank()) {
+            delay(300)
+            refreshFileList()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -203,7 +237,6 @@ fun FileTransferScreen(
                                 value = searchQuery,
                                 onValueChange = {
                                     searchQuery = it
-                                    refreshFileList()
                                 },
                                 placeholder = { Text("Search files & folders...", color = TextMuted) },
                                 singleLine = true,
@@ -215,7 +248,12 @@ fun FileTransferScreen(
                                 )
                             )
                         } else {
-                            Text(currentPath ?: "Root Drives", maxLines = 1, color = TextPrimary)
+                            val peerIsLinux = service?.connectedPeerOs.equals("linux", ignoreCase = true)
+                            Text(
+                                currentPath ?: if (peerIsLinux) "Home" else "Root Drives",
+                                maxLines = 1,
+                                color = TextPrimary
+                            )
                         }
                     },
                     navigationIcon = {
@@ -228,11 +266,17 @@ fun FileTransferScreen(
                                 onBack()
                             } else {
                                 val normalized = currentPath!!.replace('\\', '/').trimEnd('/')
-                                val lastSlash = normalized.lastIndexOf('/')
-                                if (lastSlash <= 0 || (lastSlash == 2 && normalized.getOrNull(1) == ':')) {
+                                if (normalized == homeDirectoryPath) {
                                     currentPath = null
                                 } else {
-                                    currentPath = normalized.substring(0, lastSlash)
+                                    val lastSlash = normalized.lastIndexOf('/')
+                                    val parent = if (lastSlash > 0) normalized.substring(0, lastSlash) else ""
+                                    if (lastSlash <= 0 || (lastSlash == 2 && normalized.getOrNull(1) == ':') ||
+                                        parent == "/home" || parent == "/var/home" || parent == "/") {
+                                        currentPath = null
+                                    } else {
+                                        currentPath = parent
+                                    }
                                 }
                             }
                         }) {
@@ -600,8 +644,11 @@ fun FileTransferScreen(
                         if (hostIp != null && token != null && renameInput.isNotBlank()) {
                             coroutineScope.launch {
                                 try {
-                                    val ok = FileTransferClient.renameFile(hostIp, target.path, renameInput, token!!, context)
-                                    if (ok) refreshFileList()
+                                    val ok = FileTransferClient.renameFile(
+                                        hostIp, target.path, renameInput, token!!, context,
+                                        refreshToken = { getFreshToken() }
+                                    )
+                                    if (ok) refreshFileList() else errorMessage = "Rename failed"
                                 } catch (e: Exception) {
                                     errorMessage = e.message
                                 }
@@ -645,8 +692,11 @@ fun FileTransferScreen(
                         if (hostIp != null && token != null && moveDestInput.isNotBlank()) {
                             coroutineScope.launch {
                                 try {
-                                    val ok = FileTransferClient.moveFile(hostIp, target.path, moveDestInput, token!!, context)
-                                    if (ok) refreshFileList()
+                                    val ok = FileTransferClient.moveFile(
+                                        hostIp, target.path, moveDestInput, token!!, context,
+                                        refreshToken = { getFreshToken() }
+                                    )
+                                    if (ok) refreshFileList() else errorMessage = "Move failed"
                                 } catch (e: Exception) {
                                     errorMessage = e.message
                                 }
@@ -678,7 +728,11 @@ fun FileTransferScreen(
                         coroutineScope.launch {
                             if (hostIp != null && token != null) {
                                 try {
-                                    if (FileTransferClient.emptyRecycleBin(hostIp, token!!, context)) {
+                                    if (FileTransferClient.emptyRecycleBin(
+                                            hostIp, token!!, context,
+                                            refreshToken = { getFreshToken() }
+                                        )
+                                    ) {
                                         refreshFileList()
                                     } else {
                                         errorMessage = "Failed to empty recycle bin"
@@ -725,7 +779,10 @@ fun FileTransferScreen(
                         if (hostIp != null && token != null) {
                             coroutineScope.launch {
                                 try {
-                                    val ok = FileTransferClient.deleteFile(hostIp, target.path, deletePermanent, token!!, context)
+                                    val ok = FileTransferClient.deleteFile(
+                                        hostIp, target.path, deletePermanent, token!!, context,
+                                        refreshToken = { getFreshToken() }
+                                    )
                                     if (ok) refreshFileList() else errorMessage = "Delete failed"
                                 } catch (e: Exception) {
                                     errorMessage = e.message
@@ -764,17 +821,26 @@ fun FileTransferScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (hostIp != null && token != null && currentPath != null && newFolderName.isNotBlank()) {
-                            coroutineScope.launch {
-                                try {
-                                    val ok = FileTransferClient.createDirectory(hostIp, currentPath!!, newFolderName, token!!, context)
-                                    if (ok) refreshFileList()
-                                } catch (e: Exception) {
-                                    errorMessage = e.message
+                        val parentPath = currentPath ?: homeDirectoryPath
+                        if (hostIp != null && token != null && newFolderName.isNotBlank()) {
+                            if (parentPath == null) {
+                                errorMessage = "Open a folder before creating a new folder"
+                                showNewFolderDialog = false
+                            } else {
+                                coroutineScope.launch {
+                                    try {
+                                        val ok = FileTransferClient.createDirectory(
+                                            hostIp, parentPath, newFolderName, token!!, context,
+                                            refreshToken = { getFreshToken() }
+                                        )
+                                        if (ok) refreshFileList() else errorMessage = "Failed to create folder"
+                                    } catch (e: Exception) {
+                                        errorMessage = e.message
+                                    }
                                 }
+                                showNewFolderDialog = false
+                                newFolderName = ""
                             }
-                            showNewFolderDialog = false
-                            newFolderName = ""
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = LiquidCyan)

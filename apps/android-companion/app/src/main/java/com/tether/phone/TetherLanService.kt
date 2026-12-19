@@ -2151,6 +2151,19 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 val windowsPath = json.optString("windowsPath", "")
                 val fileName = json.optString("fileName", "")
                 val token = json.optString("token", "")
+                if (!capabilityManager.isCapabilityGranted(TetherCapability.FILES) || !isAttestationValid()) {
+                    Log.w(TAG, "FS_RECEIVE_FILE rejected: missing FILES capability or valid attestation")
+                    serviceScope.launch(Dispatchers.IO) {
+                        val denied = JSONObject().apply {
+                            put("type", "FS_TRANSFER_STATUS")
+                            put("requestId", requestId)
+                            put("status", "ERROR")
+                            put("error", "Unauthorized: FILES capability and remote attestation required")
+                        }
+                        try { transport.sendFrame(denied.toString().toByteArray(StandardCharsets.UTF_8)) } catch (_: Exception) {}
+                    }
+                    return
+                }
                 
                 serviceScope.launch(Dispatchers.IO) {
                     try {
@@ -2301,6 +2314,18 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     sendBroadcast(intent)
                 }
             }
+            "TERMINAL_LIST_RESPONSE" -> {
+                mainHandler.post {
+                    val intent = Intent(ACTION_TERMINAL_SESSION).apply {
+                        putExtra("type", "TERMINAL_LIST_RESPONSE")
+                        putExtra("sessionsJson", json.optJSONArray("sessions")?.toString() ?: "[]")
+                        putExtra("success", json.optBoolean("success", true))
+                        putExtra("reason", json.optString("reason", ""))
+                        setPackage(packageName)
+                    }
+                    sendBroadcast(intent)
+                }
+            }
             "TERMINAL_SESSION_STARTED", "TERMINAL_START_RESPONSE", "TERMINAL_SESSION_CLOSED" -> {
                 val termObj = json.optJSONObject("terminal")
                 val sid = if (termObj != null) termObj.optString("id", "") else json.optString("sessionId", json.optString("terminalId", ""))
@@ -2354,6 +2379,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 mainHandler.post {
                     val intent = Intent(ACTION_AUDIO_SESSIONS_UPDATE).apply {
                         putExtra("devicesJson", json.optJSONArray("devices")?.toString() ?: "[]")
+                        if (json.has("masterMuted")) putExtra("masterMuted", json.optBoolean("masterMuted", false))
+                        if (json.has("micMuted")) putExtra("micMuted", json.optBoolean("micMuted", false))
+                        if (json.has("micGain")) putExtra("micGain", json.optInt("micGain", 50))
                         setPackage(packageName)
                     }
                     sendBroadcast(intent)
@@ -2369,7 +2397,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                             pid = s.optInt("pid", s.optInt("Pid", 0)),
                             processName = s.optString("processName", s.optString("ProcessName", "Application")),
                             volumePercent = s.optInt("volumePercent", s.optInt("VolumePercent", 50)),
-                            isMuted = s.optBoolean("isMuted", s.optBoolean("IsMuted", false))
+                            isMuted = s.optBoolean("isMuted", s.optBoolean("IsMuted", false)),
+                            id = s.optString("id", s.optString("Id", ""))
                         ))
                     }
                     LaptopStateCache.saveAudioSessions(applicationContext, sList)
@@ -2392,9 +2421,20 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     val intent = Intent(ACTION_AUDIO_SESSIONS_UPDATE).apply {
                         putExtra("sessionsJson", json.optJSONArray("sessions")?.toString() ?: "[]")
                         putExtra("devicesJson", json.optJSONArray("devices")?.toString() ?: "[]")
-                        putExtra("masterMuted", json.optBoolean("masterMuted", false))
-                        putExtra("micMuted", json.optBoolean("micMuted", false))
-                        putExtra("micGain", json.optInt("micGain", 50))
+                        if (json.has("masterMuted")) putExtra("masterMuted", json.optBoolean("masterMuted", false))
+                        if (json.has("micMuted")) putExtra("micMuted", json.optBoolean("micMuted", false))
+                        if (json.has("micGain")) putExtra("micGain", json.optInt("micGain", 50))
+                        setPackage(packageName)
+                    }
+                    sendBroadcast(intent)
+                }
+            }
+            "MIC_STATE_RESPONSE" -> {
+                mainHandler.post {
+                    val intent = Intent(ACTION_AUDIO_SESSIONS_UPDATE).apply {
+                        if (json.has("level")) putExtra("micGain", json.optInt("level", 50))
+                        else if (json.has("gain")) putExtra("micGain", json.optInt("gain", 50))
+                        if (json.has("isMuted")) putExtra("micMuted", json.optBoolean("isMuted", false))
                         setPackage(packageName)
                     }
                     sendBroadcast(intent)
@@ -2490,9 +2530,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 }
             }
             "PRINTERS_RESPONSE" -> {
+                val printersJson = json.optJSONArray("printers")?.toString() ?: "[]"
+                LaptopStateCache.savePrinters(applicationContext, printersJson)
                 mainHandler.post {
                     val intent = Intent(ACTION_PRINTERS).apply {
-                        putExtra("printersJson", json.optJSONArray("printers")?.toString() ?: "[]")
+                        putExtra("printersJson", printersJson)
                         setPackage(packageName)
                     }
                     sendBroadcast(intent)
@@ -2500,9 +2542,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
             "USB_DEVICES_RESPONSE" -> {
                 val dArr = json.optJSONArray("usbDevices") ?: json.optJSONArray("devices")
+                val devicesJson = dArr?.toString() ?: "[]"
+                LaptopStateCache.saveUsbDevices(applicationContext, devicesJson)
                 mainHandler.post {
                     val intent = Intent(ACTION_USB_DEVICES).apply {
-                        putExtra("devicesJson", dArr?.toString() ?: "[]")
+                        putExtra("devicesJson", devicesJson)
                         setPackage(packageName)
                     }
                     sendBroadcast(intent)
@@ -2945,6 +2989,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
             throw IllegalStateException("TLS session not connected")
         }
+        if (!isOperationalEgressAllowed("FILE_TRANSFER_TOKEN_REQUEST")) {
+            throw IllegalStateException("Unauthorized: FILE_TRANSFER_TOKEN_REQUEST requires FILES, INPUT or APP_MANAGEMENT capability and valid attestation")
+        }
         val reqId = UUID.randomUUID().toString()
         val deferred = kotlinx.coroutines.CompletableDeferred<String>()
         pendingTokenRequests[reqId] = deferred
@@ -3255,6 +3302,20 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         val ready = transport != null && transport.isConnected() &&
             (currentState == TransportState.READY || currentState == TransportState.AUTHENTICATED)
         if (!ready) return false
+        if (type.equals("FILE_TRANSFER_TOKEN_REQUEST", ignoreCase = true)) {
+            val tokenAllowed = capabilityManager.isCapabilityGranted(TetherCapability.FILES) ||
+                capabilityManager.isCapabilityGranted(TetherCapability.INPUT) ||
+                capabilityManager.isCapabilityGranted(TetherCapability.APP_MANAGEMENT)
+            if (!tokenAllowed) {
+                Log.w(TAG, "Egress denied for '$type': missing FILES, INPUT or APP_MANAGEMENT capability")
+                return false
+            }
+            if (!isAttestationValid()) {
+                Log.w(TAG, "Egress denied for '$type': remote attestation is not valid")
+                return false
+            }
+            return true
+        }
         val requiredCap = capabilityForFrameType(type) ?: run {
             Log.w(TAG, "Egress denied: unknown frame type '${sanitizeLog(type)}'")
             return false
@@ -3287,8 +3348,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 upper.startsWith("UPDATES_") || upper.startsWith("BATTERY_") ||
                 upper.startsWith("HARDWARE_SPECS_") || upper.startsWith("POWER_PLANS_") ||
                 upper.startsWith("SET_POWER_") || upper.startsWith("PRINTERS_") ||
-                upper.startsWith("USB_DEVICES_") || upper in setOf("CONTROL_SERVICE", "CHECK_UPDATES") ->
+                upper.startsWith("USB_DEVICES_") ||
+                upper in setOf("CONTROL_SERVICE", "CHECK_UPDATES", "GENERATE_BATTERY_REPORT", "BATTERY_REPORT_GENERATE") ->
                 if (connectedPeerOs.equals("linux", ignoreCase = true)) TetherCapability.LINUX_ADMIN else TetherCapability.WINDOWS_ADMIN
+            upper == "APP_LAUNCH" -> TetherCapability.APP_LAUNCH
             upper.startsWith("APP_") || upper.startsWith("WINDOW_") ||
                 upper in setOf("GET_RUNNING_WINDOWS", "GET_INSTALLED_APPS") -> TetherCapability.APP_MANAGEMENT
             upper.startsWith("LAUNCH") -> TetherCapability.APP_LAUNCH
@@ -3490,6 +3553,26 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
 
+    fun sendTerminalResize(sessionId: String, cols: Int, rows: Int) {
+        if (cols <= 0 || rows <= 0) return
+        val json = JSONObject().apply {
+            put("type", "TERMINAL_RESIZE")
+            put("requestId", UUID.randomUUID().toString())
+            put("sessionId", sessionId)
+            put("cols", cols)
+            put("rows", rows)
+        }
+        sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
+    }
+
+    fun requestTerminalSessions() {
+        val json = JSONObject().apply {
+            put("type", "TERMINAL_LIST")
+            put("requestId", UUID.randomUUID().toString())
+        }
+        sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
+    }
+
     fun sendMediaControl(action: String, seekSeconds: Long? = null) {
         val json = JSONObject().apply {
             put("type", "MEDIA_CONTROL")
@@ -3502,20 +3585,22 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
 
-    fun sendSetAppVolume(pid: Int, volume: Int) {
+    fun sendSetAppVolume(pid: Int, volume: Int, id: String = "") {
         val json = JSONObject().apply {
             put("type", "SET_APP_VOLUME")
             put("requestId", UUID.randomUUID().toString())
+            if (id.isNotBlank()) put("id", id)
             put("pid", pid)
             put("volume", volume)
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
 
-    fun sendSetAppMute(pid: Int, mute: Boolean) {
+    fun sendSetAppMute(pid: Int, mute: Boolean, id: String = "") {
         val json = JSONObject().apply {
             put("type", "SET_APP_MUTE")
             put("requestId", UUID.randomUUID().toString())
+            if (id.isNotBlank()) put("id", id)
             put("pid", pid)
             put("mute", mute)
         }

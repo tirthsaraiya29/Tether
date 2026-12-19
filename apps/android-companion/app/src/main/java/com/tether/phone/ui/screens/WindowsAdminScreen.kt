@@ -56,8 +56,8 @@ fun WindowsAdminScreen(
     var batteryReport by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getBatteryReport(context) ?: BatteryReportDetails() else BatteryReportDetails()) }
     var hardwareSpecs by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getHardwareSpecs(context) ?: HardwareSpecs() else HardwareSpecs()) }
     var powerPlans by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getPowerPlans(context) else emptyList()) }
-    var printers by remember(peerStateKey) { mutableStateOf<List<PrinterItem>>(emptyList()) }
-    var usbDevices by remember(peerStateKey) { mutableStateOf<List<UsbItem>>(emptyList()) }
+    var printers by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getPrinters(context) else emptyList()) }
+    var usbDevices by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getUsbDevices(context) else emptyList()) }
     var servicesList by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getServices(context) else emptyList()) }
     var updateState by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getUpdates(context) ?: WindowsUpdateState() else WindowsUpdateState()) }
     var serviceFilter by remember { mutableStateOf("") }
@@ -274,6 +274,25 @@ fun WindowsAdminScreen(
                         } catch (_: Exception) {}
                         updateState = WindowsUpdateState(count, avail, titlesList)
                     }
+                    TetherLanService.ACTION_COMMAND_CONFIRMED -> {
+                        val confirmed = intent.getStringExtra("confirmed_command") ?: ""
+                        val success = intent.getBooleanExtra("success", false)
+                        val reason = intent.getStringExtra("reason") ?: ""
+                        val msg = if (success) "$confirmed: OK" else "$confirmed failed${if (reason.isNotBlank()) ": $reason" else ""}"
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        when (confirmed.uppercase(Locale.US)) {
+                            "SET_POWER_PLAN" -> service?.requestPowerPlans()
+                            "CONTROL_SERVICE", "SERVICE_START", "SERVICE_STOP", "SERVICE_RESTART" -> {
+                                service?.requestWindowsServices(serviceFilter)
+                            }
+                            "GENERATE_BATTERY_REPORT", "BATTERY_REPORT_GENERATE" -> {
+                                if (!success) isGeneratingBatteryReport = false
+                            }
+                            "CHECK_UPDATES", "UPDATES_GET", "GET_UPDATES" -> {
+                                if (!success) isCheckingUpdates = false
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -289,6 +308,7 @@ fun WindowsAdminScreen(
             addAction(TetherLanService.ACTION_USB_DEVICES)
             addAction(TetherLanService.ACTION_SERVICES)
             addAction(TetherLanService.ACTION_UPDATES)
+            addAction(TetherLanService.ACTION_COMMAND_CONFIRMED)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
@@ -948,7 +968,6 @@ fun ServicesAndUpdatesTabContent(
                         when {
                             updateState.pendingCount < 0 -> "Update check failed. Retry when the host is reachable."
                             updateState.pendingCount > 0 -> "${updateState.pendingCount} update(s) ready for installation."
-                            !updateState.isAvailable && updateState.titles.isEmpty() && updateState.pendingCount == 0 -> "Not checked yet — connect to the host and check for updates."
                             isLinux -> "System is up to date."
                             else -> "Windows is up to date."
                         },

@@ -66,9 +66,10 @@ public class PlatformDetectionTests
         else
         {
             Assert.Contains("runuser", psi.FileName);
-            Assert.Equal("tether-test-executable", psi.ArgumentList[3]);
-            Assert.Equal("--probe", psi.ArgumentList[4]);
-            Assert.Equal("value", psi.ArgumentList[5]);
+            Assert.Contains("-p", psi.ArgumentList);
+            Assert.Equal("tether-test-executable", psi.ArgumentList[4]);
+            Assert.Equal("--probe", psi.ArgumentList[5]);
+            Assert.Equal("value", psi.ArgumentList[6]);
         }
     }
 

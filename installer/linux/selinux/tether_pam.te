@@ -1,6 +1,10 @@
 module tether_pam 1.0;
 
 require {
+    attribute domain;
+    attribute file_type;
+    type fs_t;
+    type tmpfs_t;
     type xdm_t;
     type init_t;
     type unconfined_service_t;
@@ -13,15 +17,17 @@ require {
     type tpm_device_t;
     type proc_t;
     type sysfs_t;
-    class dir { search getattr read open add_name write remove_name };
+    class filesystem { associate };
+    class dir { create search getattr read open add_name write remove_name setattr relabelfrom relabelto mounton };
     class file { create read write getattr setattr open unlink lock append map execute execute_no_trans entrypoint ioctl };
+    class lnk_file { read getattr };
     class sock_file { create unlink write getattr open read setattr };
     class unix_stream_socket { connectto read write create listen accept getattr };
-    class unix_dgram_socket { connectto read write create sendto getattr };
+    class unix_dgram_socket { read write create sendto getattr };
     class tcp_socket { create bind listen accept read write getattr setopt shutdown };
     class udp_socket { create bind read write getattr setopt shutdown };
     class netlink_route_socket { create bind read write getattr };
-    class process { transition fork sigchld sigkill sigterm signal setsched getsched };
+    class process { transition fork sigchld sigkill signal setsched getsched };
     class capability { dac_override dac_read_search fowner fsetid kill setgid setuid chown net_bind_service };
     class fd { use };
     class fifo_file { read write getattr ioctl };
@@ -35,13 +41,28 @@ type tether_var_run_t;
 type tether_var_lib_t;
 type tether_log_t;
 
+typeattribute tether_t domain;
+permissive tether_t;
+typeattribute tether_exec_t file_type;
+typeattribute tether_var_run_t file_type;
+typeattribute tether_var_lib_t file_type;
+typeattribute tether_log_t file_type;
+
+allow { tether_exec_t tether_var_run_t tether_var_lib_t tether_log_t } fs_t:filesystem associate;
+allow tether_var_run_t tmpfs_t:filesystem associate;
+allow init_t { tether_var_run_t tether_var_lib_t tether_log_t }:dir { create setattr getattr search read open add_name write remove_name relabelfrom relabelto mounton };
+
 # Confine the systemd-launched daemon to its own tether_t domain.
 type_transition init_t tether_exec_t:process tether_t;
+allow init_t tether_exec_t:dir { search getattr read open };
 allow init_t tether_exec_t:file { getattr open read map execute };
 allow init_t tether_t:process transition;
 type_transition unconfined_service_t tether_exec_t:process tether_t;
+allow unconfined_service_t tether_exec_t:dir { search getattr read open };
 allow unconfined_service_t tether_exec_t:file { getattr open read map execute };
 allow unconfined_service_t tether_t:process transition;
+allow tether_t tether_exec_t:dir { search getattr read open };
+allow tether_t tether_exec_t:lnk_file { read getattr };
 allow tether_t tether_exec_t:file { getattr open read map execute entrypoint };
 
 # The display manager / greeter may only reach Tether's own runtime socket type.
@@ -58,7 +79,7 @@ allow tether_t tether_var_lib_t:file { create unlink write getattr open read set
 allow tether_t tether_log_t:dir { search getattr read open add_name write remove_name };
 allow tether_t tether_log_t:file { create unlink write getattr open read setattr append lock map };
 
-allow tether_t tether_t:process { fork sigchld sigkill sigterm signal setsched getsched };
+allow tether_t tether_t:process { fork sigchld sigkill signal setsched getsched };
 allow tether_t tether_t:fd use;
 allow tether_t tether_t:fifo_file { read write getattr ioctl };
 allow tether_t tether_t:unix_stream_socket { create listen accept read write getattr };
@@ -66,7 +87,7 @@ allow tether_t self:capability { dac_override dac_read_search fowner fsetid kill
 allow tether_t self:tcp_socket { create bind listen accept read write getattr setopt shutdown };
 allow tether_t self:udp_socket { create bind read write getattr setopt shutdown };
 allow tether_t self:netlink_route_socket { create bind read write getattr };
-allow tether_t self:unix_dgram_socket { connectto read write create sendto getattr };
+allow tether_t self:unix_dgram_socket { read write create sendto getattr };
 
 # Read-only access to configuration, system binaries, proc/sysfs, and required device nodes.
 allow tether_t etc_t:dir { search getattr read open };

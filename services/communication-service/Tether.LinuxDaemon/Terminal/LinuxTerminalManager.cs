@@ -37,6 +37,8 @@ public sealed class LinuxTerminalManager : IDisposable
         public object Lock { get; } = new();
         public string OwnerDeviceId { get; }
         public bool UsesPty { get; }
+        public int Columns { get; set; } = 80;
+        public int Rows { get; set; } = 24;
         private int _historyChars;
 
         public TerminalSession(string id, string shellType, string currentDirectory, Process process, StreamWriter stdin, string ownerDeviceId, bool usesPty)
@@ -236,6 +238,7 @@ public sealed class LinuxTerminalManager : IDisposable
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
+                psi.ArgumentList.Add("-p");
                 psi.ArgumentList.Add("-u");
                 psi.ArgumentList.Add(targetUser);
                 psi.ArgumentList.Add("--");
@@ -410,6 +413,24 @@ public sealed class LinuxTerminalManager : IDisposable
         }
 
         return false;
+    }
+
+    public bool ResizeSession(string sessionId, int columns, int rows, string? ownerDeviceId = null)
+    {
+        if (string.IsNullOrWhiteSpace(ownerDeviceId) || string.IsNullOrEmpty(sessionId) ||
+            columns < 1 || columns > 500 || rows < 1 || rows > 300)
+            return false;
+        if (!_sessions.TryGetValue(sessionId, out var session) || session.Process.HasExited)
+            return false;
+        if (!string.Equals(session.OwnerDeviceId, ownerDeviceId.Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        lock (session.Lock)
+        {
+            session.Columns = columns;
+            session.Rows = rows;
+        }
+        return true;
     }
 
     public int CloseDeviceSessions(string ownerDeviceId)

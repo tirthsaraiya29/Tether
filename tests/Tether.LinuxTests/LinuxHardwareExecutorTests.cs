@@ -46,9 +46,10 @@ public class LinuxHardwareExecutorTests
         else
         {
             Assert.Contains("runuser", psi.FileName);
-            Assert.Equal("wpctl", psi.ArgumentList[3]);
-            Assert.Equal("get-volume", psi.ArgumentList[4]);
-            Assert.Equal("@DEFAULT_AUDIO_SINK@", psi.ArgumentList[5]);
+            Assert.Contains("-p", psi.ArgumentList);
+            Assert.Equal("wpctl", psi.ArgumentList[4]);
+            Assert.Equal("get-volume", psi.ArgumentList[5]);
+            Assert.Equal("@DEFAULT_AUDIO_SINK@", psi.ArgumentList[6]);
         }
     }
 

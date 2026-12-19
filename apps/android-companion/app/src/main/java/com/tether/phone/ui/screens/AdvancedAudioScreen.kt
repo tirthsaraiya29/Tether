@@ -78,9 +78,18 @@ fun AdvancedAudioScreen(
                         mediaThumbnailB64 = intent.getStringExtra("thumbnail") ?: ""
                     }
                     TetherLanService.ACTION_AUDIO_SESSIONS_UPDATE -> {
-                        isMasterMuted = intent.getBooleanExtra("masterMuted", false)
-                        isMicMuted = intent.getBooleanExtra("micMuted", false)
-                        micGain = intent.getIntExtra("micGain", 50)
+                        if (intent.hasExtra("masterMuted")) {
+                            isMasterMuted = intent.getBooleanExtra("masterMuted", isMasterMuted)
+                        }
+                        if (intent.hasExtra("micMuted")) {
+                            isMicMuted = intent.getBooleanExtra("micMuted", isMicMuted)
+                        }
+                        if (intent.hasExtra("micGain")) {
+                            micGain = intent.getIntExtra("micGain", micGain)
+                        }
+                        if (intent.hasExtra("masterVolume")) {
+                            masterVolume = intent.getIntExtra("masterVolume", masterVolume)
+                        }
 
                         val sessionsJson = intent.getStringExtra("sessionsJson")
                         if (!sessionsJson.isNullOrBlank() && sessionsJson != "[]") {
@@ -94,7 +103,8 @@ fun AdvancedAudioScreen(
                                             pid = obj.optInt("pid", 0),
                                             processName = obj.optString("processName", "Application"),
                                             volumePercent = obj.optInt("volumePercent", 50),
-                                            isMuted = obj.optBoolean("isMuted", false)
+                                            isMuted = obj.optBoolean("isMuted", false),
+                                            id = obj.optString("id", "")
                                         )
                                     )
                                 }
@@ -124,6 +134,21 @@ fun AdvancedAudioScreen(
                             } catch (_: Exception) {}
                         }
                     }
+                    "com.tether.phone.ACTION_SYNC_HARDWARE_METRICS" -> {
+                        val volume = intent.getIntExtra("VOLUME_LEVEL", -1)
+                        if (volume in 0..100) masterVolume = volume
+                        if (intent.hasExtra("IS_MUTED")) {
+                            isMasterMuted = intent.getBooleanExtra("IS_MUTED", isMasterMuted)
+                        }
+                    }
+                    TetherLanService.ACTION_COMMAND_CONFIRMED -> {
+                        val vol = intent.getIntExtra("volume_level", -1)
+                        if (vol in 0..100) masterVolume = vol
+                        if (intent.hasExtra("is_muted")) {
+                            isMasterMuted = intent.getBooleanExtra("is_muted", isMasterMuted)
+                        }
+                        service?.requestMicState()
+                    }
                 }
             }
         }
@@ -131,6 +156,8 @@ fun AdvancedAudioScreen(
         val filter = IntentFilter().apply {
             addAction(TetherLanService.ACTION_MEDIA_UPDATE)
             addAction(TetherLanService.ACTION_AUDIO_SESSIONS_UPDATE)
+            addAction("com.tether.phone.ACTION_SYNC_HARDWARE_METRICS")
+            addAction(TetherLanService.ACTION_COMMAND_CONFIRMED)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
@@ -372,7 +399,7 @@ fun AdvancedAudioScreen(
                                 Column {
                                     Text("Master Audio", color = TextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                                     Text(
-                                        if (isMasterMuted) "MUTED" else "UNMUTED",
+                                        if (isMasterMuted) "MUTED • ${masterVolume}%" else "${masterVolume}%",
                                         color = if (isMasterMuted) AlertRed else IntegrityGreen,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold
@@ -480,11 +507,11 @@ fun AdvancedAudioScreen(
                                         val now = System.currentTimeMillis()
                                         if (now - lastSentMs > 30L) {
                                             lastSentMs = now
-                                            service?.sendSetAppVolume(app.pid, newVol)
+                                            service?.sendSetAppVolume(app.pid, newVol, app.id)
                                         }
                                     },
                                     onValueChangeFinished = {
-                                        service?.sendSetAppVolume(app.pid, vol)
+                                        service?.sendSetAppVolume(app.pid, vol, app.id)
                                     },
                                     valueRange = 0f..100f,
                                     colors = SliderDefaults.colors(
@@ -506,7 +533,7 @@ fun AdvancedAudioScreen(
                                             modifier = Modifier
                                                 .clickable {
                                                     vol = jumpVal
-                                                    service?.sendSetAppVolume(app.pid, jumpVal)
+                                                    service?.sendSetAppVolume(app.pid, jumpVal, app.id)
                                                 }
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                         )
@@ -516,7 +543,7 @@ fun AdvancedAudioScreen(
                             IconButton(
                                 onClick = {
                                     muted = !muted
-                                    service?.sendSetAppMute(app.pid, muted)
+                                    service?.sendSetAppMute(app.pid, muted, app.id)
                                 }
                             ) {
                                 Icon(

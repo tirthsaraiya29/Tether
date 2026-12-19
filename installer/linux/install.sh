@@ -226,6 +226,9 @@ INSTALLED_PROFILE="$(tether_get_installed_profile)"
 if [[ "${INSTALLED_PROFILE}" == "development" ]]; then
     echo "[INFO] Detected existing 'development' installation — performing clean transition to production..."
     tether_cleanup_installation --purge-dev
+    mkdir -p "${OPT_DIR}" "${DATA_DIR}" "${RUN_DIR}" "${LOG_DIR}"
+    chmod 0700 "${DATA_DIR}" "${LOG_DIR}"
+    chmod 0755 "${RUN_DIR}"
 fi
 
 # Prepare complete replacement directories on the target filesystem before stopping

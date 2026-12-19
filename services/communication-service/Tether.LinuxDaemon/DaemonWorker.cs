@@ -166,6 +166,27 @@ public sealed class DaemonWorker : BackgroundService
 
             _logger.Info("DaemonWorker: All network and IPC services started successfully.");
 
+            using var notificationListenerCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            _ = Task.Run(() => LinuxNotificationController.ListenForDesktopNotificationsAsync(
+                _logger,
+                (app, title, body, timestamp) => sessionManager.BroadcastToAuthorizedAsync(
+                    s => s.Device != null &&
+                         !s.HasPendingPairingCommit &&
+                         TetherCapabilities.HasExactCapability(s.Device.Capabilities, TetherCapabilities.Notifications),
+                    new
+                    {
+                        type = "NOTIFICATION_EVENT",
+                        requestId = $"pc-{timestamp}-{Guid.NewGuid():N}"[..24],
+                        action = "POSTED",
+                        id = timestamp,
+                        app,
+                        title,
+                        body,
+                        timestamp
+                    },
+                    notificationListenerCts.Token),
+                notificationListenerCts.Token));
+
             int loopCount = 0;
             LaptopStateFrame? lastState = null;
 

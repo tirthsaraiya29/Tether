@@ -731,58 +731,135 @@ public static class LinuxHardwareExecutor
     {
         var sessions = new List<LinuxAppAudioSession>();
         string pactlOut = RunProcessWithTimeout("pactl", "list sink-inputs", 1000);
-        if (string.IsNullOrWhiteSpace(pactlOut)) return sessions;
-
-        var blocks = pactlOut.Split("Sink Input #", StringSplitOptions.RemoveEmptyEntries);
-        foreach (var block in blocks)
+        if (!string.IsNullOrWhiteSpace(pactlOut))
         {
-            var lines = block.Split('\n');
-            if (lines.Length == 0) continue;
-            string id = lines[0].Trim();
-            if (string.IsNullOrEmpty(id) || !char.IsDigit(id[0])) continue;
+            var blocks = pactlOut.Split("Sink Input #", StringSplitOptions.RemoveEmptyEntries);
+            foreach (var block in blocks)
+            {
+                var lines = block.Split('\n');
+                if (lines.Length == 0) continue;
+                string id = lines[0].Trim();
+                if (string.IsNullOrEmpty(id) || !char.IsDigit(id[0])) continue;
+
+                int pid = 0;
+                string appName = "Application";
+                int vol = 100;
+                bool isMuted = false;
+
+                foreach (var rawLine in lines)
+                {
+                    string line = rawLine.Trim();
+                    if (line.StartsWith("Mute:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        isMuted = line.Contains("yes", StringComparison.OrdinalIgnoreCase);
+                    }
+                    else if (line.StartsWith("Volume:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var vMatch = Regex.Match(line, @"(\d+)%");
+                        if (vMatch.Success && int.TryParse(vMatch.Groups[1].Value, out int pv))
+                        {
+                            vol = pv;
+                        }
+                    }
+                    else if (line.Contains("application.name =", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var nMatch = Regex.Match(line, @"=\s*""([^""]+)""");
+                        if (nMatch.Success) appName = nMatch.Groups[1].Value;
+                    }
+                    else if (line.Contains("application.process.id =", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var pMatch = Regex.Match(line, @"=\s*""?(\d+)""?");
+                        if (pMatch.Success && int.TryParse(pMatch.Groups[1].Value, out int parsedPid))
+                        {
+                            pid = parsedPid;
+                        }
+                    }
+                }
+
+                sessions.Add(new LinuxAppAudioSession
+                {
+                    Id = id,
+                    Pid = pid,
+                    ProcessName = appName,
+                    VolumePercent = vol,
+                    IsMuted = isMuted
+                });
+            }
+        }
+
+        if (sessions.Count > 0) return sessions;
+
+        // PipeWire-only/Flatpak hosts may not expose PulseAudio sink inputs to pactl.
+        // Fall back to wpctl's Audio Streams section and per-node volume state.
+        string? wpStatus = RunAudioTool("wpctl", new[] { "status" }, 1200, out int wpExit);
+        if (wpStatus == null || wpExit != 0) return sessions;
+
+        bool inAudio = false;
+        bool inStreams = false;
+        foreach (string rawLine in wpStatus.Split('\n'))
+        {
+            string trimmed = rawLine.Trim();
+            if (trimmed.Equals("Audio", StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith("Audio:", StringComparison.OrdinalIgnoreCase))
+            {
+                inAudio = true;
+                inStreams = false;
+                continue;
+            }
+            if (trimmed.StartsWith("Video", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("Settings", StringComparison.OrdinalIgnoreCase))
+            {
+                inAudio = false;
+                inStreams = false;
+                continue;
+            }
+            if (!inAudio) continue;
+            if (trimmed.Contains("Streams:", StringComparison.OrdinalIgnoreCase))
+            {
+                inStreams = true;
+                continue;
+            }
+            if (inStreams && (trimmed.Contains("Sinks:") || trimmed.Contains("Sources:") ||
+                              trimmed.Contains("Devices:") || trimmed.Contains("Filters:")))
+            {
+                inStreams = false;
+                continue;
+            }
+            if (!inStreams) continue;
+
+            var nodeMatch = Regex.Match(trimmed, @"^(\d+)\.\s+(.+?)(?:\s+\[.*\])?$");
+            if (!nodeMatch.Success) continue;
+            string nodeId = nodeMatch.Groups[1].Value;
+            string nodeName = nodeMatch.Groups[2].Value.Trim();
+            if (string.IsNullOrEmpty(nodeId) || string.IsNullOrEmpty(nodeName)) continue;
+            if (sessions.Any(s => s.Id == nodeId)) continue;
+
+            int volumePercent = 100;
+            bool muted = false;
+            string? volumeOut = RunAudioTool("wpctl", new[] { "get-volume", nodeId }, 500, out int volExit);
+            if (volumeOut != null && volExit == 0)
+            {
+                muted = volumeOut.Contains("[MUTED]", StringComparison.OrdinalIgnoreCase);
+                var vMatch = Regex.Match(volumeOut, @"Volume:\s*([0-9\.]+)");
+                if (vMatch.Success && double.TryParse(vMatch.Groups[1].Value,
+                        System.Globalization.CultureInfo.InvariantCulture, out double parsedVol))
+                    volumePercent = (int)Math.Round(parsedVol * 100);
+            }
 
             int pid = 0;
-            string appName = "Application";
-            int vol = 100;
-            bool isMuted = false;
-
-            foreach (var rawLine in lines)
+            string? inspectOut = RunAudioTool("wpctl", new[] { "inspect", nodeId }, 500, out int inspectExit);
+            if (inspectOut != null && inspectExit == 0)
             {
-                string line = rawLine.Trim();
-                if (line.StartsWith("Mute:", StringComparison.OrdinalIgnoreCase))
-                {
-                    isMuted = line.Contains("yes", StringComparison.OrdinalIgnoreCase);
-                }
-                else if (line.StartsWith("Volume:", StringComparison.OrdinalIgnoreCase))
-                {
-                    var vMatch = Regex.Match(line, @"(\d+)%");
-                    if (vMatch.Success && int.TryParse(vMatch.Groups[1].Value, out int pv))
-                    {
-                        vol = pv;
-                    }
-                }
-                else if (line.Contains("application.name =", StringComparison.OrdinalIgnoreCase))
-                {
-                    var nMatch = Regex.Match(line, @"=\s*""([^""]+)""");
-                    if (nMatch.Success) appName = nMatch.Groups[1].Value;
-                }
-                else if (line.Contains("application.process.id =", StringComparison.OrdinalIgnoreCase))
-                {
-                    var pMatch = Regex.Match(line, @"=\s*""?(\d+)""?");
-                    if (pMatch.Success && int.TryParse(pMatch.Groups[1].Value, out int parsedPid))
-                    {
-                        pid = parsedPid;
-                    }
-                }
+                var pMatch = Regex.Match(inspectOut, @"application\.process\.id\s*=\s*""?(\d+)""?");
+                if (pMatch.Success) int.TryParse(pMatch.Groups[1].Value, out pid);
             }
 
             sessions.Add(new LinuxAppAudioSession
             {
-                Id = id,
+                Id = nodeId,
                 Pid = pid,
-                ProcessName = appName,
-                VolumePercent = vol,
-                IsMuted = isMuted
+                ProcessName = nodeName,
+                VolumePercent = Math.Clamp(volumePercent, 0, 150),
+                IsMuted = muted
             });
         }
 
@@ -794,7 +871,8 @@ public static class LinuxHardwareExecutor
     /// <summary>Maps an application process id to its pactl sink-input index.</summary>
     private static string? ResolveSinkInputForPid(string pidText)
     {
-        if (!int.TryParse(pidText, out int pid) || pid <= 0) return null;
+        // PipeWire/Flatpak streams may report pid 0 (or map directly by node id).
+        if (!int.TryParse(pidText, out int pid) || pid < 0) return null;
 
         string? pactlOut = RunAudioTool("pactl", new[] { "list", "sink-inputs" }, 1000, out int exitCode);
         if (pactlOut == null || exitCode != 0) return null;
@@ -803,6 +881,13 @@ public static class LinuxHardwareExecutor
         {
             string id = block.Split('\n')[0].Trim();
             if (!SinkInputIndex.IsMatch(id)) continue;
+            if (pid == 0)
+            {
+                if (block.Contains("application.process.id = \"0\"", StringComparison.Ordinal) ||
+                    !block.Contains("application.process.id =", StringComparison.Ordinal))
+                    return id;
+                continue;
+            }
             if (block.Contains($"application.process.id = \"{pid}\"", StringComparison.Ordinal))
             {
                 return id;
@@ -827,7 +912,9 @@ public static class LinuxHardwareExecutor
         }
 
         int vol = Math.Clamp(volumePercent, 0, 150);
-        return TryRunAudioMutation("pactl", "set-sink-input-volume", sinkInput, $"{vol}%");
+        string wpctlVol = (vol / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        return TryRunAudioMutation("pactl", "set-sink-input-volume", sinkInput, $"{vol}%") ||
+               TryRunAudioMutation("wpctl", "set-volume", sinkInput, wpctlVol);
     }
 
     public static bool SetAppMute(string idOrPid, bool mute, ITetherLogger logger, bool isPid = false)
@@ -839,7 +926,8 @@ public static class LinuxHardwareExecutor
             return false;
         }
 
-        return TryRunAudioMutation("pactl", "set-sink-input-mute", sinkInput, mute ? "1" : "0");
+        return TryRunAudioMutation("pactl", "set-sink-input-mute", sinkInput, mute ? "1" : "0") ||
+               TryRunAudioMutation("wpctl", "set-mute", sinkInput, mute ? "1" : "0");
     }
 }
 

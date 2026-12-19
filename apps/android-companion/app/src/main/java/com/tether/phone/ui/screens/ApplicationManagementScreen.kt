@@ -119,21 +119,27 @@ fun ApplicationManagementScreen(
                                 val hwnd = obj.optLong("hwnd", obj.optLong("id", obj.optLong("Id", 0L)))
                                 val title = obj.optString("title", obj.optString("Title", ""))
                                 val procName = obj.optString("processName", obj.optString("ProcessName", obj.optString("appName", "")))
-                                val pid = obj.optInt("processId", obj.optInt("ProcessId", obj.optInt("pid", obj.optInt("Pid", 0))))
+                                val pid = obj.optInt("pid", obj.optInt("Pid", obj.optInt("processId", obj.optInt("ProcessId", 0))))
                                 val w = obj.optInt("width", obj.optInt("Width", 0))
                                 val h = obj.optInt("height", obj.optInt("Height", 0))
+                                val isMinimized = obj.optBoolean("isMinimized", obj.optBoolean("IsMinimized", false))
+                                val isMaximized = obj.optBoolean("isMaximized", obj.optBoolean("IsMaximized", false))
                                 val iconB64 = obj.optString("iconB64", obj.optString("IconB64", "")).ifEmpty { null }
-                                list.add(
-                                    DesktopWindow(
-                                        hwnd = hwnd,
-                                        title = title,
-                                        processName = procName,
-                                        processId = pid,
-                                        width = w,
-                                        height = h,
-                                        iconB64 = iconB64
+                                if (hwnd > 0L) {
+                                    list.add(
+                                        DesktopWindow(
+                                            hwnd = hwnd,
+                                            title = title,
+                                            processName = procName,
+                                            processId = pid,
+                                            width = w,
+                                            height = h,
+                                            iconB64 = iconB64,
+                                            isMinimized = isMinimized,
+                                            isMaximized = isMaximized
+                                        )
                                     )
-                                )
+                                }
                             }
                             runningWindows = list
                             LaptopStateCache.saveWindows(context, list)
@@ -340,7 +346,9 @@ fun ApplicationManagementScreen(
                                                 )
                                                 Spacer(modifier = Modifier.height(2.dp))
                                                 Text(
-                                                    "$displayProc • PID: ${win.processId}",
+                                                    "$displayProc • PID: ${win.processId}" +
+                                                        (if (win.isMinimized) " • Min" else "") +
+                                                        (if (win.isMaximized) " • Max" else ""),
                                                     color = TextMuted,
                                                     style = MaterialTheme.typography.bodySmall
                                                 )

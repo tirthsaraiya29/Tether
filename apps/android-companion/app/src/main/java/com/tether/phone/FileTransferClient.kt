@@ -450,6 +450,36 @@ object FileTransferClient {
         return client.newCall(requestBuilder.build()).execute()
     }
 
+    private class AuthTokenExpiredException : RuntimeException()
+
+    private suspend fun <T> executeWithAuthRetry(
+        client: OkHttpClient,
+        token: String,
+        refreshToken: (suspend () -> String)?,
+        context: Context?,
+        customPinnedKey: ByteArray?,
+        buildRequest: (String) -> Request.Builder,
+        block: (Response) -> T
+    ): T {
+        var currentToken = token
+        var retried = false
+        while (true) {
+            val requestBuilder = buildRequest(currentToken)
+            addAuthAndProofHeaders(requestBuilder, currentToken, context, customPinnedKey)
+            try {
+                return client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
+                    if (response.code == 401 && !retried && refreshToken != null) {
+                        throw AuthTokenExpiredException()
+                    }
+                    block(response)
+                }
+            } catch (_: AuthTokenExpiredException) {
+                retried = true
+                currentToken = refreshToken!!()
+            }
+        }
+    }
+
     private inline fun <T> Call.executeWithDiagnostics(block: (Response) -> T): T {
         try {
             return execute().use(block)
@@ -471,26 +501,30 @@ object FileTransferClient {
         path: String?,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): List<FileNode> = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
 
-        val urlBuilder = HttpUrl.Builder()
-            .scheme("https")
-            .host(hostIp)
-            .port(TetherNetworkConstants.FILE_TRANSFER_PORT)
-            .addPathSegment("api")
-            .addPathSegment("fs")
-            .addPathSegment("list")
+        fun buildUrl(): HttpUrl {
+            val urlBuilder = HttpUrl.Builder()
+                .scheme("https")
+                .host(hostIp)
+                .port(TetherNetworkConstants.FILE_TRANSFER_PORT)
+                .addPathSegment("api")
+                .addPathSegment("fs")
+                .addPathSegment("list")
 
-        if (!path.isNullOrEmpty()) {
-            urlBuilder.addQueryParameter("path", path)
+            if (!path.isNullOrEmpty()) {
+                urlBuilder.addQueryParameter("path", path)
+            }
+            return urlBuilder.build()
         }
 
-        val requestBuilder = Request.Builder().url(urlBuilder.build())
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(buildUrl()) }
+        ) { response ->
             if (!response.isSuccessful) {
                 throw Exception("Failed to list directory: ${response.code} ${response.message}")
             }
@@ -504,12 +538,28 @@ object FileTransferClient {
                         name = obj.getString("name"),
                         isDirectory = obj.getBoolean("isDirectory"),
                         size = obj.optLong("size", 0L),
-                        modifiedMs = obj.optLong("lastModified", 0L),
+                        modifiedMs = parseLastModified(obj),
                         path = obj.getString("path")
                     )
                 )
             }
             result.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+        }
+    }
+
+    private fun parseLastModified(obj: JSONObject): Long {
+        if (obj.isNull("lastModified")) return 0L
+        val raw = obj.opt("lastModified") ?: return 0L
+        if (raw is Number) return raw.toLong()
+        val text = raw.toString().trim()
+        if (text.isEmpty()) return 0L
+        text.toLongOrNull()?.let { return it }
+        return try {
+            java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            try {
+                java.time.Instant.parse(text).toEpochMilli()
+            } catch (_: Exception) { 0L }
         }
     }
 
@@ -537,7 +587,8 @@ object FileTransferClient {
         context: Context,
         token: String,
         customPinnedKey: ByteArray? = null,
-        onProgress: ((bytesTransferred: Long, totalBytes: Long, speedBps: Long, etaSec: Long) -> Unit)? = null
+        onProgress: ((bytesTransferred: Long, totalBytes: Long, speedBps: Long, etaSec: Long) -> Unit)? = null,
+        refreshToken: (suspend () -> String)? = null
     ) = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val resolvedFileName = path.substringAfterLast('\\').substringAfterLast('/').ifBlank { "downloaded_file" }
@@ -554,11 +605,11 @@ object FileTransferClient {
             .addQueryParameter("path", path)
             .build()
 
-        val requestBuilder = Request.Builder().url(url)
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
         try {
-            client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
+            executeWithAuthRetry(
+                client, token, refreshToken, context, customPinnedKey,
+                buildRequest = { Request.Builder().url(url) }
+            ) { response ->
                 if (!response.isSuccessful) {
                     val detail = response.body?.string()?.take(512)?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
                     throw IOException("Failed to download file: HTTP ${response.code} ${response.message}$detail")
@@ -661,7 +712,8 @@ object FileTransferClient {
         context: Context,
         token: String,
         customPinnedKey: ByteArray? = null,
-        onProgress: ((bytesTransferred: Long, totalBytes: Long, speedBps: Long, etaSec: Long) -> Unit)? = null
+        onProgress: ((bytesTransferred: Long, totalBytes: Long, speedBps: Long, etaSec: Long) -> Unit)? = null,
+        refreshToken: (suspend () -> String)? = null
     ) = withContext(Dispatchers.IO) {
         // Snapshot the provider URI exactly once. Some document/cloud providers do not
         // guarantee that two independently opened streams return identical bytes.
@@ -766,15 +818,24 @@ object FileTransferClient {
                 .trim('.')
                 .ifBlank { "upload.bin" }
                 .take(200)
-            val requestBuilder = Request.Builder()
-                .url(url)
-                .post(requestBody)
-                .header("X-Tether-File-SHA512", fileHashHex)
-                .header("X-Tether-File-Name", headerFileName)
-            addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
+            val encodedHeaderFileName = try {
+                java.net.URLEncoder.encode(resolvedFileName, "UTF-8").replace("+", "%20")
+            } catch (_: Exception) {
+                headerFileName
+            }
 
             try {
-                client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
+                executeWithAuthRetry(
+                    client, token, refreshToken, context, customPinnedKey,
+                    buildRequest = { currentToken ->
+                        Request.Builder()
+                            .url(url)
+                            .post(requestBody)
+                            .header("X-Tether-File-SHA512", fileHashHex)
+                            .header("X-Tether-File-Name", headerFileName)
+                            .header("X-Tether-File-Name-UTF8", encodedHeaderFileName)
+                    }
+                ) { response ->
                     if (!response.isSuccessful) {
                         val detail = response.body?.string()?.take(512)?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
                         throw IOException("File upload rejected (HTTP ${response.code} ${response.message})$detail")
@@ -801,27 +862,31 @@ object FileTransferClient {
         recursive: Boolean = true,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): List<FileNode> = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
-        val urlBuilder = HttpUrl.Builder()
-            .scheme("https")
-            .host(hostIp)
-            .port(TetherNetworkConstants.FILE_TRANSFER_PORT)
-            .addPathSegment("api")
-            .addPathSegment("fs")
-            .addPathSegment("search")
-            .addQueryParameter("query", query)
-            .addQueryParameter("recursive", recursive.toString())
+        fun buildUrl(): HttpUrl {
+            val urlBuilder = HttpUrl.Builder()
+                .scheme("https")
+                .host(hostIp)
+                .port(TetherNetworkConstants.FILE_TRANSFER_PORT)
+                .addPathSegment("api")
+                .addPathSegment("fs")
+                .addPathSegment("search")
+                .addQueryParameter("query", query)
+                .addQueryParameter("recursive", recursive.toString())
 
-        if (!path.isNullOrEmpty()) {
-            urlBuilder.addQueryParameter("path", path)
+            if (!path.isNullOrEmpty()) {
+                urlBuilder.addQueryParameter("path", path)
+            }
+            return urlBuilder.build()
         }
 
-        val requestBuilder = Request.Builder().url(urlBuilder.build())
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(buildUrl()) }
+        ) { response ->
             if (!response.isSuccessful) {
                 throw Exception("Failed to search files: ${response.code} ${response.message}")
             }
@@ -835,7 +900,7 @@ object FileTransferClient {
                         name = obj.getString("name"),
                         isDirectory = obj.getBoolean("isDirectory"),
                         size = obj.optLong("size", 0L),
-                        modifiedMs = obj.optLong("lastModified", 0L),
+                        modifiedMs = parseLastModified(obj),
                         path = obj.getString("path")
                     )
                 )
@@ -850,7 +915,8 @@ object FileTransferClient {
         newName: String,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): Boolean = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val url = HttpUrl.Builder()
@@ -868,12 +934,10 @@ object FileTransferClient {
         }.toString()
 
         val body = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-        val requestBuilder = Request.Builder().url(url).post(body)
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
-            response.isSuccessful
-        }
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(url).post(body) }
+        ) { response -> response.isSuccessful }
     }
 
     suspend fun moveFile(
@@ -882,7 +946,8 @@ object FileTransferClient {
         destinationPath: String,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): Boolean = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val url = HttpUrl.Builder()
@@ -900,12 +965,10 @@ object FileTransferClient {
         }.toString()
 
         val body = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-        val requestBuilder = Request.Builder().url(url).post(body)
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
-            response.isSuccessful
-        }
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(url).post(body) }
+        ) { response -> response.isSuccessful }
     }
 
     suspend fun deleteFile(
@@ -914,7 +977,8 @@ object FileTransferClient {
         permanent: Boolean,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): Boolean = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val url = HttpUrl.Builder()
@@ -932,12 +996,10 @@ object FileTransferClient {
         }.toString()
 
         val body = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-        val requestBuilder = Request.Builder().url(url).post(body)
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
-            response.isSuccessful
-        }
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(url).post(body) }
+        ) { response -> response.isSuccessful }
     }
 
     suspend fun createDirectory(
@@ -946,7 +1008,8 @@ object FileTransferClient {
         name: String,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): Boolean = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val url = HttpUrl.Builder()
@@ -964,19 +1027,18 @@ object FileTransferClient {
         }.toString()
 
         val body = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
-        val requestBuilder = Request.Builder().url(url).post(body)
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
-            response.isSuccessful
-        }
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(url).post(body) }
+        ) { response -> response.isSuccessful }
     }
 
     suspend fun emptyRecycleBin(
         hostIp: String,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): Boolean = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val url = HttpUrl.Builder()
@@ -990,19 +1052,18 @@ object FileTransferClient {
             .build()
 
         val body = ByteArray(0).toRequestBody(null)
-        val requestBuilder = Request.Builder().url(url).post(body)
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
-            response.isSuccessful
-        }
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(url).post(body) }
+        ) { response -> response.isSuccessful }
     }
 
     suspend fun fetchDesktopWindows(
         hostIp: String,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): List<DesktopWindow> = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val url = HttpUrl.Builder()
@@ -1014,14 +1075,14 @@ object FileTransferClient {
             .addPathSegment("windows")
             .build()
 
-        val requestBuilder = Request.Builder().url(url)
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(url) }
+        ) { response ->
             if (!response.isSuccessful) {
-                return@executeWithDiagnostics emptyList<DesktopWindow>()
+                return@executeWithAuthRetry emptyList<DesktopWindow>()
             }
-            val responseBody = response.body?.string() ?: return@executeWithDiagnostics emptyList<DesktopWindow>()
+            val responseBody = response.body?.string() ?: return@executeWithAuthRetry emptyList<DesktopWindow>()
             val jsonArray = JSONArray(responseBody)
             val result = mutableListOf<DesktopWindow>()
             for (i in 0 until jsonArray.length()) {
@@ -1029,21 +1090,27 @@ object FileTransferClient {
                 val hwnd = obj.optLong("hwnd", obj.optLong("id", obj.optLong("Id", 0L)))
                 val title = obj.optString("title", obj.optString("Title", ""))
                 val processName = obj.optString("processName", obj.optString("ProcessName", obj.optString("appName", "")))
-                val processId = obj.optInt("processId", obj.optInt("ProcessId", obj.optInt("pid", obj.optInt("Pid", 0))))
+                val processId = obj.optInt("pid", obj.optInt("Pid", obj.optInt("processId", obj.optInt("ProcessId", 0))))
                 val width = obj.optInt("width", obj.optInt("Width", 0))
                 val height = obj.optInt("height", obj.optInt("Height", 0))
+                val isMinimized = obj.optBoolean("isMinimized", obj.optBoolean("IsMinimized", false))
+                val isMaximized = obj.optBoolean("isMaximized", obj.optBoolean("IsMaximized", false))
                 val iconB64 = obj.optString("iconB64", obj.optString("IconB64", "")).ifEmpty { null }
-                result.add(
-                    DesktopWindow(
-                        hwnd = hwnd,
-                        title = title,
-                        processName = processName,
-                        processId = processId,
-                        width = width,
-                        height = height,
-                        iconB64 = iconB64
+                if (hwnd > 0L) {
+                    result.add(
+                        DesktopWindow(
+                            hwnd = hwnd,
+                            title = title,
+                            processName = processName,
+                            processId = processId,
+                            width = width,
+                            height = height,
+                            iconB64 = iconB64,
+                            isMinimized = isMinimized,
+                            isMaximized = isMaximized
+                        )
                     )
-                )
+                }
             }
             result
         }
@@ -1053,7 +1120,8 @@ object FileTransferClient {
         hostIp: String,
         token: String,
         context: Context? = null,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        refreshToken: (suspend () -> String)? = null
     ): List<InstalledAppItem> = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
         val url = HttpUrl.Builder()
@@ -1065,14 +1133,14 @@ object FileTransferClient {
             .addPathSegment("catalog")
             .build()
 
-        val requestBuilder = Request.Builder().url(url)
-        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
-        client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
+        executeWithAuthRetry(
+            client, token, refreshToken, context, customPinnedKey,
+            buildRequest = { Request.Builder().url(url) }
+        ) { response ->
             if (!response.isSuccessful) {
-                return@executeWithDiagnostics emptyList<InstalledAppItem>()
+                return@executeWithAuthRetry emptyList<InstalledAppItem>()
             }
-            val responseBody = response.body?.string() ?: return@executeWithDiagnostics emptyList<InstalledAppItem>()
+            val responseBody = response.body?.string() ?: return@executeWithAuthRetry emptyList<InstalledAppItem>()
             val jsonArray = JSONArray(responseBody)
             val result = mutableListOf<InstalledAppItem>()
             for (i in 0 until jsonArray.length()) {

@@ -119,6 +119,40 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
     [DllImport("libc", SetLastError = true, EntryPoint = "free")]
     private static extern void libc_free(IntPtr ptr);
 
+    [DllImport("libc", SetLastError = true, EntryPoint = "chown")]
+    private static extern int chown(string pathname, uint owner, uint group);
+
+    /// <summary>
+    /// Files/directories created by the root daemon must belong to the active desktop user
+    /// so they are usable from the user's own desktop applications.
+    /// </summary>
+    private static void ApplyDesktopUserOwnership(string path, bool isDirectory, bool setMode = true)
+    {
+        if (!OperatingSystem.IsLinux() || !PlatformDetection.IsRoot) return;
+        var session = PlatformDetection.GetActiveSessionInfo();
+        if (session.Uid == 0 || string.IsNullOrWhiteSpace(session.UserName) ||
+            string.Equals(session.UserName, "root", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        try
+        {
+            if (setMode)
+            {
+                UnixFileMode mode = isDirectory
+                    ? UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                      UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                      UnixFileMode.OtherRead | UnixFileMode.OtherExecute
+                    : UnixFileMode.UserRead | UnixFileMode.UserWrite |
+                      UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+                File.SetUnixFileMode(path, mode);
+            }
+        }
+        catch { }
+
+        uint gid = session.Gid != 0 ? session.Gid : session.Uid;
+        try { chown(path, session.Uid, gid); } catch { }
+    }
+
     public LinuxFileTransferServer(
         ITetherLogger logger,
         IHostIdentity identity,
@@ -505,7 +539,8 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                 return;
             }
 
-            if (requiredCapability.Length > 0 && GetUserAllowedBaseDirectory() == "/nonexistent-tether-home")
+            if (string.Equals(requiredCapability, TetherCapabilities.Files, StringComparison.OrdinalIgnoreCase) &&
+                GetUserAllowedBaseDirectory() == "/nonexistent-tether-home")
             {
                 context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                 await context.Response.WriteAsJsonAsync(new { error = "Service Unavailable: no active user home directory" });
@@ -658,6 +693,12 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         {
             string baseDir = GetUserAllowedBaseDirectory();
             string fileNameHeader = ctx.Request.Headers["X-Tether-File-Name"].ToString().Trim();
+            string encodedFileName = ctx.Request.Headers["X-Tether-File-Name-UTF8"].ToString().Trim();
+            if (!string.IsNullOrEmpty(encodedFileName))
+            {
+                try { fileNameHeader = Uri.UnescapeDataString(encodedFileName.Replace('+', ' ')); }
+                catch { /* fall back to the ASCII-safe header */ }
+            }
             string expectedHash = ctx.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
 
             if (string.IsNullOrEmpty(expectedHash) || expectedHash.Length != 128 || !expectedHash.All(Uri.IsHexDigit))
@@ -775,6 +816,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                 {
                     try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
                 }
+                ApplyDesktopUserOwnership(tempPath, isDirectory: false);
 
                     // A concurrent local process may have created the destination
                     // after the preflight check. overwrite:false preserves its contents.
@@ -874,7 +916,12 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
-            try { Directory.CreateDirectory(newDir); return Results.Ok(new { success = true, path = newDir }); }
+            try
+            {
+                Directory.CreateDirectory(newDir);
+                ApplyDesktopUserOwnership(newDir, isDirectory: true);
+                return Results.Ok(new { success = true, path = newDir });
+            }
             catch (Exception ex) { _logger.Warning($"mkdir '{newDir}' failed: {ex.Message}"); return Results.Problem("Failed to create directory"); }
         });
 
@@ -989,15 +1036,22 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
             try
             {
                 // Reject symlinked Trash path components so root can never delete outside the home.
-                string chain = baseDir;
-                foreach (string segment in new[] { ".local", "share", "Trash", "files", "info" })
+                foreach (string[] relativeChain in new[]
+                         {
+                             new[] { ".local", "share", "Trash", "files" },
+                             new[] { ".local", "share", "Trash", "info" }
+                         })
                 {
-                    chain = Path.Combine(chain, segment);
-                    if (!File.Exists(chain) && !Directory.Exists(chain) && new FileInfo(chain).LinkTarget == null) continue;
-                    if (new FileInfo(chain).LinkTarget != null || new DirectoryInfo(chain).LinkTarget != null ||
-                        (File.GetAttributes(chain) & FileAttributes.ReparsePoint) != 0)
+                    string chain = baseDir;
+                    foreach (string segment in relativeChain)
                     {
-                        return Results.StatusCode(StatusCodes.Status403Forbidden);
+                        chain = Path.Combine(chain, segment);
+                        if (!File.Exists(chain) && !Directory.Exists(chain)) continue;
+                        if (new FileInfo(chain).LinkTarget != null || new DirectoryInfo(chain).LinkTarget != null ||
+                            (File.GetAttributes(chain) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            return Results.StatusCode(StatusCodes.Status403Forbidden);
+                        }
                     }
                 }
 
@@ -1278,9 +1332,22 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         string trashRoot = Path.Combine(baseDir, ".local", "share", "Trash");
         string filesDir = Path.Combine(trashRoot, "files");
         string infoDir = Path.Combine(trashRoot, "info");
+        var existedBefore = new Dictionary<string, bool>(StringComparer.Ordinal)
+        {
+            [Path.Combine(baseDir, ".local")] = Directory.Exists(Path.Combine(baseDir, ".local")),
+            [Path.Combine(baseDir, ".local", "share")] = Directory.Exists(Path.Combine(baseDir, ".local", "share")),
+            [trashRoot] = Directory.Exists(trashRoot),
+            [filesDir] = Directory.Exists(filesDir),
+            [infoDir] = Directory.Exists(infoDir)
+        };
         if (!TryEnsureSafeDirectory(filesDir, baseDir) || !TryEnsureSafeDirectory(infoDir, baseDir))
         {
             throw new IOException("Trash directory is outside the allowed root.");
+        }
+        foreach (var kv in existedBefore)
+        {
+            if (!kv.Value && Directory.Exists(kv.Key))
+                ApplyDesktopUserOwnership(kv.Key, isDirectory: true, setMode: true);
         }
 
         string name = Path.GetFileName(fullPath);
@@ -1298,9 +1365,11 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         try
         {
             string encoded = string.Join("/", fullPath.Split('/').Select(Uri.EscapeDataString));
+            string infoFile = Path.Combine(infoDir, candidate + ".trashinfo");
             File.WriteAllText(
-                Path.Combine(infoDir, candidate + ".trashinfo"),
+                infoFile,
                 $"[Trash Info]\nPath={encoded}\nDeletionDate={DateTime.Now:yyyy-MM-ddTHH:mm:ss}\n");
+            ApplyDesktopUserOwnership(infoFile, isDirectory: false);
         }
         catch
         {

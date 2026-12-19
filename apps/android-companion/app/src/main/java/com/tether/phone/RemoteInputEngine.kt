@@ -46,10 +46,9 @@ class RemoteInputEngine(
         private const val POINTER_ACCEL_VEL_REF = 40f   // px per event to reach full accel
         private const val POINTER_ACCEL_MAX = 2.5f      // 1.0x baseline -> 2.5x max
 
-        // Scroll scaling: rawDy * SCROLL_BASE_SCALE == wheel notches.
-        // 0.10 -> ~3 notches for a 30 px drag event, which is one usable
-        // Windows WHEEL_DELTA tick every few events.
-        private const val SCROLL_BASE_SCALE = 0.10f
+        // Scroll scaling: wire units are Windows WHEEL_DELTA ticks (120 per notch),
+        // matching the desktop scroll strip and the Linux uinput converter.
+        private const val SCROLL_BASE_SCALE = 8f
     }
 
     private val engineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -161,7 +160,7 @@ class RemoteInputEngine(
     fun processScrollDrag(rawDy: Float) {
         val scrollAmount: Short
         synchronized(accumulatorLock) {
-            accumulatedScroll += (rawDy * SCROLL_BASE_SCALE * scrollSensitivity)
+            accumulatedScroll += (-rawDy * SCROLL_BASE_SCALE * scrollSensitivity)
             val stepScroll = accumulatedScroll.toInt()
             accumulatedScroll -= stepScroll
             scrollAmount = stepScroll

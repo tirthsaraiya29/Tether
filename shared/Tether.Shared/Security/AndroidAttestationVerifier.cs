@@ -117,9 +117,13 @@ public sealed record AndroidAttestationPolicy(
     private const string GoogleAttestationStatusUri = "https://android.googleapis.com/attestation/status";
     private static long RevocationRefreshTicks = TimeSpan.FromHours(6).Ticks;
     private static readonly TimeSpan RevocationMaximumAge = TimeSpan.FromHours(24);
+    private static readonly TimeSpan InitialRevocationRefreshWait = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan RevocationRetryCooldown = TimeSpan.FromSeconds(20);
     private static readonly object RevocationCacheGate = new();
     private static (IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) _revocationSnapshot = (null, null);
     private static int _revocationRefreshInProgress;
+    private static System.Threading.Tasks.Task? _revocationRefreshTask;
+    private static long _revocationNextAttemptTicks;
 
     private static bool IsSnapshotFresh((IReadOnlySet<string>? Serials, DateTimeOffset? IssuedAt) snapshot, DateTimeOffset now)
     {
@@ -152,11 +156,33 @@ public sealed record AndroidAttestationPolicy(
             }
         }
 
-        if (!IsSnapshotFresh(current, now) &&
-            Interlocked.CompareExchange(ref _revocationRefreshInProgress, 1, 0) == 0)
+        System.Threading.Tasks.Task? waitTask = null;
+        bool needsRefresh;
+        lock (RevocationCacheGate)
         {
-            // Stale-while-revalidate: never hold a lock or block packet routing on HTTP.
-            _ = System.Threading.Tasks.Task.Run(RefreshRevocationSnapshotAsync);
+            current = _revocationSnapshot;
+            needsRefresh = !IsSnapshotFresh(current, now);
+            long nextAttemptTicks = Interlocked.Read(ref _revocationNextAttemptTicks);
+            if (needsRefresh && now.UtcTicks >= nextAttemptTicks && _revocationRefreshTask == null)
+            {
+                // Stale-while-revalidate for an existing snapshot; when no snapshot exists yet,
+                // the initial pointer waits briefly for the refresh below instead of failing closed
+                // on a cold cache and then hammering the endpoint on every packet.
+                _revocationRefreshTask = RefreshRevocationSnapshotAsync();
+            }
+            if (current.Serials == null && _revocationRefreshTask != null)
+            {
+                waitTask = _revocationRefreshTask;
+            }
+        }
+
+        if (waitTask != null)
+        {
+            try { waitTask.Wait(InitialRevocationRefreshWait); } catch { }
+            lock (RevocationCacheGate)
+            {
+                current = _revocationSnapshot;
+            }
         }
 
         // Only a snapshot within the hard freshness window may authorize attestation.
@@ -168,6 +194,9 @@ public sealed record AndroidAttestationPolicy(
 
     private static async System.Threading.Tasks.Task RefreshRevocationSnapshotAsync()
     {
+        if (Interlocked.CompareExchange(ref _revocationRefreshInProgress, 1, 0) != 0)
+            return;
+        bool succeeded = false;
         try
         {
             string cachePath = GetRevocationCachePath();
@@ -200,6 +229,7 @@ public sealed record AndroidAttestationPolicy(
                 {
                     _revocationSnapshot = (serials, fetchedAt);
                 }
+                succeeded = true;
                 try
                 {
                     WriteRevocationCache(cachePath, json, fetchedAt);
@@ -216,18 +246,40 @@ public sealed record AndroidAttestationPolicy(
         }
         finally
         {
+            lock (RevocationCacheGate)
+            {
+                Interlocked.Exchange(ref _revocationNextAttemptTicks,
+                    succeeded ? 0 : DateTimeOffset.UtcNow.Add(RevocationRetryCooldown).UtcTicks);
+                _revocationRefreshTask = null;
+            }
             Interlocked.Exchange(ref _revocationRefreshInProgress, 0);
         }
     }
 
     private static string GetRevocationCachePath()
     {
+        string? overridePath = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_CACHE_PATH");
+        if (!string.IsNullOrWhiteSpace(overridePath) && Path.IsPathFullyQualified(overridePath))
+            return overridePath;
+
         string root;
         if (OperatingSystem.IsWindows())
         {
             root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             if (string.IsNullOrWhiteSpace(root)) root = AppContext.BaseDirectory;
             return Path.Combine(root, "Tether", "Security", "android-attestation-status.json");
+        }
+
+        if (OperatingSystem.IsLinux() &&
+            string.Equals(Environment.UserName, "root", StringComparison.Ordinal))
+        {
+            // The production daemon runs as root and is sandboxed by ProtectSystem=strict.
+            // Its home directory is not writable; use the packaged state directory that
+            // tether.service explicitly exposes via ReadWritePaths=.
+            string dataRoot = Directory.Exists("/var/lib/tether-dev") && !Directory.Exists("/var/lib/tether")
+                ? "/var/lib/tether-dev"
+                : "/var/lib/tether";
+            return Path.Combine(dataRoot, "security", "android-attestation-status.json");
         }
 
         string? stateHome = Environment.GetEnvironmentVariable("XDG_STATE_HOME");

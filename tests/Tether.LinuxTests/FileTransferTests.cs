@@ -149,22 +149,19 @@ public class FileTransferTests
     }
 
     [Fact]
-    public void DesktopManager_GetDesktopWindows_ReturnsEntireScreenEntry()
+    public void DesktopManager_GetDesktopWindows_DoesNotSynthesizeDesktopEntry()
     {
         var logger = new SerilogTetherLogger();
         var desktopManager = new Tether.LinuxDaemon.Desktop.LinuxDesktopManager(logger);
 
         var windows = desktopManager.GetDesktopWindows();
         Assert.NotNull(windows);
-        Assert.NotEmpty(windows);
 
-        // Entire screen entry (hwnd=0) must be present for full desktop streaming
-        var fullScreen = windows.FirstOrDefault(w => w.Hwnd == 0L);
-        Assert.NotNull(fullScreen);
-        Assert.Equal("Entire Screen / Desktop", fullScreen.Title);
-        // Geometry is 0 when no X11 display can be queried; it must never be invented.
-        Assert.True(fullScreen.Width >= 0);
-        Assert.True(fullScreen.Height >= 0);
+        // Full-desktop capture uses windowId=0 implicitly; synthetic hwnd=0 rows must not
+        // pollute the enumerable window list because Android cannot focus/snap/close them.
+        Assert.DoesNotContain(windows, w => w.Hwnd == 0L);
+        Assert.DoesNotContain(windows, w => w.Title == "Entire Screen / Desktop");
+        Assert.All(windows, w => Assert.True(w.Width >= 0 && w.Height >= 0));
     }
 
     [Fact]

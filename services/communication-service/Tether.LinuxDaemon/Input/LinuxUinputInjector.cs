@@ -30,6 +30,7 @@ public sealed class LinuxUinputInjector : IDisposable
 
     public const byte KeyStateUp = 0x00;
     public const byte KeyStateDown = 0x01;
+    public const byte KeyStateExtended = 0x02;
 
     // Linux input event types
     private const ushort EV_SYN = 0x00;
@@ -45,6 +46,10 @@ public sealed class LinuxUinputInjector : IDisposable
     private const ushort REL_HWHEEL = 0x06;
     private const ushort REL_WHEEL = 0x08;
 
+    // Absolute axes
+    private const ushort ABS_X = 0x00;
+    private const ushort ABS_Y = 0x01;
+
     // Mouse button event codes
     private const ushort BTN_LEFT = 0x110;
     private const ushort BTN_RIGHT = 0x111;
@@ -54,6 +59,8 @@ public sealed class LinuxUinputInjector : IDisposable
     private const ulong UI_SET_EVBIT = 0x40045564;
     private const ulong UI_SET_KEYBIT = 0x40045565;
     private const ulong UI_SET_RELBIT = 0x40045566;
+    private const ulong UI_SET_ABSBIT = 0x40045567;
+    private const ulong UI_ABS_SETUP = 0x401c5504;
     private const ulong UI_DEV_CREATE = 0x5501;
     private const ulong UI_DEV_DESTROY = 0x5502;
     private const ulong UI_DEV_SETUP = 0x405c5503;
@@ -78,6 +85,25 @@ public sealed class LinuxUinputInjector : IDisposable
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
         public string name;
         public uint ff_effects_max;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct InputAbsInfo
+    {
+        public int value;
+        public int minimum;
+        public int maximum;
+        public int fuzz;
+        public int flat;
+        public int resolution;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UinputAbsSetup
+    {
+        public ushort code;
+        public ushort padding;
+        public InputAbsInfo absinfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -109,6 +135,9 @@ public sealed class LinuxUinputInjector : IDisposable
     private static extern int ioctl(int fd, ulong request, ref UinputSetup setup);
 
     [DllImport("libc", SetLastError = true)]
+    private static extern int ioctl(int fd, ulong request, ref UinputAbsSetup setup);
+
+    [DllImport("libc", SetLastError = true)]
     private static extern int ioctl(int fd, ulong request);
 
     [DllImport("libc", SetLastError = true)]
@@ -121,9 +150,6 @@ public sealed class LinuxUinputInjector : IDisposable
     private readonly HashSet<ushort> _heldButtons = new();
     private readonly HashSet<ushort> _heldKeys = new();
     private readonly object _heldLock = new();
-    private ushort _lastAbsX;
-    private ushort _lastAbsY;
-    private bool _hasAbsPosition;
 
     private readonly object _queueLock = new();
     private readonly Queue<byte[]> _inputQueue = new();
@@ -169,7 +195,8 @@ public sealed class LinuxUinputInjector : IDisposable
             // Enable event types
             if (ioctl(_fd, UI_SET_EVBIT, EV_SYN) < 0 ||
                 ioctl(_fd, UI_SET_EVBIT, EV_KEY) < 0 ||
-                ioctl(_fd, UI_SET_EVBIT, EV_REL) < 0)
+                ioctl(_fd, UI_SET_EVBIT, EV_REL) < 0 ||
+                ioctl(_fd, UI_SET_EVBIT, EV_ABS) < 0)
             {
                 _logger.Warning($"LinuxUinputInjector: Failed enabling uinput event types (errno={Marshal.GetLastWin32Error()}).");
             }
@@ -179,6 +206,21 @@ public sealed class LinuxUinputInjector : IDisposable
             {
                 if (ioctl(_fd, UI_SET_RELBIT, rel) < 0)
                     _logger.Warning($"LinuxUinputInjector: UI_SET_RELBIT({rel}) failed (errno={Marshal.GetLastWin32Error()}).");
+            }
+
+            // Enable absolute pointer axes so normalized remote-desktop coordinates map
+            // directly onto the compositor surface without resolution guesses or drift.
+            foreach (ushort abs in new[] { ABS_X, ABS_Y })
+            {
+                if (ioctl(_fd, UI_SET_ABSBIT, abs) < 0)
+                    _logger.Warning($"LinuxUinputInjector: UI_SET_ABSBIT({abs}) failed (errno={Marshal.GetLastWin32Error()}).");
+                var absSetup = new UinputAbsSetup
+                {
+                    code = abs,
+                    absinfo = new InputAbsInfo { minimum = 0, maximum = 65535 }
+                };
+                if (ioctl(_fd, UI_ABS_SETUP, ref absSetup) < 0)
+                    _logger.Warning($"LinuxUinputInjector: UI_ABS_SETUP({abs}) failed (errno={Marshal.GetLastWin32Error()}).");
             }
 
             // Enable mouse buttons
@@ -397,23 +439,11 @@ public sealed class LinuxUinputInjector : IDisposable
 
     public void HandleAbsoluteMove(ushort nx, ushort ny)
     {
-        // Emulate absolute pointer updates as relative deltas against a virtual 1920x1080 surface.
-        const double width = 1920.0;
-        const double height = 1080.0;
-        if (!_hasAbsPosition)
-        {
-            _lastAbsX = nx;
-            _lastAbsY = ny;
-            _hasAbsPosition = true;
-            EmitSyn();
-            return;
-        }
-        int dx = (int)Math.Round(((double)nx - _lastAbsX) / 65535.0 * width);
-        int dy = (int)Math.Round(((double)ny - _lastAbsY) / 65535.0 * height);
-        _lastAbsX = nx;
-        _lastAbsY = ny;
-        if (dx != 0) EmitEvent(EV_REL, REL_X, dx);
-        if (dy != 0) EmitEvent(EV_REL, REL_Y, dy);
+        // Report absolute coordinates (0..65535) through the uinput ABS axes. This maps
+        // onto the real compositor resolution, never drops the first tap, and cannot
+        // accumulate relative drift after trackpad movement.
+        EmitEvent(EV_ABS, ABS_X, nx);
+        EmitEvent(EV_ABS, ABS_Y, ny);
         EmitSyn();
     }
 
@@ -441,9 +471,10 @@ public sealed class LinuxUinputInjector : IDisposable
     public void HandleScroll(short scrollDelta)
     {
         if (scrollDelta == 0) return;
-        // In Linux uinput REL_WHEEL, 1 is 1 notch up, -1 is 1 notch down
-        int notches = scrollDelta / 120;
-        if (notches == 0) notches = scrollDelta > 0 ? 1 : -1;
+        // Wire scroll units follow Windows WHEEL_DELTA (120 units per notch).
+        // Linux uinput REL_WHEEL uses whole notches: positive is up, negative is down.
+        int notches = (int)Math.Round(scrollDelta / 120.0, MidpointRounding.AwayFromZero);
+        if (notches == 0) notches = Math.Sign(scrollDelta);
 
         EmitEvent(EV_REL, REL_WHEEL, notches);
         EmitSyn();
@@ -454,7 +485,8 @@ public sealed class LinuxUinputInjector : IDisposable
         ushort key = MapVkToLinuxKey(vkCode);
         if (key == 0) return;
 
-        bool isDown = flags == KeyStateDown;
+        // Android sends KEY_STATE_DOWN (0x01) or KEY_STATE_EXTENDED (0x02) for key-down.
+        bool isDown = (flags & (KeyStateDown | KeyStateExtended)) != 0;
         lock (_heldLock)
         {
             if (isDown) _heldKeys.Add(key);
@@ -465,12 +497,58 @@ public sealed class LinuxUinputInjector : IDisposable
         EmitSyn();
     }
 
+    private bool IsKeyHeld(ushort key)
+    {
+        lock (_heldLock)
+        {
+            return _heldKeys.Contains(key);
+        }
+    }
+
+    private void EmitKeyTap(ushort key)
+    {
+        EmitEvent(EV_KEY, key, 1);
+        EmitSyn();
+        EmitEvent(EV_KEY, key, 0);
+        EmitSyn();
+    }
+
     public void HandleUnicodeChar(char ch)
     {
         var (key, shift) = MapCharToLinuxKey(ch);
-        if (key == 0) return;
+        if (key == 0)
+        {
+            // Linux GTK/IBus-style Unicode entry: Ctrl+Shift+U <hex code point> Enter.
+            if (ch >= 0x80 && !char.IsSurrogate(ch))
+            {
+                // Emit the chord while respecting currently held modifiers.
+                bool ctrlHeld = IsKeyHeld(29);
+                bool shiftHeld = IsKeyHeld(42);
+                if (!ctrlHeld) EmitEvent(EV_KEY, 29, 1);
+                if (!shiftHeld) EmitEvent(EV_KEY, 42, 1);
+                if (!ctrlHeld || !shiftHeld) EmitSyn();
+                EmitEvent(EV_KEY, 22, 1); // KEY_U
+                EmitSyn();
+                EmitEvent(EV_KEY, 22, 0);
+                EmitSyn();
+                if (!shiftHeld) { EmitEvent(EV_KEY, 42, 0); EmitSyn(); }
+                if (!ctrlHeld) { EmitEvent(EV_KEY, 29, 0); EmitSyn(); }
 
-        if (shift)
+                string hex = ((int)ch).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+                foreach (char digit in hex)
+                {
+                    var (dKey, _) = MapCharToLinuxKey(digit);
+                    if (dKey != 0) EmitKeyTap(dKey);
+                }
+                EmitKeyTap(28); // KEY_ENTER commits the Unicode sequence.
+            }
+            return;
+        }
+
+        bool shiftHeldAlready = IsKeyHeld(42);
+        bool pressShift = shift && !shiftHeldAlready;
+
+        if (pressShift)
         {
             EmitEvent(EV_KEY, 42, 1); // KEY_LEFTSHIFT down
             EmitSyn();
@@ -482,7 +560,7 @@ public sealed class LinuxUinputInjector : IDisposable
         EmitEvent(EV_KEY, key, 0); // Key up
         EmitSyn();
 
-        if (shift)
+        if (pressShift)
         {
             EmitEvent(EV_KEY, 42, 0); // KEY_LEFTSHIFT up
             EmitSyn();

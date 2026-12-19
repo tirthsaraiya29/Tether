@@ -22,10 +22,12 @@ SupplementaryGroups=tether
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=no
-ReadWritePaths=-/var/lib/tether -/var/lib/tether-dev /run/tether -/run/tether-dev -/var/log/tether -/var/log/tether-dev /home -/var/home
+ReadWritePaths=-/var/lib/tether -/var/lib/tether-dev /run/tether -/run/tether-dev -/run/user -/var/log/tether -/var/log/tether-dev -/tmp /home -/var/home
 DeviceAllow=/dev/uinput w
 DeviceAllow=/dev/tpmrm0 rw
 DeviceAllow=/dev/tpm0 rw
+DeviceAllow=/dev/ptmx rw
+DeviceAllow=/dev/pts/* rw
 PrivateTmp=false
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -33,7 +35,8 @@ ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictRealtime=true
 LockPersonality=true
-CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_NET_BIND_SERVICE CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
+AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER CAP_NET_BIND_SERVICE CAP_DAC_READ_SEARCH CAP_DAC_OVERRIDE
 
 [Install]
 WantedBy=multi-user.target

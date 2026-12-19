@@ -43,7 +43,7 @@ fun NotificationSyncScreen(
     val context = LocalContext.current
     val service = TetherLanService.instance
 
-    val prefs = remember { context.getSharedPreferences("tether_notif_prefs", Context.MODE_PRIVATE) }
+    val prefs = remember { context.getSharedPreferences("tether_secure_prefs", Context.MODE_PRIVATE) }
     var mirrorPhoneToPc by remember { mutableStateOf(prefs.getBoolean("mirror_phone_to_pc", true)) }
 
     var notifications by remember { mutableStateOf<List<SyncedNotification>>(emptyList()) }

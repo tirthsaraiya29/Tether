@@ -16,6 +16,8 @@ object LaptopStateCache {
     private const val KEY_HARDWARE_SPECS = "cache_hardware_specs"
     private const val KEY_POWER_PLANS = "cache_power_plans"
     private const val KEY_SERVICES = "cache_services"
+    private const val KEY_PRINTERS = "cache_printers"
+    private const val KEY_USB_DEVICES = "cache_usb_devices"
     private const val KEY_UPDATES = "cache_updates"
     private const val KEY_AUDIO_DEVICES = "cache_audio_devices"
     private const val KEY_AUDIO_SESSIONS = "cache_audio_sessions"
@@ -339,6 +341,99 @@ object LaptopStateCache {
         }
     }
 
+    fun savePrinters(context: Context, rawJson: String) {
+        try {
+            val arr = JSONArray(rawJson)
+            val list = mutableListOf<PrinterItem>()
+            for (i in 0 until arr.length()) {
+                val p = arr.getJSONObject(i)
+                list.add(PrinterItem(
+                    name = p.optString("name", p.optString("Name", "")),
+                    port = p.optString("port", p.optString("portName", p.optString("PortName", ""))),
+                    status = p.optString("status", p.optString("Status", "Ready")),
+                    jobsCount = p.optInt("jobsCount", p.optInt("JobsCount", 0))
+                ))
+            }
+            savePrinters(context, list)
+        } catch (_: Exception) {}
+    }
+
+    fun savePrinters(context: Context, printers: List<PrinterItem>) {
+        val arr = JSONArray()
+        printers.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("name", p.name)
+                put("port", p.port)
+                put("status", p.status)
+                put("jobsCount", p.jobsCount)
+            })
+        }
+        prefs(context).edit { putString(KEY_PRINTERS, arr.toString()) }
+    }
+
+    fun getPrinters(context: Context): List<PrinterItem> {
+        val raw = prefs(context).getString(KEY_PRINTERS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<PrinterItem>()
+            for (i in 0 until arr.length()) {
+                val p = arr.getJSONObject(i)
+                list.add(PrinterItem(
+                    name = p.optString("name", ""),
+                    port = p.optString("port", ""),
+                    status = p.optString("status", "Ready"),
+                    jobsCount = p.optInt("jobsCount", 0)
+                ))
+            }
+            list
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun saveUsbDevices(context: Context, rawJson: String) {
+        try {
+            val arr = JSONArray(rawJson)
+            val list = mutableListOf<UsbItem>()
+            for (i in 0 until arr.length()) {
+                val u = arr.getJSONObject(i)
+                list.add(UsbItem(
+                    id = u.optString("id", u.optString("deviceId", u.optString("DeviceId", ""))),
+                    name = u.optString("name", u.optString("Name", "")),
+                    status = u.optString("status", u.optString("Status", "OK"))
+                ))
+            }
+            saveUsbDevices(context, list)
+        } catch (_: Exception) {}
+    }
+
+    fun saveUsbDevices(context: Context, devices: List<UsbItem>) {
+        val arr = JSONArray()
+        devices.forEach { u ->
+            arr.put(JSONObject().apply {
+                put("id", u.id)
+                put("name", u.name)
+                put("status", u.status)
+            })
+        }
+        prefs(context).edit { putString(KEY_USB_DEVICES, arr.toString()) }
+    }
+
+    fun getUsbDevices(context: Context): List<UsbItem> {
+        val raw = prefs(context).getString(KEY_USB_DEVICES, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<UsbItem>()
+            for (i in 0 until arr.length()) {
+                val u = arr.getJSONObject(i)
+                list.add(UsbItem(
+                    id = u.optString("id", ""),
+                    name = u.optString("name", ""),
+                    status = u.optString("status", "OK")
+                ))
+            }
+            list
+        } catch (_: Exception) { emptyList() }
+    }
+
     fun saveUpdates(context: Context, u: WindowsUpdateState) {
         val json = JSONObject().apply {
             put("pendingCount", u.pendingCount)
@@ -409,6 +504,7 @@ object LaptopStateCache {
         sessions.forEach { s ->
             arr.put(JSONObject().apply {
                 put("pid", s.pid)
+                put("id", s.id)
                 put("processName", s.processName)
                 put("volumePercent", s.volumePercent)
                 put("isMuted", s.isMuted)
@@ -428,7 +524,8 @@ object LaptopStateCache {
                     pid = o.optInt("pid", 0),
                     processName = o.optString("processName", "Application"),
                     volumePercent = o.optInt("volumePercent", 50),
-                    isMuted = o.optBoolean("isMuted", false)
+                    isMuted = o.optBoolean("isMuted", false),
+                    id = o.optString("id", "")
                 ))
             }
             list
@@ -475,8 +572,11 @@ object LaptopStateCache {
                 put("title", w.title)
                 put("processName", w.processName)
                 put("processId", w.processId)
+                put("pid", w.processId)
                 put("width", w.width)
                 put("height", w.height)
+                put("isMinimized", w.isMinimized)
+                put("isMaximized", w.isMaximized)
                 put("iconRef", storeIcon(context, w.iconB64, "window:${w.processName}:${w.title}"))
             })
         }
@@ -494,11 +594,13 @@ object LaptopStateCache {
                     hwnd = o.optLong("hwnd", 0L),
                     title = o.optString("title", ""),
                     processName = o.optString("processName", ""),
-                    processId = o.optInt("processId", 0),
+                    processId = o.optInt("pid", o.optInt("processId", 0)),
                     width = o.optInt("width", 0),
                     height = o.optInt("height", 0),
                     iconB64 = o.optString("iconB64", "").ifEmpty { null }
-                        ?: loadIcon(context, o.optString("iconRef", ""))
+                        ?: loadIcon(context, o.optString("iconRef", "")),
+                    isMinimized = o.optBoolean("isMinimized", false),
+                    isMaximized = o.optBoolean("isMaximized", false)
                 ))
             }
             list
@@ -660,14 +762,18 @@ object LaptopStateCache {
             val list = mutableListOf<DesktopWindow>()
             for (i in 0 until arr.length()) {
                 val w = arr.getJSONObject(i)
+                val hwnd = w.optLong("hwnd", w.optLong("id", 0L))
+                if (hwnd <= 0L) continue
                 list.add(DesktopWindow(
-                    hwnd = w.optLong("hwnd", 0L),
+                    hwnd = hwnd,
                     title = w.optString("title", ""),
-                    processName = w.optString("processName", ""),
-                    processId = w.optInt("processId", 0),
+                    processName = w.optString("processName", w.optString("ProcessName", "")),
+                    processId = w.optInt("pid", w.optInt("processId", 0)),
                     width = w.optInt("width", 0),
                     height = w.optInt("height", 0),
-                    iconB64 = w.optString("iconB64", "").ifEmpty { null }
+                    iconB64 = w.optString("iconB64", "").ifEmpty { null },
+                    isMinimized = w.optBoolean("isMinimized", false),
+                    isMaximized = w.optBoolean("isMaximized", false)
                 ))
             }
             saveWindows(context, list)

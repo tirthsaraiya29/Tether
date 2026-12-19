@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -75,31 +76,56 @@ public sealed class LinuxDesktopManager
             _logger.Warning($"LinuxDesktopManager: desktop geometry query failed: {ex.Message}");
         }
 
+        // XWayland admits xrandr queries too and reports the real virtual desktop size.
+        try
+        {
+            var psi = PlatformDetection.CreateSessionProcessInfo("xrandr", new[] { "--current" }, redirectOutput: true);
+            using var p = Process.Start(psi);
+            if (p != null)
+            {
+                var outputTask = p.StandardOutput.ReadToEndAsync();
+                _ = p.StandardError.ReadToEndAsync();
+                bool exited = p.WaitForExit(1000);
+                if (!exited)
+                {
+                    try { p.Kill(true); } catch { }
+                    try { p.WaitForExit(500); } catch { }
+                }
+                else if (p.ExitCode == 0)
+                {
+                    string output = outputTask.GetAwaiter().GetResult();
+                    var match = Regex.Match(output, @"current\s+(\d+)\s*x\s*(\d+)");
+                    if (match.Success &&
+                        int.TryParse(match.Groups[1].Value, out int w) &&
+                        int.TryParse(match.Groups[2].Value, out int h))
+                    {
+                        return (Math.Max(1, w), Math.Max(1, h));
+                    }
+                }
+            }
+        }
+        catch { }
+
         return (0, 0);
     }
 
     public IReadOnlyList<DesktopWindowInfo> GetDesktopWindows()
     {
-        var (desktopW, desktopH) = GetDesktopGeometry();
-        var windows = new List<DesktopWindowInfo>
-        {
-            new()
-            {
-                Hwnd = 0L,
-                Title = "Entire Screen / Desktop",
-                ProcessName = "desktop",
-                ProcessId = 0,
-                X = 0,
-                Y = 0,
-                Width = desktopW,
-                Height = desktopH
-            }
-        };
+        var session = PlatformDetection.GetActiveSessionInfo();
+        var windows = new List<DesktopWindowInfo>();
 
-        // Query real X11 / XWayland windows via wmctrl, as the desktop user.
+        // Native Wayland deliberately has no global window enumeration; XWayland's DISPLAY
+        // must not make us advertise or enumerate partial/stale windows.
+        if (session.DisplayServer != DisplayServer.X11)
+        {
+            _logger.Info($"LinuxDesktopManager: window enumeration is unsupported on {session.DisplayServer}.");
+            return windows;
+        }
+
+        // Query real X11 windows via wmctrl, as the desktop user.
         try
         {
-            var psi = PlatformDetection.CreateSessionProcessInfo("wmctrl", new[] { "-l", "-p", "-G" }, redirectOutput: true);
+            var psi = PlatformDetection.CreateSessionProcessInfo("wmctrl", new[] { "-l", "-p", "-G" }, session, redirectOutput: true);
             using var p = Process.Start(psi);
             if (p != null)
             {
@@ -407,6 +433,140 @@ public sealed class LinuxDesktopManager
         }
     }
 
+    private static string? ResolveTrustedGdbus()
+    {
+        foreach (var path in new[] { "/usr/bin/gdbus", "/bin/gdbus" })
+        {
+            if (IsTrustedSystemBinary(path)) return path;
+        }
+        return null;
+    }
+
+    private static string? ResolveTrustedPython()
+    {
+        foreach (var path in new[] { "/usr/bin/python3", "/bin/python3" })
+        {
+            if (IsTrustedSystemBinary(path)) return path;
+        }
+        return null;
+    }
+
+    private const string PortalScreenshotScript = """
+        import sys, os, shutil, gi
+        from gi.repository import Gio, GLib
+
+        out = sys.argv[1]
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        loop = GLib.MainLoop()
+        state = {}
+
+        bus_id = bus.get_unique_name().lstrip(':').replace('.', '_')
+        token = 'tether_' + os.urandom(8).hex()
+        request_path = '/org/freedesktop/portal/desktop/request/' + bus_id + '/' + token
+
+        def on_response(connection, sender, path, interface, signal, params):
+            code, results = params.unpack()
+            state['code'] = code
+            state['uri'] = results.get('uri')
+            loop.quit()
+
+        def on_call(connection, result, *args):
+            try:
+                connection.call_finish(result)
+            except Exception as exc:
+                state['error'] = str(exc)
+                loop.quit()
+
+        bus.signal_subscribe(
+            'org.freedesktop.portal.Desktop',
+            'org.freedesktop.portal.Request',
+            'Response',
+            request_path,
+            None,
+            Gio.DBusSignalFlags.NONE,
+            on_response,
+        )
+        params = GLib.Variant('(sa{sv})', ('', {
+            'handle_token': GLib.Variant('s', token),
+            'interactive': GLib.Variant('b', False),
+        }))
+        bus.call(
+            'org.freedesktop.portal.Desktop',
+            '/org/freedesktop/portal/desktop',
+            'org.freedesktop.portal.Screenshot',
+            'Screenshot',
+            params,
+            None,
+            Gio.DBusCallFlags.NONE,
+            10000,
+            None,
+            on_call,
+        )
+        GLib.timeout_add_seconds(9, lambda: (loop.quit(), False)[1])
+        loop.run()
+
+        if state.get('code') != 0 or not state.get('uri'):
+            sys.exit(1)
+        path = GLib.filename_from_uri(state['uri'])[0]
+        shutil.copyfile(path, out)
+        os.chmod(out, 0o600)
+        try:
+            os.unlink(path)
+        except Exception:
+            pass
+        """;
+
+    private static long _gnomeShellUnavailableUntilUtcTicks;
+
+    private static async Task<bool> CaptureGnomeShellScreenshotAsync(
+        LinuxSessionInfo session,
+        string pngPath,
+        CancellationToken ct)
+    {
+        string? gdbus = ResolveTrustedGdbus();
+        if (gdbus == null) return false;
+        return await RunSessionToolAsync(
+            gdbus,
+            new[]
+            {
+                "call", "--session",
+                "--dest", "org.gnome.Shell.Screenshot",
+                "--object-path", "/org/gnome/Shell/Screenshot",
+                "--method", "org.gnome.Shell.Screenshot.Screenshot",
+                "false", "false", pngPath
+            },
+            session,
+            TimeSpan.FromSeconds(5),
+            ct);
+    }
+
+    private static async Task<bool> CapturePortalScreenshotAsync(
+        LinuxSessionInfo session,
+        string pngPath,
+        CancellationToken ct)
+    {
+        string? python = ResolveTrustedPython();
+        if (python == null) return false;
+        try
+        {
+            bool ok = await RunSessionToolAsync(
+                python,
+                new[] { "-c", PortalScreenshotScript, pngPath },
+                session,
+                TimeSpan.FromSeconds(10),
+                ct);
+            return ok && File.Exists(pngPath) && new FileInfo(pngPath).Length is > 8 and <= 32 * 1024 * 1024;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Capture through the active desktop user's compositor-facing tool. This avoids
     /// XWayland-only frames and never attempts privileged KMS/root framebuffer capture.
@@ -468,8 +628,55 @@ public sealed class LinuxDesktopManager
             };
 
             bool captured = false;
+
+            // GNOME Shell's session D-Bus screenshot API is available on some releases;
+            // remember a denial briefly so a stream does not retry it every frame.
+            if (session.DesktopEnvironment == DesktopEnvironment.Gnome &&
+                DateTime.UtcNow.Ticks >= Interlocked.Read(ref _gnomeShellUnavailableUntilUtcTicks))
+            {
+                try
+                {
+                    if (File.Exists(pngPath)) File.WriteAllBytes(pngPath, Array.Empty<byte>());
+                    if (await CaptureGnomeShellScreenshotAsync(session, pngPath, ct) &&
+                        File.Exists(pngPath) && new FileInfo(pngPath).Length is > 8 and <= 32 * 1024 * 1024)
+                    {
+                        captured = true;
+                    }
+                    else if (!ct.IsCancellationRequested)
+                    {
+                        Interlocked.Exchange(ref _gnomeShellUnavailableUntilUtcTicks,
+                            DateTime.UtcNow.AddMinutes(5).Ticks);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.Exchange(ref _gnomeShellUnavailableUntilUtcTicks,
+                        DateTime.UtcNow.AddMinutes(5).Ticks);
+                    _logger.Debug($"LinuxDesktopManager: GNOME Shell screenshot unavailable: {ex.Message}");
+                }
+            }
+
+            // Fall back to the standard xdg-desktop-portal Screenshot API.
+            if (!captured)
+            {
+                try
+                {
+                    if (File.Exists(pngPath)) File.WriteAllBytes(pngPath, Array.Empty<byte>());
+                    if (await CapturePortalScreenshotAsync(session, pngPath, ct) &&
+                        File.Exists(pngPath) && new FileInfo(pngPath).Length is > 8 and <= 32 * 1024 * 1024)
+                    {
+                        captured = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Debug($"LinuxDesktopManager: xdg-desktop-portal screenshot unavailable: {ex.Message}");
+                }
+            }
+
             foreach (var candidate in candidates)
             {
+                if (captured) break;
                 ct.ThrowIfCancellationRequested();
                 if (!IsTrustedSystemBinary(candidate.Item1)) continue;
                 try
@@ -525,7 +732,7 @@ public sealed class LinuxDesktopManager
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            throw;
+            return Array.Empty<byte>();
         }
         catch (Exception ex)
         {
@@ -641,7 +848,7 @@ public sealed class LinuxDesktopManager
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            throw;
+            return Array.Empty<byte>();
         }
         catch (Exception ex)
         {

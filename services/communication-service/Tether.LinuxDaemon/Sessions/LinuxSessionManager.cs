@@ -16,6 +16,7 @@ public sealed class LinuxSessionManager
     private readonly object _registrationLock = new();
 
     public Action<LinuxSession>? OnSessionRemoved { get; set; }
+    public event Action<LinuxSession>? SessionEnded;
 
     public LinuxSessionManager(ITetherLogger logger)
     {
@@ -53,6 +54,7 @@ public sealed class LinuxSessionManager
         if (_activeSessions.TryRemove(sessionId, out var session))
         {
             _logger.Info($"Unregistered session {sessionId}. Total active={_activeSessions.Count}");
+            try { SessionEnded?.Invoke(session); } catch { }
             try { OnSessionRemoved?.Invoke(session); } catch { }
         }
     }

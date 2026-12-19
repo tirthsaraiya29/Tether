@@ -982,18 +982,43 @@ public sealed class LinuxAdminManager
             .Where(l => l.Length > 0)
             .ToList();
 
-    private static List<string> ParseDnfCheckUpdate(string output) =>
-        output.Split('\n')
-            .Select(l => l.Trim())
-            .Where(l => l.Length > 2 && !l.StartsWith("Last metadata", StringComparison.OrdinalIgnoreCase) &&
-                        !l.StartsWith("Security:", StringComparison.OrdinalIgnoreCase) && !l.StartsWith("Obsoleting", StringComparison.OrdinalIgnoreCase))
-            .Where(l => l.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).Length >= 2)
-            .Select(l =>
-            {
-                var parts = l.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                return $"{parts[0]} ({parts[1]})";
-            })
-            .ToList();
+    private static List<string> ParseDnfCheckUpdate(string output)
+    {
+        var results = new List<string>();
+        foreach (string rawLine in output.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length < 3) continue;
+
+            string lower = line.ToLowerInvariant();
+            if (lower.StartsWith("last metadata", StringComparison.Ordinal) ||
+                lower.StartsWith("security:", StringComparison.Ordinal) ||
+                lower.StartsWith("obsoleting", StringComparison.Ordinal) ||
+                lower.StartsWith("updating and loading repositories", StringComparison.Ordinal) ||
+                lower.StartsWith("repositories loaded", StringComparison.Ordinal) ||
+                lower.StartsWith("loading repositories", StringComparison.Ordinal) ||
+                lower.StartsWith("updating metadata", StringComparison.Ordinal) ||
+                lower.StartsWith("loaded plugins", StringComparison.Ordinal) ||
+                lower.StartsWith("excluding", StringComparison.Ordinal) ||
+                lower.StartsWith("there are", StringComparison.Ordinal) ||
+                lower.StartsWith("warning", StringComparison.Ordinal) ||
+                lower.StartsWith("error", StringComparison.Ordinal))
+                continue;
+
+            // Skip dnf5 header/separator rows and any line without a package, version and repo.
+            if (line.All(c => c is '-' or '=' or ' ' or '\t' or '.' or '+' or '|')) continue;
+            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 3) continue;
+            if (parts[0].Equals("Package", StringComparison.OrdinalIgnoreCase) ||
+                parts[0].Equals("Name", StringComparison.OrdinalIgnoreCase) ||
+                parts[0].Equals("Arch", StringComparison.OrdinalIgnoreCase) ||
+                parts[0].Equals("Obsoleting", StringComparison.OrdinalIgnoreCase) ||
+                parts[0].Equals("Security:", StringComparison.OrdinalIgnoreCase))
+                continue;
+            results.Add($"{parts[0]} ({parts[1]})");
+        }
+        return results;
+    }
 
     private static List<string> ParsePacmanUpdates(string output) =>
         output.Split('\n')
@@ -1038,7 +1063,8 @@ public sealed class LinuxAdminManager
         if (ExecutableExists("dnf"))
         {
             // dnf exits 100 when updates are pending, 0 when up to date.
-            var (exit, output) = RunCapture("dnf", "-q check-update", 20000);
+            // dnf5 metadata refresh can take longer than 20s on a cold cache.
+            var (exit, output) = RunCapture("dnf", "-q check-update", 60000);
             if (exit == 0 || exit == 100)
             {
                 var titles = exit == 100 ? ParseDnfCheckUpdate(output) : new List<string>();

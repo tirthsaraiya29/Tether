@@ -951,8 +951,10 @@ public sealed class LinuxPairingManager
                         psiNotify.ArgumentList.Add("env");
                         psiNotify.ArgumentList.Add($"XDG_RUNTIME_DIR={runtimeDir}");
                         psiNotify.ArgumentList.Add($"DBUS_SESSION_BUS_ADDRESS={busAddr}");
-                        psiNotify.ArgumentList.Add($"DISPLAY={display}");
-                        psiNotify.ArgumentList.Add($"WAYLAND_DISPLAY={waylandDisplay}");
+                        if (!string.IsNullOrWhiteSpace(display))
+                            psiNotify.ArgumentList.Add($"DISPLAY={display}");
+                        if (!string.IsNullOrWhiteSpace(waylandDisplay))
+                            psiNotify.ArgumentList.Add($"WAYLAND_DISPLAY={waylandDisplay}");
                         psiNotify.ArgumentList.Add($"HOME={userHome}");
                         psiNotify.ArgumentList.Add("notify-send");
                         psiNotify.ArgumentList.Add("--app-name=Tether");
@@ -1016,13 +1018,16 @@ public sealed class LinuxPairingManager
                             psiGui.ArgumentList.Add("NO_AT_BRIDGE=1");
                             psiGui.ArgumentList.Add($"XDG_RUNTIME_DIR={runtimeDir}");
                             psiGui.ArgumentList.Add($"DBUS_SESSION_BUS_ADDRESS={busAddr}");
-                            psiGui.ArgumentList.Add($"DISPLAY={display}");
-                            psiGui.ArgumentList.Add($"WAYLAND_DISPLAY={waylandDisplay}");
+                            if (!string.IsNullOrWhiteSpace(display))
+                                psiGui.ArgumentList.Add($"DISPLAY={display}");
+                            if (!string.IsNullOrWhiteSpace(waylandDisplay))
+                                psiGui.ArgumentList.Add($"WAYLAND_DISPLAY={waylandDisplay}");
                             psiGui.ArgumentList.Add($"HOME={userHome}");
                             psiGui.ArgumentList.Add("zenity");
                         }
 
                         psiGui.ArgumentList.Add("--text-info");
+                        psiGui.ArgumentList.Add("--modal");
                         psiGui.ArgumentList.Add("--title=Tether Pairing Request");
                         psiGui.ArgumentList.Add("--width=520");
                         psiGui.ArgumentList.Add("--height=360");
@@ -1083,8 +1088,10 @@ public sealed class LinuxPairingManager
                     {
                         psiGui.EnvironmentVariables["XDG_RUNTIME_DIR"] = runtimeDir;
                         psiGui.EnvironmentVariables["DBUS_SESSION_BUS_ADDRESS"] = busAddr;
-                        psiGui.EnvironmentVariables["DISPLAY"] = display;
-                        psiGui.EnvironmentVariables["WAYLAND_DISPLAY"] = waylandDisplay;
+                        if (!string.IsNullOrWhiteSpace(display))
+                            psiGui.EnvironmentVariables["DISPLAY"] = display;
+                        if (!string.IsNullOrWhiteSpace(waylandDisplay))
+                            psiGui.EnvironmentVariables["WAYLAND_DISPLAY"] = waylandDisplay;
                         psiGui.EnvironmentVariables["HOME"] = userHome;
                         if (useZenity)
                         {

@@ -61,14 +61,17 @@ data class DesktopWindow(
     val processId: Int = 0,
     val width: Int = 0,
     val height: Int = 0,
-    val iconB64: String? = null
+    val iconB64: String? = null,
+    val isMinimized: Boolean = false,
+    val isMaximized: Boolean = false
 )
 
 data class AppAudioSessionItem(
     val pid: Int = 0,
     val processName: String = "",
     val volumePercent: Int = 50,
-    val isMuted: Boolean = false
+    val isMuted: Boolean = false,
+    val id: String = ""
 )
 
 data class AudioDeviceItem(

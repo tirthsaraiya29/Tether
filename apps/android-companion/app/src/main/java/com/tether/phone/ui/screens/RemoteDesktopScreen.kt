@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -39,13 +40,38 @@ import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import java.io.BufferedInputStream
 import java.security.MessageDigest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+
+private fun mapDesktopPoint(
+    offset: Offset,
+    box: IntSize,
+    bitmap: android.graphics.Bitmap?
+): Pair<Int, Int>? {
+    if (box.width <= 0 || box.height <= 0) return null
+    if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+        val scale = minOf(box.width.toFloat() / bitmap.width, box.height.toFloat() / bitmap.height)
+        val displayedW = bitmap.width * scale
+        val displayedH = bitmap.height * scale
+        val offsetX = (box.width - displayedW) / 2f
+        val offsetY = (box.height - displayedH) / 2f
+        val nx = ((offset.x - offsetX) / displayedW).coerceIn(0f, 1f)
+        val ny = ((offset.y - offsetY) / displayedH).coerceIn(0f, 1f)
+        return Pair((nx * 65535f).roundToInt().coerceIn(0, 65535), (ny * 65535f).roundToInt().coerceIn(0, 65535))
+    }
+    val nx = (offset.x / box.width.toFloat()).coerceIn(0f, 1f)
+    val ny = (offset.y / box.height.toFloat()).coerceIn(0f, 1f)
+    return Pair((nx * 65535f).roundToInt().coerceIn(0, 65535), (ny * 65535f).roundToInt().coerceIn(0, 65535))
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,7 +93,7 @@ fun RemoteDesktopScreen(
     var isStreaming by remember { mutableStateOf(true) }
     var streamError by remember { mutableStateOf<String?>(null) }
     var streamSessionKey by remember { mutableIntStateOf(0) }
-    var targetFps by remember { mutableIntStateOf(30) }
+    var targetFps by remember { mutableIntStateOf(if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) 5 else 30) }
     var targetQuality by remember { mutableIntStateOf(65) }
 
     var showWindowDialog by remember { mutableStateOf(false) }
@@ -218,12 +244,20 @@ fun RemoteDesktopScreen(
         }
     }
 
-    fun sendClick(buttonId: Byte) {
+    val clickMutex = remember { Mutex() }
+
+    fun sendClick(buttonId: Byte, clickCount: Int = 1) {
         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        val down = InputEvent.ButtonState(buttonId, BUTTON_STATE_DOWN).toBinaryFrame()
-        val up = InputEvent.ButtonState(buttonId, BUTTON_STATE_UP).toBinaryFrame()
-        service?.sendInputFrame(down)
-        service?.sendInputFrame(up)
+        coroutineScope.launch {
+            clickMutex.withLock {
+                repeat(clickCount.coerceAtLeast(1)) {
+                    service?.sendInputFrame(InputEvent.ButtonState(buttonId, BUTTON_STATE_DOWN).toBinaryFrame())
+                    delay(35L)
+                    service?.sendInputFrame(InputEvent.ButtonState(buttonId, BUTTON_STATE_UP).toBinaryFrame())
+                    if (clickCount > 1) delay(35L)
+                }
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -254,26 +288,19 @@ fun RemoteDesktopScreen(
                             .pointerInput(Unit) {
                                 detectTapGestures(
                                     onTap = { offset ->
-                                        if (imageBoxSize.width > 0 && imageBoxSize.height > 0) {
-                                            val normX = ((offset.x / imageBoxSize.width.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
-                                            val normY = ((offset.y / imageBoxSize.height.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
+                                        mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (normX, normY) ->
                                             service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
                                             sendClick(MOUSE_BUTTON_LEFT)
                                         }
                                     },
                                     onDoubleTap = { offset ->
-                                        if (imageBoxSize.width > 0 && imageBoxSize.height > 0) {
-                                            val normX = ((offset.x / imageBoxSize.width.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
-                                            val normY = ((offset.y / imageBoxSize.height.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
+                                        mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (normX, normY) ->
                                             service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
-                                            sendClick(MOUSE_BUTTON_LEFT)
-                                            sendClick(MOUSE_BUTTON_LEFT)
+                                            sendClick(MOUSE_BUTTON_LEFT, 2)
                                         }
                                     },
                                     onLongPress = { offset ->
-                                        if (imageBoxSize.width > 0 && imageBoxSize.height > 0) {
-                                            val normX = ((offset.x / imageBoxSize.width.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
-                                            val normY = ((offset.y / imageBoxSize.height.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
+                                        mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (normX, normY) ->
                                             service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
                                             sendClick(MOUSE_BUTTON_RIGHT)
                                         }
@@ -421,26 +448,19 @@ fun RemoteDesktopScreen(
                                         .pointerInput(Unit) {
                                             detectTapGestures(
                                                 onTap = { offset ->
-                                                    if (imageBoxSize.width > 0 && imageBoxSize.height > 0) {
-                                                        val normX = ((offset.x / imageBoxSize.width.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
-                                                        val normY = ((offset.y / imageBoxSize.height.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
+                                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (normX, normY) ->
                                                         service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
                                                         sendClick(MOUSE_BUTTON_LEFT)
                                                     }
                                                 },
                                                 onDoubleTap = { offset ->
-                                                    if (imageBoxSize.width > 0 && imageBoxSize.height > 0) {
-                                                        val normX = ((offset.x / imageBoxSize.width.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
-                                                        val normY = ((offset.y / imageBoxSize.height.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
+                                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (normX, normY) ->
                                                         service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
-                                                        sendClick(MOUSE_BUTTON_LEFT)
-                                                        sendClick(MOUSE_BUTTON_LEFT)
+                                                        sendClick(MOUSE_BUTTON_LEFT, 2)
                                                     }
                                                 },
                                                 onLongPress = { offset ->
-                                                    if (imageBoxSize.width > 0 && imageBoxSize.height > 0) {
-                                                        val normX = ((offset.x / imageBoxSize.width.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
-                                                        val normY = ((offset.y / imageBoxSize.height.toFloat()) * 65535f).toInt().coerceIn(0, 65535)
+                                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (normX, normY) ->
                                                         service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
                                                         sendClick(MOUSE_BUTTON_RIGHT)
                                                     }
@@ -492,7 +512,8 @@ fun RemoteDesktopScreen(
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("${targetFps} FPS", color = LiquidCyan, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                                val effectiveFps = if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) minOf(targetFps, 5) else targetFps
+                                Text("${effectiveFps} FPS", color = LiquidCyan, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (isStreaming && streamError == null) "LIVE" else if (streamError != null) "STALLED" else "PAUSED", color = if (isStreaming && streamError == null) IntegrityGreen else MatrixGold, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                             }

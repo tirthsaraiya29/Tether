@@ -30,6 +30,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
@@ -78,6 +79,7 @@ fun RemoteTerminalScreen(
     var currentInput by remember { mutableStateOf("") }
     var cursorVisible by remember { mutableStateOf(true) }
     var showNewSessionDialog by remember { mutableStateOf(false) }
+    var terminalBoxSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val outputScrollState = rememberScrollState()
 
     // Blinking terminal block cursor (500ms cycle)
@@ -145,9 +147,43 @@ fun RemoteTerminalScreen(
                                     sessionOutputs[sessId] = StringBuilder(sb.toString())
                                 }
                             }
+                        } else if (type == "TERMINAL_LIST_RESPONSE") {
+                            val sessionsJson = intent.getStringExtra("sessionsJson") ?: "[]"
+                            try {
+                                val arr = org.json.JSONArray(sessionsJson)
+                                val listed = mutableListOf<TerminalTab>()
+                                for (i in 0 until arr.length()) {
+                                    val obj = arr.getJSONObject(i)
+                                    val id = obj.optString("id", obj.optString("sessionId", ""))
+                                    if (id.isNotBlank()) {
+                                        listed.add(
+                                            TerminalTab(
+                                                id = id,
+                                                shellType = obj.optString("shellType", defaultShell),
+                                                workingDir = obj.optString("workingDir", "")
+                                            )
+                                        )
+                                    }
+                                }
+                                if (listed.isNotEmpty()) {
+                                    val existingById = activeSessions.associateBy { it.id }
+                                    activeSessions = listed.map { tab ->
+                                        existingById[tab.id]?.copy(
+                                            shellType = tab.shellType.ifBlank { existingById[tab.id]?.shellType ?: defaultShell },
+                                            workingDir = tab.workingDir.ifBlank { existingById[tab.id]?.workingDir ?: "" }
+                                        ) ?: tab
+                                    }
+                                    if (activeSessions.none { it.id == currentSessionId }) {
+                                        currentSessionId = activeSessions.first().id
+                                    }
+                                }
+                            } catch (_: Exception) {}
                         } else if (type == "TERMINAL_SESSION_CLOSED" && sessId.isNotEmpty()) {
-                            activeSessions = activeSessions.filter { it.id != sessId }
-                            if (currentSessionId == sessId && activeSessions.isNotEmpty()) {
+                            val remaining = activeSessions.filter { it.id != sessId }
+                            activeSessions = if (remaining.isEmpty()) {
+                                listOf(TerminalTab(id = "default", shellType = defaultShell, workingDir = ""))
+                            } else remaining
+                            if (currentSessionId == sessId) {
                                 currentSessionId = activeSessions.first().id
                             }
                         }
@@ -173,6 +209,15 @@ fun RemoteTerminalScreen(
         }
     }
 
+    LaunchedEffect(currentSessionId, terminalBoxSize) {
+        val activeId = currentSessionId.takeIf { it != "default" } ?: return@LaunchedEffect
+        if (terminalBoxSize.width > 0 && terminalBoxSize.height > 0) {
+            val cols = (terminalBoxSize.width / 8).coerceIn(20, 300)
+            val rows = (terminalBoxSize.height / 18).coerceIn(5, 120)
+            service?.sendTerminalResize(activeId, cols, rows)
+        }
+    }
+
     // Auto-scroll output when text updates
     val currentOutputText = sessionOutputs[currentSessionId]?.toString() ?: ""
     LaunchedEffect(currentOutputText, currentInput) {
@@ -191,9 +236,6 @@ fun RemoteTerminalScreen(
             return
         }
         service?.sendTerminalInput(targetId, cmd + "\r\n")
-        val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-        sb.append(cmd).append("\n")
-        sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
         currentInput = ""
     }
 
@@ -236,6 +278,9 @@ fun RemoteTerminalScreen(
                         IconButton(onClick = { isFullscreen = true }) {
                             Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = LiquidCyan)
                         }
+                        IconButton(onClick = { service?.requestTerminalSessions() }) {
+                            Icon(Icons.Default.List, contentDescription = "List Terminal Sessions", tint = LiquidCyan)
+                        }
                         IconButton(onClick = { showNewSessionDialog = true }) {
                             Icon(Icons.Default.Add, contentDescription = "New Terminal Session", tint = LiquidCyan)
                         }
@@ -265,7 +310,7 @@ fun RemoteTerminalScreen(
                                         color = if (tab.id == currentSessionId) LiquidCyan else TextSecondary,
                                         style = MaterialTheme.typography.labelSmall
                                     )
-                                    if (activeSessions.size > 1) {
+                                    if (tab.id != "default") {
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Icon(
                                             Icons.Default.Close,
@@ -275,8 +320,11 @@ fun RemoteTerminalScreen(
                                                 .size(14.dp)
                                                 .clickable {
                                                     service?.sendTerminalClose(tab.id)
-                                                    activeSessions = activeSessions.filter { it.id != tab.id }
-                                                    if (currentSessionId == tab.id && activeSessions.isNotEmpty()) {
+                                                    val remaining = activeSessions.filter { it.id != tab.id }
+                                                    activeSessions = if (remaining.isEmpty()) {
+                                                        listOf(TerminalTab(id = "default", shellType = defaultShell, workingDir = ""))
+                                                    } else remaining
+                                                    if (currentSessionId == tab.id) {
                                                         currentSessionId = activeSessions.first().id
                                                     }
                                                 }
@@ -339,6 +387,7 @@ fun RemoteTerminalScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(if (isFullscreen) 4.dp else 12.dp)
+                    .onGloballyPositioned { coordinates -> terminalBoxSize = coordinates.size }
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF0C0E14))
                     .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
@@ -392,9 +441,6 @@ fun RemoteTerminalScreen(
                                 ?: activeSessions.firstOrNull { it.id != "default" }?.id
                             if (targetId != null) {
                                 service?.sendTerminalInput(targetId, cleanCmd + "\r\n")
-                                val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-                                sb.append(cleanCmd).append("\n")
-                                sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
                             }
                             currentInput = ""
                         } else {
@@ -416,15 +462,9 @@ fun RemoteTerminalScreen(
                             if (targetId != null) {
                                 if (currentInput.isNotEmpty()) {
                                     service?.sendTerminalInput(targetId, currentInput + "\r\n")
-                                    val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-                                    sb.append(currentInput).append("\n")
-                                    sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
                                     currentInput = ""
                                 } else {
                                     service?.sendTerminalInput(targetId, "\r\n")
-                                    val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-                                    sb.append("\n")
-                                    sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
                                 }
                             }
                         }
@@ -449,17 +489,11 @@ fun RemoteTerminalScreen(
                     if (k == "\u0003") { // Ctrl+C
                         currentInput = ""
                         service?.sendTerminalInput(targetId, k)
-                        val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-                        sb.append("^C\n")
-                        sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
                     } else if (k == "cls\r\n") {
                         clearTerminal()
                     } else if (k.endsWith("\r\n")) {
                         currentInput = ""
                         service?.sendTerminalInput(targetId, k)
-                        val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
-                        sb.append(k.trimEnd()).append("\n")
-                        sessionOutputs[currentSessionId] = StringBuilder(sb.toString())
                     } else {
                         service?.sendTerminalInput(targetId, k)
                     }

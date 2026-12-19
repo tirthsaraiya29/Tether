@@ -39,13 +39,21 @@ public static class LinuxApplicationManager
     {
         var apps = new Dictionary<string, LinuxInstalledApp>(StringComparer.OrdinalIgnoreCase);
 
-        var searchDirs = new List<string> { "/usr/share/applications", "/usr/local/share/applications" };
+        var searchDirs = new List<string>
+        {
+            "/usr/share/applications",
+            "/usr/local/share/applications",
+            "/var/lib/flatpak/exports/share/applications"
+        };
         var session = PlatformDetection.GetActiveSessionInfo();
         if (!string.IsNullOrEmpty(session.UserName))
         {
             string? home = PlatformDetection.GetUserHomeDirectory(session.UserName);
             if (!string.IsNullOrWhiteSpace(home))
+            {
                 searchDirs.Add(Path.Combine(home, ".local", "share", "applications"));
+                searchDirs.Add(Path.Combine(home, ".local", "share", "flatpak", "exports", "share", "applications"));
+            }
         }
 
         foreach (var dir in searchDirs)
@@ -175,10 +183,11 @@ public static class LinuxApplicationManager
         var windows = new List<LinuxRunningWindow>();
 
         var session = PlatformDetection.GetActiveSessionInfo();
-        if (string.IsNullOrEmpty(session.DisplayName) && session.DisplayServer == DisplayServer.Wayland)
+        if (session.DisplayServer != DisplayServer.X11 || string.IsNullOrEmpty(session.DisplayName))
         {
-            // Wayland deliberately does not expose global window enumeration; XWayland is unknown here.
-            logger.Info("LinuxApplicationManager: Window enumeration is not supported on this pure Wayland session.");
+            // Native Wayland deliberately does not expose global window enumeration; XWayland's
+            // DISPLAY must not masquerade as full X11 window management support.
+            logger.Info($"LinuxApplicationManager: Window enumeration is not supported on {session.DisplayServer}.");
             return windows;
         }
 
@@ -270,7 +279,8 @@ public static class LinuxApplicationManager
         var searchDirs = new List<string>
         {
             "/usr/share/applications",
-            "/usr/local/share/applications"
+            "/usr/local/share/applications",
+            "/var/lib/flatpak/exports/share/applications"
         };
 
         var session = PlatformDetection.GetActiveSessionInfo();
@@ -278,7 +288,10 @@ public static class LinuxApplicationManager
         {
             string? home = PlatformDetection.GetUserHomeDirectory(session.UserName);
             if (!string.IsNullOrWhiteSpace(home))
+            {
                 searchDirs.Add(Path.Combine(home, ".local", "share", "applications"));
+                searchDirs.Add(Path.Combine(home, ".local", "share", "flatpak", "exports", "share", "applications"));
+            }
         }
 
         foreach (string directory in searchDirs)

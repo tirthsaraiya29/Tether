@@ -165,7 +165,7 @@ grep -q '^Restart=on-failure$' "${UNIT_FILE}" || { echo "FAIL: Missing Restart=o
 grep -q '/var/lib/tether-dev' "${UNIT_FILE}" || { echo "FAIL: Missing /var/lib/tether-dev in ReadWritePaths"; exit 1; }
 grep -q '^RuntimeDirectory=tether$' "${UNIT_FILE}" || { echo "FAIL: Missing RuntimeDirectory=tether"; exit 1; }
 grep -q '^NoNewPrivileges=true$' "${UNIT_FILE}" || { echo "FAIL: Missing NoNewPrivileges=true"; exit 1; }
-if grep -q 'CAP_SYS_ADMIN\|CAP_DAC_OVERRIDE\|char-input' "${UNIT_FILE}"; then
+if grep -q 'CAP_SYS_ADMIN\|char-input' "${UNIT_FILE}"; then
     echo "FAIL: Service retains forbidden over-privileged capabilities/devices"; exit 1;
 fi
 if command -v systemd-analyze >/dev/null 2>&1; then

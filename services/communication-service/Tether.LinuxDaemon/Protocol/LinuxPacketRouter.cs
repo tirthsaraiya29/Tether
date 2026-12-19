@@ -124,6 +124,9 @@ public sealed class LinuxPacketRouter
         _trustStore = trustStore;
         _config = config;
 
+        // Never leave modifier keys or mouse buttons held down after a phone disconnects.
+        _sessionManager.SessionEnded += _ => _inputInjector.ReleaseAllHeld();
+
         // Wire terminal output streaming directly to the target device
         _terminalManager.OnOutputReceived = (sessionId, output, dir, ownerDeviceId) =>
         {
@@ -577,6 +580,14 @@ public sealed class LinuxPacketRouter
                         break;
                     }
 
+                    string normalizedQueryCommand = command.Trim().ToLowerInvariant();
+                    if (normalizedQueryCommand is "laptop_state_get" or "get_laptop_state")
+                    {
+                        var liveState = LinuxLaptopStateCollector.GetLaptopState(_logger);
+                        await session.WriteJsonFrameSafeAsync(liveState, ct);
+                        break;
+                    }
+
                     if (string.Equals(command.Trim(), "unlock", StringComparison.OrdinalIgnoreCase))
                     {
                         string challenge = doc.RootElement.TryGetProperty("unlockChallenge", out var ucProp) ? ucProp.GetString() ?? "" : "";
@@ -676,14 +687,21 @@ public sealed class LinuxPacketRouter
                     break;
 
                 case "FILE_TRANSFER_TOKEN_REQUEST":
-                    if (session.Device == null || !HasCapability(session.Device, TetherCapabilities.Files) || !IsAttestationSatisfiedForSensitiveOp(session))
+                    // The same bearer token authenticates file transfer, remote desktop
+                    // (/api/desktop/*) and window management (/api/desktop/windows). Individual
+                    // endpoints still enforce the exact capability on each HTTP request.
+                    if (session.Device == null ||
+                        (!HasCapability(session.Device, TetherCapabilities.Files) &&
+                         !HasCapability(session.Device, "INPUT") &&
+                         !HasCapability(session.Device, TetherCapabilities.AppManagement)) ||
+                        !IsAttestationSatisfiedForSensitiveOp(session))
                     {
                         await session.WriteJsonFrameSafeAsync(new
                         {
                             type = "FILE_TRANSFER_TOKEN_RESPONSE",
                             requestId = reqId,
                             success = false,
-                            reason = "Unauthorized: device lacks FILES capability or remote attestation"
+                            reason = "Unauthorized: device lacks FILES, INPUT or APP_MANAGEMENT capability or remote attestation"
                         }, ct);
                         break;
                     }
@@ -825,12 +843,46 @@ public sealed class LinuxPacketRouter
                     await session.WriteJsonFrameSafeAsync(new
                     {
                         type = "TERMINAL_SESSION_CLOSED",
+                        requestId = reqId,
                         sessionId = closeId,
                         terminalId = closeId,
                         deviceId = deviceId,
                         success = closed
                     }, ct);
                     break;
+
+                case "TERMINAL_RESIZE":
+                {
+                    if (!IsAttestationSatisfiedForSensitiveOp(session))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_RESIZE_RESPONSE", requestId = reqId, success = false, reason = "Remote hardware attestation required", deviceId = deviceId }, ct);
+                        break;
+                    }
+                    if (!HasCapability(session.Device, "TERMINAL"))
+                    {
+                        await session.WriteJsonFrameSafeAsync(new { type = "TERMINAL_RESIZE_RESPONSE", requestId = reqId, success = false, reason = "Unauthorized: Device lacks TERMINAL capability", deviceId = deviceId }, ct);
+                        break;
+                    }
+                    string resizeId = doc.RootElement.TryGetProperty("sessionId", out var rSidProp) ? (rSidProp.GetString() ?? "")
+                        : (doc.RootElement.TryGetProperty("terminalId", out var rTidProp) ? (rTidProp.GetString() ?? "") : "");
+                    int cols = doc.RootElement.TryGetProperty("cols", out var colsProp) && colsProp.TryGetInt32(out int parsedCols) ? parsedCols
+                        : (doc.RootElement.TryGetProperty("columns", out var columnsProp) && columnsProp.TryGetInt32(out int parsedColumns) ? parsedColumns : 0);
+                    int rows = doc.RootElement.TryGetProperty("rows", out var rowsProp) && rowsProp.TryGetInt32(out int parsedRows) ? parsedRows : 0;
+                    bool resized = _terminalManager.ResizeSession(resizeId, cols, rows, deviceId);
+                    await session.WriteJsonFrameSafeAsync(new
+                    {
+                        type = "TERMINAL_RESIZE_RESPONSE",
+                        requestId = reqId,
+                        sessionId = resizeId,
+                        terminalId = resizeId,
+                        deviceId = deviceId,
+                        cols,
+                        rows,
+                        success = resized,
+                        reason = resized ? "OK" : "Terminal session not found or invalid dimensions"
+                    }, ct);
+                    break;
+                }
 
                 case "TERMINAL_LIST":
                     if (!IsAttestationSatisfiedForSensitiveOp(session))
@@ -1016,7 +1068,7 @@ public sealed class LinuxPacketRouter
                     }
                     var desktopSession = PlatformDetection.GetActiveSessionInfo();
                     bool windowEnumerationSupported =
-                        desktopSession.DisplayServer == DisplayServer.X11 ||
+                        desktopSession.DisplayServer == DisplayServer.X11 &&
                         !string.IsNullOrEmpty(desktopSession.DisplayName);
                     var windows = LinuxApplicationManager.GetRunningWindows(_logger);
                     await session.WriteJsonFrameSafeAsync(new
@@ -1235,7 +1287,15 @@ public sealed class LinuxPacketRouter
                         _ => doc.RootElement.TryGetProperty("action", out var actProp) ? (actProp.GetString() ?? "") : ""
                     };
                     bool sOk = _adminManager.ControlService(sName, sAction);
-                    await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = sOk, reason = sOk ? "OK" : "Service control failed or not permitted" }, ct);
+                    await session.WriteJsonFrameSafeAsync(new
+                    {
+                        type = "CONFIRM_ACTION",
+                        action = type,
+                        requestId = reqId,
+                        success = sOk,
+                        errorCode = sOk ? null : "ERR_EXECUTION_FAILED",
+                        reason = sOk ? "OK" : "Service control failed or not permitted"
+                    }, ct);
                     break;
 
                 case "UPDATES_GET":

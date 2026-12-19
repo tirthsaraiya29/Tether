@@ -48,19 +48,14 @@ graph TD
     ProofCheck -->|Yes| SessionCheck{Session Server Type}
 
     SessionCheck -->|"X11"| X11Capture[ffmpeg x11grab]
-    SessionCheck -->|"Wayland"| WaylandUtility[gnome-screenshot / spectacle / grim -> ffmpeg]
+    SessionCheck -->|"Wayland"| WaylandUtility[GNOME Shell / xdg-desktop-portal / desktop utility -> ffmpeg]
 
     X11Capture --> FrameStream[JPEG Compressor]
     WaylandUtility --> FrameStream
     FrameStream --> Output[Multipart MJPEG Stream --frame]
 ```
 
-**Wayland:** Tether does not implement an XDG Desktop Portal / PipeWire ScreenCast client. Instead it
-captures at up to **5 FPS** through a supported desktop capture utility (`gnome-screenshot`,
-`spectacle`, or `grim`) running as the desktop user, then converts the PNG to JPEG with ffmpeg.
-Window enumeration and per-window capture require X11/XWayland (`wmctrl`). Wayland capture fails
-closed (HTTP 503) when no supported capture utility is installed or the active session is locked or
-not owned by an active local graphical user.
+**Wayland:** Tether captures at up to **5 FPS** in the active desktop user session using GNOME Shell's session D-Bus screenshot API (when permitted), the standard `org.freedesktop.portal.Screenshot` D-Bus API (`xdg-desktop-portal`), or a supported desktop capture utility (`gnome-screenshot`, `spectacle`, or `grim`), then converts the PNG to JPEG with `ffmpeg`. Window enumeration and per-window capture require native X11 (`wmctrl`). Wayland capture fails closed (HTTP 503) when none of the portal/D-Bus/capture utilities succeed or the active session is locked or not owned by an active local graphical user.
 
 **X11:** capture uses `ffmpeg -f x11grab` with the active session's `DISPLAY`/`XAUTHORITY`. When
 `ffmpeg` is missing or the capture fails, the endpoint returns an error rather than a synthetic frame.

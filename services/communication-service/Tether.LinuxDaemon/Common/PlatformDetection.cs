@@ -30,6 +30,7 @@ public sealed class LinuxSessionInfo
 {
     public string SessionId { get; init; } = "";
     public uint Uid { get; init; }
+    public uint Gid { get; init; }
     public string UserName { get; init; } = "";
     public DisplayServer DisplayServer { get; init; } = DisplayServer.Unknown;
     public DesktopEnvironment DesktopEnvironment { get; init; } = DesktopEnvironment.Unknown;
@@ -83,6 +84,25 @@ public static class PlatformDetection
         catch { }
 
         return "Linux (Generic)";
+    }
+
+    /// <summary>Returns the primary gid for a user, or 0 when it cannot be resolved.</summary>
+    public static uint GetUserPrimaryGid(string? userName)
+    {
+        if (!IsLinux || string.IsNullOrWhiteSpace(userName)) return 0;
+        try
+        {
+            lock (NssLock)
+            {
+                IntPtr ptr = getpwnam(userName);
+                if (ptr != IntPtr.Zero)
+                {
+                    return unchecked((uint)Marshal.ReadInt32(ptr, 2 * IntPtr.Size + 4));
+                }
+            }
+        }
+        catch { }
+        return 0;
     }
 
     public static string? GetUserHomeDirectory(string? userName)
@@ -237,6 +257,7 @@ public static class PlatformDetection
             {
                 throw new FileNotFoundException("runuser is required to safely enter the desktop user's session.");
             }
+            psi.ArgumentList.Add("-p");
             psi.ArgumentList.Add("-u");
             psi.ArgumentList.Add(session.UserName);
             psi.ArgumentList.Add("--");
@@ -307,6 +328,7 @@ public static class PlatformDetection
         {
             SessionId = "",
             Uid = uid,
+            Gid = GetUserPrimaryGid(user),
             UserName = user,
             DisplayServer = server,
             DesktopEnvironment = ParseDesktopEnvironment(desktop),
@@ -367,11 +389,13 @@ public static class PlatformDetection
                 _ => DisplayServer.Unknown
             };
 
+            string resolvedUser = string.IsNullOrWhiteSpace(name) ? GetUserNameForUid(uid) ?? "" : name;
             return new LinuxSessionInfo
             {
                 SessionId = sessionId,
                 Uid = uid,
-                UserName = string.IsNullOrWhiteSpace(name) ? GetUserNameForUid(uid) ?? "" : name,
+                Gid = GetUserPrimaryGid(resolvedUser),
+                UserName = resolvedUser,
                 DisplayServer = server,
                 DesktopEnvironment = ParseDesktopEnvironment(desktop),
                 DesktopName = desktop,
