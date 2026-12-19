@@ -712,7 +712,9 @@ public static class AndroidAttestationVerifier
             if (sigDigestsHex.Count == 0 ||
                 (!policy.AllowAnySigningCertificateForDevelopment && !sigDigestsHex.Any(d => normalizedPins.Contains(d))))
             {
-                string received = sigDigestsHex.Count == 0 ? "none" : string.Join(", ", sigDigestsHex);
+                string received = sigDigestsHex.Count == 0
+                    ? "none"
+                    : string.Join(", ", sigDigestsHex.Select(FormatColonSeparatedHex));
                 return Fail($"Attested APK signing certificate digest ({received}) does not match expected release pin.");
             }
 
@@ -822,6 +824,12 @@ public static class AndroidAttestationVerifier
             }
         }
         return revoked;
+    }
+
+    private static string FormatColonSeparatedHex(string hex)
+    {
+        if (string.IsNullOrEmpty(hex) || hex.Length % 2 != 0) return hex;
+        return string.Join(":", Enumerable.Range(0, hex.Length / 2).Select(i => hex.Substring(i * 2, 2)));
     }
 
     private static AndroidAttestationResult Fail(string reason) => new(
