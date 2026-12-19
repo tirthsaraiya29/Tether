@@ -39,7 +39,8 @@ jobs:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       AUDIT_REPO_TOKEN: ${{ secrets.AUDIT_REPO_TOKEN }}
 
-      OPENROUTER_MODEL_ID: deepseek/deepseek-v4.1-flash-1017
+      OPENROUTER_MODEL_ID: deepseek/deepseek-v4.1-flash-1214
+      OPENROUTER_PROVIDER_ID: inferact-vllm/openrouter
 
       AUDIT_REPOSITORY: ${{ github.repository }}
       REPORT_REPOSITORY: ${{ github.repository_owner }}/Tether-Security-Reports
@@ -389,7 +390,7 @@ jobs:
             echo ""
             echo "All configured preflight checks passed."
             echo ""
-            echo "DeepSeek V4.1 Flash 1017 was not invoked. No inference tokens were requested."
+            echo "DeepSeek V4.1 Flash 1214 was not invoked. No inference tokens were requested."
           } >> "$REPORT_PATH"
 
       - name: Install OpenCode (pinned package, no remote shell script)
@@ -411,7 +412,7 @@ jobs:
 
           opencode --version
 
-      - name: Configure read-only DeepSeek V4.1 Flash 1017 agent
+      - name: Configure read-only DeepSeek V4.1 Flash 1214 agent
         if: github.event_name == 'schedule' || inputs.run_mode == 'audit'
         shell: bash
         run: |
@@ -444,14 +445,19 @@ jobs:
                 },
                 "models": {
                   "$OPENROUTER_MODEL_ID": {
-                    "name": "DeepSeek V4.1 Flash 1017",
+                    "name": "DeepSeek V4.1 Flash 1214 (Inferact vLLM)",
+                    "options": {
+                      "provider": {
+                        "order": ["$OPENROUTER_PROVIDER_ID"],
+                        "only": ["$OPENROUTER_PROVIDER_ID"],
+                        "allow_fallbacks": false
+                      },
+                      "temperature": 0.1
+                    },
                     "limit": {
                       "context": $MAX_CONTEXT,
                       "output": $MAX_OUTPUT
                     },
-                    "options": {
-                      "temperature": 0.1
-                    }
                   }
                 }
               }
@@ -492,7 +498,7 @@ jobs:
 
           echo "OpenCode configuration validated (context=$MAX_CONTEXT, output=$MAX_OUTPUT)."
 
-      - name: Run independent security audit with DeepSeek V4.1 Flash 1017
+      - name: Run independent security audit with DeepSeek V4.1 Flash 1214
         if: github.event_name == 'schedule' || inputs.run_mode == 'audit'
         id: audit
         continue-on-error: true
@@ -623,7 +629,7 @@ jobs:
           zero eligible advisories.
           EOF
 
-          echo "Invoking DeepSeek V4.1 Flash 1017 via OpenRouter for the full audit."
+          echo "Invoking DeepSeek V4.1 Flash 1214 via OpenRouter for the full audit."
 
           set +e
 
@@ -644,7 +650,7 @@ jobs:
           if [[ -s "$OUTPUT" ]]; then
             {
               echo ""
-              echo "## DeepSeek V4.1 Flash 1017 Audit Output"
+              echo "## DeepSeek V4.1 Flash 1214 Audit Output"
               echo ""
               cat "$OUTPUT"
               echo ""
@@ -667,7 +673,7 @@ jobs:
           fi
 
           if [[ "$STATUS" -ne 0 ]]; then
-            echo "::error::OpenCode/DeepSeek V4.1 Flash 1017 audit failed with exit code $STATUS."
+            echo "::error::OpenCode/DeepSeek V4.1 Flash 1214 audit failed with exit code $STATUS."
             if [[ -s "$STDERR_LOG" ]]; then
               SUMMARY="$(grep -i 'error' "$STDERR_LOG" | head -n 3 | python3 -c 'import os,sys; d=sys.stdin.read(); s=os.environ.get("OPENROUTER_API_KEY",""); print(d.replace(s,"[REDACTED]") if s else d)')"
               echo "::error::OpenCode stderr summary: $SUMMARY"
@@ -676,11 +682,11 @@ jobs:
           fi
 
           if [[ ! -s "$OUTPUT" ]]; then
-            echo "::error::DeepSeek V4.1 Flash 1017 returned an empty report."
+            echo "::error::DeepSeek V4.1 Flash 1214 returned an empty report."
             exit 1
           fi
 
-          echo "DeepSeek V4.1 Flash 1017 audit completed."
+          echo "DeepSeek V4.1 Flash 1214 audit completed."
 
       - name: Preserve complete raw model response
         if: always()
@@ -689,7 +695,7 @@ jobs:
           set -euo pipefail
 
           # Preserve the exact model stdout without parsing or truncation.
-          if [[ -s "$MODEL_OUTPUT_PATH" ]] && ! grep -Eq "^## (Complete raw model response \(verbatim\)|DeepSeek V4.1 Flash 1017 Audit Output)$" "$REPORT_PATH"; then
+          if [[ -s "$MODEL_OUTPUT_PATH" ]] && ! grep -Eq "^## (Complete raw model response \(verbatim\)|DeepSeek V4.1 Flash 1214 Audit Output)$" "$REPORT_PATH"; then
             {
               echo ""
               echo "## Complete raw model response (verbatim)"
