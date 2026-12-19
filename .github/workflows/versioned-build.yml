@@ -381,17 +381,41 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_ENV -Value "TETHER_ANDROID_SIGNING_CERT_SHA256=$expectedDigest" -Encoding utf8
 
-      - name: Install Inno Setup compiler
+      - name: Install and verify latest stable Inno Setup compiler
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          choco install innosetup --version=6.4.1 --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          $innoVersion = "7.1.1"
+          $installer = Join-Path $env:RUNNER_TEMP "innosetup-$innoVersion-x64.exe"
+          $downloadUrl = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-$innoVersion-x64.exe"
+
+          # Use the latest stable x64 release published by JRSoftware, not a
+          # Chocolatey package pin or a preview build.
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $installer
+          if (!(Test-Path $installer) -or (Get-Item $installer).Length -lt 1MB) {
+            throw "Official Inno Setup $innoVersion installer download is missing or incomplete."
+          }
+
+          $signature = Get-AuthenticodeSignature -FilePath $installer
+          if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "CN=Pyrsys B\.V\.") {
+            throw "Inno Setup installer Authenticode verification failed or publisher was unexpected: $($signature.Status); $($signature.SignerCertificate.Subject)"
+          }
+
+          $install = Start-Process -FilePath $installer -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Inno Setup $innoVersion installation failed with exit code $($install.ExitCode)." }
+
           $iscc = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            "${env:ProgramFiles}\Inno Setup 7\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if ([string]::IsNullOrWhiteSpace($iscc)) { throw "Inno Setup ISCC.exe was not found after installation." }
+          if ([string]::IsNullOrWhiteSpace($iscc)) { throw "Inno Setup 7 ISCC.exe was not found after installation." }
+
+          $compilerVersion = (Get-Item $iscc).VersionInfo.ProductVersion
+          if ($compilerVersion -notmatch "^$([regex]::Escape($innoVersion))(?:\.|$)") {
+            throw "Expected Inno Setup $innoVersion but found compiler version '$compilerVersion' at $iscc."
+          }
+
+          Write-Host "Verified Inno Setup compiler version: $compilerVersion"
           Add-Content -Path $env:GITHUB_ENV -Value "TETHER_ISCC=$iscc" -Encoding utf8
 
       - name: Build Windows x64 Debug and Release installers from Tether.iss
