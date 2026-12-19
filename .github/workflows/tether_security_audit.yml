@@ -59,6 +59,14 @@ jobs:
           set -euo pipefail
 
           REPORT_PATH="$RUNNER_TEMP/security_audit_${GITHUB_RUN_NUMBER}.md"
+          MODEL_OUTPUT_PATH="$RUNNER_TEMP/model-audit-output.md"
+          MODEL_STDERR_PATH="$RUNNER_TEMP/opencode-stderr.log"
+
+          # Create raw capture files before checkout or model setup.
+          : > "$MODEL_OUTPUT_PATH"
+          : > "$MODEL_STDERR_PATH"
+          echo "MODEL_OUTPUT_PATH=$MODEL_OUTPUT_PATH" >> "$GITHUB_ENV"
+          echo "MODEL_STDERR_PATH=$MODEL_STDERR_PATH" >> "$GITHUB_ENV"
 
           cat > "$REPORT_PATH" <<EOF
           # Tether Security Audit
@@ -493,8 +501,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          OUTPUT="$RUNNER_TEMP/model-audit-output.md"
-          STDERR_LOG="$RUNNER_TEMP/opencode-stderr.log"
+          # Paths are created in the first step so partial output survives interruptions.
+          OUTPUT="$MODEL_OUTPUT_PATH"
+          STDERR_LOG="$MODEL_STDERR_PATH"
 
           TARGET_SHA="${{ steps.baseline.outputs.target_sha }}"
 
@@ -673,6 +682,36 @@ jobs:
 
           echo "DeepSeek V4.1 Flash 1017 audit completed."
 
+      - name: Preserve complete raw model response
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Preserve the exact model stdout without parsing or truncation.
+          if [[ -s "$MODEL_OUTPUT_PATH" ]] && ! grep -Fq "## Complete raw model response (verbatim)" "$REPORT_PATH"; then
+            {
+              echo ""
+              echo "## Complete raw model response (verbatim)"
+              echo ""
+              echo "The exact OpenCode stdout is also retained as the standalone model-audit-output.md artifact."
+              echo ""
+              cat "$MODEL_OUTPUT_PATH"
+              echo ""
+            } >> "$REPORT_PATH"
+          fi
+
+          if [[ -s "$MODEL_STDERR_PATH" ]] && ! grep -Fq "## Complete OpenCode stderr (verbatim)" "$REPORT_PATH"; then
+            {
+              echo ""
+              echo "## Complete OpenCode stderr (verbatim)"
+              echo ""
+              echo '```text'
+              cat "$MODEL_STDERR_PATH"
+              echo '```'
+            } >> "$REPORT_PATH"
+          fi
+
       - name: Extract and validate findings
         if: steps.audit.outcome == 'success'
         id: extract
@@ -780,6 +819,8 @@ jobs:
           name: tether-security-audit-${{ github.run_number }}
           path: |
             ${{ env.REPORT_PATH }}
+            ${{ env.MODEL_OUTPUT_PATH }}
+            ${{ env.MODEL_STDERR_PATH }}
             ${{ runner.temp }}/advisory-findings.json
             ${{ runner.temp }}/advisory-results.json
           if-no-files-found: warn
