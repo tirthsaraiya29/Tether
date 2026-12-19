@@ -689,7 +689,7 @@ jobs:
           set -euo pipefail
 
           # Preserve the exact model stdout without parsing or truncation.
-          if [[ -s "$MODEL_OUTPUT_PATH" ]] && ! grep -Fq "## Complete raw model response (verbatim)" "$REPORT_PATH"; then
+          if [[ -s "$MODEL_OUTPUT_PATH" ]] && ! grep -Eq "^## (Complete raw model response \(verbatim\)|DeepSeek V4.1 Flash 1017 Audit Output)$" "$REPORT_PATH"; then
             {
               echo ""
               echo "## Complete raw model response (verbatim)"
