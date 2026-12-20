@@ -209,6 +209,7 @@ fun RemoteDesktopScreen(
                         videoResponse.use { response ->
                             if (response.isSuccessful) {
                                 usingH264 = true
+                                currentFrame = null
                                 streamError = null
                                 val width = response.header("X-Tether-Video-Width")?.toIntOrNull() ?: 0
                                 val height = response.header("X-Tether-Video-Height")?.toIntOrNull() ?: 0
