@@ -20,6 +20,9 @@ RUNTIME_ID="$(tether_detect_runtime_id)" || { echo "[ERROR] Unsupported Linux ar
 
 echo "[1/7] Checking installation inputs..."
 PREBUILT_DIR="${TETHER_PREBUILT_DIR:-}"
+if [[ -z "${PREBUILT_DIR}" && -x "${SCRIPT_DIR}/daemon/Tether.LinuxDaemon" && -s "${SCRIPT_DIR}/SHA256SUMS" ]]; then
+    PREBUILT_DIR="${SCRIPT_DIR}"
+fi
 if [[ -n "${PREBUILT_DIR}" ]]; then
     [[ -d "${PREBUILT_DIR}" ]] || { echo "[ERROR] TETHER_PREBUILT_DIR does not exist."; exit 1; }
     PREBUILT_DIR="$(cd "${PREBUILT_DIR}" && pwd -P)"
@@ -45,22 +48,9 @@ else
 fi
 command -v systemctl >/dev/null 2>&1 || { echo "[ERROR] systemd is required for this installer."; exit 1; }
 
-# Desktop capture/encoding is an optional system dependency and is never bundled
-# or executed from a user-writable PATH. The daemon resolves only distro-owned
-# /usr/bin/ffmpeg or /bin/ffmpeg binaries.
-if [[ ! -x /usr/bin/ffmpeg && ! -x /bin/ffmpeg ]]; then
-    echo "[WARN] FFmpeg is not installed in a trusted system path."
-    echo "[WARN] Remote desktop capture/streaming will be unavailable until the distribution FFmpeg package is installed."
-else
-    FFmpeg_BIN="/usr/bin/ffmpeg"
-    [[ -x "${FFmpeg_BIN}" ]] || FFmpeg_BIN="/bin/ffmpeg"
-    if ! "${FFmpeg_BIN}" -hide_banner -encoders 2>/dev/null | grep -q 'libx264'; then
-        echo "[WARN] System FFmpeg does not expose libx264; persistent H.264 streaming is unavailable."
-    fi
-    if ! "${FFmpeg_BIN}" -hide_banner -devices 2>/dev/null | grep -q 'x11grab'; then
-        echo "[WARN] System FFmpeg does not expose x11grab; persistent X11 H.264 streaming is unavailable."
-    fi
-fi
+# Automatically detect and install missing Remote Desktop dependencies (GStreamer, PipeWire,
+# FFmpeg, PyGObject, and uinput kernel module) across supported Linux distributions.
+tether_ensure_remote_desktop_deps
 
 # Build everything in a private staging directory before touching the running service.
 BUILD_DIR="$(mktemp -d /tmp/tether-release.XXXXXX)"
@@ -169,6 +159,7 @@ if [[ -n "${PREBUILT_DIR}" ]]; then
     # the .NET SDK or a native compiler on the target machine.
     cp -a "${PREBUILT_DIR}/daemon" "${BUILD_DIR}/daemon"
     cp -a "${PREBUILT_DIR}/cli" "${BUILD_DIR}/cli"
+    echo "[4/7] Staging native PAM module..."
     install -m 0644 "${PREBUILT_DIR}/pam_tether.so" "${BUILD_DIR}/pam_tether.so"
     [[ -f "${PREBUILT_DIR}/tether.service" ]] && cp -f "${PREBUILT_DIR}/tether.service" "${BUILD_DIR}/tether.service"
     [[ -f "${PREBUILT_DIR}/tether-greeter" ]] && install -m 0755 "${PREBUILT_DIR}/tether-greeter" "${BUILD_DIR}/tether-greeter"
@@ -178,9 +169,9 @@ if [[ -n "${PREBUILT_DIR}" ]]; then
     fi
 else
     dotnet publish "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj" \
-        -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/daemon" --nologo -v q
+        -c Release -r "${RUNTIME_ID}" --self-contained true --artifacts-path "${BUILD_DIR}/artifacts" -o "${BUILD_DIR}/daemon" --nologo -v q
     dotnet publish "${REPO_ROOT}/tools/tetherctl/Tether.Cli.csproj" \
-        -c Release -r "${RUNTIME_ID}" --self-contained true -o "${BUILD_DIR}/cli" --nologo -v q
+        -c Release -r "${RUNTIME_ID}" --self-contained true --artifacts-path "${BUILD_DIR}/artifacts" -o "${BUILD_DIR}/cli" --nologo -v q
 
     echo "[4/7] Compiling native PAM module..."
     make -C "${REPO_ROOT}/services/pam-tether" clean >/dev/null
@@ -258,7 +249,7 @@ chmod -R go-w "${OPT_DIR}/daemon.next" "${OPT_DIR}/cli.next"
 
 # Stop only after every build and snapshot has succeeded.
 if systemctl is-active --quiet tether.service; then
-    systemctl stop tether.service
+    systemctl --no-ask-password stop tether.service
 fi
 
 DEPLOYMENT_STARTED=1
@@ -287,8 +278,8 @@ if [[ ! -f /etc/tether/tether.conf ]]; then
   "autoStartSessionHelper": true
 }
 EOF
-    chmod 0640 /etc/tether/tether.conf
 fi
+chmod 0644 /etc/tether/tether.conf
 
 mkdir -p "${PAM_DIR}"
 install -o root -g root -m 0755 "${BUILD_DIR}/pam_tether.so" "${PAM_DIR}/pam_tether.so"
@@ -332,8 +323,8 @@ udevadm trigger --name-match=uinput >/dev/null 2>&1 || true
 echo "[6/7] Installing systemd service..."
 cp -f "${BUILD_DIR}/tether.service" /etc/systemd/system/tether.service
 
-systemctl daemon-reload
-systemctl enable --now tether.service
+systemctl --no-ask-password daemon-reload
+systemctl --no-ask-password enable --now tether.service
 
 # Do not report success merely because systemd accepted the start job. Require the
 # daemon to remain active through a short stabilization window; the EXIT trap restores

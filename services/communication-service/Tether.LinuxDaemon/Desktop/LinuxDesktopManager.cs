@@ -32,75 +32,94 @@ public sealed record DesktopWindowInfo
 public sealed class LinuxDesktopManager
 {
     private readonly ITetherLogger _logger;
+    private readonly LinuxWaylandScreenCast _waylandScreenCast;
 
-    public LinuxDesktopManager(ITetherLogger logger)
+    public LinuxDesktopManager(ITetherLogger logger, string? dataDir = null)
     {
         _logger = logger;
+        _waylandScreenCast = new LinuxWaylandScreenCast(logger, dataDir);
     }
 
-    /// <summary>Returns the X11 desktop size, or (0,0) when it cannot be determined.</summary>
-    public (int Width, int Height) GetDesktopGeometry()
+    internal static (int Width, int Height) ParseDesktopGeometryOutput(string? output)
     {
-        try
+        if (string.IsNullOrWhiteSpace(output)) return (0, 0);
+
+        foreach (string pattern in new[]
         {
-            var psi = PlatformDetection.CreateSessionProcessInfo("wmctrl", new[] { "-d" }, redirectOutput: true);
-            using var p = Process.Start(psi);
-            if (p != null)
+            @"DG:\s*(\d+)x(\d+)",
+            @"current\s+(\d+)\s*x\s*(\d+)",
+            @"dimensions:\s*(\d+)x(\d+)",
+            @"^\s*(\d+)\s+(\d+)\s*$",
+            @"^(\d+)x(\d+)"
+        })
+        {
+            var match = Regex.Match(output, pattern, RegexOptions.Multiline);
+            if (match.Success &&
+                int.TryParse(match.Groups[1].Value, out int w) &&
+                int.TryParse(match.Groups[2].Value, out int h) &&
+                w > 0 && h > 0)
             {
-                var outputTask = p.StandardOutput.ReadToEndAsync();
-                _ = p.StandardError.ReadToEndAsync();
-                bool exited = p.WaitForExit(1000);
-                if (!exited)
-                {
-                    try { p.Kill(true); } catch { }
-                    try { p.WaitForExit(500); } catch { }
-                    _logger.Warning("LinuxDesktopManager: wmctrl -d timed out.");
-                    return (0, 0);
-                }
-                string output = outputTask.GetAwaiter().GetResult();
-                if (p.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
-                {
-                    // Look for: DG: 1920x1080
-                    var match = Regex.Match(output, @"DG:\s*(\d+)x(\d+)");
-                    if (match.Success &&
-                        int.TryParse(match.Groups[1].Value, out int w) &&
-                        int.TryParse(match.Groups[2].Value, out int h))
-                    {
-                        return (Math.Max(1, w), Math.Max(1, h));
-                    }
-                }
+                return (w, h);
             }
         }
-        catch (Exception ex)
+        return (0, 0);
+    }
+
+    /// <summary>Returns the desktop size, or (0,0) when it cannot be determined.</summary>
+    public (int Width, int Height) GetDesktopGeometry()
+    {
+        var session = PlatformDetection.GetActiveSessionInfo();
+        if (session.DisplayServer is DisplayServer.X11 or DisplayServer.Wayland)
         {
-            _logger.Warning($"LinuxDesktopManager: desktop geometry query failed: {ex.Message}");
+            foreach (var (tool, args) in new (string, string[])[]
+            {
+                ("xrandr", new[] { "--current" }),
+                ("wmctrl", new[] { "-d" }),
+                ("xdpyinfo", Array.Empty<string>()),
+                ("xdotool", new[] { "getdisplaygeometry" })
+            })
+            {
+                try
+                {
+                    var psi = PlatformDetection.CreateSessionProcessInfo(tool, args, session, redirectOutput: true);
+                    using var p = Process.Start(psi);
+                    if (p == null) continue;
+                    var outputTask = p.StandardOutput.ReadToEndAsync();
+                    _ = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(1000))
+                    {
+                        try { p.Kill(true); } catch { }
+                        try { p.WaitForExit(500); } catch { }
+                        continue;
+                    }
+                    string output = outputTask.GetAwaiter().GetResult();
+                    if (p.ExitCode == 0)
+                    {
+                        var geom = ParseDesktopGeometryOutput(output);
+                        if (geom.Width > 0 && geom.Height > 0)
+                            return geom;
+                    }
+                }
+                catch { }
+            }
         }
 
-        // XWayland admits xrandr queries too and reports the real virtual desktop size.
+        // Last-resort DRM mode fallback for Wayland/minimal systems without XWayland tools.
         try
         {
-            var psi = PlatformDetection.CreateSessionProcessInfo("xrandr", new[] { "--current" }, redirectOutput: true);
-            using var p = Process.Start(psi);
-            if (p != null)
+            if (Directory.Exists("/sys/class/drm"))
             {
-                var outputTask = p.StandardOutput.ReadToEndAsync();
-                _ = p.StandardError.ReadToEndAsync();
-                bool exited = p.WaitForExit(1000);
-                if (!exited)
+                foreach (string cardDir in Directory.GetDirectories("/sys/class/drm", "card*-*"))
                 {
-                    try { p.Kill(true); } catch { }
-                    try { p.WaitForExit(500); } catch { }
-                }
-                else if (p.ExitCode == 0)
-                {
-                    string output = outputTask.GetAwaiter().GetResult();
-                    var match = Regex.Match(output, @"current\s+(\d+)\s*x\s*(\d+)");
-                    if (match.Success &&
-                        int.TryParse(match.Groups[1].Value, out int w) &&
-                        int.TryParse(match.Groups[2].Value, out int h))
-                    {
-                        return (Math.Max(1, w), Math.Max(1, h));
-                    }
+                    string statusFile = Path.Combine(cardDir, "status");
+                    string modesFile = Path.Combine(cardDir, "modes");
+                    if (!File.Exists(statusFile) || !File.Exists(modesFile)) continue;
+                    string status = File.ReadAllText(statusFile).Trim();
+                    if (!string.Equals(status, "connected", StringComparison.OrdinalIgnoreCase)) continue;
+                    string firstMode = File.ReadLines(modesFile).FirstOrDefault() ?? "";
+                    var geom = ParseDesktopGeometryOutput(firstMode);
+                    if (geom.Width > 0 && geom.Height > 0)
+                        return geom;
                 }
             }
         }
@@ -209,64 +228,233 @@ public sealed class LinuxDesktopManager
     }
 
     /// <summary>
+    /// Starts a persistent low-latency H.264 stream for either Wayland (via Portal + PipeWire)
+    /// or X11 (via FFmpeg x11grab or GStreamer ximagesrc).
+    /// </summary>
+    public async Task StreamVideoAsync(
+        int fps,
+        int bitrateKbps,
+        long windowId,
+        Func<int, int, string, Task>? onStreamReady,
+        Stream destination,
+        CancellationToken ct)
+    {
+        var session = PlatformDetection.GetActiveSessionInfo();
+        if (windowId > 0)
+            throw new PlatformNotSupportedException("Persistent H.264 per-window capture is not available; select the full desktop.");
+        if (!PlatformDetection.IsSafeNonRootDesktopSession(session) ||
+            (!PlatformDetection.IsRoot &&
+             (geteuid() != session.Uid ||
+              !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal))))
+            throw new UnauthorizedAccessException("Refusing desktop capture without the verified active desktop session identity.");
+
+        int rate = fps is 30 or 60 or 90 or 120 or 144 or 165 or 240 ? fps : 60;
+        int bitrate = Math.Clamp(bitrateKbps, 500, 100_000);
+
+        if (session.DisplayServer == DisplayServer.Wayland)
+        {
+            await _waylandScreenCast.StreamPortalAsync(
+                session,
+                LinuxWaylandScreenCast.StreamCodec.H264,
+                rate,
+                bitrate,
+                async handle =>
+                {
+                    int w = handle.Width;
+                    int h = handle.Height;
+                    if (w <= 0 || h <= 0)
+                    {
+                        (w, h) = GetDesktopGeometry();
+                        w &= ~1;
+                        h &= ~1;
+                    }
+                    if (w <= 0 || h <= 0)
+                        throw new InvalidOperationException("Could not determine the active Wayland stream geometry.");
+                    if (onStreamReady != null)
+                        await onStreamReady(w, h, $"pipewire-{handle.EncoderName}");
+                },
+                destination,
+                ct);
+            return;
+        }
+
+        if (session.DisplayServer != DisplayServer.X11)
+            throw new PlatformNotSupportedException($"Persistent H.264 capture is unsupported on display server '{session.DisplayServer}'.");
+        if (string.IsNullOrWhiteSpace(session.DisplayName))
+            throw new InvalidOperationException("The active X11 session has no DISPLAY value.");
+
+        var (width, height) = GetDesktopGeometry();
+        if (width <= 0 || height <= 0)
+            throw new InvalidOperationException("Could not determine the active X11 desktop geometry.");
+        width &= ~1;
+        height &= ~1;
+
+        string? ffmpeg = ResolveTrustedFfmpeg();
+        string? ffmpegEncoder = ffmpeg != null ? ResolveTrustedH264Encoder(ffmpeg) : null;
+        if (ffmpeg != null && ffmpegEncoder != null)
+        {
+            if (onStreamReady != null)
+                await onStreamReady(width, height, $"x11grab-{ffmpegEncoder}");
+            await StreamH264FfmpegX11Async(session, ffmpeg, ffmpegEncoder, width, height, rate, bitrate, destination, ct);
+            return;
+        }
+
+        // Fallback to GStreamer ximagesrc when FFmpeg is absent or lacks H.264 encoders (e.g. Fedora ffmpeg-free).
+        string? gstLaunch = LinuxWaylandScreenCast.ResolveTrustedGstLaunch();
+        string? gstEncoder = gstLaunch != null ? LinuxWaylandScreenCast.ResolveGStreamerH264Encoder() : null;
+        if (gstLaunch != null && gstEncoder != null && LinuxWaylandScreenCast.HasGStreamerElement("ximagesrc"))
+        {
+            if (onStreamReady != null)
+                await onStreamReady(width, height, $"gstreamer-{gstEncoder}");
+            await StreamH264GStreamerX11Async(session, gstLaunch, gstEncoder, rate, bitrate, destination, ct);
+            return;
+        }
+
+        if (ffmpeg == null && gstLaunch == null)
+            throw new FileNotFoundException("Neither FFmpeg nor GStreamer (gst-launch-1.0) was found in trusted system paths.");
+        throw new PlatformNotSupportedException("No H.264 encoder was found (FFmpeg libx264/libopenh264 or GStreamer x264enc/openh264enc).");
+    }
+
+    /// <summary>
     /// Starts one persistent low-latency H.264 encoder for an X11 desktop session.
     /// Output is Annex-B H.264 and is consumed directly by the authenticated media response.
-    /// Wayland is intentionally rejected until a persistent portal/PipeWire capture session
-    /// is available; it must never fall back to an unauthorized X11/XWayland capture.
     /// </summary>
-    public async Task StreamH264X11Async(
+    public Task StreamH264X11Async(
         int fps,
         int bitrateKbps,
         long windowId,
         Stream destination,
         CancellationToken ct)
+        => StreamVideoAsync(fps, bitrateKbps, windowId, null, destination, ct);
+
+    private async Task StreamH264GStreamerX11Async(
+        LinuxSessionInfo session,
+        string gstLaunch,
+        string encoder,
+        int rate,
+        int bitrate,
+        Stream destination,
+        CancellationToken ct)
     {
-        var session = PlatformDetection.GetActiveSessionInfo();
-        if (session.DisplayServer != DisplayServer.X11)
-            throw new PlatformNotSupportedException("Persistent H.264 capture currently requires a native X11 session. Wayland requires the portal/PipeWire capture backend.");
-        if (windowId > 0)
-            throw new PlatformNotSupportedException("Persistent H.264 per-window capture is not available; select the full X11 desktop.");
-        if (!PlatformDetection.IsSafeNonRootDesktopSession(session) ||
-            (!PlatformDetection.IsRoot &&
-             (geteuid() != session.Uid ||
-              !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal))))
-            throw new UnauthorizedAccessException("Refusing X11 capture without the verified active desktop session identity.");
-        if (string.IsNullOrWhiteSpace(session.DisplayName))
-            throw new InvalidOperationException("The active X11 session has no DISPLAY value.");
+        var argList = new List<string>
+        {
+            "-q",
+            "ximagesrc", "use-damage=0", "show-pointer=true",
+            "!", "videoconvert",
+            "!", "videorate",
+            "!", $"video/x-raw,framerate={rate}/1",
+            "!", "video/x-raw,format=I420"
+        };
 
-        string? ffmpeg = ResolveTrustedFfmpeg();
-        if (ffmpeg == null)
-            throw new FileNotFoundException("A trusted system FFmpeg binary was not found. Install the distribution-provided ffmpeg package.");
+        if (encoder == "x264enc")
+        {
+            argList.AddRange(new[]
+            {
+                "!", "x264enc", "tune=zerolatency", "speed-preset=ultrafast",
+                $"bitrate={bitrate}", $"key-int-max={rate}", "bframes=0", "aud=true"
+            });
+        }
+        else if (encoder == "openh264enc")
+        {
+            argList.AddRange(new[]
+            {
+                "!", "openh264enc", $"bitrate={bitrate * 1000}", $"gop-size={rate}", "rate-control=bitrate"
+            });
+        }
+        else
+        {
+            argList.AddRange(new[] { "!", encoder, $"bitrate={bitrate}" });
+        }
 
-        var (width, height) = GetDesktopGeometry();
-        if (width <= 0 || height <= 0)
-            throw new InvalidOperationException("Could not determine the active X11 desktop geometry.");
-        // H.264 4:2:0 requires even dimensions.
-        width &= ~1;
-        height &= ~1;
-        int rate = fps is 30 or 60 or 90 or 120 or 144 or 165 or 240 ? fps : 60;
-        int bitrate = Math.Clamp(bitrateKbps, 500, 100_000);
+        argList.AddRange(new[]
+        {
+            "!", "h264parse", "config-interval=-1",
+            "!", "video/x-h264,stream-format=byte-stream",
+            "!", "fdsink", "fd=1"
+        });
 
-        var args = new[]
+        await CopyProcessStdoutAsync(gstLaunch, argList.ToArray(), session, destination, "GStreamer H.264", ct);
+    }
+
+    private async Task StreamH264FfmpegX11Async(
+        LinuxSessionInfo session,
+        string ffmpeg,
+        string encoder,
+        int width,
+        int height,
+        int rate,
+        int bitrate,
+        Stream destination,
+        CancellationToken ct)
+    {
+        var argList = new List<string>
         {
             "-hide_banner", "-loglevel", "warning",
             "-f", "x11grab", "-draw_mouse", "1",
             "-framerate", rate.ToString(System.Globalization.CultureInfo.InvariantCulture),
             "-video_size", $"{width}x{height}",
-            "-i", session.DisplayName,
-            "-an", "-sn", "-dn",
-            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-            "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-x264-params", "aud=1:repeat-headers=1",
+            "-i", session.DisplayName!,
+            "-an", "-sn", "-dn"
+        };
+
+        if (string.Equals(encoder, "h264_vaapi", StringComparison.Ordinal))
+        {
+            argList.AddRange(new[]
+            {
+                "-vaapi_device", "/dev/dri/renderD128",
+                "-vf", "format=nv12,hwupload",
+                "-c:v", "h264_vaapi"
+            });
+        }
+        else
+        {
+            argList.AddRange(new[] { "-c:v", encoder });
+            if (string.Equals(encoder, "libx264", StringComparison.Ordinal))
+            {
+                argList.AddRange(new[]
+                {
+                    "-preset", "ultrafast", "-tune", "zerolatency",
+                    "-profile:v", "baseline", "-pix_fmt", "yuv420p",
+                    "-x264-params", "aud=1:repeat-headers=1"
+                });
+            }
+            else if (string.Equals(encoder, "libopenh264", StringComparison.Ordinal))
+            {
+                argList.AddRange(new[]
+                {
+                    "-profile:v", "constrained_baseline", "-pix_fmt", "yuv420p",
+                    "-allow_skip_frames", "0"
+                });
+            }
+            else
+            {
+                argList.AddRange(new[] { "-pix_fmt", "yuv420p" });
+            }
+        }
+
+        argList.AddRange(new[]
+        {
             "-b:v", $"{bitrate}k", "-maxrate", $"{bitrate}k",
             "-bufsize", $"{Math.Max(500, bitrate / 2)}k",
             "-g", Math.Max(1, rate).ToString(System.Globalization.CultureInfo.InvariantCulture),
             "-keyint_min", Math.Max(1, rate).ToString(System.Globalization.CultureInfo.InvariantCulture),
             "-bf", "0", "-flush_packets", "1",
             "-f", "h264", "pipe:1"
-        };
+        });
 
-        using var process = Process.Start(PlatformDetection.CreateSessionProcessInfo(ffmpeg, args, session, redirectOutput: true))
-            ?? throw new InvalidOperationException("Could not start the trusted FFmpeg encoder.");
+        await CopyProcessStdoutAsync(ffmpeg, argList.ToArray(), session, destination, "FFmpeg H.264", ct);
+    }
+
+    private async Task CopyProcessStdoutAsync(
+        string binary,
+        string[] args,
+        LinuxSessionInfo session,
+        Stream destination,
+        string label,
+        CancellationToken ct)
+    {
+        using var process = Process.Start(PlatformDetection.CreateSessionProcessInfo(binary, args, session, redirectOutput: true))
+            ?? throw new InvalidOperationException($"Could not start {label} process.");
         using var registration = ct.Register(() =>
         {
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
@@ -275,11 +463,10 @@ public sealed class LinuxDesktopManager
         {
             try
             {
-                while (await process.StandardError.ReadLineAsync(ct) is { } line)
-                    _logger.Debug($"LinuxDesktopManager: FFmpeg: {line}");
+                while (await process.StandardError.ReadLineAsync(CancellationToken.None) is { } line)
+                    _logger.Debug($"LinuxDesktopManager: {label}: {line}");
             }
-            catch (OperationCanceledException) { }
-            catch (ObjectDisposedException) { }
+            catch { }
         }, CancellationToken.None);
 
         byte[] buffer = new byte[64 * 1024];
@@ -295,7 +482,7 @@ public sealed class LinuxDesktopManager
                 await destination.FlushAsync(ct);
             }
             if (!ct.IsCancellationRequested && process.HasExited && process.ExitCode != 0)
-                throw new IOException($"FFmpeg H.264 encoder exited with code {process.ExitCode}.");
+                throw new IOException($"{label} exited with code {process.ExitCode}.");
         }
         finally
         {
@@ -305,6 +492,127 @@ public sealed class LinuxDesktopManager
         }
     }
 
+    /// <summary>
+    /// Streams multipart/x-mixed-replace MJPEG frames (boundary=frame) directly to <paramref name="destination"/>.
+    /// Uses persistent Portal+PipeWire+GStreamer on Wayland and persistent FFmpeg/GStreamer on X11,
+    /// falling back to frame-by-frame capture only when persistent pipelines are unavailable.
+    /// </summary>
+    public async Task StreamMjpegAsync(
+        int fps,
+        int quality,
+        long windowId,
+        Func<Task>? onStreamReady,
+        Stream destination,
+        CancellationToken ct)
+    {
+        var session = PlatformDetection.GetActiveSessionInfo();
+        if (!PlatformDetection.IsSafeNonRootDesktopSession(session) ||
+            (!PlatformDetection.IsRoot &&
+             (geteuid() != session.Uid ||
+              !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal))))
+            throw new UnauthorizedAccessException("Refusing desktop capture without the verified active desktop session identity.");
+
+        int targetFps = Math.Clamp(fps, 1, 60);
+        int targetQual = Math.Clamp(quality, 10, 95);
+
+        if (session.DisplayServer == DisplayServer.Wayland && windowId == 0)
+        {
+            try
+            {
+                await _waylandScreenCast.StreamPortalAsync(
+                    session,
+                    LinuxWaylandScreenCast.StreamCodec.Mjpeg,
+                    targetFps,
+                    targetQual,
+                    onStreamReady != null ? _ => onStreamReady() : null,
+                    destination,
+                    ct);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning($"LinuxDesktopManager: Wayland Portal MJPEG unavailable ({ex.Message}); trying fallback capture.");
+            }
+        }
+        else if (session.DisplayServer == DisplayServer.X11 && windowId == 0 && !string.IsNullOrWhiteSpace(session.DisplayName))
+        {
+            var (width, height) = GetDesktopGeometry();
+            string? ffmpeg = ResolveTrustedFfmpeg();
+            if (ffmpeg != null && width > 0 && height > 0)
+            {
+                if (onStreamReady != null) await onStreamReady();
+                int qscale = Math.Clamp(31 - (targetQual * 30 / 100), 2, 31);
+                string[] args =
+                {
+                    "-hide_banner", "-loglevel", "warning",
+                    "-f", "x11grab", "-draw_mouse", "1",
+                    "-framerate", targetFps.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "-video_size", $"{width}x{height}",
+                    "-i", session.DisplayName,
+                    "-an", "-sn", "-dn",
+                    "-c:v", "mjpeg",
+                    "-q:v", qscale.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "-f", "mpjpeg", "-boundary_tag", "frame", "pipe:1"
+                };
+                await CopyProcessStdoutAsync(ffmpeg, args, session, destination, "FFmpeg MJPEG", ct);
+                return;
+            }
+
+            string? gstLaunch = LinuxWaylandScreenCast.ResolveTrustedGstLaunch();
+            if (gstLaunch != null &&
+                LinuxWaylandScreenCast.HasGStreamerElement("ximagesrc") &&
+                LinuxWaylandScreenCast.HasGStreamerElement("jpegenc") &&
+                LinuxWaylandScreenCast.HasGStreamerElement("multipartmux"))
+            {
+                if (onStreamReady != null) await onStreamReady();
+                string[] args =
+                {
+                    "-q",
+                    "ximagesrc", "use-damage=0", "show-pointer=true",
+                    "!", "videoconvert",
+                    "!", "videorate",
+                    "!", $"video/x-raw,framerate={targetFps}/1",
+                    "!", "jpegenc", $"quality={targetQual}",
+                    "!", "multipartmux", "boundary=frame",
+                    "!", "fdsink", "fd=1"
+                };
+                await CopyProcessStdoutAsync(gstLaunch, args, session, destination, "GStreamer MJPEG", ct);
+                return;
+            }
+        }
+
+        // Fallback frame-by-frame capture: verify the first frame succeeds before committing
+        // a 200 OK stream so the client never hangs indefinitely on a broken backend.
+        byte[] firstFrame = await CaptureJpegFrameAsync(targetQual, windowId, ct);
+        if (firstFrame.Length == 0)
+            throw new PlatformNotSupportedException($"Desktop capture unavailable for {session.DisplayServer} ({session.DesktopEnvironment}).");
+
+        if (onStreamReady != null) await onStreamReady();
+        await WriteMjpegPartAsync(destination, firstFrame, ct);
+
+        await StreamDesktopAsync(targetFps, targetQual, windowId, async (frame, token) =>
+        {
+            await WriteMjpegPartAsync(destination, frame, token);
+        }, ct);
+    }
+
+    private static async Task WriteMjpegPartAsync(Stream destination, byte[] frame, CancellationToken ct)
+    {
+        var header = Encoding.ASCII.GetBytes($"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {frame.Length}\r\n\r\n");
+        await destination.WriteAsync(header, ct);
+        await destination.WriteAsync(frame, ct);
+        await destination.WriteAsync(Encoding.ASCII.GetBytes("\r\n"), ct);
+        await destination.FlushAsync(ct);
+    }
+
     public async Task StreamDesktopAsync(
         int fps,
         int quality,
@@ -312,13 +620,9 @@ public sealed class LinuxDesktopManager
         Func<byte[], CancellationToken, Task> onFrameAsync,
         CancellationToken ct)
     {
-        int targetFps = Math.Clamp(fps, 1, 30);
-        // Screenshot-based Wayland backends spawn a compositor tool per frame. Keep
-        // the capture cadence bounded so remote sharing cannot starve the desktop.
-        if (PlatformDetection.GetActiveSessionInfo().DisplayServer == DisplayServer.Wayland)
-            targetFps = Math.Min(targetFps, 5);
+        int targetFps = Math.Clamp(fps, 1, 60);
         int targetQual = Math.Clamp(quality, 10, 95);
-        int intervalMs = Math.Max(33, 1000 / targetFps);
+        int intervalMs = Math.Max(16, 1000 / targetFps);
 
         _logger.Info($"LinuxDesktopManager: Starting desktop MJPEG stream ({targetFps} FPS, Quality {targetQual}, Target Window={windowId}).");
 
@@ -379,6 +683,26 @@ public sealed class LinuxDesktopManager
     [DllImport("libc", SetLastError = true, EntryPoint = "chown")]
     private static extern int Chown(string pathname, uint owner, uint group);
 
+    public static string? ResolveTrustedBinary(params string[] paths)
+    {
+        foreach (var path in paths)
+        {
+            if (IsTrustedSystemBinary(path)) return path;
+        }
+        return null;
+    }
+
+    internal static string? ParseH264EncoderOutput(string? output)
+    {
+        if (string.IsNullOrWhiteSpace(output)) return null;
+        foreach (var enc in new[] { "libx264", "libopenh264", "h264_nvenc", "h264_qsv", "h264_vaapi" })
+        {
+            if (output.Contains(enc, StringComparison.Ordinal))
+                return enc;
+        }
+        return null;
+    }
+
     /// <summary>
     /// Only distro-owned, non-symlinked, non-group/other-writable ffmpeg binaries are executed.
     /// /usr/local and /snap are deliberately excluded because a non-root user can write there.
@@ -398,6 +722,30 @@ public sealed class LinuxDesktopManager
             }
             catch { }
         }
+        return null;
+    }
+
+    private static string? ResolveTrustedH264Encoder(string ffmpeg)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpeg,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-hide_banner");
+            psi.ArgumentList.Add("-encoders");
+            using var proc = Process.Start(psi);
+            if (proc == null) return null;
+            string output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(3000);
+            return ParseH264EncoderOutput(output);
+        }
+        catch { }
         return null;
     }
 

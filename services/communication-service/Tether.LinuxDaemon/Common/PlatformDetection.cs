@@ -156,6 +156,12 @@ public static class PlatformDetection
         psi.Environment["DBUS_SESSION_BUS_ADDRESS"] = $"unix:path={runtimeDir}/bus";
         if (!string.IsNullOrEmpty(session.DisplayName)) psi.Environment["DISPLAY"] = session.DisplayName;
         if (!string.IsNullOrEmpty(session.WaylandDisplay)) psi.Environment["WAYLAND_DISPLAY"] = session.WaylandDisplay;
+        if (session.DisplayServer == DisplayServer.Wayland)
+            psi.Environment["XDG_SESSION_TYPE"] = "wayland";
+        else if (session.DisplayServer == DisplayServer.X11)
+            psi.Environment["XDG_SESSION_TYPE"] = "x11";
+        if (!string.IsNullOrWhiteSpace(session.DesktopName))
+            psi.Environment["XDG_CURRENT_DESKTOP"] = session.DesktopName;
 
         string? xauth = session.XAuthority ?? Path.Combine(runtimeDir, "Xauthority");
         if (!File.Exists(xauth))
@@ -386,7 +392,9 @@ public static class PlatformDetection
                 "wayland" => DisplayServer.Wayland,
                 "x11" => DisplayServer.X11,
                 "tty" => DisplayServer.Headless,
-                _ => DisplayServer.Unknown
+                _ => !string.IsNullOrWhiteSpace(wayland) ? DisplayServer.Wayland
+                    : !string.IsNullOrWhiteSpace(display) ? DisplayServer.X11
+                    : DisplayServer.Unknown
             };
 
             string resolvedUser = string.IsNullOrWhiteSpace(name) ? GetUserNameForUid(uid) ?? "" : name;

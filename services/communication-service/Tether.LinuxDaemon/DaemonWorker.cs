@@ -147,7 +147,7 @@ public sealed class DaemonWorker : BackgroundService
 
         using var mdns = new LinuxMdnsAdvertiser(_logger);
 
-        var desktopManager = new LinuxDesktopManager(_logger);
+        var desktopManager = new LinuxDesktopManager(_logger, config.DataDir);
         var fileTransferServer = new LinuxFileTransferServer(
             _logger,
             identity,

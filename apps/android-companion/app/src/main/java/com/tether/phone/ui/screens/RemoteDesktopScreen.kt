@@ -176,20 +176,18 @@ fun RemoteDesktopScreen(
         }
     }
 
-    // Legacy MJPEG streaming coroutine; the OkHttp call is explicitly cancellable.
+    // Desktop streaming coroutine (H.264 preferred on Linux when Surface is ready, MJPEG fallback).
     LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow, streamSessionKey, videoSurface) {
         val currentHost = hostIp ?: return@LaunchedEffect
         val currentToken = token ?: return@LaunchedEffect
         if (!isStreaming) return@LaunchedEffect
-        if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && videoSurface?.isValid != true)
-            return@LaunchedEffect
 
         withContext(Dispatchers.IO) {
             var streamCall: Call? = null
+            var h264FallbackReason: String? = null
             try {
-                // Prefer the persistent H.264 pipeline on Linux/X11. A clear 501 response
-                // (for example, a Wayland session without the PipeWire backend) falls back
-                // to the existing authenticated MJPEG compatibility stream.
+                // Prefer the persistent H.264 pipeline on Linux. A 501/503 response
+                // falls back cleanly to the authenticated MJPEG compatibility stream.
                 val surface = videoSurface
                 if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && surface?.isValid == true) {
                     try {
@@ -222,17 +220,17 @@ fun RemoteDesktopScreen(
                                 }
                                 return@withContext
                             }
-                            // Unsupported capture backend: hide the unused SurfaceView and
-                            // use the authenticated MJPEG compatibility renderer.
-                                                        streamError = response.body?.string()?.take(512)?.ifBlank { null }
+                            val rawErr = response.body?.string()?.take(512)?.ifBlank { null }
+                            h264FallbackReason = rawErr?.let {
+                                runCatching { org.json.JSONObject(it).optString("error").ifBlank { it } }.getOrDefault(it)
+                            }
                         }
                     } catch (videoError: Exception) {
                         if (!isActive || !isStreaming) return@withContext
-                        videoSurfaceView.visibility = View.INVISIBLE
                         usingH264 = false
                         videoWidth = 0
                         videoHeight = 0
-                        streamError = null
+                        h264FallbackReason = videoError.message
                     }
                 }
 
@@ -249,7 +247,11 @@ fun RemoteDesktopScreen(
                     },
                 ).use { response ->
                     if (!response.isSuccessful) {
-                        streamError = "Stream connection failed: HTTP ${response.code}"
+                        val rawErr = response.body?.string()?.take(512)?.ifBlank { null }
+                        val mjpegErr = rawErr?.let {
+                            runCatching { org.json.JSONObject(it).optString("error").ifBlank { it } }.getOrDefault(it)
+                        }
+                        streamError = h264FallbackReason ?: mjpegErr ?: "Stream connection failed: HTTP ${response.code}"
                         isStreaming = false
                         return@use
                     }
@@ -379,6 +381,7 @@ fun RemoteDesktopScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) AndroidView(
                     factory = { videoSurfaceView },
+                    update = { it.visibility = if (currentFrame == null) android.view.View.VISIBLE else android.view.View.INVISIBLE },
                     modifier = Modifier
                         .fillMaxSize()
                         .onGloballyPositioned { imageBoxSize = it.size }
@@ -401,13 +404,13 @@ fun RemoteDesktopScreen(
                                     }
                                 },
                                 onDoubleTap = { offset ->
-                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (x, y) ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame, videoWidth, videoHeight)?.let { (x, y) ->
                                         service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
                                         sendClick(MOUSE_BUTTON_LEFT, 2)
                                     }
                                 },
                                 onLongPress = { offset ->
-                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (x, y) ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame, videoWidth, videoHeight)?.let { (x, y) ->
                                         service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
                                         sendClick(MOUSE_BUTTON_RIGHT)
                                     }
@@ -616,7 +619,42 @@ fun RemoteDesktopScreen(
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) AndroidView(
                                 factory = { videoSurfaceView },
-                                modifier = Modifier.fillMaxSize().onGloballyPositioned { imageBoxSize = it.size }
+                                update = { it.visibility = if (currentFrame == null) android.view.View.VISIBLE else android.view.View.INVISIBLE },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onGloballyPositioned { imageBoxSize = it.size }
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val dx = (dragAmount.x * 1.5f).toInt().coerceIn(-32000, 32000).toShort()
+                                            val dy = (dragAmount.y * 1.5f).toInt().coerceIn(-32000, 32000).toShort()
+                                            if (dx != 0.toShort() || dy != 0.toShort()) {
+                                                service?.sendInputFrame(InputEvent.RelativeMove(dx, dy).toBinaryFrame())
+                                            }
+                                        }
+                                    }
+                                    .pointerInput(Unit) {
+                                        detectTapGestures(
+                                            onTap = { offset ->
+                                                mapDesktopPoint(offset, imageBoxSize, currentFrame, videoWidth, videoHeight)?.let { (normX, normY) ->
+                                                    service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
+                                                    sendClick(MOUSE_BUTTON_LEFT)
+                                                }
+                                            },
+                                            onDoubleTap = { offset ->
+                                                mapDesktopPoint(offset, imageBoxSize, currentFrame, videoWidth, videoHeight)?.let { (normX, normY) ->
+                                                    service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
+                                                    sendClick(MOUSE_BUTTON_LEFT, 2)
+                                                }
+                                            },
+                                            onLongPress = { offset ->
+                                                mapDesktopPoint(offset, imageBoxSize, currentFrame, videoWidth, videoHeight)?.let { (normX, normY) ->
+                                                    service?.sendInputFrame(InputEvent.AbsoluteMove(normX, normY).toBinaryFrame())
+                                                    sendClick(MOUSE_BUTTON_RIGHT)
+                                                }
+                                            }
+                                        )
+                                    }
                             )
                             if (currentFrame != null) {
                                 Image(
@@ -651,6 +689,8 @@ fun RemoteDesktopScreen(
                                         },
                                     contentScale = ContentScale.Fit
                                 )
+                            } else if (usingH264 && videoWidth > 0) {
+                                // H.264 stream is actively rendering on videoSurfaceView.
                             } else if (streamError != null) {
                                 Column(
                                     modifier = Modifier

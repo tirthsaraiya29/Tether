@@ -417,3 +417,78 @@ tether_cleanup_installation() {
         rmdir /etc/tether >/dev/null 2>&1 || true
     fi
 }
+
+tether_ensure_remote_desktop_deps() {
+    # Persist and load the uinput kernel module so /dev/uinput is available across reboots.
+    if [[ -d /etc/modules-load.d ]]; then
+        printf 'uinput\n' > /etc/modules-load.d/tether-uinput.conf 2>/dev/null || true
+    fi
+    if [[ ! -e /dev/uinput ]] && command -v modprobe >/dev/null 2>&1; then
+        modprobe uinput >/dev/null 2>&1 || true
+    fi
+
+    local missing=0
+    if [[ ! -x /usr/bin/gst-launch-1.0 && ! -x /bin/gst-launch-1.0 ]]; then
+        missing=1
+    elif command -v gst-inspect-1.0 >/dev/null 2>&1; then
+        gst-inspect-1.0 pipewiresrc >/dev/null 2>&1 || missing=1
+        gst-inspect-1.0 jpegenc >/dev/null 2>&1 || missing=1
+        gst-inspect-1.0 multipartmux >/dev/null 2>&1 || missing=1
+        if ! gst-inspect-1.0 x264enc >/dev/null 2>&1 &&
+           ! gst-inspect-1.0 openh264enc >/dev/null 2>&1 &&
+           ! gst-inspect-1.0 vaapih264enc >/dev/null 2>&1; then
+            missing=1
+        fi
+    fi
+
+    if [[ ! -x /usr/bin/python3 && ! -x /bin/python3 ]]; then
+        missing=1
+    elif ! /usr/bin/python3 -c 'import gi; gi.require_version("Gio", "2.0"); gi.require_version("GLib", "2.0")' >/dev/null 2>&1; then
+        missing=1
+    fi
+
+    if [[ ! -x /usr/bin/ffmpeg && ! -x /bin/ffmpeg ]]; then
+        missing=1
+    fi
+
+    if [[ "${missing}" -eq 0 ]]; then
+        return 0
+    fi
+
+    if [[ "${TETHER_SKIP_AUTO_DEPS:-0}" -eq 1 ]]; then
+        echo "[WARN] Remote desktop dependencies are missing and TETHER_SKIP_AUTO_DEPS=1 is set."
+        return 0
+    fi
+
+    echo "[INFO] Installing missing Linux Remote Desktop dependencies (GStreamer, PipeWire, FFmpeg, PyGObject)..."
+    if command -v apt-get >/dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-ugly gstreamer1.0-pipewire python3-gi gir1.2-glib-2.0 x11-xserver-utils \
+            || echo "[WARN] Some remote desktop packages could not be installed automatically via apt-get."
+    elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y \
+            gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free \
+            pipewire-gstreamer python3-gobject xrandr \
+            || echo "[WARN] Some GStreamer/PipeWire packages could not be installed automatically via dnf."
+        dnf install -y ffmpeg >/dev/null 2>&1 || true
+    elif command -v pacman >/dev/null 2>&1; then
+        pacman -Sy --noconfirm --needed \
+            ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-ugly \
+            gst-plugin-pipewire python-gobject xorg-xrandr \
+            || echo "[WARN] Some remote desktop packages could not be installed automatically via pacman."
+    elif command -v zypper >/dev/null 2>&1; then
+        zypper --non-interactive install \
+            ffmpeg gstreamer gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-ugly \
+            gstreamer-plugin-pipewire python3-gobject xrandr \
+            || echo "[WARN] Some remote desktop packages could not be installed automatically via zypper."
+    elif command -v apk >/dev/null 2>&1; then
+        apk add --no-cache \
+            ffmpeg gstreamer gst-plugins-base gst-plugins-good gst-plugins-ugly \
+            pipewire-gst py3-gobject3 xrandr \
+            || echo "[WARN] Some remote desktop packages could not be installed automatically via apk."
+    else
+        echo "[WARN] Unsupported package manager; install ffmpeg, gstreamer + pipewire plugins, and python3-gi manually for Remote Desktop."
+    fi
+}

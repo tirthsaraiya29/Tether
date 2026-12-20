@@ -54,12 +54,17 @@ public sealed class LinuxUinputInjector : IDisposable
     private const ushort BTN_LEFT = 0x110;
     private const ushort BTN_RIGHT = 0x111;
     private const ushort BTN_MIDDLE = 0x112;
+    private const ushort BTN_TOUCH = 0x14a;
+
+    // Input properties
+    private const int INPUT_PROP_DIRECT = 0x01;
 
     // Linux uinput ioctls (x86_64 / arm64)
     private const ulong UI_SET_EVBIT = 0x40045564;
     private const ulong UI_SET_KEYBIT = 0x40045565;
     private const ulong UI_SET_RELBIT = 0x40045566;
     private const ulong UI_SET_ABSBIT = 0x40045567;
+    private const ulong UI_SET_PROPBIT = 0x4004556e;
     private const ulong UI_ABS_SETUP = 0x401c5504;
     private const ulong UI_DEV_CREATE = 0x5501;
     private const ulong UI_DEV_DESTROY = 0x5502;
@@ -145,8 +150,10 @@ public sealed class LinuxUinputInjector : IDisposable
 
     private readonly ITetherLogger _logger;
     private int _fd = -1;
+    private int _absFd = -1;
     private readonly object _fdLock = new();
     private bool _deviceCreated;
+    private bool _absDeviceCreated;
     private readonly HashSet<ushort> _heldButtons = new();
     private readonly HashSet<ushort> _heldKeys = new();
     private readonly object _heldLock = new();
@@ -163,7 +170,7 @@ public sealed class LinuxUinputInjector : IDisposable
     // Test hook to observe emitted events without requiring physical uinput access
     public Action<ushort, ushort, int>? OnEventInjected { get; set; }
 
-    public bool IsAvailable => _deviceCreated;
+    public bool IsAvailable => _deviceCreated || _absDeviceCreated;
 
     public LinuxUinputInjector(ITetherLogger logger)
     {
@@ -182,6 +189,12 @@ public sealed class LinuxUinputInjector : IDisposable
 
     private void InitializeUinput()
     {
+        InitializeRelativeMouseAndKeyboard();
+        InitializeAbsolutePointer();
+    }
+
+    private void InitializeRelativeMouseAndKeyboard()
+    {
         try
         {
             _fd = open(UinputPath, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
@@ -192,11 +205,11 @@ public sealed class LinuxUinputInjector : IDisposable
                 return;
             }
 
-            // Enable event types
+            // Keep EV_REL and EV_ABS on separate uinput devices so libinput never
+            // misclassifies relative mouse/keyboard events as a touchscreen/tablet.
             if (ioctl(_fd, UI_SET_EVBIT, EV_SYN) < 0 ||
                 ioctl(_fd, UI_SET_EVBIT, EV_KEY) < 0 ||
-                ioctl(_fd, UI_SET_EVBIT, EV_REL) < 0 ||
-                ioctl(_fd, UI_SET_EVBIT, EV_ABS) < 0)
+                ioctl(_fd, UI_SET_EVBIT, EV_REL) < 0)
             {
                 _logger.Warning($"LinuxUinputInjector: Failed enabling uinput event types (errno={Marshal.GetLastWin32Error()}).");
             }
@@ -208,21 +221,6 @@ public sealed class LinuxUinputInjector : IDisposable
                     _logger.Warning($"LinuxUinputInjector: UI_SET_RELBIT({rel}) failed (errno={Marshal.GetLastWin32Error()}).");
             }
 
-            // Enable absolute pointer axes so normalized remote-desktop coordinates map
-            // directly onto the compositor surface without resolution guesses or drift.
-            foreach (ushort abs in new[] { ABS_X, ABS_Y })
-            {
-                if (ioctl(_fd, UI_SET_ABSBIT, abs) < 0)
-                    _logger.Warning($"LinuxUinputInjector: UI_SET_ABSBIT({abs}) failed (errno={Marshal.GetLastWin32Error()}).");
-                var absSetup = new UinputAbsSetup
-                {
-                    code = abs,
-                    absinfo = new InputAbsInfo { minimum = 0, maximum = 65535 }
-                };
-                if (ioctl(_fd, UI_ABS_SETUP, ref absSetup) < 0)
-                    _logger.Warning($"LinuxUinputInjector: UI_ABS_SETUP({abs}) failed (errno={Marshal.GetLastWin32Error()}).");
-            }
-
             // Enable mouse buttons
             foreach (ushort btn in new[] { BTN_LEFT, BTN_RIGHT, BTN_MIDDLE })
             {
@@ -230,7 +228,7 @@ public sealed class LinuxUinputInjector : IDisposable
                     _logger.Warning($"LinuxUinputInjector: UI_SET_KEYBIT({btn}) failed (errno={Marshal.GetLastWin32Error()}).");
             }
 
-            // Enable all standard keyboard keys (1 to 255)
+            // Enable all standard keyboard keys (1 to 254)
             for (int k = 1; k < 255; k++)
             {
                 ioctl(_fd, UI_SET_KEYBIT, k);
@@ -245,7 +243,7 @@ public sealed class LinuxUinputInjector : IDisposable
                     product = 0x5678,
                     version = 1
                 },
-                name = "Tether Virtual Input Device",
+                name = "Tether Virtual Mouse & Keyboard",
                 ff_effects_max = 0
             };
 
@@ -277,6 +275,74 @@ public sealed class LinuxUinputInjector : IDisposable
             {
                 close(_fd);
                 _fd = -1;
+            }
+        }
+    }
+
+    private void InitializeAbsolutePointer()
+    {
+        try
+        {
+            _absFd = open(UinputPath, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+            if (_absFd < 0) return;
+
+            if (ioctl(_absFd, UI_SET_EVBIT, EV_SYN) < 0 ||
+                ioctl(_absFd, UI_SET_EVBIT, EV_KEY) < 0 ||
+                ioctl(_absFd, UI_SET_EVBIT, EV_ABS) < 0)
+            {
+                _logger.Warning($"LinuxUinputInjector: Failed enabling uinput ABS event types (errno={Marshal.GetLastWin32Error()}).");
+            }
+
+            ioctl(_absFd, UI_SET_PROPBIT, INPUT_PROP_DIRECT);
+
+            foreach (ushort abs in new[] { ABS_X, ABS_Y })
+            {
+                ioctl(_absFd, UI_SET_ABSBIT, abs);
+                var absSetup = new UinputAbsSetup
+                {
+                    code = abs,
+                    absinfo = new InputAbsInfo { minimum = 0, maximum = 65535 }
+                };
+                ioctl(_absFd, UI_ABS_SETUP, ref absSetup);
+            }
+
+            foreach (ushort btn in new[] { BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_TOUCH })
+            {
+                ioctl(_absFd, UI_SET_KEYBIT, btn);
+            }
+
+            var setup = new UinputSetup
+            {
+                id = new InputId
+                {
+                    bustype = 0x03, // BUS_USB
+                    vendor = 0x1234,
+                    product = 0x5679,
+                    version = 1
+                },
+                name = "Tether Virtual Pointer",
+                ff_effects_max = 0
+            };
+
+            if (ioctl(_absFd, UI_DEV_SETUP, ref setup) < 0 ||
+                ioctl(_absFd, UI_DEV_CREATE) < 0)
+            {
+                _logger.Warning($"LinuxUinputInjector: Failed creating absolute pointer device (errno={Marshal.GetLastWin32Error()}).");
+                close(_absFd);
+                _absFd = -1;
+                return;
+            }
+
+            _absDeviceCreated = true;
+            _logger.Info("LinuxUinputInjector: Virtual uinput absolute pointer successfully created.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"LinuxUinputInjector: Absolute pointer init exception: {ex.Message}");
+            if (_absFd >= 0)
+            {
+                close(_absFd);
+                _absFd = -1;
             }
         }
     }
@@ -439,12 +505,10 @@ public sealed class LinuxUinputInjector : IDisposable
 
     public void HandleAbsoluteMove(ushort nx, ushort ny)
     {
-        // Report absolute coordinates (0..65535) through the uinput ABS axes. This maps
-        // onto the real compositor resolution, never drops the first tap, and cannot
-        // accumulate relative drift after trackpad movement.
-        EmitEvent(EV_ABS, ABS_X, nx);
-        EmitEvent(EV_ABS, ABS_Y, ny);
-        EmitSyn();
+        // Report absolute coordinates (0..65535) through the dedicated absolute pointer uinput device.
+        EmitAbsoluteEvent(EV_ABS, ABS_X, nx);
+        EmitAbsoluteEvent(EV_ABS, ABS_Y, ny);
+        EmitAbsoluteEvent(EV_SYN, SYN_REPORT, 0);
     }
 
     public void HandleButtonState(byte buttonId, byte state)
@@ -614,6 +678,29 @@ public sealed class LinuxUinputInjector : IDisposable
         }
     }
 
+    private void EmitAbsoluteEvent(ushort type, ushort code, int value)
+    {
+        OnEventInjected?.Invoke(type, code, value);
+
+        lock (_fdLock)
+        {
+            if (!_absDeviceCreated || _absFd < 0) return;
+
+            var ev = new LinuxInputEvent
+            {
+                type = type,
+                code = code,
+                value = value
+            };
+
+            IntPtr written = write(_absFd, ref ev, (UIntPtr)Marshal.SizeOf<LinuxInputEvent>());
+            if (written.ToInt64() < 0)
+            {
+                _logger.Warning($"LinuxUinputInjector: absolute write failed (errno={Marshal.GetLastWin32Error()}).");
+            }
+        }
+    }
+
     public static ushort MapVkToLinuxKey(ushort vk)
     {
         return vk switch
@@ -771,6 +858,18 @@ public sealed class LinuxUinputInjector : IDisposable
             {
                 close(_fd);
                 _fd = -1;
+            }
+
+            if (_absDeviceCreated && _absFd >= 0)
+            {
+                ioctl(_absFd, UI_DEV_DESTROY);
+                _absDeviceCreated = false;
+            }
+
+            if (_absFd >= 0)
+            {
+                close(_absFd);
+                _absFd = -1;
             }
         }
 

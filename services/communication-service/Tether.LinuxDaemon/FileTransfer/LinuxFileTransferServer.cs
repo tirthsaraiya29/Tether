@@ -170,7 +170,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         _config = config;
         _tokenStore = tokenStore;
         _trustStore = trustStore;
-        _desktopManager = desktopManager ?? new LinuxDesktopManager(logger);
+        _desktopManager = desktopManager ?? new LinuxDesktopManager(logger, config.DataDir);
         _sessionManager = sessionManager;
     }
 
@@ -1090,24 +1090,43 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         // 11. Remote Desktop Stream (MJPEG multipart/x-mixed-replace)
         _app.MapGet("/api/desktop/stream", async (HttpContext ctx, int? fps, int? quality, long? windowId) =>
         {
-            // RFC multipart boundary parameters omit the delimiter prefix; each part starts with --frame.
-            ctx.Response.Headers["Content-Type"] = "multipart/x-mixed-replace; boundary=frame";
-            ctx.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
-            ctx.Response.Headers["Connection"] = "close";
-
-            int targetFps = Math.Clamp(fps ?? 15, 1, 30);
+            int targetFps = Math.Clamp(fps ?? 15, 1, 60);
             int targetQual = Math.Clamp(quality ?? 50, 10, 95);
             long targetWindow = windowId ?? 0L;
 
-            var stream = ctx.Response.Body;
-            await _desktopManager.StreamDesktopAsync(targetFps, targetQual, targetWindow, async (frame, ct) =>
+            try
             {
-                var header = Encoding.ASCII.GetBytes($"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {frame.Length}\r\n\r\n");
-                await stream.WriteAsync(header, ct);
-                await stream.WriteAsync(frame, ct);
-                await stream.WriteAsync(Encoding.ASCII.GetBytes("\r\n"), ct);
-                await stream.FlushAsync(ct);
-            }, ctx.RequestAborted);
+                await _desktopManager.StreamMjpegAsync(
+                    targetFps,
+                    targetQual,
+                    targetWindow,
+                    () =>
+                    {
+                        // RFC multipart boundary parameters omit the delimiter prefix; each part starts with --frame.
+                        ctx.Response.StatusCode = StatusCodes.Status200OK;
+                        ctx.Response.Headers["Content-Type"] = "multipart/x-mixed-replace; boundary=frame";
+                        ctx.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+                        ctx.Response.Headers["Connection"] = "close";
+                        ctx.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+                        return Task.CompletedTask;
+                    },
+                    ctx.Response.Body,
+                    ctx.RequestAborted);
+                return Results.Empty;
+            }
+            catch (OperationCanceledException) when (ctx.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch (Exception ex) when (!ctx.Response.HasStarted)
+            {
+                _logger.Warning($"LinuxFileTransferServer: MJPEG stream unavailable: {ex.Message}");
+                ctx.Response.StatusCode = ex is PlatformNotSupportedException or FileNotFoundException
+                    ? StatusCodes.Status501NotImplemented
+                    : StatusCodes.Status503ServiceUnavailable;
+                await ctx.Response.WriteAsJsonAsync(new { error = ex.Message }, ctx.RequestAborted);
+                return Results.Empty;
+            }
         });
 
         // 12. Persistent H.264 media response. This route passes through the same TLS 1.3,
@@ -1119,18 +1138,6 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
             int requestedFps = fps ?? 60;
             if (requestedFps is not (30 or 60 or 90 or 120 or 144 or 165 or 240))
                 return Results.BadRequest(new { error = "Unsupported FPS operating point. Use 30, 60, 90, 120, 144, 165, or 240." });
-
-            ctx.Response.StatusCode = StatusCodes.Status200OK;
-            ctx.Response.ContentType = "video/h264";
-            ctx.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
-            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
-            ctx.Response.Headers["X-Tether-Video-Codec"] = "h264";
-            ctx.Response.Headers["X-Tether-Requested-Fps"] = requestedFps.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            ctx.Response.Headers["X-Tether-Capture-Backend"] = "x11grab";
-            var (videoWidth, videoHeight) = _desktopManager.GetDesktopGeometry();
-            ctx.Response.Headers["X-Tether-Video-Width"] = Math.Max(0, videoWidth & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            ctx.Response.Headers["X-Tether-Video-Height"] = Math.Max(0, videoHeight & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            ctx.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
 
             var authorizedToken = ctx.Items["TokenInfo"] as LinuxTokenInfo;
             if (authorizedToken == null || string.IsNullOrWhiteSpace(authorizedToken.DeviceFingerprint))
@@ -1185,15 +1192,29 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
             Task authorizationMonitor = MonitorMediaAuthorizationAsync();
             try
             {
-                await _desktopManager.StreamH264X11Async(
+                await _desktopManager.StreamVideoAsync(
                     requestedFps,
                     bitrateKbps ?? 12000,
                     windowId ?? 0L,
+                    (videoWidth, videoHeight, backend) =>
+                    {
+                        ctx.Response.StatusCode = StatusCodes.Status200OK;
+                        ctx.Response.ContentType = "video/h264";
+                        ctx.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                        ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+                        ctx.Response.Headers["X-Tether-Video-Codec"] = "h264";
+                        ctx.Response.Headers["X-Tether-Requested-Fps"] = requestedFps.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        ctx.Response.Headers["X-Tether-Capture-Backend"] = backend;
+                        ctx.Response.Headers["X-Tether-Video-Width"] = Math.Max(0, videoWidth & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        ctx.Response.Headers["X-Tether-Video-Height"] = Math.Max(0, videoHeight & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        ctx.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+                        return Task.CompletedTask;
+                    },
                     ctx.Response.Body,
                     mediaSessionCts.Token);
                 return Results.Empty;
             }
-            catch (PlatformNotSupportedException ex)
+            catch (Exception ex) when (ex is PlatformNotSupportedException or FileNotFoundException)
             {
                 _logger.Warning($"LinuxFileTransferServer: H.264 media unavailable: {ex.Message}");
                 if (!ctx.Response.HasStarted)
@@ -1208,7 +1229,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                 if (!ctx.Response.HasStarted)
                 {
                     ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                    await ctx.Response.WriteAsJsonAsync(new { error = "The persistent H.264 capture session could not be started." }, ctx.RequestAborted);
+                    await ctx.Response.WriteAsJsonAsync(new { error = ex.Message }, ctx.RequestAborted);
                 }
             }
             finally
