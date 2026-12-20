@@ -1133,6 +1133,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                     windowId ?? 0L,
                     ctx.Response.Body,
                     ctx.RequestAborted);
+                return Results.Empty;
             }
             catch (PlatformNotSupportedException ex)
             {
