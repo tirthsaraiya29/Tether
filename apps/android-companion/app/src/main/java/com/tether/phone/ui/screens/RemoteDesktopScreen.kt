@@ -4,9 +4,8 @@ import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.view.HapticFeedbackConstants
 import android.view.Surface
-import android.view.SurfaceHolder
-import android.view.SurfaceView
-import android.view.View
+import android.graphics.SurfaceTexture
+import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -98,26 +97,34 @@ fun RemoteDesktopScreen(
     var currentFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var activeStreamCall by remember { mutableStateOf<Call?>(null) }
     var videoSurface by remember { mutableStateOf<Surface?>(null) }
-    val videoSurfaceView = remember(context) { SurfaceView(context).apply { visibility = if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) View.VISIBLE else View.INVISIBLE } }
+    val videoSurfaceView = remember(context) { TextureView(context).apply { isOpaque = false } }
     DisposableEffect(videoSurfaceView) {
-        val callback = object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) { videoSurface = holder.surface }
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                videoSurface = holder.surface
+        val listener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                videoSurface = Surface(texture)
             }
-            override fun surfaceDestroyed(holder: SurfaceHolder) { videoSurface = null }
+            override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+            override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                videoSurface?.release()
+                videoSurface = null
+                return true
+            }
+            override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
         }
-        videoSurfaceView.holder.addCallback(callback)
-        if (videoSurfaceView.holder.surface.isValid) videoSurface = videoSurfaceView.holder.surface
+        videoSurfaceView.surfaceTextureListener = listener
+        if (videoSurfaceView.isAvailable) {
+            videoSurfaceView.surfaceTexture?.let { videoSurface = Surface(it) }
+        }
         onDispose {
-            videoSurfaceView.holder.removeCallback(callback)
+            videoSurfaceView.surfaceTextureListener = null
+            videoSurface?.release()
             videoSurface = null
         }
     }
     var isStreaming by remember { mutableStateOf(true) }
     var streamError by remember { mutableStateOf<String?>(null) }
     var streamSessionKey by remember { mutableIntStateOf(0) }
-    var targetFps by remember { mutableIntStateOf(if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) 5 else 30) }
+    var targetFps by remember { mutableIntStateOf(if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) 60 else 30) }
     var targetQuality by remember { mutableIntStateOf(65) }
 
     var showWindowDialog by remember { mutableStateOf(false) }
@@ -204,8 +211,7 @@ fun RemoteDesktopScreen(
                             }
                             // Unsupported capture backend: hide the unused SurfaceView and
                             // use the authenticated MJPEG compatibility renderer.
-                            videoSurfaceView.visibility = View.INVISIBLE
-                            streamError = response.body?.string()?.take(512)?.ifBlank { null }
+                                                        streamError = response.body?.string()?.take(512)?.ifBlank { null }
                         }
                     } catch (videoError: Exception) {
                         if (!isActive || !isStreaming) return@withContext
@@ -350,7 +356,7 @@ fun RemoteDesktopScreen(
         if (isLandscape) {
             // Fullscreen Landscape Display Mode
             Box(modifier = Modifier.fillMaxSize()) {
-                AndroidView(
+                if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) AndroidView(
                     factory = { videoSurfaceView },
                     modifier = Modifier
                         .fillMaxSize()
@@ -558,7 +564,7 @@ fun RemoteDesktopScreen(
                             .clip(RoundedCornerShape(16.dp))
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            AndroidView(
+                            if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) AndroidView(
                                 factory = { videoSurfaceView },
                                 modifier = Modifier.fillMaxSize().onGloballyPositioned { imageBoxSize = it.size }
                             )
