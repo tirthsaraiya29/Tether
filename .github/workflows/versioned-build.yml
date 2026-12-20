@@ -385,15 +385,317 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $innoVersion = "7.1.1"
-          $installer = Join-Path $env:RUNNER_TEMP "innosetup-$innoVersion-x64.exe"
-          $downloadUrl = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-$innoVersion-x64.exe"
+          $releaseApi = "https://api.github.com/repos/jrsoftware/issrc/releases/latest"
+          $release = Invoke-RestMethod -Uri $releaseApi -Headers @{
+            Accept = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+            "User-Agent" = "Tether-Versioned-Release"
+          }
 
-          # Use the latest stable x64 release published by JRSoftware, not a
-          # Chocolatey package pin or a preview build.
-          Invoke-WebRequest -Uri $downloadUrl -OutFile $installer
-          if (!(Test-Path $installer) -or (Get-Item $installer).Length -lt 1MB) {
-            throw "Official Inno Setup $innoVersion installer download is missing or incomplete."
+          if ($release.draft -or $release.prerelease) {
+            throw "GitHub returned a draft or prerelease instead of the latest stable Inno Setup release."
+          }
+          if ($release.tag_name -notmatch '^is-(?<version>[0-9]+_[0-9]+_[0-9]+)
+
+      - name: Build Windows x64 Debug and Release installers from Tether.iss
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:TETHER_VERSION
+          $numericVersion = $env:TETHER_VERSION_NAME
+          $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
+          $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
+          $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
+          $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
+          $credentialProviderProject = "TetherCredentialProvider/TetherCredentialProvider.vcxproj"
+          $installerScript = (Resolve-Path "installer/Tether.iss").Path
+          $installerDirectory = Split-Path $installerScript -Parent
+          $iscc = $env:TETHER_ISCC
+          if ([string]::IsNullOrWhiteSpace($iscc) -or !(Test-Path $iscc)) { throw "ISCC.exe is unavailable." }
+
+          foreach ($configuration in @("Debug", "Release")) {
+            $kind = if ($configuration -eq "Debug") { "d" } else { "r" }
+            $desktopDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-desktop"
+            $serviceDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-service"
+            $helperDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-helper"
+            $credentialProviderDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-credential-provider"
+            $packDir = Join-Path $installerDirectory "pack"
+            $outputDir = Join-Path $packageRoot "windows/x64/$configuration"
+            New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+
+            dotnet publish $desktopProject --configuration $configuration --runtime win-x64 --self-contained true --output $desktopDir --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+            if ($LASTEXITCODE -ne 0) { throw "Desktop UI publish failed for x64 $configuration." }
+
+            # The communication-service project invokes a nested Publish of
+            # Tether.SessionHelper before its own build. That helper is not a
+            # ProjectReference, so the service restore does not create its assets.
+            # Restore it explicitly first so the nested MSBuild Publish has a
+            # valid project.assets.json for this configuration and RID.
+            dotnet restore $helperProject --runtime win-x64 --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Session helper restore failed for x64 $configuration." }
+
+            dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $serviceDir --nologo "-p:TetherAndroidSigningCertSha256=$env:TETHER_ANDROID_SIGNING_CERT_SHA256"
+            if ($LASTEXITCODE -ne 0) { throw "Communication service publish failed for x64 $configuration." }
+
+            dotnet publish $helperProject --configuration $configuration --runtime win-x64 --self-contained true --output $helperDir --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Session helper publish failed for x64 $configuration." }
+
+            New-Item -ItemType Directory -Force -Path $credentialProviderDir | Out-Null
+            msbuild $credentialProviderProject /m "/p:Configuration=$configuration" /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 "/p:OutDir=$credentialProviderDir\"
+            if ($LASTEXITCODE -ne 0) { throw "Credential Provider build failed for x64 $configuration." }
+
+            $desktopExe = Join-Path $desktopDir "Tether.DesktopUI.exe"
+            $serviceExe = Join-Path $serviceDir "Tether.CommunicationService.exe"
+            $helperExe = Join-Path $helperDir "Tether.SessionHelper.exe"
+            $credentialProviderDll = Join-Path $credentialProviderDir "TetherCredentialProvider.dll"
+            foreach ($required in @($desktopExe, $serviceExe, $helperExe, $credentialProviderDll)) {
+              if (!(Test-Path $required) -or (Get-Item $required).Length -eq 0) {
+                throw "Installer payload component missing or empty: $required"
+              }
+            }
+
+            if (Test-Path $packDir) { Remove-Item $packDir -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+            Copy-Item -Path (Join-Path $serviceDir "*") -Destination $packDir -Recurse -Force
+            Copy-Item -Path (Join-Path $helperDir "*") -Destination $packDir -Recurse -Force
+            Copy-Item $desktopExe (Join-Path $packDir "Tether.DesktopUI.exe") -Force
+            Copy-Item $credentialProviderDll (Join-Path $packDir "TetherCredentialProvider.dll") -Force
+
+            $installerName = "Tether-$kind-$version-x64.exe"
+            Push-Location $installerDirectory
+            try {
+              & $iscc "/DMyAppVersion=$numericVersion" "/DBuildKind=$kind" "/DTargetArchitecture=x64" "/DPackDir=pack" "/O$outputDir" "Tether.iss"
+              if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed for $installerName." }
+            }
+            finally {
+              Pop-Location
+            }
+
+            $installerPath = Join-Path $outputDir $installerName
+            if (!(Test-Path $installerPath) -or (Get-Item $installerPath).Length -eq 0) {
+              throw "Expected Inno Setup installer was not produced: $installerPath"
+            }
+          }
+
+      - name: Assemble one versioned package directory
+        shell: pwsh
+        working-directory: apps/android-companion
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:TETHER_VERSION
+          $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
+          $apkFiles = @(
+            @{ Source = "app/build/outputs/apk/normal/debug/app-normal-debug.apk"; Name = "Tether-d-$version-normal.apk" },
+            @{ Source = "app/build/outputs/apk/bypass/debug/app-bypass-debug.apk"; Name = "Tether-d-$version-bypass.apk" },
+            @{ Source = "app/build/outputs/apk/normal/release/app-normal-release.apk"; Name = "Tether-r-$version-normal.apk" },
+            @{ Source = "app/build/outputs/apk/bypass/release/app-bypass-release.apk"; Name = "Tether-r-$version-bypass.apk" }
+          )
+          foreach ($apk in $apkFiles) {
+            Copy-Item $apk.Source (Join-Path $packageRoot $apk.Name) -Force
+          }
+
+          @(
+            "Tether $version release bundle",
+            "",
+            "Windows: Debug and Release x64 installers compiled from installer/Tether.iss. Each installer includes the matching configuration's self-contained desktop UI, communication service, session helper, and x64 Credential Provider DLL.",
+            "Windows installer architecture: x64. Native ARM64 installation is not advertised because the current Inno Setup script and Credential Provider project do not provide an ARM64 Credential Provider build.",
+            "Android: normal and bypass Debug APKs, plus signed normal and bypass Release APKs.",
+            "APK package IDs: normal=com.tether.phone; bypass=com.tether.phone.bypass."
+          ) | Set-Content -Path (Join-Path $packageRoot "README.txt") -Encoding utf8
+
+          $expected = @(
+            "windows/x64/Debug/Tether-d-$version-x64.exe",
+            "windows/x64/Release/Tether-r-$version-x64.exe",
+            "Tether-d-$version-normal.apk",
+            "Tether-d-$version-bypass.apk",
+            "Tether-r-$version-normal.apk",
+            "Tether-r-$version-bypass.apk"
+          )
+          foreach ($relative in $expected) {
+            $fullPath = Join-Path $packageRoot $relative
+            if (!(Test-Path $fullPath) -or (Get-Item $fullPath).Length -eq 0) { throw "Release package is incomplete: $relative" }
+          }
+
+          $hashLines = Get-ChildItem -Path $packageRoot -File -Recurse |
+            Where-Object { $_.Name -ne "SHA256SUMS.txt" } |
+            ForEach-Object {
+              $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+              $relative = $_.FullName.Substring($packageRoot.Length + 1).Replace("\", "/")
+              "$hash  $relative"
+            }
+          $hashLines | Set-Content -Path (Join-Path $packageRoot "SHA256SUMS.txt") -Encoding ascii
+
+      - name: Upload the single versioned Tether artifact
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: Tether-${{ needs.version-check.outputs.version }}
+          path: ${{ runner.temp }}/Tether-${{ needs.version-check.outputs.version }}/
+          if-no-files-found: error
+          retention-days: 3
+) {
+            throw "Unexpected official Inno Setup release tag: '$($release.tag_name)'."
+          }
+
+          $innoVersion = $Matches.version.Replace("_", ".")
+          $assetName = "innosetup-$innoVersion-x64.exe"
+          $asset = @($release.assets | Where-Object { $_.name -ceq $assetName })
+          if ($asset.Count -ne 1) {
+            throw "Expected exactly one x64 installer asset '$assetName' in Inno Setup release '$($release.tag_name)'; found $($asset.Count)."
+          }
+          if ($asset[0].state -ne "uploaded" -or $asset[0].size -lt 1MB -or
+              $asset[0].digest -notmatch '^sha256:[0-9a-fA-F]{64}
+
+      - name: Build Windows x64 Debug and Release installers from Tether.iss
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:TETHER_VERSION
+          $numericVersion = $env:TETHER_VERSION_NAME
+          $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
+          $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
+          $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
+          $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
+          $credentialProviderProject = "TetherCredentialProvider/TetherCredentialProvider.vcxproj"
+          $installerScript = (Resolve-Path "installer/Tether.iss").Path
+          $installerDirectory = Split-Path $installerScript -Parent
+          $iscc = $env:TETHER_ISCC
+          if ([string]::IsNullOrWhiteSpace($iscc) -or !(Test-Path $iscc)) { throw "ISCC.exe is unavailable." }
+
+          foreach ($configuration in @("Debug", "Release")) {
+            $kind = if ($configuration -eq "Debug") { "d" } else { "r" }
+            $desktopDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-desktop"
+            $serviceDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-service"
+            $helperDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-helper"
+            $credentialProviderDir = Join-Path $env:RUNNER_TEMP "tether-installer-$configuration-credential-provider"
+            $packDir = Join-Path $installerDirectory "pack"
+            $outputDir = Join-Path $packageRoot "windows/x64/$configuration"
+            New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+
+            dotnet publish $desktopProject --configuration $configuration --runtime win-x64 --self-contained true --output $desktopDir --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+            if ($LASTEXITCODE -ne 0) { throw "Desktop UI publish failed for x64 $configuration." }
+
+            # The communication-service project invokes a nested Publish of
+            # Tether.SessionHelper before its own build. That helper is not a
+            # ProjectReference, so the service restore does not create its assets.
+            # Restore it explicitly first so the nested MSBuild Publish has a
+            # valid project.assets.json for this configuration and RID.
+            dotnet restore $helperProject --runtime win-x64 --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Session helper restore failed for x64 $configuration." }
+
+            dotnet publish $serviceProject --configuration $configuration --runtime win-x64 --self-contained true --output $serviceDir --nologo "-p:TetherAndroidSigningCertSha256=$env:TETHER_ANDROID_SIGNING_CERT_SHA256"
+            if ($LASTEXITCODE -ne 0) { throw "Communication service publish failed for x64 $configuration." }
+
+            dotnet publish $helperProject --configuration $configuration --runtime win-x64 --self-contained true --output $helperDir --nologo
+            if ($LASTEXITCODE -ne 0) { throw "Session helper publish failed for x64 $configuration." }
+
+            New-Item -ItemType Directory -Force -Path $credentialProviderDir | Out-Null
+            msbuild $credentialProviderProject /m "/p:Configuration=$configuration" /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 "/p:OutDir=$credentialProviderDir\"
+            if ($LASTEXITCODE -ne 0) { throw "Credential Provider build failed for x64 $configuration." }
+
+            $desktopExe = Join-Path $desktopDir "Tether.DesktopUI.exe"
+            $serviceExe = Join-Path $serviceDir "Tether.CommunicationService.exe"
+            $helperExe = Join-Path $helperDir "Tether.SessionHelper.exe"
+            $credentialProviderDll = Join-Path $credentialProviderDir "TetherCredentialProvider.dll"
+            foreach ($required in @($desktopExe, $serviceExe, $helperExe, $credentialProviderDll)) {
+              if (!(Test-Path $required) -or (Get-Item $required).Length -eq 0) {
+                throw "Installer payload component missing or empty: $required"
+              }
+            }
+
+            if (Test-Path $packDir) { Remove-Item $packDir -Recurse -Force }
+            New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+            Copy-Item -Path (Join-Path $serviceDir "*") -Destination $packDir -Recurse -Force
+            Copy-Item -Path (Join-Path $helperDir "*") -Destination $packDir -Recurse -Force
+            Copy-Item $desktopExe (Join-Path $packDir "Tether.DesktopUI.exe") -Force
+            Copy-Item $credentialProviderDll (Join-Path $packDir "TetherCredentialProvider.dll") -Force
+
+            $installerName = "Tether-$kind-$version-x64.exe"
+            Push-Location $installerDirectory
+            try {
+              & $iscc "/DMyAppVersion=$numericVersion" "/DBuildKind=$kind" "/DTargetArchitecture=x64" "/DPackDir=pack" "/O$outputDir" "Tether.iss"
+              if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed for $installerName." }
+            }
+            finally {
+              Pop-Location
+            }
+
+            $installerPath = Join-Path $outputDir $installerName
+            if (!(Test-Path $installerPath) -or (Get-Item $installerPath).Length -eq 0) {
+              throw "Expected Inno Setup installer was not produced: $installerPath"
+            }
+          }
+
+      - name: Assemble one versioned package directory
+        shell: pwsh
+        working-directory: apps/android-companion
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = $env:TETHER_VERSION
+          $packageRoot = Join-Path $env:RUNNER_TEMP "Tether-$version"
+          $apkFiles = @(
+            @{ Source = "app/build/outputs/apk/normal/debug/app-normal-debug.apk"; Name = "Tether-d-$version-normal.apk" },
+            @{ Source = "app/build/outputs/apk/bypass/debug/app-bypass-debug.apk"; Name = "Tether-d-$version-bypass.apk" },
+            @{ Source = "app/build/outputs/apk/normal/release/app-normal-release.apk"; Name = "Tether-r-$version-normal.apk" },
+            @{ Source = "app/build/outputs/apk/bypass/release/app-bypass-release.apk"; Name = "Tether-r-$version-bypass.apk" }
+          )
+          foreach ($apk in $apkFiles) {
+            Copy-Item $apk.Source (Join-Path $packageRoot $apk.Name) -Force
+          }
+
+          @(
+            "Tether $version release bundle",
+            "",
+            "Windows: Debug and Release x64 installers compiled from installer/Tether.iss. Each installer includes the matching configuration's self-contained desktop UI, communication service, session helper, and x64 Credential Provider DLL.",
+            "Windows installer architecture: x64. Native ARM64 installation is not advertised because the current Inno Setup script and Credential Provider project do not provide an ARM64 Credential Provider build.",
+            "Android: normal and bypass Debug APKs, plus signed normal and bypass Release APKs.",
+            "APK package IDs: normal=com.tether.phone; bypass=com.tether.phone.bypass."
+          ) | Set-Content -Path (Join-Path $packageRoot "README.txt") -Encoding utf8
+
+          $expected = @(
+            "windows/x64/Debug/Tether-d-$version-x64.exe",
+            "windows/x64/Release/Tether-r-$version-x64.exe",
+            "Tether-d-$version-normal.apk",
+            "Tether-d-$version-bypass.apk",
+            "Tether-r-$version-normal.apk",
+            "Tether-r-$version-bypass.apk"
+          )
+          foreach ($relative in $expected) {
+            $fullPath = Join-Path $packageRoot $relative
+            if (!(Test-Path $fullPath) -or (Get-Item $fullPath).Length -eq 0) { throw "Release package is incomplete: $relative" }
+          }
+
+          $hashLines = Get-ChildItem -Path $packageRoot -File -Recurse |
+            Where-Object { $_.Name -ne "SHA256SUMS.txt" } |
+            ForEach-Object {
+              $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+              $relative = $_.FullName.Substring($packageRoot.Length + 1).Replace("\", "/")
+              "$hash  $relative"
+            }
+          $hashLines | Set-Content -Path (Join-Path $packageRoot "SHA256SUMS.txt") -Encoding ascii
+
+      - name: Upload the single versioned Tether artifact
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: Tether-${{ needs.version-check.outputs.version }}
+          path: ${{ runner.temp }}/Tether-${{ needs.version-check.outputs.version }}/
+          if-no-files-found: error
+          retention-days: 3
+ -or
+              [string]::IsNullOrWhiteSpace($asset[0].browser_download_url)) {
+            throw "The official Inno Setup x64 release asset is incomplete or has no verifiable SHA-256 digest."
+          }
+
+          Write-Host "Selected latest stable official Inno Setup release: $innoVersion ($($release.html_url))"
+          $installer = Join-Path $env:RUNNER_TEMP $assetName
+          Invoke-WebRequest -Uri $asset[0].browser_download_url -OutFile $installer
+          if (!(Test-Path $installer) -or (Get-Item $installer).Length -ne [long]$asset[0].size) {
+            throw "Official Inno Setup $innoVersion installer download is missing or has an unexpected size."
+          }
+
+          $expectedSha256 = $asset[0].digest.Substring("sha256:".Length).ToLowerInvariant()
+          $actualSha256 = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Inno Setup installer SHA-256 mismatch. Expected $expectedSha256, received $actualSha256."
           }
 
           $signature = Get-AuthenticodeSignature -FilePath $installer
@@ -408,14 +710,42 @@ jobs:
             "${env:ProgramFiles}\Inno Setup 7\ISCC.exe",
             "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if ([string]::IsNullOrWhiteSpace($iscc)) { throw "Inno Setup 7 ISCC.exe was not found after installation." }
+          if ([string]::IsNullOrWhiteSpace($iscc)) { throw "Inno Setup 7 ISCC.exe was not found after installing $innoVersion." }
 
-          $compilerVersion = (Get-Item $iscc).VersionInfo.ProductVersion
-          if ($compilerVersion -notmatch "^$([regex]::Escape($innoVersion))(?:\.|$)") {
-            throw "Expected Inno Setup $innoVersion but found compiler version '$compilerVersion' at $iscc."
+          # FileVersionInfo.ProductVersion is 0.0.0.0 for some official
+          # Inno Setup builds. Verify the installed product version from its
+          # uninstall registration instead of treating that metadata as truth.
+          $uninstallRoots = @(
+            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+          )
+          $installedEntries = foreach ($root in $uninstallRoots) {
+            Get-ItemProperty -Path $root -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName -like "Inno Setup 7*" }
+          }
+          $installedVersion = @($installedEntries |
+            Where-Object { $_.DisplayVersion -eq $innoVersion })
+          if ($installedVersion.Count -lt 1) {
+            $reported = @($installedEntries | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" }) -join "; "
+            throw "Installed Inno Setup version does not match the downloaded latest release $innoVersion. Registry reports: $reported"
           }
 
-          Write-Host "Verified Inno Setup compiler version: $compilerVersion"
+          # Ensure the compiler executable starts successfully. Its own file
+          # metadata is informational only because some builds report 0.0.0.0.
+          $compilerHelp = (& $iscc "/?" 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $compilerHelp -notmatch "Inno Setup 7") {
+            throw "The installed Inno Setup $innoVersion compiler did not pass its command-line startup check."
+          }
+
+          $fileVersion = (Get-Item $iscc).VersionInfo.ProductVersion
+          if ($fileVersion -and $fileVersion -ne "0.0.0.0" -and
+              $fileVersion -notmatch "^$([regex]::Escape($innoVersion))(?:\.|$)") {
+            throw "ISCC.exe file metadata reports unexpected version '$fileVersion' (expected $innoVersion)."
+          }
+
+          Write-Host "Verified Inno Setup compiler: $iscc"
+          Write-Host "Verified release version: $innoVersion"
+          Write-Host "Verified installer SHA-256: $actualSha256"
           Add-Content -Path $env:GITHUB_ENV -Value "TETHER_ISCC=$iscc" -Encoding utf8
 
       - name: Build Windows x64 Debug and Release installers from Tether.iss
