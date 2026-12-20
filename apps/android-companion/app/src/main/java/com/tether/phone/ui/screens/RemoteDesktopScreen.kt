@@ -181,6 +181,8 @@ fun RemoteDesktopScreen(
         val currentHost = hostIp ?: return@LaunchedEffect
         val currentToken = token ?: return@LaunchedEffect
         if (!isStreaming) return@LaunchedEffect
+        if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && videoSurface?.isValid != true)
+            return@LaunchedEffect
 
         withContext(Dispatchers.IO) {
             var streamCall: Call? = null
