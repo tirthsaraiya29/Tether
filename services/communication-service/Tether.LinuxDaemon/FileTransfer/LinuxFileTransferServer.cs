@@ -1123,6 +1123,9 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
             ctx.Response.Headers["X-Tether-Video-Codec"] = "h264";
             ctx.Response.Headers["X-Tether-Requested-Fps"] = requestedFps.ToString(System.Globalization.CultureInfo.InvariantCulture);
             ctx.Response.Headers["X-Tether-Capture-Backend"] = "x11grab";
+            var (videoWidth, videoHeight) = _desktopManager.GetDesktopGeometry();
+            ctx.Response.Headers["X-Tether-Video-Width"] = Math.Max(0, videoWidth & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ctx.Response.Headers["X-Tether-Video-Height"] = Math.Max(0, videoHeight & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             ctx.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
 
             try
