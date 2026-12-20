@@ -20,7 +20,8 @@ class H264SurfaceDecoder(
     private val surface: Surface,
     private val width: Int,
     private val height: Int,
-    private val fps: Int
+    private val fps: Int,
+    private val displayRefreshRate: Float
 ) : AutoCloseable {
     private val stopped = AtomicBoolean(false)
     private var codec: MediaCodec? = null
@@ -32,6 +33,9 @@ class H264SurfaceDecoder(
     init {
         require(surface.isValid) { "Video output surface is not valid" }
         require(width in 2..16384 && height in 2..16384) { "Invalid H.264 dimensions" }
+        if (Build.VERSION.SDK_INT >= 30 && displayRefreshRate.isFinite() && displayRefreshRate > 0f) {
+            surface.setFrameRate(minOf(fps.toFloat(), displayRefreshRate), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+        }
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
             if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
