@@ -1128,6 +1128,44 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
             ctx.Response.Headers["X-Tether-Video-Height"] = Math.Max(0, videoHeight & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             ctx.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
 
+            var authorizedToken = ctx.Items["TokenInfo"] as LinuxTokenInfo;
+            if (authorizedToken == null || string.IsNullOrWhiteSpace(authorizedToken.DeviceFingerprint))
+                return Results.Unauthorized();
+
+            using var mediaSessionCts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+            async Task MonitorMediaAuthorizationAsync()
+            {
+                try
+                {
+                    while (!mediaSessionCts.IsCancellationRequested)
+                    {
+                        if (!_tokenStore.TryGetToken(authorizedToken.Token, out var liveToken) ||
+                            liveToken == null ||
+                            liveToken.Expiry <= DateTimeOffset.UtcNow ||
+                            !string.Equals(liveToken.DeviceFingerprint, authorizedToken.DeviceFingerprint, StringComparison.OrdinalIgnoreCase) ||
+                            !TetherCapabilities.HasExactCapability(liveToken.Capabilities, TetherCapabilities.Input))
+                        {
+                            _logger.Warning("LinuxFileTransferServer: Terminating H.264 media session after token expiry or revocation.");
+                            mediaSessionCts.Cancel();
+                            return;
+                        }
+
+                        var trustedDevice = _trustStore?.FindByFingerprint(authorizedToken.DeviceFingerprint);
+                        if (trustedDevice == null ||
+                            !TetherCapabilities.HasExactCapability(trustedDevice.Capabilities, TetherCapabilities.Input))
+                        {
+                            _logger.Warning("LinuxFileTransferServer: Terminating H.264 media session after device trust/capability revocation.");
+                            mediaSessionCts.Cancel();
+                            return;
+                        }
+
+                        await Task.Delay(TimeSpan.FromSeconds(1), mediaSessionCts.Token);
+                    }
+                }
+                catch (OperationCanceledException) when (mediaSessionCts.IsCancellationRequested) { }
+            }
+
+            Task authorizationMonitor = MonitorMediaAuthorizationAsync();
             try
             {
                 await _desktopManager.StreamH264X11Async(
@@ -1135,7 +1173,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                     bitrateKbps ?? 12000,
                     windowId ?? 0L,
                     ctx.Response.Body,
-                    ctx.RequestAborted);
+                    mediaSessionCts.Token);
                 return Results.Empty;
             }
             catch (PlatformNotSupportedException ex)
@@ -1155,6 +1193,11 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                     ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                     await ctx.Response.WriteAsJsonAsync(new { error = "The persistent H.264 capture session could not be started." }, ctx.RequestAborted);
                 }
+            }
+            finally
+            {
+                mediaSessionCts.Cancel();
+                try { await authorizationMonitor; } catch { }
             }
             return Results.Empty;
         });
