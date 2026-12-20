@@ -3,6 +3,8 @@ package com.tether.phone
 import android.os.Build
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.view.Surface
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -22,6 +24,10 @@ class H264SurfaceDecoder(
 ) : AutoCloseable {
     private val stopped = AtomicBoolean(false)
     private var codec: MediaCodec? = null
+    var selectedDecoderName: String = "platform-default"
+        private set
+    var usingHardwareDecoder: Boolean = false
+        private set
 
     init {
         require(surface.isValid) { "Video output surface is not valid" }
@@ -31,7 +37,24 @@ class H264SurfaceDecoder(
             if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps.coerceIn(1, 240))
         }
-        val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val candidates = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { info ->
+                !info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) } &&
+                    runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).isFormatSupported(format) }.getOrDefault(false)
+            }
+            .sortedByDescending { info ->
+                Build.VERSION.SDK_INT >= 29 && info.isHardwareAccelerated
+            }
+        val selectedInfo = candidates.firstOrNull()
+        val decoder = if (selectedInfo != null) {
+            selectedDecoderName = selectedInfo.name
+            usingHardwareDecoder = Build.VERSION.SDK_INT >= 29 && selectedInfo.isHardwareAccelerated
+            MediaCodec.createByCodecName(selectedInfo.name)
+        } else {
+            // Platform fallback remains available for API 28 and devices with incomplete
+            // codec capability metadata; MediaCodec still owns decoder selection.
+            MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        }
         try {
             decoder.configure(format, surface, null, 0)
             decoder.start()
