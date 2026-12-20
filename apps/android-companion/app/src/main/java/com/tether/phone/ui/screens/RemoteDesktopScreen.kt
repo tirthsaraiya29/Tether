@@ -148,6 +148,7 @@ fun RemoteDesktopScreen(
         if (!isStreaming) return@LaunchedEffect
 
         withContext(Dispatchers.IO) {
+            var streamCall: Call? = null
             try {
                 FileTransferClient.openDesktopStream(
                     hostIp = currentHost,
@@ -156,7 +157,10 @@ fun RemoteDesktopScreen(
                     targetQuality = targetQuality,
                     windowId = selectedWindow?.hwnd,
                     context = context,
-                    onCallCreated = { call -> activeStreamCall = call },
+                    onCallCreated = { call ->
+                        streamCall = call
+                        activeStreamCall = call
+                    },
                 ).use { response ->
                     if (!response.isSuccessful) {
                         streamError = "Stream connection failed: HTTP ${response.code}"
@@ -254,8 +258,8 @@ fun RemoteDesktopScreen(
                     isStreaming = false
                 }
             } finally {
-                activeStreamCall?.cancel()
-                activeStreamCall = null
+                streamCall?.cancel()
+                if (activeStreamCall === streamCall) activeStreamCall = null
             }
         }
     }
