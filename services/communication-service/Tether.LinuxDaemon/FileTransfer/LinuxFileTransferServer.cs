@@ -1085,7 +1085,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         // 11. Remote Desktop Stream (MJPEG multipart/x-mixed-replace)
         _app.MapGet("/api/desktop/stream", async (HttpContext ctx, int? fps, int? quality, long? windowId) =>
         {
-            ctx.Response.Headers["Content-Type"] = "multipart/x-mixed-replace; boundary=--frame";
+            // RFC multipart boundary parameters omit the delimiter prefix; each part starts with --frame.\n            ctx.Response.Headers["Content-Type"] = "multipart/x-mixed-replace; boundary=frame";
             ctx.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
             ctx.Response.Headers["Connection"] = "close";
 
