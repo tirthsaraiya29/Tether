@@ -1,0 +1,145 @@
+package com.tether.phone
+
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.view.Surface
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Low-allocation Annex-B H.264 decoder. The server emits AUD-delimited access units
+ * (x264 aud=1); each complete access unit is submitted to MediaCodec and rendered
+ * directly to a Surface. No per-frame Bitmap is created.
+ */
+class H264SurfaceDecoder(
+    private val surface: Surface,
+    private val width: Int,
+    private val height: Int,
+    private val fps: Int
+) : AutoCloseable {
+    private val stopped = AtomicBoolean(false)
+    private var codec: MediaCodec? = null
+
+    init {
+        require(surface.isValid) { "Video output surface is not valid" }
+        require(width in 2..16384 && height in 2..16384) { "Invalid H.264 dimensions" }
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
+            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps.coerceIn(1, 240))
+        }
+        val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        try {
+            decoder.configure(format, surface, null, 0)
+            decoder.start()
+            codec = decoder
+        } catch (t: Throwable) {
+            try { decoder.release() } catch (_: Exception) {}
+            throw t
+        }
+    }
+
+    fun decode(input: InputStream) {
+        val stream = BufferedInputStream(input, 256 * 1024)
+        val reader = AnnexBReader(stream)
+        val accessUnit = ByteArrayOutputStream(256 * 1024)
+        var ptsUs = 0L
+        val frameIntervalUs = 1_000_000L / fps.coerceIn(1, 240)
+        try {
+            while (!stopped.get()) {
+                val nal = reader.readNal() ?: break
+                val type = nal[0].toInt() and 0x1f
+                if (type == 9 && accessUnit.size() > 0) {
+                    submit(accessUnit.toByteArray(), ptsUs)
+                    ptsUs += frameIntervalUs
+                    accessUnit.reset()
+                }
+                accessUnit.write(byteArrayOf(0, 0, 0, 1))
+                accessUnit.write(nal)
+            }
+            if (accessUnit.size() > 0 && !stopped.get()) submit(accessUnit.toByteArray(), ptsUs)
+            drain(endOfStream = true)
+        } finally {
+            try { stream.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun submit(bytes: ByteArray, ptsUs: Long) {
+        if (stopped.get() || bytes.isEmpty()) return
+        val decoder = codec ?: return
+        var index = decoder.dequeueInputBuffer(10_000)
+        if (index < 0) {
+            // Freshness wins over latency: never queue an unbounded backlog.
+            drain(endOfStream = false)
+            index = decoder.dequeueInputBuffer(10_000)
+        }
+        if (index < 0) return
+        val buffer = decoder.getInputBuffer(index) ?: return
+        if (bytes.size > buffer.capacity()) {
+            decoder.queueInputBuffer(index, 0, 0, ptsUs, 0)
+            return
+        }
+        buffer.clear()
+        buffer.put(bytes)
+        decoder.queueInputBuffer(index, 0, bytes.size, ptsUs, 0)
+        drain(endOfStream = false)
+    }
+
+    private fun drain(endOfStream: Boolean) {
+        val decoder = codec ?: return
+        val info = MediaCodec.BufferInfo()
+        var idle = 0
+        while (!stopped.get() && idle < if (endOfStream) 100 else 3) {
+            val index = decoder.dequeueOutputBuffer(info, 0)
+            when {
+                index >= 0 -> {
+                    decoder.releaseOutputBuffer(index, true)
+                    idle = 0
+                }
+                index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED ||
+                    index == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> idle = 0
+                else -> idle++
+            }
+        }
+    }
+
+    override fun close() {
+        if (!stopped.compareAndSet(false, true)) return
+        val decoder = codec
+        codec = null
+        try { decoder?.stop() } catch (_: Exception) {}
+        try { decoder?.release() } catch (_: Exception) {}
+    }
+
+    private class AnnexBReader(private val input: InputStream) {
+        private var started = false
+        fun readNal(): ByteArray? {
+            val out = ByteArrayOutputStream(64 * 1024)
+            var zeroCount = 0
+            while (true) {
+                val value = input.read()
+                if (value < 0) {
+                    repeat(zeroCount) { if (started) out.write(0) }
+                    return out.toByteArray().takeIf { it.isNotEmpty() }
+                }
+                if (value == 0) {
+                    zeroCount++
+                    continue
+                }
+                if (value == 1 && zeroCount >= 2) {
+                    if (started && out.size() > 0) return out.toByteArray()
+                    started = true
+                    zeroCount = 0
+                    continue
+                }
+                if (started) {
+                    repeat(zeroCount) { out.write(0) }
+                    out.write(value)
+                }
+                zeroCount = 0
+            }
+        }
+    }
+}
