@@ -1156,6 +1156,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                     await ctx.Response.WriteAsJsonAsync(new { error = "The persistent H.264 capture session could not be started." }, ctx.RequestAborted);
                 }
             }
+            return Results.Empty;
         });
 
         // 13. Remote Desktop Screenshot Endpoint
