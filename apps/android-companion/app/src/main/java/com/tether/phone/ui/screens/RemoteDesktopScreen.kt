@@ -213,7 +213,7 @@ fun RemoteDesktopScreen(
                                 videoWidth = width
                                 videoHeight = height
                                 val body = response.body ?: throw java.io.IOException("Host returned an empty H.264 stream")
-                                H264SurfaceDecoder(surface, width, height, videoRate).use { decoder ->
+                                H264SurfaceDecoder(surface, width, height, videoRate, view.display?.refreshRate ?: 60f).use { decoder ->
                                     decoder.decode(body.byteStream())
                                 }
                                 return@withContext
