@@ -352,7 +352,41 @@ fun RemoteDesktopScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
                     factory = { videoSurfaceView },
-                    modifier = Modifier.fillMaxSize().onGloballyPositioned { imageBoxSize = it.size }
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { imageBoxSize = it.size }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val dx = (dragAmount.x * 1.5f).toInt().coerceIn(-32000, 32000).toShort()
+                                val dy = (dragAmount.y * 1.5f).toInt().coerceIn(-32000, 32000).toShort()
+                                if (dx != 0.toShort() || dy != 0.toShort()) {
+                                    service?.sendInputFrame(InputEvent.RelativeMove(dx, dy).toBinaryFrame())
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { offset ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (x, y) ->
+                                        service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
+                                        sendClick(MOUSE_BUTTON_LEFT)
+                                    }
+                                },
+                                onDoubleTap = { offset ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (x, y) ->
+                                        service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
+                                        sendClick(MOUSE_BUTTON_LEFT, 2)
+                                    }
+                                },
+                                onLongPress = { offset ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (x, y) ->
+                                        service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
+                                        sendClick(MOUSE_BUTTON_RIGHT)
+                                    }
+                                }
+                            )
+                        }
                 )
                 if (currentFrame != null) {
                     Image(
