@@ -3357,7 +3357,13 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 upper.startsWith("HARDWARE_SPECS_") || upper.startsWith("POWER_PLANS_") ||
                 upper.startsWith("SET_POWER_") || upper.startsWith("PRINTERS_") ||
                 upper.startsWith("USB_DEVICES_") ||
-                upper in setOf("CONTROL_SERVICE", "CHECK_UPDATES", "GENERATE_BATTERY_REPORT", "BATTERY_REPORT_GENERATE") ->
+                // Android's admin screen uses GET_* request names. Keep these aliases
+                // under the same OS-specific admin capability as the daemon-side handlers.
+                upper in setOf(
+                    "GET_ADMIN_TELEMETRY", "GET_BATTERY_HEALTH", "GET_HARDWARE_SPECS",
+                    "GET_POWER_PLANS", "GET_PRINTERS", "GET_USB_DEVICES", "GET_SERVICES",
+                    "CONTROL_SERVICE", "CHECK_UPDATES", "GENERATE_BATTERY_REPORT", "BATTERY_REPORT_GENERATE"
+                ) ->
                 if (connectedPeerOs.equals("linux", ignoreCase = true)) TetherCapability.LINUX_ADMIN else TetherCapability.WINDOWS_ADMIN
             upper == "APP_LAUNCH" -> TetherCapability.APP_LAUNCH
             upper.startsWith("APP_") || upper.startsWith("WINDOW_") ||
