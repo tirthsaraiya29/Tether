@@ -455,6 +455,38 @@ object FileTransferClient {
         return call.execute()
     }
 
+    fun openDesktopVideo(
+        hostIp: String,
+        token: String,
+        targetFps: Int,
+        bitrateKbps: Int,
+        windowId: Long?,
+        context: Context?,
+        customPinnedKey: ByteArray? = null,
+        onCallCreated: ((Call) -> Unit)? = null
+    ): Response {
+        val supportedRates = setOf(30, 60, 90, 120, 144, 165, 240)
+        require(targetFps in supportedRates) { "Unsupported video FPS operating point" }
+        val client = getStreamingClient(context, customPinnedKey, hostIp)
+        val urlBuilder = HttpUrl.Builder()
+            .scheme("https")
+            .host(hostIp)
+            .port(TetherNetworkConstants.FILE_TRANSFER_PORT)
+            .addPathSegment("api")
+            .addPathSegment("desktop")
+            .addPathSegment("video")
+            .addQueryParameter("fps", targetFps.toString())
+            .addQueryParameter("bitrateKbps", bitrateKbps.coerceIn(500, 100000).toString())
+        if (windowId != null && windowId != 0L) {
+            urlBuilder.addQueryParameter("windowId", windowId.toString())
+        }
+        val requestBuilder = Request.Builder().url(urlBuilder.build())
+        addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
+        val call = client.newCall(requestBuilder.build())
+        onCallCreated?.invoke(call)
+        return call.execute()
+    }
+
     private class AuthTokenExpiredException : RuntimeException()
 
     private suspend fun <T> executeWithAuthRetry(
