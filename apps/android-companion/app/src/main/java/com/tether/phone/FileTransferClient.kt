@@ -428,7 +428,8 @@ object FileTransferClient {
         targetQuality: Int,
         windowId: Long?,
         context: Context?,
-        customPinnedKey: ByteArray? = null
+        customPinnedKey: ByteArray? = null,
+        onCallCreated: ((Call) -> Unit)? = null
     ): Response {
         val client = getStreamingClient(context, customPinnedKey, hostIp)
         val urlBuilder = HttpUrl.Builder()
@@ -447,7 +448,11 @@ object FileTransferClient {
 
         val requestBuilder = Request.Builder().url(urlBuilder.build())
         addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-        return client.newCall(requestBuilder.build()).execute()
+        val call = client.newCall(requestBuilder.build())
+        // Expose the call before execute() blocks so the screen can cancel the
+        // underlying socket when the viewer pauses or leaves composition.
+        onCallCreated?.invoke(call)
+        return call.execute()
     }
 
     private class AuthTokenExpiredException : RuntimeException()
