@@ -4,6 +4,19 @@
 
 This document defines the replacement architecture for the current MJPEG screenshot stream. It is not a claim that the replacement has shipped. The current Linux implementation remains a screenshot/MJPEG compatibility path (Wayland is capped at 5 FPS; X11 is capped at 30 FPS), and Android currently decodes each JPEG into a Bitmap. Do not raise those limits or label the stream 120/144/240 FPS until the corresponding capture, encode, transport, decode, and presentation paths are implemented and measured.
 
+## Implemented on fix/linux-cross-desktop-parity (incremental)
+
+The current branch now contains an authenticated persistent H.264 path for native X11 sessions:
+
+- `GET /api/desktop/video` is a separate media response, not the file-transfer upload/download endpoint. It traverses the existing TLS 1.3 server, transfer-token validation, device fingerprint binding, signed client-proof replay checks, trust-store lookup, and exact `INPUT` capability checks used by the existing desktop endpoints.
+- Linux starts one trusted distribution FFmpeg process per stream. It captures the verified active X11 session with `x11grab`, encodes a continuous Annex-B H.264 stream using libx264 zerolatency settings, emits AUD boundaries, and applies response-stream backpressure rather than accumulating an unbounded application frame queue.
+- Android requests the H.264 route first for Linux peers, configures `MediaCodec` against a `SurfaceView`, and renders decoded output directly to the surface. The existing authenticated MJPEG path remains the compatibility fallback when the host reports that the H.264 backend is unavailable.
+- Stream cancellation closes the HTTP call; the host kills the FFmpeg process tree and releases its process/pipe resources. The Android decoder releases MediaCodec on completion or failure.
+
+This is an initial integrated X11 software-encoding path, **not the completed v2 architecture**. It currently uses the existing INPUT grant for compatibility, rather than a separately consented desktop-stream capability. The video bytes travel over the existing pinned TLS 1.3 HTTP connection (TCP), not WebRTC/RTP/QUIC. The path currently has no congestion-control feedback loop, packet-loss recovery protocol, codec negotiation, encoder capability probe, hardware VA-API/NVENC selection, measured end-to-end FPS telemetry, or adaptive resolution controller. The FFmpeg capture/encode rate is a requested operating point, not a measured or guaranteed rate. No 240-FPS performance claim is made.
+
+Native Wayland is deliberately rejected by this H.264 endpoint until an XDG Desktop Portal ScreenCast + persistent PipeWire backend is implemented. It falls back to the legacy Wayland screenshot/MJPEG implementation, which retains its existing low frame-rate ceiling. Per-window H.264 capture is not implemented. Only the full X11 desktop is supported by this path.
+
 ## Performance objective
 
 - Experimental ceiling: 240 frames per second.
