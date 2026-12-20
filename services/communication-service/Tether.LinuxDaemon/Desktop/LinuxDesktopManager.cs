@@ -256,7 +256,7 @@ public sealed class LinuxDesktopManager
             "-i", session.DisplayName,
             "-an", "-sn", "-dn",
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-            "-profile:v", "baseline", "-pix_fmt", "yuv420p",
+            "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-x264-params", "aud=1:repeat-headers=1",
             "-b:v", $"{bitrate}k", "-maxrate", $"{bitrate}k",
             "-bufsize", $"{Math.Max(500, bitrate / 2)}k",
             "-g", Math.Max(1, rate).ToString(System.Globalization.CultureInfo.InvariantCulture),
