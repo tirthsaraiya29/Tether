@@ -131,6 +131,7 @@ fun RemoteDesktopScreen(
     var streamSessionKey by remember { mutableIntStateOf(0) }
     var targetFps by remember { mutableIntStateOf(if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) 60 else 30) }
     var targetQuality by remember { mutableIntStateOf(65) }
+    var showFpsMenu by remember { mutableStateOf(false) }
 
     var showWindowDialog by remember { mutableStateOf(false) }
     var openWindows by remember { mutableStateOf<List<DesktopWindow>>(emptyList()) }
@@ -569,6 +570,35 @@ fun RemoteDesktopScreen(
                         .fillMaxSize()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            TextButton(onClick = { showFpsMenu = true }) {
+                                Text("Target: $targetFps FPS", color = LiquidCyan)
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose target frame rate", tint = LiquidCyan)
+                            }
+                            DropdownMenu(
+                                expanded = showFpsMenu,
+                                onDismissRequest = { showFpsMenu = false }
+                            ) {
+                                val rates = if (service?.connectedPeerOs.equals("linux", ignoreCase = true))
+                                    listOf(30, 60, 90, 120, 144, 165, 240)
+                                else listOf(30)
+                                rates.forEach { rate ->
+                                    DropdownMenuItem(
+                                        text = { Text("$rate FPS") },
+                                        onClick = {
+                                            targetFps = rate
+                                            showFpsMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     // TOP: Laptop Screen Display Viewport
                     ProfessionalGlassSurface(
                         modifier = Modifier
