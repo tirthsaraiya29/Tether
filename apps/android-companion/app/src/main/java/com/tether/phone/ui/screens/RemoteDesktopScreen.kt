@@ -344,6 +344,10 @@ fun RemoteDesktopScreen(
                     isStreaming = false
                 }
             } finally {
+                if (usingH264 && isActive && isStreaming) {
+                    streamError = "H.264 stream ended unexpectedly"
+                    isStreaming = false
+                }
                 usingH264 = false
                 streamCall?.cancel()
                 if (activeStreamCall === streamCall) activeStreamCall = null
