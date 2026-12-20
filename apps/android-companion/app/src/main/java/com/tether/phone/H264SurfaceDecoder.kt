@@ -1,5 +1,6 @@
 package com.tether.phone
 
+import android.os.Build
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.view.Surface
@@ -27,7 +28,7 @@ class H264SurfaceDecoder(
         require(width in 2..16384 && height in 2..16384) { "Invalid H.264 dimensions" }
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
-            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps.coerceIn(1, 240))
         }
         val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
