@@ -6,6 +6,7 @@ import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -97,7 +98,7 @@ fun RemoteDesktopScreen(
     var currentFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var activeStreamCall by remember { mutableStateOf<Call?>(null) }
     var videoSurface by remember { mutableStateOf<Surface?>(null) }
-    val videoSurfaceView = remember(context) { SurfaceView(context) }
+    val videoSurfaceView = remember(context) { SurfaceView(context).apply { visibility = if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) View.VISIBLE else View.INVISIBLE } }
     DisposableEffect(videoSurfaceView) {
         val callback = object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) { videoSurface = holder.surface }
@@ -178,7 +179,6 @@ fun RemoteDesktopScreen(
                 if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && surface?.isValid == true) {
                     try {
                         val videoRate = targetFps.takeIf { it in setOf(30, 60, 90, 120, 144, 165, 240) } ?: 60
-                        val videoCallHolder = arrayOfNulls<Call>(1)
                         val videoResponse = FileTransferClient.openDesktopVideo(
                             hostIp = currentHost,
                             token = currentToken,
@@ -187,7 +187,6 @@ fun RemoteDesktopScreen(
                             windowId = selectedWindow?.hwnd,
                             context = context,
                             onCallCreated = { call ->
-                                videoCallHolder[0] = call
                                 streamCall = call
                                 activeStreamCall = call
                             }
@@ -203,11 +202,14 @@ fun RemoteDesktopScreen(
                                 }
                                 return@withContext
                             }
-                            // Unsupported capture backend: use the authenticated MJPEG fallback.
+                            // Unsupported capture backend: hide the unused SurfaceView and
+                            // use the authenticated MJPEG compatibility renderer.
+                            videoSurfaceView.visibility = View.INVISIBLE
                             streamError = response.body?.string()?.take(512)?.ifBlank { null }
                         }
                     } catch (videoError: Exception) {
                         if (!isActive || !isStreaming) return@withContext
+                        videoSurfaceView.visibility = View.INVISIBLE
                         streamError = "H.264 unavailable; using compatibility stream: ${videoError.message}"
                     }
                 }
