@@ -241,12 +241,20 @@ public sealed class LinuxDesktopManager
                 else
                 {
                     consecutiveFailures++;
-                    if (consecutiveFailures >= 10)
+                    // Capture can fail temporarily while a desktop portal is starting,
+                    // the user changes sessions, or a compositor is momentarily busy.
+                    // Do not close the HTTP stream after a fixed number of misses:
+                    // Android interprets EOF as a terminal stream failure while its
+                    // separately authenticated input channel remains usable.
+                    if (consecutiveFailures == 10 || consecutiveFailures % 60 == 0)
                     {
-                        _logger.Warning("LinuxDesktopManager: Desktop capture unavailable or continuously failing. Stream ended.");
-                        break;
+                        _logger.Warning($"LinuxDesktopManager: No desktop frame captured after {consecutiveFailures} attempts; keeping the stream open and retrying.");
                     }
-                    await Task.Delay(500, ct);
+
+                    // Bound the retry rate during persistent failures without spinning
+                    // or repeatedly spawning capture helpers at the requested frame rate.
+                    int retryDelayMs = Math.Min(3000, 500 + (consecutiveFailures / 10) * 250);
+                    await Task.Delay(retryDelayMs, ct);
                     continue;
                 }
 
