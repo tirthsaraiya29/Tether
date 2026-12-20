@@ -45,6 +45,23 @@ else
 fi
 command -v systemctl >/dev/null 2>&1 || { echo "[ERROR] systemd is required for this installer."; exit 1; }
 
+# Desktop capture/encoding is an optional system dependency and is never bundled
+# or executed from a user-writable PATH. The daemon resolves only distro-owned
+# /usr/bin/ffmpeg or /bin/ffmpeg binaries.
+if [[ ! -x /usr/bin/ffmpeg && ! -x /bin/ffmpeg ]]; then
+    echo "[WARN] FFmpeg is not installed in a trusted system path."
+    echo "[WARN] Remote desktop capture/streaming will be unavailable until the distribution FFmpeg package is installed."
+else
+    FFmpeg_BIN="/usr/bin/ffmpeg"
+    [[ -x "${FFmpeg_BIN}" ]] || FFmpeg_BIN="/bin/ffmpeg"
+    if ! "${FFmpeg_BIN}" -hide_banner -encoders 2>/dev/null | grep -q 'libx264'; then
+        echo "[WARN] System FFmpeg does not expose libx264; persistent H.264 streaming is unavailable."
+    fi
+    if ! "${FFmpeg_BIN}" -hide_banner -devices 2>/dev/null | grep -q 'x11grab'; then
+        echo "[WARN] System FFmpeg does not expose x11grab; persistent X11 H.264 streaming is unavailable."
+    fi
+fi
+
 # Build everything in a private staging directory before touching the running service.
 BUILD_DIR="$(mktemp -d /tmp/tether-release.XXXXXX)"
 chmod 0700 "${BUILD_DIR}"
