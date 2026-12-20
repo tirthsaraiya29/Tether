@@ -154,7 +154,8 @@ public sealed class DaemonWorker : BackgroundService
             config,
             tokenStore,
             trustStore,
-            desktopManager);
+            desktopManager,
+            sessionManager);
 
         try
         {

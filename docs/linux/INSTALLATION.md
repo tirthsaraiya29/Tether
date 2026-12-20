@@ -9,6 +9,16 @@
 
 Alpine/musl, non-systemd distributions, other architectures, and non-listed display managers are not currently covered by the release bundles. Do not interpret “Linux” as every distribution/desktop combination.
 
+### Remote desktop streaming dependencies
+
+The installer checks for a trusted system FFmpeg binary at `/usr/bin/ffmpeg` or `/bin/ffmpeg`. Missing optional media components produce warnings rather than silently installing third-party packages or changing the host's package state.
+
+- Native X11 persistent H.264 streaming requires FFmpeg built with the `x11grab` input and `libx264` encoder.
+- The daemon deliberately does not execute FFmpeg from `/usr/local/bin`, a user-writable directory, or an arbitrary PATH entry.
+- The current persistent H.264 path is software encoded. VA-API/NVENC acceleration is not currently implemented.
+- Wayland currently uses the legacy compositor screenshot/MJPEG path. A persistent portal/PipeWire ScreenCast implementation is not yet included.
+- If FFmpeg or the required encoder/input is unavailable, the installer reports it and desktop streaming may be unavailable; the core daemon and other Tether functions can still install.
+
 ## Recommended: install a self-contained CI release bundle
 
 The cross-platform workflow publishes architecture-specific bundles containing the self-contained daemon, CLI, native PAM module, runtime identifier, and an internal SHA-256 manifest. Release installs do not require the .NET SDK or a native compiler on the target machine.

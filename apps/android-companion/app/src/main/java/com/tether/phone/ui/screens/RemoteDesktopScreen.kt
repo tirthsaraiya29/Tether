@@ -3,6 +3,9 @@ package com.tether.phone.ui.screens
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.view.HapticFeedbackConstants
+import android.view.Surface
+import android.graphics.SurfaceTexture
+import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.tether.phone.*
 import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.components.ProfessionalGlassSurface
@@ -51,17 +55,20 @@ import java.io.BufferedInputStream
 import java.security.MessageDigest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import okhttp3.Call
 
 private fun mapDesktopPoint(
     offset: Offset,
     box: IntSize,
-    bitmap: android.graphics.Bitmap?
+    bitmap: android.graphics.Bitmap?,
+    sourceWidth: Int = bitmap?.width ?: 0,
+    sourceHeight: Int = bitmap?.height ?: 0
 ): Pair<Int, Int>? {
     if (box.width <= 0 || box.height <= 0) return null
-    if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-        val scale = minOf(box.width.toFloat() / bitmap.width, box.height.toFloat() / bitmap.height)
-        val displayedW = bitmap.width * scale
-        val displayedH = bitmap.height * scale
+    if (sourceWidth > 0 && sourceHeight > 0) {
+        val scale = minOf(box.width.toFloat() / sourceWidth, box.height.toFloat() / sourceHeight)
+        val displayedW = sourceWidth * scale
+        val displayedH = sourceHeight * scale
         val offsetX = (box.width - displayedW) / 2f
         val offsetY = (box.height - displayedH) / 2f
         val nx = ((offset.x - offsetX) / displayedW).coerceIn(0f, 1f)
@@ -90,11 +97,41 @@ fun RemoteDesktopScreen(
 
     var token by remember { mutableStateOf<String?>(null) }
     var currentFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var videoWidth by remember { mutableIntStateOf(0) }
+    var videoHeight by remember { mutableIntStateOf(0) }
+    var activeStreamCall by remember { mutableStateOf<Call?>(null) }
+    var videoSurface by remember { mutableStateOf<Surface?>(null) }
+    val videoSurfaceView = remember(context) { TextureView(context).apply { isOpaque = false } }
+    DisposableEffect(videoSurfaceView) {
+        val listener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                videoSurface = Surface(texture)
+            }
+            override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+            override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                videoSurface?.release()
+                videoSurface = null
+                return true
+            }
+            override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+        }
+        videoSurfaceView.surfaceTextureListener = listener
+        if (videoSurfaceView.isAvailable) {
+            videoSurfaceView.surfaceTexture?.let { videoSurface = Surface(it) }
+        }
+        onDispose {
+            videoSurfaceView.surfaceTextureListener = null
+            videoSurface?.release()
+            videoSurface = null
+        }
+    }
     var isStreaming by remember { mutableStateOf(true) }
+    var usingH264 by remember { mutableStateOf(false) }
     var streamError by remember { mutableStateOf<String?>(null) }
     var streamSessionKey by remember { mutableIntStateOf(0) }
-    var targetFps by remember { mutableIntStateOf(if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) 5 else 30) }
+    var targetFps by remember { mutableIntStateOf(if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) 60 else 30) }
     var targetQuality by remember { mutableIntStateOf(65) }
+    var showFpsMenu by remember { mutableStateOf(false) }
 
     var showWindowDialog by remember { mutableStateOf(false) }
     var openWindows by remember { mutableStateOf<List<DesktopWindow>>(emptyList()) }
@@ -111,6 +148,8 @@ fun RemoteDesktopScreen(
         service?.isHeavyTaskActive = true
         service?.currentActiveScreen = "RemoteDesktop"
         onDispose {
+            activeStreamCall?.cancel()
+            activeStreamCall = null
             service?.isHeavyTaskActive = false
             service?.currentActiveScreen = null
             service?.triggerFullSyncIfNeeded()
@@ -129,14 +168,74 @@ fun RemoteDesktopScreen(
         }
     }
 
-    // High-performance MJPEG Streaming coroutine
-    LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow, streamSessionKey) {
+    // Closing the underlying OkHttp call interrupts a blocking multipart read.
+    LaunchedEffect(isStreaming) {
+        if (!isStreaming) {
+            activeStreamCall?.cancel()
+            activeStreamCall = null
+        }
+    }
+
+    // Legacy MJPEG streaming coroutine; the OkHttp call is explicitly cancellable.
+    LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow, streamSessionKey, videoSurface) {
         val currentHost = hostIp ?: return@LaunchedEffect
         val currentToken = token ?: return@LaunchedEffect
         if (!isStreaming) return@LaunchedEffect
+        if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && videoSurface?.isValid != true)
+            return@LaunchedEffect
 
         withContext(Dispatchers.IO) {
+            var streamCall: Call? = null
             try {
+                // Prefer the persistent H.264 pipeline on Linux/X11. A clear 501 response
+                // (for example, a Wayland session without the PipeWire backend) falls back
+                // to the existing authenticated MJPEG compatibility stream.
+                val surface = videoSurface
+                if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && surface?.isValid == true) {
+                    try {
+                        val videoRate = targetFps.takeIf { it in setOf(30, 60, 90, 120, 144, 165, 240) } ?: 60
+                        val videoResponse = FileTransferClient.openDesktopVideo(
+                            hostIp = currentHost,
+                            token = currentToken,
+                            targetFps = videoRate,
+                            bitrateKbps = 12000,
+                            windowId = selectedWindow?.hwnd,
+                            context = context,
+                            onCallCreated = { call ->
+                                streamCall = call
+                                activeStreamCall = call
+                            }
+                        )
+                        videoResponse.use { response ->
+                            if (response.isSuccessful) {
+                                usingH264 = true
+                                currentFrame = null
+                                streamError = null
+                                val width = response.header("X-Tether-Video-Width")?.toIntOrNull() ?: 0
+                                val height = response.header("X-Tether-Video-Height")?.toIntOrNull() ?: 0
+                                if (width <= 0 || height <= 0) throw java.io.IOException("Host returned invalid H.264 dimensions")
+                                videoWidth = width
+                                videoHeight = height
+                                val body = response.body ?: throw java.io.IOException("Host returned an empty H.264 stream")
+                                H264SurfaceDecoder(surface, width, height, videoRate, view.display?.refreshRate ?: 60f).use { decoder ->
+                                    decoder.decode(body.byteStream())
+                                }
+                                return@withContext
+                            }
+                            // Unsupported capture backend: hide the unused SurfaceView and
+                            // use the authenticated MJPEG compatibility renderer.
+                                                        streamError = response.body?.string()?.take(512)?.ifBlank { null }
+                        }
+                    } catch (videoError: Exception) {
+                        if (!isActive || !isStreaming) return@withContext
+                        videoSurfaceView.visibility = View.INVISIBLE
+                        usingH264 = false
+                        videoWidth = 0
+                        videoHeight = 0
+                        streamError = null
+                    }
+                }
+
                 FileTransferClient.openDesktopStream(
                     hostIp = currentHost,
                     token = currentToken,
@@ -144,6 +243,10 @@ fun RemoteDesktopScreen(
                     targetQuality = targetQuality,
                     windowId = selectedWindow?.hwnd,
                     context = context,
+                    onCallCreated = { call ->
+                        streamCall = call
+                        activeStreamCall = call
+                    },
                 ).use { response ->
                     if (!response.isSuccessful) {
                         streamError = "Stream connection failed: HTTP ${response.code}"
@@ -240,6 +343,14 @@ fun RemoteDesktopScreen(
                     streamError = "Stream interrupted: ${e.message}"
                     isStreaming = false
                 }
+            } finally {
+                if (usingH264 && isActive && isStreaming) {
+                    streamError = "H.264 stream ended unexpectedly"
+                    isStreaming = false
+                }
+                usingH264 = false
+                streamCall?.cancel()
+                if (activeStreamCall === streamCall) activeStreamCall = null
             }
         }
     }
@@ -266,6 +377,44 @@ fun RemoteDesktopScreen(
         if (isLandscape) {
             // Fullscreen Landscape Display Mode
             Box(modifier = Modifier.fillMaxSize()) {
+                if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) AndroidView(
+                    factory = { videoSurfaceView },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { imageBoxSize = it.size }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val dx = (dragAmount.x * 1.5f).toInt().coerceIn(-32000, 32000).toShort()
+                                val dy = (dragAmount.y * 1.5f).toInt().coerceIn(-32000, 32000).toShort()
+                                if (dx != 0.toShort() || dy != 0.toShort()) {
+                                    service?.sendInputFrame(InputEvent.RelativeMove(dx, dy).toBinaryFrame())
+                                }
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { offset ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame, videoWidth, videoHeight)?.let { (x, y) ->
+                                        service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
+                                        sendClick(MOUSE_BUTTON_LEFT)
+                                    }
+                                },
+                                onDoubleTap = { offset ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (x, y) ->
+                                        service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
+                                        sendClick(MOUSE_BUTTON_LEFT, 2)
+                                    }
+                                },
+                                onLongPress = { offset ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (x, y) ->
+                                        service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
+                                        sendClick(MOUSE_BUTTON_RIGHT)
+                                    }
+                                }
+                            )
+                        }
+                )
                 if (currentFrame != null) {
                     Image(
                         bitmap = currentFrame!!.asImageBitmap(),
@@ -428,6 +577,35 @@ fun RemoteDesktopScreen(
                         .fillMaxSize()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            TextButton(onClick = { showFpsMenu = true }) {
+                                Text("Target: $targetFps FPS", color = LiquidCyan)
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose target frame rate", tint = LiquidCyan)
+                            }
+                            DropdownMenu(
+                                expanded = showFpsMenu,
+                                onDismissRequest = { showFpsMenu = false }
+                            ) {
+                                val rates = if (service?.connectedPeerOs.equals("linux", ignoreCase = true))
+                                    listOf(30, 60, 90, 120, 144, 165, 240)
+                                else listOf(30)
+                                rates.forEach { rate ->
+                                    DropdownMenuItem(
+                                        text = { Text("$rate FPS") },
+                                        onClick = {
+                                            targetFps = rate
+                                            showFpsMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                     // TOP: Laptop Screen Display Viewport
                     ProfessionalGlassSurface(
                         modifier = Modifier
@@ -436,6 +614,10 @@ fun RemoteDesktopScreen(
                             .clip(RoundedCornerShape(16.dp))
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
+                            if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) AndroidView(
+                                factory = { videoSurfaceView },
+                                modifier = Modifier.fillMaxSize().onGloballyPositioned { imageBoxSize = it.size }
+                            )
                             if (currentFrame != null) {
                                 Image(
                                     bitmap = currentFrame!!.asImageBitmap(),
@@ -512,8 +694,12 @@ fun RemoteDesktopScreen(
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val effectiveFps = if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) minOf(targetFps, 5) else targetFps
-                                Text("${effectiveFps} FPS", color = LiquidCyan, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                                val streamModeLabel = when {
+                                    usingH264 -> "H.264 · ${targetFps} target"
+                                    service?.connectedPeerOs.equals("linux", ignoreCase = true) -> "MJPEG compatibility"
+                                    else -> "${targetFps} FPS target"
+                                }
+                                Text(streamModeLabel, color = LiquidCyan, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (isStreaming && streamError == null) "LIVE" else if (streamError != null) "STALLED" else "PAUSED", color = if (isStreaming && streamError == null) IntegrityGreen else MatrixGold, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                             }

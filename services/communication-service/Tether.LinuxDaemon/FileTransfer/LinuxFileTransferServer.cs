@@ -24,6 +24,7 @@ using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Desktop;
 using Tether.LinuxDaemon.Trust;
+using Tether.LinuxDaemon.Sessions;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 
@@ -81,6 +82,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
             return TetherCapabilities.Files;
 
         if (normalizedPath.StartsWith("/api/desktop/stream", StringComparison.Ordinal) ||
+            normalizedPath.StartsWith("/api/desktop/video", StringComparison.Ordinal) ||
             normalizedPath.StartsWith("/api/desktop/screenshot", StringComparison.Ordinal))
             return TetherCapabilities.Input;
 
@@ -103,6 +105,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
     private readonly LinuxTokenStore _tokenStore;
     private readonly LinuxTrustStore? _trustStore;
     private readonly LinuxDesktopManager _desktopManager;
+    private readonly LinuxSessionManager? _sessionManager;
     private const int MaxSeenProofs = 4096;
     private const int MaxSeenProofsPerDevice = 256;
     private readonly Dictionary<string, (DateTimeOffset expiry, string quotaKey)> _seenProofs = new(StringComparer.Ordinal);
@@ -159,7 +162,8 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         LinuxDaemonConfig config,
         LinuxTokenStore tokenStore,
         LinuxTrustStore? trustStore = null,
-        LinuxDesktopManager? desktopManager = null)
+        LinuxDesktopManager? desktopManager = null,
+        LinuxSessionManager? sessionManager = null)
     {
         _logger = logger;
         _identity = identity;
@@ -167,6 +171,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         _tokenStore = tokenStore;
         _trustStore = trustStore;
         _desktopManager = desktopManager ?? new LinuxDesktopManager(logger);
+        _sessionManager = sessionManager;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -1085,7 +1090,8 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         // 11. Remote Desktop Stream (MJPEG multipart/x-mixed-replace)
         _app.MapGet("/api/desktop/stream", async (HttpContext ctx, int? fps, int? quality, long? windowId) =>
         {
-            ctx.Response.Headers["Content-Type"] = "multipart/x-mixed-replace; boundary=--frame";
+            // RFC multipart boundary parameters omit the delimiter prefix; each part starts with --frame.
+            ctx.Response.Headers["Content-Type"] = "multipart/x-mixed-replace; boundary=frame";
             ctx.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
             ctx.Response.Headers["Connection"] = "close";
 
@@ -1104,7 +1110,116 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
             }, ctx.RequestAborted);
         });
 
-        // 12. Remote Desktop Screenshot Endpoint
+        // 12. Persistent H.264 media response. This route passes through the same TLS 1.3,
+        // token, device binding, replay-proof, trust-store, and INPUT-capability middleware.
+        // It is deliberately separate from file transfer and keeps input on the existing
+        // authenticated control channel.
+        _app.MapGet("/api/desktop/video", async (HttpContext ctx, int? fps, int? bitrateKbps, long? windowId) =>
+        {
+            int requestedFps = fps ?? 60;
+            if (requestedFps is not (30 or 60 or 90 or 120 or 144 or 165 or 240))
+                return Results.BadRequest(new { error = "Unsupported FPS operating point. Use 30, 60, 90, 120, 144, 165, or 240." });
+
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+            ctx.Response.ContentType = "video/h264";
+            ctx.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            ctx.Response.Headers["X-Tether-Video-Codec"] = "h264";
+            ctx.Response.Headers["X-Tether-Requested-Fps"] = requestedFps.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ctx.Response.Headers["X-Tether-Capture-Backend"] = "x11grab";
+            var (videoWidth, videoHeight) = _desktopManager.GetDesktopGeometry();
+            ctx.Response.Headers["X-Tether-Video-Width"] = Math.Max(0, videoWidth & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ctx.Response.Headers["X-Tether-Video-Height"] = Math.Max(0, videoHeight & ~1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ctx.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+
+            var authorizedToken = ctx.Items["TokenInfo"] as LinuxTokenInfo;
+            if (authorizedToken == null || string.IsNullOrWhiteSpace(authorizedToken.DeviceFingerprint))
+                return Results.Unauthorized();
+
+            using var mediaSessionCts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+            async Task MonitorMediaAuthorizationAsync()
+            {
+                try
+                {
+                    while (!mediaSessionCts.IsCancellationRequested)
+                    {
+                        if (!_tokenStore.TryGetToken(authorizedToken.Token, out var liveToken) ||
+                            liveToken == null ||
+                            liveToken.Expiry <= DateTimeOffset.UtcNow ||
+                            !string.Equals(liveToken.DeviceFingerprint, authorizedToken.DeviceFingerprint, StringComparison.OrdinalIgnoreCase) ||
+                            !TetherCapabilities.HasExactCapability(liveToken.Capabilities, TetherCapabilities.Input))
+                        {
+                            _logger.Warning("LinuxFileTransferServer: Terminating H.264 media session after token expiry or revocation.");
+                            mediaSessionCts.Cancel();
+                            return;
+                        }
+
+                        var trustedDevice = _trustStore?.FindByFingerprint(authorizedToken.DeviceFingerprint);
+                        if (trustedDevice == null ||
+                            !TetherCapabilities.HasExactCapability(trustedDevice.Capabilities, TetherCapabilities.Input))
+                        {
+                            _logger.Warning("LinuxFileTransferServer: Terminating H.264 media session after device trust/capability revocation.");
+                            mediaSessionCts.Cancel();
+                            return;
+                        }
+
+                        // The transfer token is device-bound; additionally require the originating
+                        // authenticated Tether session to remain live for the entire media stream.
+                        if (_sessionManager != null &&
+                            !_sessionManager.GetAllSessions().Any(session =>
+                                !session.HasPendingPairingCommit &&
+                                session.Device != null &&
+                                string.Equals(session.Device.Fingerprint, authorizedToken.DeviceFingerprint, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            _logger.Warning("LinuxFileTransferServer: Terminating H.264 media session after the authenticated Tether session ended.");
+                            mediaSessionCts.Cancel();
+                            return;
+                        }
+
+                        await Task.Delay(TimeSpan.FromSeconds(1), mediaSessionCts.Token);
+                    }
+                }
+                catch (OperationCanceledException) when (mediaSessionCts.IsCancellationRequested) { }
+            }
+
+            Task authorizationMonitor = MonitorMediaAuthorizationAsync();
+            try
+            {
+                await _desktopManager.StreamH264X11Async(
+                    requestedFps,
+                    bitrateKbps ?? 12000,
+                    windowId ?? 0L,
+                    ctx.Response.Body,
+                    mediaSessionCts.Token);
+                return Results.Empty;
+            }
+            catch (PlatformNotSupportedException ex)
+            {
+                _logger.Warning($"LinuxFileTransferServer: H.264 media unavailable: {ex.Message}");
+                if (!ctx.Response.HasStarted)
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status501NotImplemented;
+                    await ctx.Response.WriteAsJsonAsync(new { error = ex.Message }, ctx.RequestAborted);
+                }
+            }
+            catch (Exception ex) when (!ctx.RequestAborted.IsCancellationRequested)
+            {
+                _logger.Warning($"LinuxFileTransferServer: H.264 media session failed: {ex.Message}");
+                if (!ctx.Response.HasStarted)
+                {
+                    ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    await ctx.Response.WriteAsJsonAsync(new { error = "The persistent H.264 capture session could not be started." }, ctx.RequestAborted);
+                }
+            }
+            finally
+            {
+                mediaSessionCts.Cancel();
+                try { await authorizationMonitor; } catch { }
+            }
+            return Results.Empty;
+        });
+
+        // 13. Remote Desktop Screenshot Endpoint
         _app.MapGet("/api/desktop/screenshot", async (HttpContext ctx, long? windowId, int? quality) =>
         {
             int q = Math.Clamp(quality ?? 75, 10, 100);
