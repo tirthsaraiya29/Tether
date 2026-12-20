@@ -51,6 +51,7 @@ import java.io.BufferedInputStream
 import java.security.MessageDigest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import okhttp3.Call
 
 private fun mapDesktopPoint(
     offset: Offset,
@@ -90,6 +91,7 @@ fun RemoteDesktopScreen(
 
     var token by remember { mutableStateOf<String?>(null) }
     var currentFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var activeStreamCall by remember { mutableStateOf<Call?>(null) }
     var isStreaming by remember { mutableStateOf(true) }
     var streamError by remember { mutableStateOf<String?>(null) }
     var streamSessionKey by remember { mutableIntStateOf(0) }
@@ -111,6 +113,8 @@ fun RemoteDesktopScreen(
         service?.isHeavyTaskActive = true
         service?.currentActiveScreen = "RemoteDesktop"
         onDispose {
+            activeStreamCall?.cancel()
+            activeStreamCall = null
             service?.isHeavyTaskActive = false
             service?.currentActiveScreen = null
             service?.triggerFullSyncIfNeeded()
@@ -129,7 +133,15 @@ fun RemoteDesktopScreen(
         }
     }
 
-    // High-performance MJPEG Streaming coroutine
+    // Closing the underlying OkHttp call interrupts a blocking multipart read.
+    LaunchedEffect(isStreaming) {
+        if (!isStreaming) {
+            activeStreamCall?.cancel()
+            activeStreamCall = null
+        }
+    }
+
+    // Legacy MJPEG streaming coroutine; the OkHttp call is explicitly cancellable.
     LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow, streamSessionKey) {
         val currentHost = hostIp ?: return@LaunchedEffect
         val currentToken = token ?: return@LaunchedEffect
@@ -144,6 +156,7 @@ fun RemoteDesktopScreen(
                     targetQuality = targetQuality,
                     windowId = selectedWindow?.hwnd,
                     context = context,
+                    onCallCreated = { call -> activeStreamCall = call },
                 ).use { response ->
                     if (!response.isSuccessful) {
                         streamError = "Stream connection failed: HTTP ${response.code}"
@@ -240,6 +253,9 @@ fun RemoteDesktopScreen(
                     streamError = "Stream interrupted: ${e.message}"
                     isStreaming = false
                 }
+            } finally {
+                activeStreamCall?.cancel()
+                activeStreamCall = null
             }
         }
     }
