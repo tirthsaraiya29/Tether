@@ -3,6 +3,9 @@ package com.tether.phone.ui.screens
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.view.HapticFeedbackConstants
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.tether.phone.*
 import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.components.ProfessionalGlassSurface
@@ -92,6 +96,23 @@ fun RemoteDesktopScreen(
     var token by remember { mutableStateOf<String?>(null) }
     var currentFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var activeStreamCall by remember { mutableStateOf<Call?>(null) }
+    var videoSurface by remember { mutableStateOf<Surface?>(null) }
+    val videoSurfaceView = remember(context) { SurfaceView(context) }
+    DisposableEffect(videoSurfaceView) {
+        val callback = object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) { videoSurface = holder.surface }
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                videoSurface = holder.surface
+            }
+            override fun surfaceDestroyed(holder: SurfaceHolder) { videoSurface = null }
+        }
+        videoSurfaceView.holder.addCallback(callback)
+        if (videoSurfaceView.holder.surface.isValid) videoSurface = videoSurfaceView.holder.surface
+        onDispose {
+            videoSurfaceView.holder.removeCallback(callback)
+            videoSurface = null
+        }
+    }
     var isStreaming by remember { mutableStateOf(true) }
     var streamError by remember { mutableStateOf<String?>(null) }
     var streamSessionKey by remember { mutableIntStateOf(0) }
@@ -142,7 +163,7 @@ fun RemoteDesktopScreen(
     }
 
     // Legacy MJPEG streaming coroutine; the OkHttp call is explicitly cancellable.
-    LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow, streamSessionKey) {
+    LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow, streamSessionKey, videoSurface) {
         val currentHost = hostIp ?: return@LaunchedEffect
         val currentToken = token ?: return@LaunchedEffect
         if (!isStreaming) return@LaunchedEffect
@@ -150,6 +171,47 @@ fun RemoteDesktopScreen(
         withContext(Dispatchers.IO) {
             var streamCall: Call? = null
             try {
+                // Prefer the persistent H.264 pipeline on Linux/X11. A clear 501 response
+                // (for example, a Wayland session without the PipeWire backend) falls back
+                // to the existing authenticated MJPEG compatibility stream.
+                val surface = videoSurface
+                if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && surface?.isValid == true) {
+                    try {
+                        val videoRate = targetFps.takeIf { it in setOf(30, 60, 90, 120, 144, 165, 240) } ?: 60
+                        val videoCallHolder = arrayOfNulls<Call>(1)
+                        val videoResponse = FileTransferClient.openDesktopVideo(
+                            hostIp = currentHost,
+                            token = currentToken,
+                            targetFps = videoRate,
+                            bitrateKbps = 12000,
+                            windowId = selectedWindow?.hwnd,
+                            context = context,
+                            onCallCreated = { call ->
+                                videoCallHolder[0] = call
+                                streamCall = call
+                                activeStreamCall = call
+                            }
+                        )
+                        videoResponse.use { response ->
+                            if (response.isSuccessful) {
+                                val width = response.header("X-Tether-Video-Width")?.toIntOrNull() ?: 0
+                                val height = response.header("X-Tether-Video-Height")?.toIntOrNull() ?: 0
+                                if (width <= 0 || height <= 0) throw java.io.IOException("Host returned invalid H.264 dimensions")
+                                val body = response.body ?: throw java.io.IOException("Host returned an empty H.264 stream")
+                                H264SurfaceDecoder(surface, width, height, videoRate).use { decoder ->
+                                    decoder.decode(body.byteStream())
+                                }
+                                return@withContext
+                            }
+                            // Unsupported capture backend: use the authenticated MJPEG fallback.
+                            streamError = response.body?.string()?.take(512)?.ifBlank { null }
+                        }
+                    } catch (videoError: Exception) {
+                        if (!isActive || !isStreaming) return@withContext
+                        streamError = "H.264 unavailable; using compatibility stream: ${videoError.message}"
+                    }
+                }
+
                 FileTransferClient.openDesktopStream(
                     hostIp = currentHost,
                     token = currentToken,
@@ -286,6 +348,10 @@ fun RemoteDesktopScreen(
         if (isLandscape) {
             // Fullscreen Landscape Display Mode
             Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(
+                    factory = { videoSurfaceView },
+                    modifier = Modifier.fillMaxSize().onGloballyPositioned { imageBoxSize = it.size }
+                )
                 if (currentFrame != null) {
                     Image(
                         bitmap = currentFrame!!.asImageBitmap(),
@@ -456,6 +522,10 @@ fun RemoteDesktopScreen(
                             .clip(RoundedCornerShape(16.dp))
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
+                            AndroidView(
+                                factory = { videoSurfaceView },
+                                modifier = Modifier.fillMaxSize().onGloballyPositioned { imageBoxSize = it.size }
+                            )
                             if (currentFrame != null) {
                                 Image(
                                     bitmap = currentFrame!!.asImageBitmap(),
