@@ -24,6 +24,7 @@ using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Desktop;
 using Tether.LinuxDaemon.Trust;
+using Tether.LinuxDaemon.Sessions;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 
@@ -104,6 +105,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
     private readonly LinuxTokenStore _tokenStore;
     private readonly LinuxTrustStore? _trustStore;
     private readonly LinuxDesktopManager _desktopManager;
+    private readonly LinuxSessionManager? _sessionManager;
     private const int MaxSeenProofs = 4096;
     private const int MaxSeenProofsPerDevice = 256;
     private readonly Dictionary<string, (DateTimeOffset expiry, string quotaKey)> _seenProofs = new(StringComparer.Ordinal);
@@ -160,7 +162,8 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         LinuxDaemonConfig config,
         LinuxTokenStore tokenStore,
         LinuxTrustStore? trustStore = null,
-        LinuxDesktopManager? desktopManager = null)
+        LinuxDesktopManager? desktopManager = null,
+        LinuxSessionManager? sessionManager = null)
     {
         _logger = logger;
         _identity = identity;
@@ -168,6 +171,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         _tokenStore = tokenStore;
         _trustStore = trustStore;
         _desktopManager = desktopManager ?? new LinuxDesktopManager(logger);
+        _sessionManager = sessionManager;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -1155,6 +1159,19 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
                             !TetherCapabilities.HasExactCapability(trustedDevice.Capabilities, TetherCapabilities.Input))
                         {
                             _logger.Warning("LinuxFileTransferServer: Terminating H.264 media session after device trust/capability revocation.");
+                            mediaSessionCts.Cancel();
+                            return;
+                        }
+
+                        // The transfer token is device-bound; additionally require the originating
+                        // authenticated Tether session to remain live for the entire media stream.
+                        if (_sessionManager != null &&
+                            !_sessionManager.GetAllSessions().Any(session =>
+                                !session.HasPendingPairingCommit &&
+                                session.Device != null &&
+                                string.Equals(session.Device.Fingerprint, authorizedToken.DeviceFingerprint, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            _logger.Warning("LinuxFileTransferServer: Terminating H.264 media session after the authenticated Tether session ended.");
                             mediaSessionCts.Cancel();
                             return;
                         }
