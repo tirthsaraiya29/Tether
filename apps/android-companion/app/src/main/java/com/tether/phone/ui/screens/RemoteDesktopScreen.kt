@@ -122,6 +122,7 @@ fun RemoteDesktopScreen(
         }
     }
     var isStreaming by remember { mutableStateOf(true) }
+    var usingH264 by remember { mutableStateOf(false) }
     var streamError by remember { mutableStateOf<String?>(null) }
     var streamSessionKey by remember { mutableIntStateOf(0) }
     var targetFps by remember { mutableIntStateOf(if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) 60 else 30) }
@@ -200,6 +201,7 @@ fun RemoteDesktopScreen(
                         )
                         videoResponse.use { response ->
                             if (response.isSuccessful) {
+                                usingH264 = true
                                 val width = response.header("X-Tether-Video-Width")?.toIntOrNull() ?: 0
                                 val height = response.header("X-Tether-Video-Height")?.toIntOrNull() ?: 0
                                 if (width <= 0 || height <= 0) throw java.io.IOException("Host returned invalid H.264 dimensions")
@@ -216,6 +218,7 @@ fun RemoteDesktopScreen(
                     } catch (videoError: Exception) {
                         if (!isActive || !isStreaming) return@withContext
                         videoSurfaceView.visibility = View.INVISIBLE
+                        usingH264 = false
                         streamError = "H.264 unavailable; using compatibility stream: ${videoError.message}"
                     }
                 }
@@ -328,6 +331,7 @@ fun RemoteDesktopScreen(
                     isStreaming = false
                 }
             } finally {
+                usingH264 = false
                 streamCall?.cancel()
                 if (activeStreamCall === streamCall) activeStreamCall = null
             }
@@ -644,8 +648,12 @@ fun RemoteDesktopScreen(
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val effectiveFps = if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) minOf(targetFps, 5) else targetFps
-                                Text("${effectiveFps} FPS", color = LiquidCyan, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
+                                val streamModeLabel = when {
+                                    usingH264 -> "H.264 · ${targetFps} target"
+                                    service?.connectedPeerOs.equals("linux", ignoreCase = true) -> "MJPEG compatibility"
+                                    else -> "${targetFps} FPS target"
+                                }
+                                Text(streamModeLabel, color = LiquidCyan, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (isStreaming && streamError == null) "LIVE" else if (streamError != null) "STALLED" else "PAUSED", color = if (isStreaming && streamError == null) IntegrityGreen else MatrixGold, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                             }
