@@ -70,17 +70,20 @@ class H264SurfaceDecoder(
     private fun submit(bytes: ByteArray, ptsUs: Long) {
         if (stopped.get() || bytes.isEmpty()) return
         val decoder = codec ?: return
-        var index = decoder.dequeueInputBuffer(10_000)
-        if (index < 0) {
-            // Freshness wins over latency: never queue an unbounded backlog.
-            drain(endOfStream = false)
+        var index: Int
+        while (true) {
+            if (stopped.get()) return
             index = decoder.dequeueInputBuffer(10_000)
+            if (index >= 0) break
+            // Let the decoder drain before accepting more network bytes. This applies
+            // bounded backpressure instead of dropping reference frames or queueing latency.
+            drain(endOfStream = false)
         }
-        if (index < 0) return
-        val buffer = decoder.getInputBuffer(index) ?: return
+        val buffer = decoder.getInputBuffer(index)
+            ?: throw IllegalStateException("MediaCodec returned a null input buffer")
         if (bytes.size > buffer.capacity()) {
             decoder.queueInputBuffer(index, 0, 0, ptsUs, 0)
-            return
+            throw IllegalStateException("H.264 access unit exceeds the decoder input buffer capacity")
         }
         buffer.clear()
         buffer.put(bytes)
@@ -92,7 +95,7 @@ class H264SurfaceDecoder(
         val decoder = codec ?: return
         val info = MediaCodec.BufferInfo()
         var idle = 0
-        while (!stopped.get() && idle < if (endOfStream) 100 else 3) {
+        while (!stopped.get() && idle < (if (endOfStream) 100 else 3)) {
             val index = decoder.dequeueOutputBuffer(info, 0)
             when {
                 index >= 0 -> {
