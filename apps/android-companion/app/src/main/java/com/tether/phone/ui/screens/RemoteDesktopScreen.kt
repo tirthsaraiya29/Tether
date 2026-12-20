@@ -60,13 +60,15 @@ import okhttp3.Call
 private fun mapDesktopPoint(
     offset: Offset,
     box: IntSize,
-    bitmap: android.graphics.Bitmap?
+    bitmap: android.graphics.Bitmap?,
+    sourceWidth: Int = bitmap?.width ?: 0,
+    sourceHeight: Int = bitmap?.height ?: 0
 ): Pair<Int, Int>? {
     if (box.width <= 0 || box.height <= 0) return null
-    if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-        val scale = minOf(box.width.toFloat() / bitmap.width, box.height.toFloat() / bitmap.height)
-        val displayedW = bitmap.width * scale
-        val displayedH = bitmap.height * scale
+    if (sourceWidth > 0 && sourceHeight > 0) {
+        val scale = minOf(box.width.toFloat() / sourceWidth, box.height.toFloat() / sourceHeight)
+        val displayedW = sourceWidth * scale
+        val displayedH = sourceHeight * scale
         val offsetX = (box.width - displayedW) / 2f
         val offsetY = (box.height - displayedH) / 2f
         val nx = ((offset.x - offsetX) / displayedW).coerceIn(0f, 1f)
@@ -95,6 +97,8 @@ fun RemoteDesktopScreen(
 
     var token by remember { mutableStateOf<String?>(null) }
     var currentFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var videoWidth by remember { mutableIntStateOf(0) }
+    var videoHeight by remember { mutableIntStateOf(0) }
     var activeStreamCall by remember { mutableStateOf<Call?>(null) }
     var videoSurface by remember { mutableStateOf<Surface?>(null) }
     val videoSurfaceView = remember(context) { TextureView(context).apply { isOpaque = false } }
@@ -206,6 +210,8 @@ fun RemoteDesktopScreen(
                                 val width = response.header("X-Tether-Video-Width")?.toIntOrNull() ?: 0
                                 val height = response.header("X-Tether-Video-Height")?.toIntOrNull() ?: 0
                                 if (width <= 0 || height <= 0) throw java.io.IOException("Host returned invalid H.264 dimensions")
+                                videoWidth = width
+                                videoHeight = height
                                 val body = response.body ?: throw java.io.IOException("Host returned an empty H.264 stream")
                                 H264SurfaceDecoder(surface, width, height, videoRate).use { decoder ->
                                     decoder.decode(body.byteStream())
@@ -220,6 +226,8 @@ fun RemoteDesktopScreen(
                         if (!isActive || !isStreaming) return@withContext
                         videoSurfaceView.visibility = View.INVISIBLE
                         usingH264 = false
+                        videoWidth = 0
+                        videoHeight = 0
                         streamError = null
                     }
                 }
@@ -379,7 +387,7 @@ fun RemoteDesktopScreen(
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onTap = { offset ->
-                                    mapDesktopPoint(offset, imageBoxSize, currentFrame)?.let { (x, y) ->
+                                    mapDesktopPoint(offset, imageBoxSize, currentFrame, videoWidth, videoHeight)?.let { (x, y) ->
                                         service?.sendInputFrame(InputEvent.AbsoluteMove(x, y).toBinaryFrame())
                                         sendClick(MOUSE_BUTTON_LEFT)
                                     }
