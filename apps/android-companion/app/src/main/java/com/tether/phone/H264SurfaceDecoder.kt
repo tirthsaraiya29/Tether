@@ -9,6 +9,7 @@ import android.view.Surface
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -86,6 +87,8 @@ class H264SurfaceDecoder(
                 }
                 accessUnit.write(byteArrayOf(0, 0, 0, 1))
                 accessUnit.write(nal)
+                if (accessUnit.size() > MAX_ACCESS_UNIT_BYTES)
+                    throw IOException("H.264 access unit exceeds the 4 MiB safety limit")
             }
             if (accessUnit.size() > 0 && !stopped.get()) submit(accessUnit.toByteArray(), ptsUs)
             drain(endOfStream = true)
@@ -144,6 +147,11 @@ class H264SurfaceDecoder(
         try { decoder?.release() } catch (_: Exception) {}
     }
 
+    companion object {
+        private const val MAX_NAL_BYTES = 4 * 1024 * 1024
+        private const val MAX_ACCESS_UNIT_BYTES = 4 * 1024 * 1024
+    }
+
     private class AnnexBReader(private val input: InputStream) {
         private var started = false
         fun readNal(): ByteArray? {
@@ -168,6 +176,8 @@ class H264SurfaceDecoder(
                 if (started) {
                     repeat(zeroCount) { out.write(0) }
                     out.write(value)
+                    if (out.size() > MAX_NAL_BYTES)
+                        throw IOException("H.264 NAL unit exceeds the 4 MiB safety limit")
                 }
                 zeroCount = 0
             }
