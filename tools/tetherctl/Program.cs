@@ -35,7 +35,7 @@ public static class Program
                 ? systemConfigPath
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "tether", userConfigName);
 
-            CliConfig cfg;
+            CliConfig? cfg = null;
             if (File.Exists(path))
             {
                 try
@@ -46,21 +46,22 @@ public static class Program
                         PropertyNameCaseInsensitive = true
                     }) ?? throw new InvalidDataException("Configuration file deserialized to null.");
                 }
+                catch (UnauthorizedAccessException) when (!CliPlatform.IsRoot && string.Equals(path, systemConfigPath, StringComparison.Ordinal))
+                {
+                    // System config may be 0640 root:root; fall back to system defaults so non-root status/CLI commands still work.
+                }
                 catch (Exception ex)
                 {
                     throw new InvalidDataException($"Invalid Tether configuration file '{path}': {ex.Message}", ex);
                 }
             }
-            else
+            cfg ??= new CliConfig
             {
-                cfg = new CliConfig
-                {
-                    DataDir = CliBuildProfile.DefaultSystemDataDir,
-                    RunDir = CliBuildProfile.DefaultSystemRunDir,
-                    LogDir = CliBuildProfile.DefaultSystemLogDir,
-                    PamSocketPath = Path.Combine(CliBuildProfile.DefaultSystemRunDir, "auth.sock")
-                };
-            }
+                DataDir = CliBuildProfile.DefaultSystemDataDir,
+                RunDir = CliBuildProfile.DefaultSystemRunDir,
+                LogDir = CliBuildProfile.DefaultSystemLogDir,
+                PamSocketPath = Path.Combine(CliBuildProfile.DefaultSystemRunDir, "auth.sock")
+            };
 
             if (string.IsNullOrWhiteSpace(cfg.RunDir)) cfg.RunDir = CliBuildProfile.DefaultSystemRunDir;
             if (string.IsNullOrWhiteSpace(cfg.PamSocketPath))
