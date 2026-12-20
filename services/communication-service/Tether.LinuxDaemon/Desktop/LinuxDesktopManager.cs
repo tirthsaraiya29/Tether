@@ -208,6 +208,103 @@ public sealed class LinuxDesktopManager
         return await CaptureJpegFrameAsync(q, windowId, ct);
     }
 
+    /// <summary>
+    /// Starts one persistent low-latency H.264 encoder for an X11 desktop session.
+    /// Output is Annex-B H.264 and is consumed directly by the authenticated media response.
+    /// Wayland is intentionally rejected until a persistent portal/PipeWire capture session
+    /// is available; it must never fall back to an unauthorized X11/XWayland capture.
+    /// </summary>
+    public async Task StreamH264X11Async(
+        int fps,
+        int bitrateKbps,
+        long windowId,
+        Stream destination,
+        CancellationToken ct)
+    {
+        var session = PlatformDetection.GetActiveSessionInfo();
+        if (session.DisplayServer != DisplayServer.X11)
+            throw new PlatformNotSupportedException("Persistent H.264 capture currently requires a native X11 session. Wayland requires the portal/PipeWire capture backend.");
+        if (windowId > 0)
+            throw new PlatformNotSupportedException("Persistent H.264 per-window capture is not available; select the full X11 desktop.");
+        if (!PlatformDetection.IsSafeNonRootDesktopSession(session) ||
+            (!PlatformDetection.IsRoot &&
+             (geteuid() != session.Uid ||
+              !string.Equals(session.UserName, Environment.UserName, StringComparison.Ordinal))))
+            throw new UnauthorizedAccessException("Refusing X11 capture without the verified active desktop session identity.");
+        if (string.IsNullOrWhiteSpace(session.DisplayName))
+            throw new InvalidOperationException("The active X11 session has no DISPLAY value.");
+
+        string? ffmpeg = ResolveTrustedFfmpeg();
+        if (ffmpeg == null)
+            throw new FileNotFoundException("A trusted system FFmpeg binary was not found. Install the distribution-provided ffmpeg package.");
+
+        var (width, height) = GetDesktopGeometry();
+        if (width <= 0 || height <= 0)
+            throw new InvalidOperationException("Could not determine the active X11 desktop geometry.");
+        // H.264 4:2:0 requires even dimensions.
+        width &= ~1;
+        height &= ~1;
+        int rate = fps is 30 or 60 or 90 or 120 or 144 or 165 or 240 ? fps : 60;
+        int bitrate = Math.Clamp(bitrateKbps, 500, 100_000);
+
+        var args = new[]
+        {
+            "-hide_banner", "-loglevel", "warning",
+            "-f", "x11grab", "-draw_mouse", "1",
+            "-framerate", rate.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-video_size", $"{width}x{height}",
+            "-i", session.DisplayName,
+            "-an", "-sn", "-dn",
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+            "-profile:v", "baseline", "-pix_fmt", "yuv420p",
+            "-b:v", $"{bitrate}k", "-maxrate", $"{bitrate}k",
+            "-bufsize", $"{Math.Max(500, bitrate / 2)}k",
+            "-g", Math.Max(1, rate).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-keyint_min", Math.Max(1, rate).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-bf", "0", "-flush_packets", "1",
+            "-f", "h264", "pipe:1"
+        };
+
+        using var process = Process.Start(PlatformDetection.CreateSessionProcessInfo(ffmpeg, args, session, redirectOutput: true))
+            ?? throw new InvalidOperationException("Could not start the trusted FFmpeg encoder.");
+        using var registration = ct.Register(() =>
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+        });
+        var stderrTask = Task.Run(async () =>
+        {
+            try
+            {
+                while (await process.StandardError.ReadLineAsync(ct) is { } line)
+                    _logger.Debug($"LinuxDesktopManager: FFmpeg: {line}");
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+        }, CancellationToken.None);
+
+        byte[] buffer = new byte[64 * 1024];
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                int read = await process.StandardOutput.BaseStream.ReadAsync(buffer.AsMemory(), ct);
+                if (read == 0) break;
+                // Writes are awaited: slow clients apply backpressure to the encoder pipe,
+                // never accumulate an unbounded queue of stale video frames.
+                await destination.WriteAsync(buffer.AsMemory(0, read), ct);
+                await destination.FlushAsync(ct);
+            }
+            if (!ct.IsCancellationRequested && process.HasExited && process.ExitCode != 0)
+                throw new IOException($"FFmpeg H.264 encoder exited with code {process.ExitCode}.");
+        }
+        finally
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+            try { await stderrTask; } catch { }
+        }
+    }
+
     public async Task StreamDesktopAsync(
         int fps,
         int quality,
