@@ -41,7 +41,7 @@
 
 ## Overview
 
-**Tether** is an open-source personal trust and authentication platform designed to connect an Android device with a Linux or Windows workstation. It aims to use a smartphone as a cryptographically secured **trust anchor**, enabling device-based authentication workflows, workstation locking, PAM / Credential Provider login, trust validation, emergency lockdown, and remote workstation control.
+**Tether** is a source-available personal trust and authentication platform designed to connect an Android device with a Linux or Windows workstation. It aims to use a smartphone as a cryptographically secured **trust anchor**, enabling device-based authentication workflows, workstation locking, PAM / Credential Provider login, trust validation, emergency lockdown, and remote workstation control.
 
 Unlike cloud-dependent companion applications, Tether communicates directly over local Wi-Fi/LAN infrastructure without requiring a cloud relay.
 
@@ -727,7 +727,7 @@ To report vulnerabilities that bypass authentication or lead to privilege escala
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0** (`GPL-3.0-only`). See the [LICENSE](LICENSE) file for complete terms.
+This project is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**. It grants MIT-style permissions to users other than the excluded parties defined in the [LICENSE](LICENSE) file. MITNC-1.0 is a custom source-available licence, not an OSI-approved open-source licence. See [LICENSE](LICENSE) for the complete terms.
 
 ---
 
