@@ -1,0 +1,31 @@
+name: OSS Scanner build preflight
+
+on:
+  pull_request:
+    paths:
+      - ".oss-scanner/**"
+      - ".github/workflows/oss-scanner-preflight.yml"
+      - "services/**"
+      - "shared/**"
+      - "tests/**"
+      - "tools/tetherctl/**"
+      - "apps/android-companion/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oss-scanner-preflight-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scanner-image:
+    name: Build the offline-audit image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out Tether
+        uses: actions/checkout@v4
+      - name: Build scanner image and run embedded build/tests
+        run: docker build --pull --progress=plain --file .oss-scanner/Dockerfile .
