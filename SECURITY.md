@@ -19,7 +19,7 @@ Tether undergoes continuing security review and automated analysis. Findings are
 
 **Please do not report security vulnerabilities through public GitHub issues or public discussions.**
 
-If you discover a potential security vulnerability in Tether, please report it privately through GitHub's security reporting feature, if enabled for this repository:
+If you discover a potential security vulnerability in Tether, please report it privately through GitHub's security reporting feature, if enabled for this repository. You may also contact the maintainer at **tirthsaraiya29@gmail.com** (the project's public security contact):
 
 1. Open the [Tether repository](https://github.com/tirthsaraiya29/Tether).
 2. Navigate to the **Security** tab.
