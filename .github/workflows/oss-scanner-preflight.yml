@@ -1,6 +1,9 @@
 name: OSS Scanner build preflight
 
 on:
+  push:
+    branches:
+      - main
   pull_request:
     paths:
       - ".oss-scanner/**"
