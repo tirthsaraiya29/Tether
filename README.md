@@ -727,7 +727,7 @@ To report vulnerabilities that bypass authentication or lead to privilege escala
 
 ## License
 
-This project is licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**. It grants MIT-style permissions to users other than the excluded parties defined in the [LICENSE](LICENSE) file. MITNC-1.0 is a custom source-available licence, not an OSI-approved open-source licence. See [LICENSE](LICENSE) for the complete terms.
+Tether is licensed under the **GNU General Public License v3.0 only (GPL-3.0-only)**. You may use, study, modify, and redistribute Tether under the terms of the GPL-3.0-only. Distributed modified versions and combined derivative works must comply with the licence's corresponding-source and copyleft requirements. See [LICENSE](LICENSE) for the complete licence text.
 
 ---
 
