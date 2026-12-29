@@ -537,6 +537,9 @@ jobs:
     needs: [detect-changes, runner-route]
     if: needs.detect-changes.outputs.android == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
     runs-on: ${{ fromJSON(needs.runner-route.outputs.android_runner) }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
@@ -547,7 +550,31 @@ jobs:
           distribution: temurin
           java-version: "25"
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdkRoot = Join-Path $env:RUNNER_TEMP 'android-sdk'
+          $toolsRoot = Join-Path $sdkRoot 'cmdline-tools'
+          $latestRoot = Join-Path $toolsRoot 'latest'
+          $archive = Join-Path $env:RUNNER_TEMP 'android-commandline-tools.zip'
+          New-Item -ItemType Directory -Force -Path $latestRoot | Out-Null
+          $uri = 'https://dl.google.com/android/repository/commandlinetools-win-12266719_latest.zip'
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP -Force
+          $extracted = Join-Path $env:RUNNER_TEMP 'cmdline-tools'
+          if (-not (Test-Path (Join-Path $extracted 'bin/sdkmanager.bat'))) { throw 'Android command-line tools archive did not contain sdkmanager.bat.' }
+          Copy-Item -Path (Join-Path $extracted '*') -Destination $latestRoot -Recurse -Force
+          Add-Content -Path $env:GITHUB_ENV -Value "ANDROID_HOME=$sdkRoot"
+          Add-Content -Path $env:GITHUB_ENV -Value "ANDROID_SDK_ROOT=$sdkRoot"
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $latestRoot 'bin')
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $sdkRoot 'platform-tools')
+          Remove-Item $archive -Force
+          Remove-Item $extracted -Recurse -Force
+
+      - name: Set up Android SDK on Linux
+        if: runner.os != 'Windows'
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
 
       - name: Install Android 17 SDK packages on Windows
@@ -555,8 +582,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmd.exe /c 'sdkmanager.bat --licenses'
-          cmd.exe /c 'sdkmanager.bat "platforms;android-37.0" "build-tools;36.0.0"'
+          sdkmanager.bat --licenses
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          sdkmanager.bat "platforms;android-37.0" "build-tools;36.0.0"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
 
       - name: Install Android 17 SDK packages on Linux
