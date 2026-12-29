@@ -75,60 +75,58 @@ concurrency:
 
 jobs:
   runner-route:
-    name: Select trusted Windows runner
+    name: Select an available Windows runner
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      actions: read
     outputs:
       windows_runner: ${{ steps.route.outputs.windows_runner }}
     steps:
-      - name: Default to GitHub-hosted Windows
+      - name: Select ASUS when online and idle, otherwise use GitHub-hosted Windows
         id: route
         shell: bash
         env:
-          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          WORKFLOW_NAME: ${{ github.workflow }}
         run: |
+          set -euo pipefail
           echo 'windows_runner=["windows-2025"]' >> "$GITHUB_OUTPUT"
 
-          # Never expose the persistent runner to fork PR code or reusable
-          # release workflows. Only trusted pushes, schedules, and same-repo PRs
-          # may use the MSI.
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPOSITORY" != "$REPOSITORY" ]; then
-            echo "Fork pull request: keeping execution on GitHub-hosted Windows."
+          # Never place fork or pull-request code on the persistent personal runner.
+          # The reusable workflow is trusted only when called by the main-branch
+          # version-gated release workflow.
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            echo "Pull request execution stays on GitHub-hosted Windows."
             exit 0
           fi
-          if [ "$EVENT_NAME" = "workflow_call" ]; then
-            echo "Reusable workflow: keeping release execution on GitHub-hosted Windows."
+          if [[ "$EVENT_NAME" == "workflow_call" && "$GITHUB_REF_NAME" != "main" ]]; then
+            echo "Reusable workflow call is not from main; keeping hosted Windows."
             exit 0
           fi
-
-          if [ -z "$RUNNER_STATUS_TOKEN" ]; then
-            echo "RUNNER_STATUS_TOKEN is not configured; keeping the hosted fallback."
+          if [[ "$EVENT_NAME" != "push" && "$EVENT_NAME" != "workflow_call" ]]; then
+            echo "Event '$EVENT_NAME' is not approved for the persistent ASUS runner."
             exit 0
           fi
-
-          if ! response="$(curl --fail --silent --show-error \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $RUNNER_STATUS_TOKEN" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/$REPOSITORY/actions/runners")"; then
-            echo "Runner status API could not be queried; keeping the hosted fallback."
+          if [[ "$GITHUB_REF_NAME" != "main" ]]; then
+            echo "Non-main ref; keeping GitHub-hosted Windows."
             exit 0
           fi
 
-          if echo "$response" | jq -e '
+          response="$(gh api "repos/$REPOSITORY/actions/runners?per_page=100")"
+          if jq -e '
             [.runners[]?
-              | select(.name == "msi-windows-runner")
+              | select(.name == "tether-asus-windows")
               | select(.status == "online" and .busy == false)
-              | ([.labels[].name] | contains(["msi", "windows", "x64"]))
+              | ([.labels[]?.name | ascii_downcase] | contains(["self-hosted", "windows", "x64"]))
             ] | any
-          ' >/dev/null; then
-            echo 'windows_runner=["self-hosted","windows","x64","msi"]' >> "$GITHUB_OUTPUT"
-            echo "MSI runner is online and idle; selecting it."
+          ' <<< "$response" >/dev/null; then
+            echo 'windows_runner=["self-hosted","Windows","X64"]' >> "$GITHUB_OUTPUT"
+            echo "ASUS runner is online and idle; selecting tether-asus-windows."
           else
-            echo "MSI runner is unavailable or busy; using GitHub-hosted Windows."
+            echo "ASUS runner is offline, busy, or missing default labels; using windows-2025."
           fi
 
   detect-changes:
