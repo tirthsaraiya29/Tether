@@ -75,12 +75,12 @@ concurrency:
 
 jobs:
   runner-route:
-    name: Select an available Windows runner
+    name: Select an available Android runner
     runs-on: ubuntu-latest
     permissions:
       actions: read
     outputs:
-      windows_runner: ${{ steps.route.outputs.windows_runner }}
+      android_runner: ${{ steps.route.outputs.android_runner }}
     steps:
       - name: Select ASUS when online and idle, otherwise use GitHub-hosted Windows
         id: route
@@ -93,30 +93,30 @@ jobs:
           WORKFLOW_NAME: ${{ github.workflow }}
         run: |
           set -euo pipefail
-          echo 'windows_runner=["windows-2025"]' >> "$GITHUB_OUTPUT"
+          echo 'android_runner=["ubuntu-24.04"]' >> "$GITHUB_OUTPUT"
 
           # Never place fork or pull-request code on the persistent personal runner.
           # The reusable workflow is trusted only when called by the main-branch
           # version-gated release workflow.
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            echo "Pull request execution stays on GitHub-hosted Windows."
+            echo "Pull request Android builds stay on GitHub-hosted Ubuntu."
             exit 0
           fi
           if [[ "$EVENT_NAME" == "workflow_call" && "$GITHUB_REF_NAME" != "main" ]]; then
-            echo "Reusable workflow call is not from main; keeping hosted Windows."
+            echo "Reusable workflow call is not from main; keeping hosted Ubuntu."
             exit 0
           fi
           if [[ "$EVENT_NAME" != "push" && "$EVENT_NAME" != "workflow_call" && "$EVENT_NAME" != "workflow_dispatch" ]]; then
-            echo "Event '$EVENT_NAME' is not approved for the persistent ASUS runner."
+            echo "Event '$EVENT_NAME' is not approved for the persistent ASUS Android runner."
             exit 0
           fi
           if [[ "$GITHUB_REF_NAME" != "main" ]]; then
-            echo "Non-main ref; keeping GitHub-hosted Windows."
+            echo "Non-main ref; keeping GitHub-hosted Ubuntu."
             exit 0
           fi
 
           if ! response="$(gh api "repos/$REPOSITORY/actions/runners?per_page=100" 2>/dev/null)"; then
-            echo "::warning::Runner inventory API is unavailable. Falling back to GitHub-hosted Windows. Add TETHER_RUNNER_STATUS_TOKEN with repository Administration: Read permission to enable ASUS selection."
+            echo "::warning::Runner inventory API is unavailable. Falling back to ubuntu-24.04. Add TETHER_RUNNER_STATUS_TOKEN with repository Administration: Read permission to enable ASUS selection."
             exit 0
           fi
           if jq -e '
@@ -126,10 +126,10 @@ jobs:
               | ([.labels[]?.name | ascii_downcase] | contains(["self-hosted", "windows", "x64"]))
             ] | any
           ' <<< "$response" >/dev/null; then
-            echo 'windows_runner=["self-hosted","Windows","X64"]' >> "$GITHUB_OUTPUT"
-            echo "ASUS runner is online and idle; selecting tether-asus-windows."
+            echo 'android_runner=["self-hosted","Windows","X64"]' >> "$GITHUB_OUTPUT"
+            echo "ASUS runner is online and idle; selecting tether-asus-windows for Android only."
           else
-            echo "ASUS runner is offline, busy, or missing default labels; using windows-2025."
+            echo "ASUS runner is offline, busy, or missing default labels; using ubuntu-24.04 for Android."
           fi
 
   detect-changes:
@@ -534,9 +534,9 @@ jobs:
   android:
     name: Android companion build and unit tests
     timeout-minutes: 60
-    needs: detect-changes
+    needs: [detect-changes, runner-route]
     if: needs.detect-changes.outputs.android == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.runner-route.outputs.android_runner) }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2
@@ -547,19 +547,25 @@ jobs:
           distribution: temurin
           java-version: "25"
 
-      - name: Install Android 17 SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 17 SDK packages on Windows
+        if: runner.os == 'Windows'
         shell: bash
         run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          test -n "$SDKMANAGER"
-          set +o pipefail
-          yes | "$SDKMANAGER" --licenses >/dev/null
-          LICENSE_STATUS=$?
-          set -o pipefail
-          test "$LICENSE_STATUS" -eq 0
-          # API 37 is published as the minor platform package android-37.0.
-          "$SDKMANAGER" "platforms;android-37.0"
+          set -euo pipefail
+          cmd.exe /c 'sdkmanager.bat --licenses'
+          cmd.exe /c 'sdkmanager.bat "platforms;android-37.0" "build-tools;36.0.0"'
+          echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
+
+      - name: Install Android 17 SDK packages on Linux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
           echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
@@ -606,7 +612,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f \( -name aapt -o -name aapt.exe \) | sort -V | tail -n 1)"
           test -n "$AAPT"
 
           # Debug variants intentionally append .dev to their application IDs.
