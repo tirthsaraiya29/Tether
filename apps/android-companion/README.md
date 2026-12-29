@@ -66,3 +66,21 @@ The Android module's current Gradle configuration declares `minSdk 28`, `targetS
 - `FileTransferClient.kt`: Android file-transfer client.
 
 For the cross-platform protocol and trust model, see [Android connection architecture](docs/ARCHITECTURE.md). For repository-wide setup and platform status, see the [root README](../../README.md).
+
+
+## Directory file inventory
+
+- **`.gitignore`**: Supporting file for this directory's android companion application subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
+- **`build.gradle.kts`**: Supporting file for this directory's android companion application subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
+- **`gradle.properties`**: Configuration consumed by the associated build, runtime, installer or hosting tool. It supplies settings and packaging/deployment behavior; changes can affect reproducibility, runtime defaults or installation outcomes.
+- **`gradlew`**: Supporting file for this directory's android companion application subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
+- **`gradlew.bat`**: Implementation of the gradlew responsibility within android companion application. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+- **`settings.gradle.kts`**: Supporting file for this directory's android companion application subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
+
+## Build inputs and impact
+
+- Root Gradle settings and the version catalog select the Android build and dependency graph.
+- The app module build file defines variants, signing, SDK levels and packaging rules.
+- Wrapper files pin the Gradle launcher; update them only with an intentional Gradle upgrade.
+- Application code can affect pairing, trust, device capabilities, updates and remote-control flows. Variant resources affect only APK variants that include the corresponding source set.
+- Keep signing material outside the repository. Release builds must use the configured release keystore and must not fall back to a development identity.
