@@ -1,20 +1,19 @@
-# tether
+# Tether Android package namespace
 
 ## Purpose
 
-Shared production Kotlin source hierarchy for the Android app. Package directories organize application services and UI; this source set is compiled into the applicable normal and bypass variants.
+This directory is the Tether-owned root package within the Android production source tree. It separates project code from Android framework and third-party namespaces and provides the parent for the phone application package.
 
-## Structure
+## Child package
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **phone/** — the Android companion implementation. This package contains the application entry point, device discovery and connectivity, transport, pairing, identity/trust, capability clients, transfer/update workflows, security models, and the Compose UI package.
 
-## Requirements and impact
+## Namespace and ownership rules
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Keep Tether-owned production Kotlin classes under this namespace. Package moves affect fully qualified class names, manifest component references, test imports, serialization/reflection behavior, and generated build metadata. Search for all references before renaming or moving a package.
 
-## Child directories
+Do not place test-only classes, debug-only helpers, or variant-specific resources here unless the Gradle source-set layout explicitly requires it. Keep shared protocol semantics aligned with the Windows and Linux host implementations.
 
-- `phone/`
+## Validation
+
+Build all affected Android variants and run the relevant unit/instrumentation tests after package changes. Check manifest component names, reflection/serialization references, and release shrinker behavior. Update this README when the child package structure changes.

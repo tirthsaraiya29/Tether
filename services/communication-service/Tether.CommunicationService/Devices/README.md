@@ -1,30 +1,20 @@
-# Host communication and platform integration
+# Windows connected-device state
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package owns the host-side representation and lifecycle of Tether-connected devices. It is the device registry used by the communication service to associate a network peer with its current connection, trust state, and session context. It must not treat a discovered device as paired or a connected socket as an authorized device.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`DeviceManager.cs`** — coordinates device registration, lookup, connection lifecycle, and cleanup. Keep concurrent connect/disconnect paths safe and ensure stale entries are removed when a session ends or the service restarts.
+- **`TetherDevice.cs`** — represents an individual connected Tether peer and the state associated with it. Keep identity, display metadata, transport state, trust state, and granted capabilities distinct. Avoid storing secrets or treating mutable display names as stable identity.
 
-## File-by-file guide
+## Integration
 
-### `DeviceManager.cs`
+Discovery supplies candidate endpoints. Pairing and the trust store establish and persist peer identity. The transport layer owns the protected connection. Session management and the packet router consume the registered device state when dispatching requests. Android maintains the corresponding phone-side host record and pinned identity.
 
-Implementation of the device manager responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+When changing the device model, inspect all consumers and serialization boundaries. A change to identity fields, lifecycle transitions, or capability representation may affect pairing, reconnect, session cleanup, audit records, and Android UI state.
 
-### `TetherDevice.cs`
+## Validation
 
-Implementation of the tether device responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Exercise first connection, successful pairing, already-paired reconnect, identity mismatch, simultaneous connections, duplicate registration, abrupt disconnect, graceful close, service restart, and trust-store corruption. Verify that an untrusted or stale device cannot inherit a previous session's capability grants.

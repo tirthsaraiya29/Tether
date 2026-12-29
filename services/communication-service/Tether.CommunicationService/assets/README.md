@@ -1,26 +1,15 @@
-# Host communication and platform integration
+# Windows CommunicationService assets
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This directory contains static resources owned by the Windows CommunicationService project. Service assets are not desktop UI artwork by default; they may be used for service packaging, metadata, diagnostics, or other project-specific resource references.
 
-## How it fits into Tether
+## Ownership and packaging
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Check the project file and installer references before adding or moving an asset. A file present in the repository is not automatically embedded or copied into the installed service. Keep resource build actions explicit and ensure the installer stages the exact output expected by the service.
 
-## File-by-file guide
+Avoid duplicating UI assets or installer assets unless the service has a distinct runtime need. Do not store certificates, private keys, tokens, user data, or machine-specific configuration here.
 
-### `tether.ico`
+## Validation
 
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the service and inspect output contents after resource changes. Verify that runtime resource lookup works from the installed service directory, not only from an IDE working directory. Update this README when the asset inventory or runtime consumer changes.

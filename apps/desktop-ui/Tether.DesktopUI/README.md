@@ -1,68 +1,19 @@
-# Repository directory
+# Tether.DesktopUI application
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This project contains the Windows desktop application layer for Tether. It owns the desktop process, presentation composition, user interaction, and UI-side integration with the local host service. It does not own the privileged network listener, device trust store, or operating-system enforcement logic; those remain in the host service and security projects.
 
-## How it fits into Tether
+## Child areas
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **Themes/** — desktop visual resources, styling, and reusable theme definitions. Keep theme changes consistent and accessible across the application.
+- **Updates/** — UI-side update checking and user interaction. The separate Tether.Updater project performs installation and replacement.
+- **assets/** — application-owned static resources such as icons and visual assets. Ensure project build actions and installer packaging include the intended files.
 
-## File-by-file guide
+## Process and service boundary
 
-### `App.xaml`
+The desktop application may start, connect to, or monitor the host service through supported local IPC. It must not assume that the service is running or that the user has administrative rights. Render authoritative service responses and surface unavailable, denied, interrupted, and failed states distinctly. Never treat local UI state as a substitute for host-side authorization.
 
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
+## Validation
 
-### `App.xaml.cs`
-
-Implementation of the app.xaml responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `AssemblyInfo.cs`
-
-Implementation of the assembly info responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `DesktopNotification.cs`
-
-Implementation of the desktop notification responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `MainWindow.xaml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `MainWindow.xaml.cs`
-
-Implementation of the main window.xaml responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `ServiceControl.cs`
-
-Implementation of the service control responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `Tether.DesktopUI.csproj`
-
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-### `WindowsAccountDetector.cs`
-
-Implementation of the windows account detector responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `app.manifest`
-
-Supporting file for this directory's repository directory subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
-
-## Child directories
-
-- **`Themes/`**: Supporting files for this directory's subsystem.
-- **`Updates/`**: Supporting files for this directory's subsystem.
-- **`assets/`**: Supporting files for this directory's subsystem.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the project and test startup, service unavailable, IPC disconnect, reconnect, user session change, update prompt and hand-off, high-DPI scaling, keyboard navigation, and resource loading. Coordinate IPC changes with the service and shared DTO projects. Update this guide when the project adds a new major UI subsystem.

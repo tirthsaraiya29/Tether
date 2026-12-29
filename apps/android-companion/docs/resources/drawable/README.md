@@ -1,50 +1,17 @@
-# Android application module
+# Android drawable resources
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+This documentation folder describes drawable resources used by the Android companion. Drawable resources provide scalable vector artwork, shape definitions, selectors, and other visual assets referenced by layouts and Compose/resource APIs.
 
-## How it fits into Tether
+## Usage and ownership
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep app-wide drawables in the shared main resource set when every flavor should use them. Place a flavor-specific override only in the source set whose APK should receive it. Resource names become generated Android identifiers, so renaming a drawable requires updating all Kotlin, XML, and manifest references.
 
-## File-by-file guide
+## Design and implementation guidance
 
-### `ic_launcher_background.xml`
+Prefer vector or shape resources for simple scalable UI artwork. Use raster assets only when the source requires them. Keep density and scaling behavior intentional, avoid oversized duplicate assets, and provide accessible descriptions at the UI component that presents meaningful imagery. A drawable's presence does not automatically make it accessible.
 
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
+## Validation
 
-### `ic_launcher_foreground.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `ic_shortcut_lock.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `ic_shortcut_reboot.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `ic_shortcut_shutdown.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `ic_shortcut_sleep.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `ic_shortcut_unlock.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build each affected variant, inspect resource-merging output, and verify that references resolve in debug and release. Confirm that bypass-only or debug-only graphics do not appear in normal release APKs. Update this guide when the documented drawable category or its source-set ownership changes.

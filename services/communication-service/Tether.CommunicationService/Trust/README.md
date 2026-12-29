@@ -1,30 +1,22 @@
-# Host communication and platform integration
+# Windows host trust store
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package persists and exposes the host's trust relationship with paired Tether devices. Trust is based on cryptographic peer identity, not a device's advertised name, IP address, mDNS record, or successful TLS negotiation alone. This package is therefore part of the security boundary for reconnect and identity-change handling.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`TrustStore.cs`** — stores, retrieves, and validates trusted peer identity records. Preserve integrity checks, access controls, atomic updates, and explicit handling of missing, malformed, or inaccessible storage.
+- **`TrustStoreProviderBridge.cs`** — connects the trust store to the provider or platform-specific identity source used by the host. Keep provider failures distinguishable from “device not paired” and do not silently replace an authoritative stored pin.
 
-## File-by-file guide
+## Trust invariants
 
-### `TrustStore.cs`
+A known peer must reconnect using the identity that was approved during pairing. A pin mismatch is a security event, not a normal reconnect failure and not an invitation to pair silently. Corrupt or inaccessible trust material must fail closed for protected operations. Removing or rotating trust must be an explicit user-visible action with clear consequences.
 
-Implementation of the trust store responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Do not store private keys in the trust store when a protected key provider is responsible for them. Avoid logging full key material or sensitive device metadata. Ensure concurrent updates cannot lose or partially overwrite trust records.
 
-### `TrustStoreProviderBridge.cs`
+## Integration and validation
 
-Implementation of the trust store provider bridge responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Pairing writes the trusted identity after mutual key confirmation. Transport validates the peer against the stored identity. Device/session management consumes the resulting trust state. Android maintains the corresponding pinned host record; changes to record encoding or identity semantics must be coordinated.
 
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test first pairing, reconnect, wrong-key mismatch, corrupt record, missing store, permission denial, concurrent writes, interrupted update, identity rotation, and explicit unpair/reset. Verify no path silently downgrades a failed pin check into a fresh trust relationship.

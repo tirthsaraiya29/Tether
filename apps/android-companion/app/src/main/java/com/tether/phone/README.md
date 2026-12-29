@@ -1,186 +1,25 @@
-# Android application module
+# Android companion application core
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+This package contains the Android-side implementation of Tether's phone client. It coordinates host discovery, protected transport, pairing, device trust, capability requests, file transfer, remote input, desktop streaming, update handling, and the state presented by the Compose UI. It is the Android counterpart to the Windows CommunicationService and Linux daemon, so protocol and identity behavior must remain compatible across all three implementations.
 
-## How it fits into Tether
+## Main implementation areas
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **Application entry and lifecycle** — MainActivity and TetherApplication establish the Android process and UI lifecycle. Keep initialization safe across process recreation and avoid treating activity lifetime as network-session lifetime.
+- **Discovery and connectivity** — TetherDiscoveryManager and TetherLanService find hosts and coordinate connection/session lifecycle. Discovery is not authentication; local network reachability must never establish trust.
+- **Transport and pairing** — TetherTransport owns the TLS control connection and host identity checks. TetherPairingManager implements first-time pairing and mutual key confirmation. Existing pins remain authoritative; a mismatch must not silently become a new pairing.
+- **Identity and security** — ProductionSecurityEngine, AndroidKeyAttestation, MlDsa87Identity, HybridKemTransport, and related security models manage device identity, attestation, cryptographic protocol support, and protected key material. StrongBox-backed key requirements and release signer pinning are security contracts, not optional performance settings.
+- **Host state and capabilities** — laptop state models/cache, capability management, remote input, and notification listeners translate host state and supported operations into app-facing models.
+- **Transfers and updates** — FileTransferClient and its notification manager own transfer coordination; UpdateChecker, UpdateCheckService, InAppUpdateInstaller, and related UI/receiver classes own update discovery and installation lifecycle.
+- **Power and unlock flows** — pairing confirmation, unlock receivers/notifiers, power-event handling, and integrity guards support security-sensitive workflows. Preserve explicit user intent and host-side authorization.
 
-## File-by-file guide
+## Architecture rules
 
-### `AndroidKeyAttestation.kt`
+Keep UI state separate from cryptographic state. Do not store private key material or authentication proofs in ordinary preferences. Do not treat a successful TLS handshake as proof that a host is paired. Keep capability grants distinct from peer trust. Avoid long-running work in Activity callbacks and make services/receivers resilient to process death and duplicate delivery.
 
-Implementation of the android key attestation responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Changes to protocol fields, identity aliases, key algorithms, signing pins, or update trust must be coordinated with the Windows and Linux implementations and release tooling.
 
-### `AppSignaturePin.kt`
+## Validation
 
-Implementation of the app signature pin responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `DeviceIntegrityRegistry.kt`
-
-Implementation of the device integrity registry responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `FileTransferClient.kt`
-
-Implementation of the file transfer client responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `FileTransferNotificationManager.kt`
-
-Implementation of the file transfer notification manager responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `H264SurfaceDecoder.kt`
-
-Implementation of the h264surface decoder responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `HybridKemTransport.kt`
-
-Implementation of the hybrid kem transport responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `InAppUpdateInstaller.kt`
-
-Implementation of the in app update installer responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `InputModels.kt`
-
-Implementation of the input models responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `IntegrityUnlockAttemptGuard.kt`
-
-Implementation of the integrity unlock attempt guard responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LaptopState.kt`
-
-Implementation of the laptop state responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LaptopStateCache.kt`
-
-Implementation of the laptop state cache responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `MainActivity.kt`
-
-Implementation of the main activity responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `MlDsa87Identity.kt`
-
-Implementation of the ml dsa87identity responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `PackageInstallStatusReceiver.kt`
-
-Implementation of the package install status receiver responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `PairingConfirmationActivity.kt`
-
-Implementation of the pairing confirmation activity responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `PowerEventActionReceiver.kt`
-
-Implementation of the power event action receiver responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `PowerEventActivity.kt`
-
-Implementation of the power event activity responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `PqcHandshakeTranscript.kt`
-
-Implementation of the pqc handshake transcript responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `ProductionSecurityEngine.kt`
-
-Implementation of the production security engine responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `RemoteInputEngine.kt`
-
-Implementation of the remote input engine responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `SecurityModels.kt`
-
-Implementation of the security models responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherAlarmReceiver.kt`
-
-Implementation of the tether alarm receiver responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherApplication.kt`
-
-Implementation of the tether application responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherBootReceiver.kt`
-
-Implementation of the tether boot receiver responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherCapabilityManager.kt`
-
-Implementation of the tether capability manager responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherDiscoveryManager.kt`
-
-Implementation of the tether discovery manager responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherLanService.kt`
-
-Implementation of the tether lan service responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherNetworkConstants.kt`
-
-Implementation of the tether network constants responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherNotificationChannels.kt`
-
-Implementation of the tether notification channels responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherNotificationListenerService.kt`
-
-Implementation of the tether notification listener service responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherPairingManager.kt`
-
-Implementation of the tether pairing manager responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherTransport.kt`
-
-Android TLS transport abstraction and trust manager. It establishes framed TCP/TLS sessions, validates host certificates against authoritative pinned identity material and exposes peer identity to higher protocol layers.
-
-### `UnlockActionReceiver.kt`
-
-Implementation of the unlock action receiver responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UnlockPromptNotifier.kt`
-
-Implementation of the unlock prompt notifier responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UpdateCheckService.kt`
-
-Implementation of the update check service responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UpdateChecker.kt`
-
-Implementation of the update checker responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UpdateDialog.kt`
-
-Implementation of the update dialog responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UpdateSnoozeReceiver.kt`
-
-Implementation of the update snooze receiver responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UpdateViewModel.kt`
-
-Implementation of the update view model responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Child directories
-
-- **`ui/`**: Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Run the Android unit tests and assemble the normal and bypass variants. Test pairing and reconnect with clean and existing trust stores, mismatch and corrupt-store failures, permission revocation, process recreation, background/foreground transitions, interrupted transfers, update failures, and host disconnect. For cryptographic changes, add negative tests and obtain independent review.

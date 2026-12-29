@@ -1,26 +1,17 @@
-# Repository directory
+# Windows installation and removal
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory contains the Windows-specific installer logic for Tether. It coordinates deployment of the communication service, interactive-session helper, desktop UI, updater, native Credential Provider, and required assets. It is a privileged system-change path and must be treated as part of Tether's security architecture.
 
-## How it fits into Tether
+## Installation responsibilities
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep executable paths, service configuration, registry registration, file ACLs, firewall behavior, and startup settings aligned with the actual build outputs. The service and helper have different execution contexts; do not package or register them as if they were interchangeable. Credential Provider registration must be reversible and must not disable standard Windows sign-in options.
 
-## File-by-file guide
+Upgrade logic must account for running processes, locked binaries, service restart order, version compatibility, and interrupted installation. Preserve user trust/configuration data unless a documented migration or explicit reset requires otherwise. Uninstall should remove Tether-owned components without deleting unrelated data or altering unrelated credential providers.
 
-### `install-latest-inno-setup.ps1`
+## Validation and recovery
 
-Implementation of the install latest inno setup responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Test clean install, same-version reinstall, supported upgrade paths, interrupted install, rollback, uninstall, service startup, helper launch, firewall behavior, and provider registration/removal. Validate sign-in and recovery in a disposable Windows VM, including phone unavailable, network unavailable, service stopped, and provider failure. Never use the only production workstation as the test target for Credential Provider changes.
 
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Keep installer scripts synchronized with versioned-build workflow outputs and the project READMEs for every packaged component.

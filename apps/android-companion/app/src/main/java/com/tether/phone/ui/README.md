@@ -1,22 +1,21 @@
-# ui
+# Android Compose presentation layer
 
 ## Purpose
 
-Shared production Kotlin source hierarchy for the Android app. Package directories organize application services and UI; this source set is compiled into the applicable normal and bypass variants.
+This package contains the Jetpack Compose presentation layer for the Tether phone application. It organizes reusable UI components, feature screens, and visual theme definitions. It should present application state and collect user intent without taking ownership of network sessions, cryptographic trust, or host-side authorization.
 
-## Structure
+## Child packages
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **components/** — reusable cards, dialogs, canvases, and other composable building blocks shared by screens.
+- **screens/** — feature-level screens for host management, file transfer, remote desktop, remote input, terminal, notifications, permissions, and administration.
+- **theme/** — color, typography, and theme definitions used to keep the app's visual system consistent.
 
-## Requirements and impact
+## UI architecture rules
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Keep composables focused on rendering and interaction. Long-running work belongs in lifecycle-aware state holders or application services. Do not open sockets, persist private keys, or perform privileged host actions directly from a composable. A screen should display the host's confirmed result and distinguish disconnected, untrusted, denied, unsupported, and failed states.
 
-## Child directories
+Accessibility and responsive layout are part of the UI contract. Provide meaningful semantics and content descriptions, preserve keyboard/touch usability, and do not encode critical security state through color alone.
 
-- `components/`
-- `screens/`
-- `theme/`
+## Validation
+
+Build normal and bypass variants. Test loading, empty, error, permission-denied, disconnected, and success states, including process recreation and navigation. Verify accessibility labels and compact/expanded layouts. Update child documentation when screen or component responsibilities change.

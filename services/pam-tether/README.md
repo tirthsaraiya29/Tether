@@ -1,34 +1,19 @@
-# Repository directory
+# Tether Linux PAM integration
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This project integrates Tether with the Linux Pluggable Authentication Modules framework for the supported phone-assisted sign-in or unlock path. PAM executes inside a critical authentication flow. A defect can prevent users from logging in, so this component must preserve the operating system's ordinary authentication and recovery mechanisms.
 
-## How it fits into Tether
+## Authentication boundary
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The PAM module must validate the relevant user, host, session, and trusted-device context through the supported daemon/IPC path. A reachable phone, discovery response, display name, or UI approval message is not sufficient proof. Keep the PAM module narrow: it should participate in the authentication decision and should not implement its own network protocol, trust database, or unrestricted privileged command runner.
 
-## File-by-file guide
+## Failure and fallback behavior
 
-### `Makefile`
+Define behavior for phone unavailable, daemon stopped, network unavailable, stale pairing, identity mismatch, timeout, user cancellation, malformed response, and internal error. Failures must not silently become success. At the same time, the integration must not remove the user's supported local password or administrative recovery path. Preserve PAM control-flow semantics and avoid changes that accidentally make unrelated login methods mandatory.
 
-Supporting file for this directory's repository directory subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
+Do not log passwords, tokens, pairing codes, private keys, or authentication proofs. Validate all data crossing process boundaries and keep timeouts bounded.
 
-### `pam_tether.c`
+## Validation
 
-Implementation of the pam tether responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `test_pam_tether.c`
-
-Implementation of the test pam tether responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test on disposable Linux systems with a known-good recovery account and console access. Verify successful Tether-assisted flow, each failure mode, ordinary password login, display-manager behavior, SSH/local policy interactions where relevant, upgrade, and uninstall. Test more than one supported distribution/display manager before broadening compatibility claims.

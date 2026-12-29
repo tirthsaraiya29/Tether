@@ -2,77 +2,23 @@
 
 ## Purpose
 
-User-session process for screen capture, input, audio, notifications and terminal/application interaction, connected to the privileged service through constrained IPC.
+Tether's Windows service runs outside the interactive user's desktop session. Windows isolates services from the user desktop, so operations that require the logged-in user's session need a separate helper process. This project provides that bridge while keeping privileged service orchestration and user-session interaction as distinct responsibilities.
 
-## How it fits into Tether
+## Runtime boundary
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The CommunicationService coordinates the helper and sends only the operations required by the supported protocol. The helper executes within the intended interactive session and returns structured results over the defined IPC contract. Do not move service secrets or unrestricted privileged operations into the helper, and do not assume that a message is trustworthy merely because it arrived through a local pipe.
 
-## File-by-file guide
+## File and asset layout
 
-### `AdvancedAudioController.cs`
+- **Project source and project file** — implement the helper process, its startup/lifecycle, and the platform integration required in the user session.
+- **assets/** — contains helper-owned packaged resources. Keep resource changes synchronized with the project build and installer packaging.
 
-Implementation of the advanced audio controller responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Consult the child directory README for asset details and the project file for exact compile and packaging inputs.
 
-### `ApplicationManager.cs`
+## Security requirements
 
-Implementation of the application manager responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Authenticate the service/helper relationship, validate message origin and structure, constrain allowed operations, and bind requests to the expected user/session. Reject malformed, stale, replayed, or unauthorized IPC requests. Avoid logging authentication material or private user data. Handle user logoff, session switch, helper crash, service restart, and pipe closure without leaving orphan processes or stale authorization.
 
-### `AudioController.cs`
+## Validation
 
-Implementation of the audio controller responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `InputInjector.cs`
-
-Implementation of the input injector responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LockStateDetector.cs`
-
-Implementation of the lock state detector responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `MediaSessionController.cs`
-
-Implementation of the media session controller responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `NotificationController.cs`
-
-Implementation of the notification controller responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `Program.cs`
-
-Implementation of the program responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `ScreenCaptureEngine.cs`
-
-Implementation of the screen capture engine responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TerminalSessionManager.cs`
-
-Implementation of the terminal session manager responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `Tether.SessionHelper.csproj`
-
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-### `WallpaperReader.cs`
-
-Implementation of the wallpaper reader responsibility within windows interactive-session helper. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `app.manifest`
-
-Supporting file for this directory's windows interactive-session helper subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
-
-## Child directories
-
-- **`assets/`**: User-session process for screen capture, input, audio, notifications and terminal/application interaction, connected to the privileged service through constrained IPC.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the helper and its service caller together. Test standard user sessions, locked sessions, multiple users, fast user switching, logoff during an operation, helper crash/restart, invalid IPC payloads, and service shutdown. Changes to the IPC schema must be coordinated with shared DTOs and both ends of the pipe.

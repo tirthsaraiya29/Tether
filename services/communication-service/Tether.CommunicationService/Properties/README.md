@@ -1,26 +1,17 @@
-# Host communication and platform integration
+# Windows service launch configuration
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This directory contains Visual Studio/.NET launch configuration used when developing and debugging the Windows CommunicationService project. It is development tooling, not a production service configuration or a source of secrets.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **launchSettings.json** — defines local development launch profiles and environment settings used by supported tooling. It can influence how the service is started from an IDE or command line, but it does not replace the installed Windows service configuration.
 
-## File-by-file guide
+## Safety and portability
 
-### `launchSettings.json`
+Do not commit passwords, tokens, machine-specific paths, private certificate locations, or developer-specific environment values. Keep launch profiles reproducible and limited to development needs. Do not assume a launch profile is consumed by the production installer or by systemd on Linux.
 
-Configuration consumed by the associated build, runtime, installer or hosting tool. It supplies settings and packaging/deployment behavior; changes can affect reproducibility, runtime defaults or installation outcomes.
+## Validation
 
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Run the project through the documented development launch path and confirm that environment overrides do not change production defaults. Build the service independently of the launch profile to ensure CI and release builds remain reproducible. Update this README when launch profiles or their purpose change.

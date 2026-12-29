@@ -1,20 +1,19 @@
-# panic-engine
+# Tether panic engine
 
 ## Purpose
 
-Panic engine project. It manages panic state and safe credential-provider filtering to preserve a recoverable Windows sign-in path.
+The panic engine implements Tether's host-side panic/lockdown response. This subsystem is security-sensitive because it can change the availability of the host and may interact with lock state, active sessions, and recovery. Keep the trigger, authorization, action, and recovery stages explicit.
 
-## Structure
+## Responsibilities
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+The engine should accept only supported and authenticated triggers from the correct trusted context. It must validate current state and policy before executing the configured panic response. A trigger must not be accepted solely because a network packet or UI action claims that a panic event occurred.
 
-## Requirements and impact
+Keep the engine's state transitions deterministic and observable. Repeated triggers, concurrent requests, partial execution, daemon/service restart, and unavailable OS facilities must have defined behavior. Avoid destructive actions that exceed the documented feature contract.
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+## Recovery and safety
 
-## Child directories
+Panic behavior must not permanently strand the legitimate user. Preserve the documented recovery route and ordinary OS authentication. Recovery state should be protected from tampering and should not be silently erased during upgrade or restart. Report unavailable or failed actions honestly.
 
-- `Tether.PanicEngine/`
+## Validation
+
+Test authorized and unauthorized triggers, duplicate/replayed triggers, partial failure, interrupted execution, service restart, unavailable desktop/session, recovery, and ordinary sign-in fallback. Test on disposable systems before enabling changes on a primary host. Coordinate behavior with Android UI, enforcement, and recovery-engine documentation.

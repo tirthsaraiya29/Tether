@@ -1,36 +1,22 @@
-# Repository directory
+# Tether technical documentation
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+The docs tree contains maintained technical material that explains Tether's architecture, platform behavior, security model, and supporting resources. It complements the root README, which is the repository's public entry point and setup overview. Documentation here should explain implemented behavior and point to the owning source directories; it must not quietly become a second, conflicting source of truth.
 
-## How it fits into Tether
+## Documentation areas
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **assets/** — images and other documentation media. Keep assets referenced from Markdown or project pages, and preserve their source/attribution requirements.
+- **linux/** — Linux host setup, desktop integration, operational behavior, and platform-specific troubleshooting. Distinguish Wayland and X11 behavior and identify where distribution differences matter.
+- **security/** — security architecture, threat analysis, review procedures, and security-sensitive operational guidance. Keep trust, pairing, authorization, recovery, and privileged execution distinct.
+- Root-level documents in this directory describe cross-cutting architecture and implementation decisions that do not belong to a single platform folder.
 
-## File-by-file guide
+## Documentation standards
 
-### `BRANDING.md`
+Describe current implementation, not roadmap intent. When a feature is conditional, identify the platform, build variant, permission, or environment required. Avoid presenting a successful connection as proof of pairing or authorization. For security-sensitive flows, document failure behavior and recovery as carefully as the happy path.
 
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
+Use links to the owning source/project README for implementation details. Keep examples free of real secrets, personal paths, private keys, and live tokens. Commands must be tested or clearly labelled as illustrative.
 
-### `VERCEL_DEPLOYMENT_FILTER.md`
+## Maintenance and validation
 
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-## Child directories
-
-- **`assets/`**: Supporting files for this directory's subsystem.
-- **`linux/`**: Supporting files for this directory's subsystem.
-- **`security/`**: Supporting files for this directory's subsystem.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+When code changes alter a protocol, trust boundary, platform requirement, installer, or recovery path, update the corresponding documentation in the same change. Check relative links, code fences, file paths, and command syntax. Remove stale claims instead of preserving them as historical fact. Update child documentation when new sections or asset categories are added.

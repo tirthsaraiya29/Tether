@@ -1,36 +1,23 @@
-# Repository directory
+# Tether.Shared common library
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+Tether.Shared is the reusable managed library for common host-side types and primitives. It provides stable definitions that multiple services can consume without copying protocol constants, DTOs, event shapes, IPC models, or security abstractions into each project.
 
-## How it fits into Tether
+## Package contents
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **Constants/** — shared identifiers, protocol values, and application constants. Changes can affect multiple independent clients and services.
+- **DTO/** — data-transfer objects crossing application, service, protocol, or IPC boundaries. Serialization shape and nullability are compatibility contracts.
+- **Events/** — typed event definitions used by host components to publish state changes.
+- **Ipc/** — local inter-process communication contracts. Treat every IPC payload as untrusted and validate it at the receiving process.
+- **Logging/** — shared logging abstractions and conventions for structured, privacy-conscious diagnostics.
+- **Network/** — common network primitives used by compatible host projects.
+- **Security/** — common security types and abstractions. Platform-specific key storage and cryptographic provider operations remain in platform-owned projects.
 
-## File-by-file guide
+## Design rules
 
-### `Tether.Shared.csproj`
+Keep this library free of UI dependencies and platform-specific implementation details that cannot be supported by all consumers. Shared code should represent a real common contract, not merely relocate code with a single caller. Avoid mutable global state. Do not put secrets, private keys, authentication proofs, or sensitive personal data into shared DTOs or event payloads.
 
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
+## Validation
 
-## Child directories
-
-- **`Constants/`**: Common protocol, event, IPC, logging, network and security contracts referenced by host services and engines.
-- **`DTO/`**: Serialized payload types exchanged between processes or protocol layers; field changes require coordinated clients.
-- **`Events/`**: Event types and payloads consumed by event producers and subscribers.
-- **`Ipc/`**: Names and identifiers that must match both ends of local IPC channels.
-- **`Logging/`**: Common protocol, event, IPC, logging, network and security contracts referenced by host services and engines.
-- **`Network/`**: Ports and network identifiers shared by host components and Android assumptions.
-- **`Security/`**: Cryptographic, identity, attestation, capability, proof, TPM and trust-validation components used across host services.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build every project that references Tether.Shared after changes. Add serialization round-trip and malformed-input tests for contract changes. Verify consumers on Windows and Linux, and coordinate Android wire-model changes when a DTO is serialized across the network. Update child READMEs when a new shared category is added.

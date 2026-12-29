@@ -1,30 +1,17 @@
-# Repository directory
+# Windows desktop UI themes
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory contains the visual theme definitions and resources used by the Tether Windows desktop application. Theme files control presentation consistency across windows, dialogs, controls, and status surfaces; they should not contain business logic or service authorization decisions.
 
-## How it fits into Tether
+## Design responsibilities
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep colors, typography, spacing, control templates, and state visuals centralized so feature screens do not each invent their own styling. Use semantic resources for connected/disconnected, trusted/untrusted, warning, error, and disabled states. Security-sensitive states must remain understandable without relying on color alone.
 
-## File-by-file guide
+## Integration
 
-### `ControlStyles.xaml`
+The desktop UI consumes host state from the communication service. Theme resources should render that state faithfully and must not imply that a request succeeded before the service confirms it. Update dialogs and progress surfaces should distinguish checking, downloading, verifying, installing, restarting, and failure states.
 
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
+## Validation
 
-### `FluentTheme.xaml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the desktop UI and inspect the main screens, dialogs, update flow, high-DPI scaling, light/dark surfaces where supported, keyboard navigation, and accessibility contrast. Check resource key references after renaming. Update this README when new theme dictionaries or shared styling systems are introduced.

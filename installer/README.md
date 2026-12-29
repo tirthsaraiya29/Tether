@@ -1,32 +1,22 @@
-# Repository directory
+# Tether installers and deployment assets
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+The installer tree packages Tether's host components and configures the operating-system integration required to run them. It is the boundary between build outputs and a user's machine. Installer changes can alter service identity, file permissions, registry state, firewall rules, systemd configuration, update behavior, and recovery/uninstall guarantees.
 
-## How it fits into Tether
+## Platform layout
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **windows/** — Windows installation and removal logic, including service registration, native Credential Provider integration, application assets, and upgrade behavior. Preserve the distinction between the privileged communication service, interactive-session helper, desktop UI, updater, and Credential Provider.
+- **linux/** — Linux installation and removal logic for the daemon, required directories, permissions, service registration, and distribution-facing package scripts.
+- **linux/selinux/** — SELinux policy and supporting material for hosts enforcing SELinux. Keep policy limited to the exact daemon operations and paths that require access.
+- **assets/** — shared installer resources. Check each asset's consumers and ensure build/packaging references remain valid.
 
-## File-by-file guide
+## Installation invariants
 
-### `Tether.iss`
+Installers must be repeatable and safe to upgrade. Validate downloaded or staged artifacts before installing them. Do not overwrite user trust/configuration data without an explicit migration or reset policy. Apply least privilege to service accounts, file ACLs, Linux ownership/modes, and SELinux policy. Do not weaken OS protections to make a feature appear available.
 
-Configuration consumed by the associated build, runtime, installer or hosting tool. It supplies settings and packaging/deployment behavior; changes can affect reproducibility, runtime defaults or installation outcomes.
+Uninstall must remove components owned by Tether without deleting unrelated system data or silently destroying user data. Preserve a documented recovery path for failures during service replacement, provider registration, or package upgrades.
 
-## Child directories
+## Validation
 
-- **`assets/`**: Supporting files for this directory's subsystem.
-- **`linux/`**: Supporting files for this directory's subsystem.
-- **`windows/`**: Supporting files for this directory's subsystem.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test clean install, same-version reinstall, upgrade from supported prior versions, interrupted install, rollback, uninstall, service start/stop, permissions, firewall behavior, and stale-file cleanup. On Windows, test provider registration and ordinary sign-in recovery in a VM. On Linux, test systemd startup and SELinux-enforcing behavior where supported. Keep installer scripts and the corresponding service/project documentation synchronized.

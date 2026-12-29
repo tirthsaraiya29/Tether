@@ -1,62 +1,26 @@
-# Android application module
+# Android feature screens
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+This package contains the user-facing Compose screens for Tether's phone workflows. Each screen presents a focused capability and connects user actions to application state, view models, or service-facing operations. Screens are orchestration and presentation boundaries: they should not duplicate cryptographic trust decisions or implement a second network protocol.
 
-## How it fits into Tether
+## Screen inventory
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`AdvancedAudioScreen.kt`** — presents advanced audio controls and host audio-related settings or actions.
+- **`ApplicationManagementScreen.kt`** — presents the host application-management workflow. Treat package/application identifiers and launch requests as untrusted input at the host boundary.
+- **`FileTransferScreen.kt`** — presents transfer selection, progress, completion, and failure states. Keep cancellation and partial-transfer outcomes visible; do not imply a transfer completed before the host confirms it.
+- **`MainScreens.kt`** — composes the primary app navigation and top-level host interaction surfaces.
+- **`NotificationSyncScreen.kt`** — configures and displays notification synchronization. Respect Android notification-listener permissions and make permission state explicit.
+- **`PermissionsScreen.kt`** — explains and requests Android permissions needed by optional features. Request only permissions tied to a user-understood capability.
+- **`RemoteDesktopScreen.kt`** — presents the remote desktop viewing and interaction session, including connection and stream state.
+- **`RemoteInputScreen.kt`** — presents remote input controls and their current target/session state.
+- **`RemoteTerminalScreen.kt`** — presents the remote terminal interface. Keep command execution tied to an explicitly selected trusted host and preserve clear session/error feedback.
+- **`WindowsAdminScreen.kt`** — presents supported Windows administration actions. The host must independently authorize each privileged request; screen visibility is not authorization.
 
-## File-by-file guide
+## State and security boundaries
 
-### `AdvancedAudioScreen.kt`
+Screens should render authoritative state from their state holders and distinguish disconnected, connected-but-untrusted, trusted, permission-denied, and operation-failed states. Avoid optimistic UI that makes a security-sensitive action appear successful before a confirmed response. Do not persist secrets in UI state or logs. Destructive or privileged actions need clear confirmation and cancellation behavior.
 
-Implementation of the advanced audio screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `ApplicationManagementScreen.kt`
-
-Implementation of the application management screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `FileTransferScreen.kt`
-
-Implementation of the file transfer screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `MainScreens.kt`
-
-Implementation of the main screens responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `NotificationSyncScreen.kt`
-
-Implementation of the notification sync screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `PermissionsScreen.kt`
-
-Implementation of the permissions screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `RemoteDesktopScreen.kt`
-
-Implementation of the remote desktop screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `RemoteInputScreen.kt`
-
-Implementation of the remote input screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `RemoteTerminalScreen.kt`
-
-Implementation of the remote terminal screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `WindowsAdminScreen.kt`
-
-Implementation of the windows admin screen responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test navigation, configuration changes, process recreation, permission revocation, host disconnects, stale sessions, and rejected operations. Build the normal and bypass variants when shared screen code changes. Coordinate changes to request/response models with the phone application and host protocol implementation, and update this README when screen responsibilities change.

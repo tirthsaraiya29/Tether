@@ -1,26 +1,19 @@
-# Host communication and platform integration
+# Linux host trust records
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package persists and reads the Linux daemon's approved peer identities. A trusted peer is identified by cryptographic material established during pairing, not by a display name, IP address, or discovery response.
 
-## How it fits into Tether
+## Trust rules
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Store only the identity and metadata needed for the trust decision. Protect records with appropriate ownership and filesystem permissions, validate record format and integrity, and handle atomic updates so a crash cannot leave a partially written trust database. Treat missing, malformed, or inaccessible records as an explicit trust-state failure.
 
-## File-by-file guide
+A known peer must reconnect using its approved identity. A pin mismatch must not silently become a new pairing. Removing or rotating trust must be an explicit user-authorized operation. Session tokens and short-lived proofs do not belong in long-term device records.
 
-### `LinuxTrustStore.cs`
+## Integration
 
-Implementation of the linux trust store responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+The pairing package writes trust after mutual key confirmation. Transport checks the connecting peer against stored identity. Device and session management consume the result. Android stores the reciprocal host pin; changes to identity representation or rotation rules must be coordinated across both ends and Windows.
 
-## Dependencies, requirements and impact
+## Validation
 
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test first pairing, normal reconnect, wrong-key mismatch, corrupt record, missing directory, permission denial, concurrent writes, interrupted update, explicit unpair, identity rotation, and daemon restart. Confirm that no failure path silently disables pin checking.

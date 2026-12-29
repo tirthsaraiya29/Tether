@@ -1,26 +1,19 @@
-# Host communication and platform integration
+# Linux systemd integration
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This directory contains systemd service integration for installing, starting, supervising, and stopping the Tether Linux daemon. These files define how the daemon is managed by the host operating system; they are operational policy and can affect boot behavior, privilege boundaries, restart loops, and access to system resources.
 
-## How it fits into Tether
+## Service-unit responsibilities
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep the unit's executable path, user/group, working directory, environment, dependencies, restart policy, and hardening settings aligned with the actual installed daemon layout. Use the narrowest privileges and writable paths required by the implementation. Avoid granting broad filesystem, device, or capability access simply to make a feature work.
 
-## File-by-file guide
+The daemon's system service context is not the same as a logged-in desktop session. Do not inject a developer's DBus address, home path, or runtime directory into a system-wide unit. Desktop integration must discover and bind to the intended session through the supported session mechanism.
 
-### `tether.service`
+## Install and upgrade coordination
 
-Supporting file for this directory's host communication and platform integration subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
+The Linux installer owns placing the unit, setting permissions, enabling/disabling it, and reloading systemd after changes. Keep unit paths and installer behavior synchronized. Preserve a safe uninstall path and avoid deleting user trust or configuration data unless the user explicitly requests a full reset.
 
-## Dependencies, requirements and impact
+## Validation
 
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Run systemd unit verification where available, then test fresh install, enable/start, stop/restart, daemon crash, upgrade, rollback, uninstall, permission denial, and boot startup. Inspect journal output for actionable diagnostics without leaking secrets. Test on a real system or disposable VM rather than assuming unit syntax alone proves correct runtime behavior.

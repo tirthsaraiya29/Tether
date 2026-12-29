@@ -1,20 +1,22 @@
-# java
+# Android production Kotlin source tree
 
 ## Purpose
 
-Shared production Kotlin source hierarchy for the Android app. Package directories organize application services and UI; this source set is compiled into the applicable normal and bypass variants.
+This directory is the root of the production Kotlin source namespace for the Android companion. It contains code compiled into the applicable app variants. Its package hierarchy mirrors the app's logical architecture: the application layer coordinates host connectivity and security, while nested UI packages render user workflows.
 
-## Structure
+## Package structure
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **com/** — root of the Java/Kotlin package namespace used by the app.
+- **com/tether/** — Tether-owned application packages.
+- **com/tether/phone/** — phone-side application implementation, including process lifecycle, discovery, transport, pairing, trust, capabilities, transfers, updates, and security.
+- **com/tether/phone/ui/** — Compose presentation layer, separated into reusable components, feature screens, and theme definitions.
 
-## Requirements and impact
+## Architectural boundaries
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Production source is shared only where the Gradle source-set configuration says it is shared. Do not assume every file is included in every flavor. Keep bypass/debug-only behavior in its designated source set. Keep platform API usage inside the Android project and wire contracts compatible with the host implementations.
 
-## Child directories
+UI packages should not become the authority for peer trust or host authorization. Network, cryptographic, and persistence operations should be owned by focused application-layer components and expose state/results to Compose.
 
-- `com/`
+## Validation
+
+Build normal and bypass variants and run the corresponding unit tests after shared-source changes. Use instrumentation tests for Android framework behavior and hardware-backed key guarantees. Update this README when the production package layout changes.

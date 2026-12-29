@@ -1,21 +1,17 @@
-# assets
+# Documentation assets
 
 ## Purpose
 
-Visual assets used by documentation. Branding and screenshots are kept separate so they can be updated without changing application behavior.
+This directory contains static media used by Tether's technical documentation. Assets here support explanation and navigation; they are not runtime resources for the Android app, Windows UI, Linux daemon, or installers.
 
-## Structure
+## Asset organization
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+Use child directories to separate branding and screenshots. Keep each asset near the documentation that references it when it is specific to one page or feature. Use stable, descriptive filenames and update all Markdown references when files move.
 
-## Requirements and impact
+## Privacy and accuracy
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Screenshots must reflect the current implementation and should not expose personal information, private network addresses, pairing codes, tokens, keys, or machine-specific details. Avoid presenting mockups as screenshots of shipped behavior. Preserve source attribution and license terms for third-party images.
 
-## Child directories
+## Validation
 
-- `branding/`
-- `screenshots/`
+Check that every referenced asset exists, renders at a useful size, and has meaningful alternative text where supported. Remove obsolete screenshots when the UI or workflow changes. Update this README when new documentation asset categories are added.

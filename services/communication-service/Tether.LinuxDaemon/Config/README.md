@@ -1,30 +1,18 @@
-# Host communication and platform integration
+# Linux daemon configuration
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package defines how the Linux daemon selects its build profile and loads runtime configuration. Configuration controls listener behavior, host identity, and service defaults; it is operationally important and must not be treated as arbitrary user input.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **BuildProfile.cs** — represents build/runtime profile distinctions used by the daemon. Keep debug/development behavior separate from production defaults, especially for diagnostics, trust, and security checks.
+- **LinuxDaemonConfig.cs** — defines and loads daemon configuration. Validate types, ranges, paths, and optional values; provide safe defaults only where the default is secure and unambiguous.
 
-## File-by-file guide
+## Configuration rules
 
-### `BuildProfile.cs`
+Do not put secrets, private keys, pairing codes, or credentials in checked-in configuration. Runtime secrets belong in the appropriate protected OS store or service-provided secret mechanism. Configuration errors should be explicit and actionable, but diagnostics must not echo sensitive values. Keep schema changes coordinated with installer and systemd defaults.
 
-Implementation of the build profile responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `LinuxDaemonConfig.cs`
-
-Implementation of the linux daemon config responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test missing configuration, malformed values, unknown keys, invalid ports, unwritable paths, permission-denied files, profile selection, and configuration changes across daemon restart. Confirm that production builds do not inherit development-only behavior and that a bad configuration cannot disable mandatory trust checks.

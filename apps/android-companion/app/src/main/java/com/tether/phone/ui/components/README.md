@@ -1,38 +1,22 @@
-# Android application module
+# Android reusable UI components
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+This package contains reusable Jetpack Compose building blocks used by Tether's Android screens. Components here are presentation primitives and composed widgets, not owners of pairing, network transport, device trust, or privileged host operations. They should render state supplied by screen/view-model layers and report user intent through explicit callbacks.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`AtmosphericCanvas.kt`** — provides the app's atmospheric visual treatment. Keep drawing work efficient, deterministic, and clipped to the component's bounds; avoid putting network or lifecycle work in drawing code.
+- **`IntegrityBypassWarningDialog.kt`** — presents a warning when the app is running in an integrity-bypass context. The warning must remain clear and truthful, must not imply that bypass mode has production integrity guarantees, and must not silently authorize sensitive operations.
+- **`LaptopScreenCard.kt`** — reusable laptop/host summary card. It should display the host state supplied by its caller and keep unavailable, disconnected, and untrusted states distinguishable.
+- **`ProfessionalComponents.kt`** — shared higher-level visual components used to keep common controls, surfaces, and interaction patterns consistent across screens. Add new shared UI here only when more than one screen genuinely benefits from the abstraction.
 
-## File-by-file guide
+## Integration rules
 
-### `AtmosphericCanvas.kt`
+Screens under the sibling `screens/` package compose these components into user workflows. Theme tokens come from `theme/`; app state and actions originate in the phone application layer. Keep component APIs focused on visual inputs and callbacks rather than passing entire service objects or opening sockets from composables.
 
-Implementation of the atmospheric canvas responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Accessibility is part of the component contract: provide meaningful semantics, adequate touch targets, content descriptions where needed, and usable contrast. Do not encode critical security state through color alone. Long-running work belongs in lifecycle-aware state holders, not in composable rendering paths.
 
-### `IntegrityBypassWarningDialog.kt`
+## Validation
 
-Implementation of the integrity bypass warning dialog responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LaptopScreenCard.kt`
-
-Implementation of the laptop screen card responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `ProfessionalComponents.kt`
-
-Implementation of the professional components responsibility within android application module. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build both relevant Android variants after changing shared UI. Exercise loading, empty, error, disconnected, denied, and success states, and verify layout at compact and expanded screen sizes. Check accessibility labels and ensure dialogs cannot accidentally confirm an operation through stale state. Update this guide when a component is added, removed, or changes its public role.

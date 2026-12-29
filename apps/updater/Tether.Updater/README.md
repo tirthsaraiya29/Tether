@@ -1,42 +1,19 @@
-# Repository directory
+# Tether.Updater executable
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This project implements the Windows updater process that performs application update installation outside the lifetime of the main desktop UI. It coordinates the update hand-off, staged artifact validation, replacement of installed files, and recovery from interrupted updates.
 
-## How it fits into Tether
+## Integration
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The desktop UI owns the user-facing update prompt and initiates the hand-off. The release workflow publishes versioned artifacts. The updater owns installation execution. Keep those responsibilities separate so the UI does not need elevated file replacement logic and the updater does not invent its own release trust policy.
 
-## File-by-file guide
+## Safety requirements
 
-### `Program.cs`
+Validate the requested version, artifact location, integrity metadata, and expected install target before changing files. Do not trust a path or command line supplied by an untrusted process. Use bounded waits when stopping services or closing applications. Preserve rollback or a known-good state until the new installation is complete. Handle locked files, access denied, disk full, corrupt artifacts, and restart failure explicitly.
 
-Implementation of the program responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Do not log signing secrets, update tokens, or private user data. Keep temporary staging files in controlled locations and clean them up after success or failure.
 
-### `SIGNING.md`
+## Validation
 
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-### `Tether.Updater.csproj`
-
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-### `app.manifest`
-
-Supporting file for this directory's repository directory subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
-
-## Child directories
-
-- **`assets/`**: Supporting files for this directory's subsystem.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test successful update, no-op/current version, invalid metadata, corrupt download, wrong hash/signature, locked files, service shutdown timeout, partial replacement, rollback, and restart. Test from a standard user context and the intended elevated installation context. Keep the installer and release workflow artifact names synchronized.

@@ -1,53 +1,30 @@
-# Host communication and platform integration
+# Tether Linux host daemon
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+The Linux daemon is Tether's host-side background process for Linux computers. It exposes the host protocol to the Android companion and adapts authenticated requests to Linux services, desktop sessions, input facilities, file operations, and system information. It is the Linux counterpart to the Windows CommunicationService, but it is not expected to share Windows-specific APIs or assumptions.
 
-## How it fits into Tether
+## Runtime entry points
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **Program.cs** — process entry point and host construction. Keep command-line/service startup, dependency registration, logging, and shutdown behavior deterministic.
+- **DaemonWorker.cs** — hosted daemon lifecycle coordinator. It initializes configured platform services, identity and trust state, network listeners, and background tasks, then coordinates graceful cancellation and shutdown.
+- **Tether.LinuxDaemon.csproj** — defines the .NET target, compilation inputs, dependencies, and packaging properties for the Linux daemon.
 
-## File-by-file guide
+## Subsystems
 
-### `DaemonWorker.cs`
+- **Capabilities/** — Linux implementations of supported host capabilities, including administration, application management, hardware actions, media, notifications, and host-state collection.
+- **Common/** — shared Linux platform detection and session discovery helpers.
+- **Config/** — build-profile and daemon configuration parsing/defaults.
+- **Desktop/** — graphical session discovery and screen-capture integration, including Wayland portal behavior.
+- **Devices/, Discovery/, Pairing/, Protocol/, Transport/, and Trust/** — Linux implementations of the corresponding host communication boundaries.
+- **FileTransfer/, Input/, and Terminal/** — transfer, input, and remote terminal capability paths.
+- **Security/ and Sessions/** — identity/security and active session lifecycle.
+- **systemd/** — service unit and deployment integration for daemon startup and supervision.
 
-Hosted Linux daemon coordinator. It loads configuration, initializes identity/trust and platform services, then runs the daemon lifecycle.
+## Linux-specific constraints
 
-### `Program.cs`
+Do not assume a system daemon has the active user's graphical environment. Desktop integration must account for DBus, runtime directory, Wayland/X11, compositor portals, permissions, user switching, and logout. Privileged system operations must be narrowly scoped and must not turn the daemon into an arbitrary command-execution endpoint. Keep systemd hardening and filesystem permissions aligned with the daemon's actual needs.
 
-Implementation of the program responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `Tether.LinuxDaemon.csproj`
-
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-## Child directories
-
-- **`Capabilities/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Common/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Config/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Desktop/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Devices/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Discovery/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`FileTransfer/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Input/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Pairing/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Protocol/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Security/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Sessions/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Terminal/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Transport/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`Trust/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-- **`systemd/`**: Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the Linux daemon on the supported .NET toolchain. Test startup, configuration errors, missing permissions, systemd restart, network reconnect, user login/logout, Wayland and X11 sessions, and graceful shutdown. Cross-platform protocol changes must also be tested against Android and Windows implementations.

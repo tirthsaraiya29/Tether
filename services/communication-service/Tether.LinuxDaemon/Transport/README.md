@@ -1,34 +1,19 @@
-# Host communication and platform integration
+# Linux host transport
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package owns the Linux daemon's network transport and message framing. It accepts the Tether control connection, applies the required TLS and peer-validation behavior, and moves bounded protocol frames between the network and host message router.
 
-## How it fits into Tether
+## Transport rules
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep the control channel distinct from discovery, file transfer, and desktop streaming. Enforce TLS 1.3 and the host identity/pinning rules required by the current protocol. A successful TLS handshake is not a substitute for pairing or capability authorization. Bound connection count, frame size, read/write time, and per-client resource use.
 
-## File-by-file guide
+Handle partial reads and writes correctly; TCP is a byte stream, not a message transport. Cancellation and disconnect must close resources and invalidate associated session state. Do not permit a slow or malformed peer to hold unbounded buffers or worker tasks.
 
-### `FrameCodec.cs`
+## Integration
 
-Implementation of the frame codec responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Android's TetherTransport and the Windows transport implementation must remain compatible on framing, protocol version, certificate/identity validation, and error semantics. The router consumes decoded protocol messages; the session manager owns interaction lifecycle; the trust subsystem supplies authoritative peer identity.
 
-### `LinuxSession.cs`
+## Validation
 
-Implementation of the linux session responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxTcpServer.cs`
-
-Implementation of the linux tcp server responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test TLS negotiation, certificate/pin mismatch, malformed and oversized frames, partial reads, slow clients, connection floods, interrupted writes, cancellation, listener restart, and daemon shutdown. Confirm that unauthenticated peers cannot reach privileged capability handlers.

@@ -1,20 +1,13 @@
-# bypassDebug
+# Android bypass debug source set
 
 ## Purpose
 
-Resources unique to the bypass debug Android variant. Gradle merges these with shared production resources only when building that variant; do not place them in shared or release source sets.
+This source set contains debug-only additions for the bypass Android flavor. Gradle merges it only when building the bypass debug variant. It is not a general bypass resource directory and must not be included in bypass release or normal APKs.
 
-## Structure
+## Resource and build boundary
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+The res/ child directory contains resources intended for this exact variant. Keep diagnostics, development labels, test affordances, or debug-only configuration isolated here. Shared production resources belong under main; bypass-wide resources belong under bypass.
 
-## Requirements and impact
+## Validation and safety
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
-
-## Child directories
-
-- `res/`
+Build bypass debug, bypass release, normal debug, and normal release after changing this source set. Inspect merged resources and manifest outputs to ensure the debug-only content does not leak into release builds. Never place credentials, test private keys, or sensitive local configuration in a source set simply because it is debug-only.

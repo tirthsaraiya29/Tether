@@ -1,20 +1,19 @@
-# event-bus
+# Tether host event bus
 
 ## Purpose
 
-In-process event bus project. It provides event publication/subscription contracts used to decouple host components; it is not a network transport.
+This project provides internal event distribution between Tether host components. It allows subsystems to publish lifecycle and state changes without directly depending on every consumer. The event bus is an in-process coordination mechanism; it is not a network protocol and must not become a shortcut around authorization or validation.
 
-## Structure
+## Contract expectations
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+Events should be typed, narrowly scoped, and explicit about their lifetime and ownership. Producers should publish facts that have actually occurred, not optimistic UI intentions. Consumers must handle duplicate, delayed, or unavailable notifications safely and should not assume that event delivery is durable unless the implementation explicitly guarantees it.
 
-## Requirements and impact
+Avoid putting secrets, private keys, pairing codes, authentication proofs, or unnecessary personal data into event payloads. Events that trigger security-sensitive work must still pass through the appropriate policy and trust checks.
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+## Integration and lifecycle
 
-## Child directories
+The communication service and security engines may publish device, session, trust, panic, or recovery state changes. Subscribers must unsubscribe or dispose correctly during shutdown to avoid leaks and callbacks into disposed services. Keep event definitions synchronized with the shared contract layer when multiple projects consume them.
 
-- `Tether.EventBus/`
+## Validation
+
+Test subscriber registration/removal, multiple subscribers, handler exceptions, concurrent publish, shutdown during delivery, duplicate events, and ordering assumptions. Confirm that one faulty consumer cannot silently prevent unrelated consumers from receiving important state changes.

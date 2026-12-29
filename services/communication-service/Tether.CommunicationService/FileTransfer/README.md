@@ -1,38 +1,20 @@
-# Host communication and platform integration
+# Windows host file-transfer service
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package implements the Windows host side of Tether's file-transfer data plane. It is separate from the control-message listener: transfer traffic uses its own endpoint and authorization flow, while the control channel is used to coordinate and authorize the operation. Do not assume that a paired control connection automatically makes every transfer request valid.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`FileTransferAuthMiddleware.cs`** — validates the authorization material presented to the transfer endpoint and binds it to the expected peer/session and permitted operation. Keep expiry, audience, replay protection, and failure behavior strict.
+- **`FileTransferServer.cs`** — accepts and processes incoming transfer requests and payloads. It owns request validation, transfer lifecycle, bounded streaming, destination handling, and result reporting. Preserve cancellation and cleanup behavior for partial transfers.
+- **`ProofReplayCache.cs`** — tracks recently used authorization proofs so a captured proof cannot be replayed within its validity window. Cache entries must be bounded and expire predictably.
+- **`TokenStore.cs`** — stores and retrieves the short-lived authorization tokens or transfer credentials used by the transfer flow. Protect stored material, scope it to the intended peer/session, and remove expired or consumed entries.
 
-## File-by-file guide
+## Threats and invariants
 
-### `FileTransferAuthMiddleware.cs`
+Treat file names, paths, sizes, metadata, and payload bytes as untrusted. Prevent path traversal, reparse-point/symlink escapes, reserved-name problems, overwrite surprises, disk exhaustion, and unbounded memory use. Enforce maximum sizes and timeouts. Do not trust a client-supplied path as an authorization decision. Ensure temporary files are cleaned up or safely recoverable after cancellation, crash, or disk-full conditions.
 
-Implementation of the file transfer auth middleware responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `FileTransferServer.cs`
-
-Implementation of the file transfer server responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `ProofReplayCache.cs`
-
-Implementation of the proof replay cache responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TokenStore.cs`
-
-Implementation of the token store responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test valid small and large transfers, zero-byte files, interrupted streams, duplicate/replayed proofs, expired tokens, wrong-peer tokens, traversal attempts, reparse points, reserved Windows names, destination collisions, insufficient disk space, cancellation, and service restart during transfer. Verify that success is reported only after durable completion and that failures do not leave misleading partial files.

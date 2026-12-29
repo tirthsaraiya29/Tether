@@ -1,20 +1,26 @@
-# shared
+# Tether shared contracts and primitives
 
 ## Purpose
 
-Cross-platform .NET library contracts and primitives consumed by host services. Keep protocol, serialization, security and network definitions compatible with the Android client and both host platforms.
+The shared directory contains code and definitions reused across Tether host components. It is the contract layer between independently built services and applications: common constants, DTOs, event definitions, IPC structures, logging abstractions, network helpers, and security-related types live here so callers do not invent incompatible representations.
+
+Shared code should be intentionally small and stable. A type belongs here when multiple projects need the same contract or behavior, not merely because moving it here is convenient.
 
 ## Structure
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **Tether.Shared/** — the common library consumed by host projects and other compatible components.
+- **Constants/** — protocol and application constants that must stay consistent across consumers.
+- **DTO/** — data-transfer objects used at service, IPC, or protocol boundaries. Treat property names, types, nullability, enum values, and serialization behavior as compatibility-sensitive.
+- **Events/** — typed event contracts used to communicate state changes without tightly coupling producers and consumers.
+- **Ipc/** — structures and definitions used across local process boundaries. These are security boundaries and must be validated like network input.
+- **Logging/** — shared logging abstractions and safe structured logging conventions.
+- **Network/** — shared network-related primitives and protocol support.
+- **Security/** — shared security models and interfaces; platform-specific key operations remain in the owning platform project.
 
-## Requirements and impact
+## Contract discipline
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Do not place platform-specific APIs in a shared assembly unless all consumers can support them. Avoid exposing mutable implementation details across boundaries. Keep wire serialization explicit and versioned where compatibility requires it. Never include private key material, credentials, or secrets in shared DTOs or log payloads.
 
-## Child directories
+## Validation
 
-- `Tether.Shared/`
+Build every project that references the changed shared assembly. Run serialization/round-trip tests, malformed-input tests, and cross-platform CI when DTOs, protocol constants, or IPC contracts change. A shared contract change is incomplete until all producers and consumers agree on it. Update the child README when a new contract category is introduced.

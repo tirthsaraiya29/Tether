@@ -1,34 +1,13 @@
-# Android application module
+# Android HDPI launcher assets
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+This folder documents launcher icon assets for Android's HDPI density bucket. These raster resources are selected by the Android resource system on devices whose display density maps to this qualifier.
 
-## How it fits into Tether
+## Resource maintenance
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep the icon artwork consistent with the other mipmap density buckets. Use the correct pixel dimensions and preserve transparency where the asset format supports it. Do not replace one density bucket with a differently scaled copy without checking visual sharpness and file size.
 
-## File-by-file guide
+## Validation
 
-### `ic_launcher.webp`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-### `ic_launcher_foreground.webp`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-### `ic_launcher_round.webp`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build and install the app on an HDPI emulator or device, inspect the launcher icon, and verify that the correct density resource is selected. Check fallback and adaptive icon behavior separately. Update this guide when the HDPI asset set changes.

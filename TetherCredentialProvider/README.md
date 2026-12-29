@@ -2,113 +2,27 @@
 
 ## Purpose
 
-Native COM integration with Windows LogonUI for phone-assisted sign-in and unlock. It depends on Windows Credential Provider interfaces, native helpers and the communication service; changes can affect sign-in availability and recovery.
+This directory implements Tether's native Windows Credential Provider integration. It is the component Windows LogonUI loads to display a Tether credential tile and participate in supported sign-in/unlock scenarios. This is a sensitive OS integration point: defects can affect the ability to sign in to Windows, not merely the Tether application UI.
 
-## How it fits into Tether
+## Main components
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **TetherProvider.cpp / TetherProvider.h** — implement the COM Credential Provider object, enumerate credential tiles, expose supported fields, and coordinate credential object creation for Windows logon scenarios.
+- **TetherCredential.cpp / TetherCredential.h** — implement the individual credential tile, its field state, user interaction, serialization, and authentication hand-off. Keep secrets short-lived and clear sensitive buffers.
+- **Dll.cpp / Dll.h** — DLL entry and COM server lifecycle integration.
+- **TetherCredentialGlobals.cpp / TetherCredentialGlobals.h** — shared provider/credential state. Keep global lifetime and synchronization explicit; avoid cross-user or cross-session state leakage.
+- **helpers.cpp / helpers.h** — native helper functions used by the provider. Preserve safe string handling, error propagation, and resource ownership.
+- **common.h, framework.h, guid.cpp, guid.h, resource.h, resources.rc** — shared native declarations, framework inclusion, COM identifiers, resource identifiers, and compiled resource definitions.
+- **TetherCredentialProvider.vcxproj / .filters** — Visual C++ build inputs and IDE organization. Verify source inclusion and configuration for every supported architecture/build configuration.
+- **register.reg / Unregister.reg** — registry registration and removal data. These files affect whether LogonUI can discover the provider and must remain paired and reversible.
+- **tethercredentialprovider.def** — exported symbol definition used by the native DLL.
+- **tether.ico / tileimage.bmp** — branding resources used by the credential tile.
 
-## File-by-file guide
+## Security and recovery rules
 
-### `Dll.cpp`
+Credential Provider code executes inside a critical Windows sign-in path. Never assume the communication service is running, the network is available, or the phone is reachable. Preserve the ordinary Windows credential providers and the user's ability to recover through supported local authentication. Tether failure must not create a lockout.
 
-Implementation of the dll responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Validate all data crossing process boundaries. Do not log PINs, passwords, serialized credentials, private keys, or full authentication payloads. Ensure COM references, buffers, handles, and asynchronous operations have correct ownership and teardown. Registry changes must be reversible and must not disable unrelated sign-in providers.
 
-### `Dll.h`
+## Validation
 
-Implementation of the dll responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherCredential.cpp`
-
-Implements an individual Windows credential tile, its field state and authentication hand-off. It is central to the sign-in flow and must preserve secure credential handling and recovery.
-
-### `TetherCredential.h`
-
-Implementation of the tether credential responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherCredentialGlobals.cpp`
-
-Implementation of the tether credential globals responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherCredentialGlobals.h`
-
-Implementation of the tether credential globals responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherCredentialProvider.vcxproj`
-
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-### `TetherCredentialProvider.vcxproj.filters`
-
-Supporting file for this directory's windows credential provider subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
-
-### `TetherProvider.cpp`
-
-Implements the Windows Credential Provider COM object exposed to LogonUI. It enumerates credentials and fields for supported sign-in scenarios and coordinates credential lifecycle with Tether credential objects.
-
-### `TetherProvider.h`
-
-Implementation of the tether provider responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `Unregister.reg`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `common.h`
-
-Implementation of the common responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `framework.h`
-
-Implementation of the framework responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `guid.cpp`
-
-Implementation of the guid responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `guid.h`
-
-Implementation of the guid responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `helpers.cpp`
-
-Implementation of the helpers responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `helpers.h`
-
-Implementation of the helpers responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `register.reg`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `resource.h`
-
-Implementation of the resource responsibility within windows credential provider. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `resources.rc`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `tether.ico`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-### `tethercredentialprovider.def`
-
-Supporting file for this directory's windows credential provider subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
-
-### `tileimage.bmp`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the native project with the supported Visual Studio toolchain and run Tether.NativeTests. Test install, registration, unregistration, provider enumeration, supported logon scenarios, phone unavailable, service unavailable, network loss, malformed IPC response, cancellation, and recovery through ordinary Windows sign-in on a disposable VM. Never validate a Credential Provider change only on the developer's primary machine.

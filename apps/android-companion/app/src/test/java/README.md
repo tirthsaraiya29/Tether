@@ -1,20 +1,17 @@
-# java
+# Android unit-test package hierarchy
 
 ## Purpose
 
-Android local unit-test source hierarchy. These tests run on the JVM through Gradle and validate client logic, protocol/security contracts and update behavior without installing the app.
+This directory begins the Java/Kotlin package namespace for local JVM unit tests in the Android module. It is a source organization boundary, not a separate module or runtime.
 
-## Structure
+## Package layout
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+The child com/ directory leads into Tether's application namespace. Keep the namespace aligned with production code and place test classes in the package that owns the behavior being tested. The leaf package README documents the actual test inventory.
 
-## Requirements and impact
+## Scope
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Tests in this tree should run without a device wherever possible. Use them for deterministic state, model, parser, serialization, and protocol behavior. Tests that need Android Keystore, system services, a real notification manager, or device lifecycle belong in androidTest.
 
-## Child directories
+## Validation
 
-- `com/`
+Run the Gradle unit-test tasks for the affected variant and confirm that tests are not silently skipped due to an incorrect source-set or package path. Update the nearest README when the test package structure changes.

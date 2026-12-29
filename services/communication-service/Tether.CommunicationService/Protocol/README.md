@@ -1,38 +1,22 @@
-# Host communication and platform integration
+# Windows control protocol and message routing
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package defines and routes host-side Tether control messages after they arrive over the protected transport. It is the point where serialized requests become typed operations and where protocol-level authorization, replay checks, and unlock-specific rules are applied before a handler is allowed to act.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`PacketRouter.cs`** — dispatches validated messages to session, capability, transfer, and security operations. Keep routing explicit and ensure each sensitive command reaches its authorization check before execution.
+- **`ReplayGuard.cs`** — rejects duplicate or stale messages where replay protection is required. Preserve sequence/window semantics and bounded state across concurrent sessions.
+- **`TetherMessages.cs`** — contains protocol message definitions and related serialization contracts. Field names, types, optionality, enum values, and version behavior are wire compatibility concerns shared with the Kotlin client.
+- **`UnlockAuthorizationService.cs`** — validates authorization for unlock-related requests. Keep proof freshness, device identity, attempt limits, and host-side policy checks independent of UI state.
 
-## File-by-file guide
+## Contract rules
 
-### `PacketRouter.cs`
+A syntactically valid message is not necessarily authorized. Validate frame and payload size before deserialization, reject unknown or invalid enum values safely, and avoid permissive defaults for security-sensitive fields. Do not infer capability grants from a message type or from the fact that a socket is encrypted.
 
-Authenticated control-message dispatcher. It connects incoming messages to session, capability, transfer and security operations, applying authorization and replay/attestation checks before sensitive actions.
+Changes to message definitions must be coordinated with Android's corresponding protocol models and tests. If a change is intentionally versioned, preserve clear compatibility and rejection behavior rather than relying on accidental serializer defaults.
 
-### `ReplayGuard.cs`
+## Validation
 
-Implementation of the replay guard responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherMessages.cs`
-
-Implementation of the tether messages responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UnlockAuthorizationService.cs`
-
-Implementation of the unlock authorization service responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test malformed JSON/binary payloads as applicable, missing fields, unknown message types, oversized frames, replay, wrong peer identity, unauthorized capability, stale unlock proof, and router handler exceptions. Confirm that one invalid message cannot terminate unrelated sessions or leave a partially authorized operation running.

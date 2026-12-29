@@ -1,26 +1,15 @@
-# Windows interactive-session helper
+# Windows SessionHelper assets
 
 ## Purpose
 
-User-session process for screen capture, input, audio, notifications and terminal/application interaction, connected to the privileged service through constrained IPC.
+This directory contains static resources packaged with the Windows interactive-session helper. These resources are owned by the helper process and should be kept separate from the CommunicationService and desktop UI asset sets unless a shared asset is intentionally referenced by multiple projects.
 
-## How it fits into Tether
+## Packaging rules
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The SessionHelper project file determines whether each asset is embedded or copied to output. The installer must deploy the resulting helper files to the expected location. Avoid relying on the current working directory for resource lookup because the helper may be launched by the service in a different user/session context.
 
-## File-by-file guide
+Do not include credentials, private keys, pairing material, personal screenshots, or machine-specific configuration. Preserve third-party asset attribution and licensing.
 
-### `tether.ico`
+## Validation
 
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the helper and inspect its output directory. Test resource lookup when launched by the service in a standard interactive session, after user switching, and following helper restart. Update this README when assets or packaging behavior change.

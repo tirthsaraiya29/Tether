@@ -1,42 +1,21 @@
-# Host communication and platform integration
+# Windows host transport and framing
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package owns the Windows control-channel transport: accepting network connections, framing messages, managing per-connection session state, and forwarding supported input/session traffic. The control transport is protected with TLS 1.3, but encryption alone is not the complete trust model. Peer identity and pairing state are validated by the relevant security and trust components.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`FrameCodec.cs`** — encodes and decodes framed protocol messages. Enforce explicit frame-size limits, exact length handling, and safe behavior for truncated or malformed input.
+- **`InputForwarder.cs`** — forwards authorized remote-input events to the appropriate host/session input path. Validate event types and ranges and bind delivery to the active authorized session.
+- **`SessionHelperDaemon.cs`** — coordinates the Windows interactive-session helper side of the service boundary. Keep the helper lifecycle and IPC authentication aligned with the SessionHelper project.
+- **`TetherSession.cs`** — represents transport/session state for an active peer connection. Do not conflate socket state with pairing, trust, or per-capability authorization.
+- **`TetherTcpServer.cs`** — owns the TCP listener and accepted-connection lifecycle. Preserve connection limits, cancellation, timeouts, TLS requirements, and cleanup on handshake failure.
 
-## File-by-file guide
+## Network contract
 
-### `FrameCodec.cs`
+The control listener uses the Tether TCP/TLS control endpoint. Discovery is handled separately. File transfer and desktop streaming have their own data-plane behavior and authorization; do not silently route their payloads through the control listener. Keep the Android transport implementation and shared protocol framing compatible.
 
-Implementation of the frame codec responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `InputForwarder.cs`
-
-Implementation of the input forwarder responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `SessionHelperDaemon.cs`
-
-Implementation of the session helper daemon responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherSession.cs`
-
-Implementation of the tether session responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherTcpServer.cs`
-
-Implementation of the tether tcp server responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test TLS negotiation, pinned identity acceptance/rejection, malformed and oversized frames, slow clients, partial reads, abrupt disconnects, connection floods, cancellation, listener restart, and input delivery after session expiry. Confirm that untrusted connections cannot reach capability handlers.

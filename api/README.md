@@ -1,26 +1,21 @@
-# Repository directory
+# Tether website API
 
-## Purpose
+## Purpose and deployment boundary
 
-Supporting files for this directory's subsystem.
+This directory contains the serverless API endpoint used by the Tether project website. It is separate from the local device-to-device communication protocol: it does not carry remote-control traffic, pairing messages, file-transfer payloads, or host authentication. The API is deployed as part of the website hosting environment and should remain a narrow public-facing boundary.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`submit.js`** — implements the website submission endpoint. It receives the website's supported submission payload, validates and normalizes the incoming fields, applies server-side policy, and forwards or records the accepted request through the configured service integration. The browser is an untrusted caller: client-side validation is useful for usability but must never be the only validation layer.
 
-## File-by-file guide
+## Security and operational expectations
 
-### `submit.js`
+Validate method, content type, payload size, required fields, string lengths, and allowed values before processing. Reject malformed or unexpected input with stable status codes and non-sensitive messages. Do not reflect arbitrary input into HTML, logs, or downstream queries without context-appropriate escaping. Apply abuse controls where the endpoint's deployment configuration supports them, and avoid turning a public form into an unrestricted proxy.
 
-Implementation of the submit responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Secrets and service credentials belong in the hosting platform's environment configuration, not in this directory or browser code. Keep CORS behavior intentional and minimal. Avoid returning internal exception messages, provider responses, stack traces, or configuration details to callers.
 
-## Dependencies, requirements and impact
+## Integration and validation
 
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
+The website frontend is the client of this endpoint; deployment configuration supplies its environment. Changes to request fields must be coordinated with the form or client code that submits them. Test valid submissions, missing fields, wrong methods, oversized bodies, invalid encodings, provider failures, rate limiting, and unexpected downstream responses. Check both the HTTP response and server logs, ensuring that logs do not expose private user data or credentials.
 
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+This endpoint is not a substitute for the Tether host's authenticated TLS control channel. Keep website concerns and local-network device security separate.

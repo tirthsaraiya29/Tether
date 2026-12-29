@@ -1,20 +1,17 @@
-# recovery-engine
+# Tether recovery engine
 
 ## Purpose
 
-Recovery engine project. It coordinates restoration from interrupted or degraded security/enforcement states.
+The recovery engine owns host-side recovery behavior for supported Tether security-sensitive workflows. It exists to ensure that a failed pairing, interrupted update, unavailable phone, service crash, or panic-related state does not leave the host in an unrecoverable or ambiguous condition.
 
-## Structure
+## Responsibilities
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+Recovery must validate the state it is attempting to restore. Do not assume that a persisted marker or client-supplied request is authentic. Keep recovery operations narrow, idempotent, and safe to retry. Preserve ordinary OS authentication and administrative recovery paths; Tether must not become the only way to regain access to the computer.
 
-## Requirements and impact
+## Integration
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+The panic engine may create a state that requires recovery. The communication service and platform-specific sign-in components report failures and host state. Trust and security components supply identity information. The recovery engine should coordinate with these systems without taking ownership of their underlying credentials or key material.
 
-## Child directories
+## Validation
 
-- `Tether.RecoveryEngine/`
+Test normal recovery, repeated recovery attempts, stale/corrupt recovery state, service restart during recovery, missing dependencies, permission denial, interrupted operations, and recovery through the platform's ordinary authentication path. Confirm that recovery cannot be invoked by an untrusted peer to bypass policy or gain access.

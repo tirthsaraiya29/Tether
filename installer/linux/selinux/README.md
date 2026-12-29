@@ -1,30 +1,15 @@
-# Linux installer lifecycle
+# Tether SELinux policy
 
 ## Purpose
 
-Privileged install, upgrade, removal and lifecycle-test scripts. They modify service and PAM state; preserve rollback and ordinary authentication fallback.
+This directory contains SELinux policy support for the Tether Linux daemon and its installer. The policy allows the daemon to perform only the system operations and access only the files, sockets, and resources required by its supported features when SELinux is enforcing.
 
-## How it fits into Tether
+## Policy discipline
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep type definitions, file contexts, and allow rules narrow. Do not use broad permissions to silence an unexplained denial. Every new permission should map to a documented daemon operation and an actual runtime requirement. Avoid allowing access to user home directories, unrelated processes, or arbitrary device nodes unless a specific reviewed feature requires it.
 
-## File-by-file guide
+Policy must remain aligned with daemon paths, service identity, systemd unit configuration, and installer file ownership. A policy that compiles but does not match the installed paths is not a working deployment.
 
-### `tether_pam.fc`
+## Validation
 
-SELinux policy input consumed by policy tooling to label or constrain the installed PAM integration. It must match actual installed paths and runtime behavior.
-
-### `tether_pam.te`
-
-SELinux policy input consumed by policy tooling to label or constrain the installed PAM integration. It must match actual installed paths and runtime behavior.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build/install the policy on a disposable SELinux-enforcing system. Test daemon startup and each operation requiring policy access, inspect AVC denials, and verify that allowed access is limited to the intended resources. Test upgrade and uninstall behavior. Update this README when policy modules or labels change.

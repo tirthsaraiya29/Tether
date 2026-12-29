@@ -1,26 +1,19 @@
-# Repository directory
+# Tether Linux greeter integration
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This tool supports the Linux sign-in or unlock integration used by Tether. It sits close to the operating system's authentication path and must be treated as security-critical. A greeter component is not the authority that decides whether a phone is trusted; it participates in a carefully constrained platform flow and must preserve ordinary authentication.
 
-## How it fits into Tether
+## Responsibilities and boundaries
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep the greeter's UI/prompt responsibilities separate from PAM and daemon-side verification. Any response from the phone or daemon must be validated by the trusted host-side authentication path. Do not store reusable secrets in the greeter process, logs, command-line arguments, or temporary files. Treat IPC and environment data as untrusted until validated.
 
-## File-by-file guide
+The integration must handle a phone that is offline, an unavailable daemon, a network failure, a stale pairing, a user cancellation, and a failed biometric or approval step. These conditions must not remove the user's normal local password or other supported recovery route.
 
-### `tether-greeter`
+## Platform constraints
 
-Executable Linux greeter entry point bridging the login UI and PAM phone-authentication flow.
+Linux display managers and PAM stacks vary. Do not assume one greeter, desktop, or distribution. Document the supported integration points and make unsupported environments fail clearly rather than modifying unrelated authentication configuration.
 
-## Dependencies, requirements and impact
+## Validation
 
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test on disposable Linux systems and verify both the Tether-assisted path and normal login fallback. Include service unavailable, user cancellation, wrong identity, stale trust, malformed response, PAM failure, logout, and upgrade/uninstall. Coordinate changes with services/pam-tether, Linux daemon, installer, and systemd documentation.

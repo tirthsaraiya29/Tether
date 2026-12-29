@@ -1,20 +1,19 @@
-# test
+# Android JVM unit tests
 
 ## Purpose
 
-Android local unit-test source hierarchy. These tests run on the JVM through Gradle and validate client logic, protocol/security contracts and update behavior without installing the app.
+This source set contains local unit tests for the Android companion. Gradle runs these tests on the JVM without installing the app on a device. Use it for deterministic business logic, state handling, serialization, validation, protocol models, and security behavior that can be tested through controlled dependencies.
 
-## Structure
+## Package layout
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+The java/ subtree follows the production Kotlin package namespace. Keep tests under the matching package so the owning implementation and its regression coverage remain easy to locate. The leaf package README should describe the concrete test classes and the behavior they protect.
 
-## Requirements and impact
+## Test design
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Prefer isolated inputs and explicit assertions. Avoid real network access, real host devices, production keys, personal file paths, and tests that depend on a particular Android UI timing. Use fakes or mocks for platform services, but do not mistake a mock for proof that the actual Android framework behaves the same way.
 
-## Child directories
+Security tests should cover rejected inputs, invalid trust state, replay, missing permission, and failure cleanup as well as success. Do not weaken production security requirements for test convenience.
 
-- `java/`
+## Validation
+
+Run the normal and bypass unit-test tasks when shared source is changed. Keep test dependencies scoped to the test configuration and update this README when new test categories are introduced.

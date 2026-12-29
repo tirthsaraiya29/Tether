@@ -1,26 +1,26 @@
-# Repository directory
+# Tether security documentation
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory contains security-focused documentation for Tether's threat model, trust architecture, security review, and operational safeguards. It should explain what the implementation protects, where trust is established, which components enforce authorization, and how the system behaves when a dependency or security check fails.
 
-## How it fits into Tether
+## Core boundaries to document
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **Discovery versus identity:** mDNS and UDP discovery locate candidate hosts; they do not authenticate a device.
+- **Transport versus trust:** TLS protects the control connection, while pinned identity and pairing establish which peer is trusted.
+- **Pairing versus authorization:** successful pairing establishes a device relationship; capability grants and per-operation checks still govern sensitive actions.
+- **Service versus desktop session:** privileged host services must cross a deliberate IPC/session boundary for interactive desktop operations.
+- **Control versus data plane:** file transfer and desktop streaming have separate endpoint and authorization considerations.
+- **Authentication versus recovery:** Tether must not remove the user's ordinary OS recovery path when the phone, network, daemon, or service is unavailable.
 
-## File-by-file guide
+## Review expectations
 
-### `P1_RELEASE_GATES.md`
+Threat-model updates must reflect the actual source tree and current release behavior. Distinguish implemented controls from planned controls. Security findings should include a reproducible path, affected boundary, impact, evidence, and a proposed root-cause fix. Do not classify a theoretical concern as a confirmed vulnerability without evidence.
 
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
+## Safe handling
 
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
+Never commit secrets, live tokens, private key material, production logs containing personal data, or unredacted security reports. Avoid publishing operational details that would weaken a real deployment. Keep public guidance useful without exposing sensitive deployment configuration.
 
 ## Maintenance
 
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Coordinate this material with the OSS scanner threat model, SECURITY.md, service-specific READMEs, and the implementation. After a security-sensitive change, verify that documentation describes both the intended behavior and the failure/recovery path.

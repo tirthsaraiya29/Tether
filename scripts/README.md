@@ -1,34 +1,19 @@
-# Repository directory
+# Tether repository scripts
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+The scripts directory contains maintainer and developer utilities used to build, inspect, validate, package, or maintain Tether outside the main application runtime. These tools are not automatically shipped to end users. Each script should have a clear input contract, predictable exit status, and a documented relationship to the projects or workflows that invoke it.
 
-## How it fits into Tether
+## How to use this directory
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Before running a script, inspect its arguments, environment-variable requirements, filesystem effects, and network access. Prefer dry-run or validation modes when available. Run scripts from the documented repository root or project directory; do not assume the current working directory is irrelevant. Keep generated outputs outside source directories unless the script explicitly owns those paths.
 
-## File-by-file guide
+## Safety and portability
 
-### `install-linux.sh`
+Do not embed credentials, personal machine paths, or local runner assumptions. Scripts that modify files, services, registry state, or system configuration must make the target explicit and should provide a safe failure path. Shell scripts should quote variables and handle errors; PowerShell scripts should use explicit error behavior; Python scripts should validate inputs and avoid logging secrets.
 
-Implementation of the install linux responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Windows and Linux are both relevant to Tether. If a script is platform-specific, name that requirement clearly rather than allowing it to fail mysteriously on another OS. Avoid requiring Docker or an unlisted runtime unless the script's purpose specifically needs it.
 
-### `uninstall-linux.sh`
+## Validation and maintenance
 
-Implementation of the uninstall linux responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `vercel-ignore-build.cjs`
-
-Supporting file for this directory's repository directory subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test scripts with valid inputs, missing dependencies, malformed arguments, permission denial, and interrupted execution. Update this README when scripts are added, removed, renamed, or change their execution contract. Each script should have its own usage/help text where practical.

@@ -1,30 +1,20 @@
-# Host communication and platform integration
+# Linux desktop-session integration
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package adapts Tether's host operations to the active Linux graphical session. Desktop access is not a single universal Linux API: Wayland and X11 expose different mechanisms, permissions, and capture/input behavior. The daemon must discover the current session and use the supported platform interface rather than assuming that a privileged background process can directly control the user's desktop.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`LinuxDesktopManager.cs`** — coordinates desktop-session discovery and the available desktop capabilities. It should report the active session type, availability, and permission state accurately, and must not claim remote desktop support when the required session interface is unavailable.
+- **`LinuxWaylandScreenCast.cs`** — integrates with the Wayland screen-cast path, including the compositor/portal-mediated capture flow where required. Preserve user consent and portal lifecycle; do not attempt to bypass compositor permission boundaries.
 
-## File-by-file guide
+## Platform considerations
 
-### `LinuxDesktopManager.cs`
+Wayland capture and input are permission-mediated and compositor-dependent. X11 has different access and security properties. A daemon running as a system service may not inherit the graphical session's environment, DBus address, runtime directory, or authorization. Session discovery and helper/desktop IPC must be robust across login, logout, lock, unlock, and user switching.
 
-Implementation of the linux desktop manager responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Do not hard-code GNOME-specific assumptions as universal Linux behavior. Unsupported desktop environments or missing portal services should produce a clear capability-unavailable result, not a crash or silent fallback to an insecure method.
 
-### `LinuxWaylandScreenCast.cs`
+## Validation
 
-Implementation of the linux wayland screen cast responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test GNOME Wayland and X11 separately, including portal denial, user cancellation, missing DBus session, logout during capture, screen lock, multi-monitor selection, compositor restart, and daemon restart. Verify that frame capture and input stop when authorization or the target session ends. Coordinate protocol and UI status changes with the Android remote-desktop screen.

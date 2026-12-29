@@ -1,46 +1,15 @@
-# Repository directory
+# Windows desktop UI assets
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory contains static assets owned by the Windows desktop UI, such as icons, illustrations, and other resources referenced by the application project. These assets affect the installed UI only when included by the project build and packaging configuration.
 
-## How it fits into Tether
+## Asset maintenance
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep filenames stable and descriptive. Check project build actions and resource references before moving or renaming an asset. Avoid duplicating assets already owned by the installer or another platform unless the desktop UI requires a platform-specific version.
 
-## File-by-file guide
+Do not include personal screenshots, private machine details, tokens, or generated build output. Preserve source attribution and license requirements for third-party artwork. Use appropriate resolution and formats for the actual UI surface.
 
-### `tether-128.png`
+## Validation
 
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-### `tether-16.png`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-### `tether-256.png`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-### `tether-32.png`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-### `tether-64.png`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-### `tether.ico`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the desktop UI and verify every asset loads in the relevant windows and dialogs. Inspect high-DPI rendering and confirm installer packaging includes the expected resources. Update this guide when the asset inventory or ownership changes.

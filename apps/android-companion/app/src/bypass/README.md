@@ -1,20 +1,17 @@
-# bypass
+# Android bypass flavor source set
 
 ## Purpose
 
-Resources unique to the bypass Android flavor. They are merged only into bypass APK variants and must remain separate from normal flavor resources.
+This source set contains resources and source additions that are compiled only into the bypass flavor of the Tether Android companion. It is intentionally separate from main and normal flavor sources so the resulting APK has an explicit, reviewable composition.
 
-## Structure
+## Resource boundary
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+The res/ child directory contains Android resources selected by Gradle for the bypass flavor. Keep the source set focused on the bypass-specific experience and do not copy shared production resources here unless a flavor-specific override is intentional.
 
-## Requirements and impact
+## Security and release policy
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+A bypass flavor is not equivalent to the normal production flavor. UI and documentation must describe the reduced or altered integrity guarantees accurately. Do not let bypass-only code or resources leak into normal variants, and do not use flavor selection as a substitute for host-side authorization or trust checks.
 
-## Child directories
+## Validation
 
-- `res/`
+Build bypass debug and bypass release variants and inspect their merged resources and manifest. Also build normal variants to confirm isolation. Update this README when the flavor's purpose or source-set composition changes.

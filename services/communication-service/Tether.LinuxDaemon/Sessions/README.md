@@ -1,26 +1,19 @@
-# Host communication and platform integration
+# Linux daemon session lifecycle
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package owns active Tether session state on the Linux host. A session binds a connected peer to a period of interaction and the relevant host/user context. It is not a permanent device identity or a blanket capability grant.
 
-## How it fits into Tether
+## Responsibilities
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Track session creation, state transitions, activity, expiration, and teardown. Bind sessions to the peer identity established by transport and trust checks. Ensure desktop, input, terminal, and transfer operations use the correct active session and cannot continue after that session has been revoked or closed.
 
-## File-by-file guide
+Linux sessions can outlive or change independently of the daemon process. User logout, desktop lock, graphical session replacement, DBus loss, network interruption, and system suspend/resume must be reflected in session state. Avoid assuming the daemon's systemd process lifetime matches the interactive user's session lifetime.
 
-### `LinuxSessionManager.cs`
+## Lifecycle invariants
 
-Implementation of the linux session manager responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Cleanup should be idempotent. Expired sessions must release sockets, child processes, temporary files, and authorization material. A reconnect must create or restore only the state permitted by the trust and protocol rules; it must not inherit stale input or terminal sessions.
 
-## Dependencies, requirements and impact
+## Validation
 
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test normal close, abrupt peer disconnect, idle timeout, host suspend/resume, user logout, user switch, desktop session replacement, daemon restart, duplicate session creation, and cleanup exceptions. Confirm that a closed or stale session cannot be used to issue host operations.

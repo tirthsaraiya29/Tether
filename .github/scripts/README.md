@@ -1,26 +1,24 @@
-# Repository directory
+# Repository automation scripts
 
-## Purpose
+## Purpose and boundary
 
-Supporting files for this directory's subsystem.
+This directory contains executable repository-maintenance automation that is invoked by GitHub workflows or maintainers. Its current Python entry point, `submit_advisories.py`, is part of Tether's security-reporting and advisory-submission process. It is not application runtime code and must not be imported into the Android, Windows service, Linux daemon, or installer projects.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`submit_advisories.py`** — coordinates the preparation and submission of security advisory information to the configured external reporting endpoint. Treat it as a privileged automation client: it can transmit security-sensitive metadata and may use repository or service credentials supplied by the workflow environment. Review its input validation, API response handling, retry behavior, redaction, and exit codes together whenever changing the submission flow.
 
-## File-by-file guide
+## Execution and integration
 
-### `submit_advisories.py`
+The script is expected to run in an automation context with explicitly supplied environment variables and narrowly scoped credentials. The calling workflow owns trigger conditions, job permissions, secret availability, and execution identity. The script owns request construction and response interpretation. Keep those responsibilities separate: do not broaden workflow token permissions to compensate for missing validation in the script, and do not place credentials in command-line arguments, checked-in configuration, logs, or generated reports.
 
-Implementation of the submit advisories responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Changes to payload fields or endpoint behavior can break the reporting contract even when the Python code still runs. Keep request schemas, API version assumptions, status-code handling, and failure messages aligned with the workflow that invokes the script.
 
-## Dependencies, requirements and impact
+## Validation and maintenance
 
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
+- Run Python syntax/compile checks and the repository's applicable lint or static checks.
+- Exercise success, rejected-input, authentication failure, rate-limit, server-error, malformed-response, and network-timeout paths with test credentials or mocked responses.
+- Confirm logs contain enough context to diagnose failures without printing tokens, private report contents, or other sensitive data.
+- Verify the invoking workflow still supplies the exact expected environment and permissions.
 
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Update this README when the script's entry points, external service contract, required environment, or workflow caller changes. Never document live secret values.

@@ -1,20 +1,17 @@
-# java
+# Instrumentation test source namespace
 
 ## Purpose
 
-Android instrumentation-test source hierarchy. Tests here execute on an Android device or emulator and validate behavior that requires platform services unavailable to local unit tests.
+This directory begins the Java/Kotlin package hierarchy for Android instrumentation tests. It contains no separate runtime or Gradle module; its purpose is to keep device-executed tests under the same package namespace as the Android application.
 
-## Structure
+## Package layout
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+The child com/ directory begins the project's application namespace. Continue following the same namespace as production code so tests can be located and maintained alongside the implementation they exercise. The leaf package README documents the actual test class and its platform-specific behavior.
 
-## Requirements and impact
+## Test design
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Instrumentation tests execute on an Android device or emulator. Keep setup and teardown deterministic, use isolated test state, and avoid depending on a developer's personal phone or real paired host. Test only the Android platform behavior that requires instrumentation; put pure parsing, state, and protocol logic in JVM unit tests where possible.
 
-## Child directories
+## Validation
 
-- `com/`
+Run the instrumentation test task on the intended emulator/device and inspect skipped tests and environment assumptions. When adding a test package, update the nearest README with its specific purpose and test coverage.

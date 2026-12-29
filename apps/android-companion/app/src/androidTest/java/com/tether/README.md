@@ -1,20 +1,17 @@
-# tether
+# Tether Android instrumentation namespace
 
 ## Purpose
 
-Android instrumentation-test source hierarchy. Tests here execute on an Android device or emulator and validate behavior that requires platform services unavailable to local unit tests.
+This directory is the Tether-owned package root for Android instrumentation tests. It keeps device-executed tests separate from production code and from unrelated Android test packages.
 
-## Structure
+## Child package
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **phone/** — tests for phone-side Android platform behavior. The current leaf README documents the unlock-key Keystore instrumentation test and its hardware/API assumptions.
 
-## Requirements and impact
+## Test expectations
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Instrumentation tests should validate real Android framework behavior and should use isolated test data. Do not depend on personal app state, production keys, real paired hosts, or a developer's daily-use device. Hardware-dependent security claims must be tested on hardware that actually provides the capability; an emulator result is not proof of StrongBox-backed behavior.
 
-## Child directories
+## Validation
 
-- `phone/`
+Run the Android instrumentation task on the intended device/emulator and inspect skipped tests. Keep this namespace aligned with the production app package. Update the child README when new instrumentation test packages are added.

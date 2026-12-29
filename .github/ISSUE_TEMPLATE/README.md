@@ -1,38 +1,20 @@
-# Issue intake templates
+# GitHub issue intake templates
 
 ## Purpose
 
-YAML forms rendered by GitHub to structure bug reports, feature requests and appreciation. Changes affect contributor issue intake.
+This directory contains the issue forms and configuration used to collect structured feedback about Tether. GitHub renders these YAML files into guided issue forms. They define the information maintainers receive, not the application's runtime behavior.
 
-## How it fits into Tether
+## Form guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **01-bug-report.yml** — collects reproducible defect reports. Keep fields focused on expected versus actual behavior, affected Tether version, host platform, Android version, logs or evidence, and reproduction steps. Do not ask reporters to publish passwords, pairing codes, private keys, tokens, or unredacted personal data.
+- **02-feature-request.yml** — collects proposed capabilities and the problem they solve. Ask for platform impact and constraints without promising that every request will be implemented.
+- **03-appreciation.yml** — provides a low-friction way to share positive feedback or acknowledge work. Keep it separate from bug and feature intake so it does not distort triage.
+- **config.yml** — configures the issue-form chooser and any external links or blank-issue behavior.
 
-## File-by-file guide
+## Maintenance and privacy
 
-### `01-bug-report.yml`
+Field identifiers are part of the submitted issue body contract. Renaming them can affect triage automation, saved searches, and maintainer expectations. Keep labels and required fields understandable, and avoid collecting unnecessary personal information. Issue templates are public-facing; never put secrets, private repository details, or internal credentials in them.
 
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
+## Validation
 
-### `02-feature-request.yml`
-
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
-
-### `03-appreciation.yml`
-
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
-
-### `config.yml`
-
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Check YAML syntax and inspect the rendered form in a test repository or branch before merging. Confirm that required fields are truly necessary, links are valid, and the form works on mobile. Update this README when a form is added, renamed, or materially changes its intake purpose.

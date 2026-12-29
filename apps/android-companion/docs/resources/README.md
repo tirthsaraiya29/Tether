@@ -1,28 +1,17 @@
-# res
+# Android resource documentation index
 
 ## Purpose
 
-Shared production Android resource hierarchy. Android build tools merge these resources into applicable variants; resource names and manifest references must remain consistent.
+This directory documents the Android resource tree and its source-set-specific organization. It exists to make resource ownership and packaging visible to maintainers without placing Markdown files inside Android's compiled resource directories.
 
-## Structure
+## Resource map
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+The child directories describe resource categories such as drawable assets, mipmap launcher icons, values XML, XML configuration, and resources that belong to specific Gradle flavors/build types. Use the nearest README to understand the intended contents and the corresponding Android resource qualifier.
 
-## Requirements and impact
+## Important distinction
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+These are documentation directories. They are not the actual Android resource source directories and should not be copied into app/src/main/res. The Gradle build consumes the real resource files under the app module's source sets. Moving or renaming a resource can affect resource merging, generated identifiers, launcher behavior, manifest references, and which APK variants contain the resource.
 
-## Child directories
+## Validation
 
-- `drawable/`
-- `mipmap-anydpi-v26/`
-- `mipmap-hdpi/`
-- `mipmap-mdpi/`
-- `mipmap-xhdpi/`
-- `mipmap-xxhdpi/`
-- `mipmap-xxxhdpi/`
-- `values/`
-- `xml/`
+Check the resource path and qualifier, inspect the merged resources for affected variants, and build normal/bypass debug and release APKs when source-set placement changes. Update the relevant child README whenever a resource category or source-set mapping changes.

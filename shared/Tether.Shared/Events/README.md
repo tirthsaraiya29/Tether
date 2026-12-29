@@ -2,29 +2,14 @@
 
 ## Purpose
 
-Event types and payloads consumed by event producers and subscribers.
+This directory defines event types shared by Tether host components. Events communicate state changes and lifecycle facts between producers and consumers without forcing every component to reference every other implementation.
 
-## How it fits into Tether
+## Contract expectations
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+An event should express a specific fact, carry only the fields consumers need, and make ownership/lifetime clear. Producers should publish confirmed state changes rather than requests that may later be denied. Consumers should handle duplicate, delayed, or missing events safely unless the event-bus implementation guarantees stronger semantics.
 
-## File-by-file guide
+Do not put secrets, private keys, passwords, pairing codes, or authentication proofs in event payloads. An event is not an authorization token and must not be used to bypass the normal policy path.
 
-### `FileTransferProgressPayload.cs`
+## Validation
 
-Implementation of the file transfer progress payload responsibility within shared event contracts. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `TetherEvent.cs`
-
-Implementation of the tether event responsibility within shared event contracts. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test event construction, serialization where applicable, multiple consumers, duplicate delivery, and compatibility after field changes. Build all projects that publish or consume the event. Update this README when a new event family or delivery contract is added.

@@ -1,20 +1,13 @@
-# res
+# Normal debug resource mapping
 
 ## Purpose
 
-Resources unique to the normal debug Android variant. They are not intended to leak into normal release or bypass APKs.
+This documentation folder describes Android resources assigned to the normal-debug source set. It records the variant boundary so debug-only presentation or diagnostics do not accidentally ship in the normal release APK.
 
-## Structure
+## Source-set rules
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+Actual resources are compiled from the Android app module's Gradle source-set directories. This documentation folder is not a resource source directory. Keep normal-debug content in the correct source set and use main for resources intended to be shared by production variants.
 
-## Requirements and impact
+## Validation
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
-
-## Child directories
-
-- `xml/`
+Build normal debug and normal release, then build bypass variants to verify isolation. Inspect merged resources and manifest output for any component or configuration changes. Update this guide when the normal-debug resource mapping changes.

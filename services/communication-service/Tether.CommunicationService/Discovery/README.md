@@ -1,34 +1,19 @@
-# Host communication and platform integration
+# Windows host discovery
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This directory implements how the Windows host makes itself discoverable to nearby Tether phone clients. Discovery helps a phone find a candidate host on the local network; it is deliberately not an authentication or authorization mechanism. Any data received during discovery must be treated as untrusted until the protected control connection and pairing/trust checks complete.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`DiscoveryRateLimiter.cs`** — limits discovery request handling to reduce resource exhaustion and noisy network probing. Preserve per-source or equivalent throttling semantics, bounded state, expiry, and safe behavior when addresses or request metadata are malformed.
+- **`MdnsAdvertiser.cs`** — advertises the host through DNS-SD/mDNS using the Tether service type. Advertised metadata should be minimal and must not contain secrets or sensitive machine details. Advertisement availability must not be presented as proof that the host is reachable or trusted.
+- **`UdpDiscovery.cs`** — implements the UDP discovery exchange used by the phone to locate hosts on the local network. Validate packet structure and lengths, avoid unbounded allocations, and ensure replies do not expose more host information than the protocol requires.
 
-## File-by-file guide
+## Integration
 
-### `DiscoveryRateLimiter.cs`
+The Android companion consumes discovery results and then establishes the control connection through the transport layer. Discovery and transport are separate: mDNS or UDP may fail because of client isolation, firewall policy, VPN routing, subnet boundaries, or hotspot behavior even while direct connectivity is possible. Conversely, a discovery response does not establish a secure session.
 
-Implementation of the discovery rate limiter responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation and change impact
 
-### `MdnsAdvertiser.cs`
-
-Implementation of the mdns advertiser responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UdpDiscovery.cs`
-
-Implementation of the udp discovery responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test valid discovery, malformed datagrams, oversized packets, repeated requests, rate-limit expiry, multiple network interfaces, interface changes, host restart, and firewall-blocked conditions. Confirm that discovery remains responsive without allowing unauthenticated requests to trigger privileged host actions. If the service type, advertised fields, UDP port, or packet format changes, update the Android discovery implementation and protocol documentation in the same change.

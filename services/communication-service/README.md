@@ -1,22 +1,25 @@
-# communication-service
+# Host communication service family
 
 ## Purpose
 
-Platform communication processes and the Windows interactive-session helper. Windows and Linux have separate host implementations, while the helper bridges privileged Windows service operations into the logged-in desktop session.
+This directory groups the host communication implementations and the Windows interactive-session bridge. The same Tether protocol must reach native operating-system capabilities on more than one host platform, but Windows and Linux have different privilege models, desktop APIs, session lifecycles, and packaging requirements. The projects are therefore separate implementations connected by shared protocol and behavioral contracts, not one cross-platform binary.
 
-## Structure
+## Projects
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **`Tether.CommunicationService/`** — Windows service implementation. It owns the host TCP/TLS listener, device discovery, pairing, trust, session management, message routing, file-transfer authorization, capability dispatch, and service-side IPC. It runs in the Windows service context and must not assume it can directly interact with the active user's desktop.
+- **`Tether.LinuxDaemon/`** — Linux host daemon. It implements the corresponding host protocol and adapts capabilities to Linux facilities, including session discovery, desktop access, input, terminal, file transfer, and systemd lifecycle integration. Desktop operations must account for the active Wayland/X11 session and its permission model.
+- **`Tether.SessionHelper/`** — Windows helper for operations that must execute in the interactive user's session rather than in the isolated service session. Its IPC contract with the service is a privilege boundary and must authenticate/validate callers and messages.
 
-## Requirements and impact
+## Request lifecycle
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+The phone discovers a host, establishes the protected control transport, completes the versioned pairing/trust checks, and sends a capability request. The host validates the message and authorization before dispatching it to the relevant capability implementation. Operations requiring desktop access cross the platform-specific session boundary. Results and failures return through the service protocol to the Android client.
 
-## Child directories
+Do not collapse discovery, transport authentication, pairing, trust, capability approval, and OS authorization into a single “connected” flag. Do not allow an authenticated phone to bypass per-operation checks.
 
-- `Tether.CommunicationService/`
-- `Tether.LinuxDaemon/`
-- `Tether.SessionHelper/`
+## Change coordination
+
+A protocol or shared DTO change must be reviewed on Android, Windows, and Linux together. A platform-specific feature change should preserve the common capability semantics while respecting native platform limitations. Service/helper IPC changes must update both ends and their tests. Installer and systemd changes belong in the relevant installer and daemon documentation.
+
+## Validation
+
+Build all affected projects, run targeted unit/integration tests, and exercise reconnect, stale trust, malformed input, timeout, daemon/service restart, session switch, desktop permission denial, and recovery paths. On Linux, test supported Wayland and X11 behavior rather than assuming a single desktop session. On Windows, test service-to-user-session behavior with a standard logged-in user and a locked session.

@@ -1,30 +1,18 @@
-# Host communication and platform integration
+# Linux platform and session utilities
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package contains shared primitives used by the Linux daemon to understand the host platform and locate the active user session. Capability adapters should consume these results rather than independently guessing distro, desktop, or session details.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **PlatformDetection.cs** — identifies the relevant Linux/runtime environment and platform capabilities. Keep detection based on observable system information and distinguish an unsupported environment from a transient probe failure.
+- **SessionFileReader.cs** — reads session metadata used by the daemon to locate the logged-in user's desktop context. Validate file ownership, permissions, format, and freshness; treat metadata as untrusted input and handle files disappearing during logout or switching.
 
-## File-by-file guide
+## Integration
 
-### `PlatformDetection.cs`
+The daemon commonly runs outside the interactive desktop context. These utilities provide information needed by desktop, input, terminal, and session components to reach the correct user context safely. A system service must not assume its own environment variables describe the user's graphical session.
 
-Implementation of the platform detection responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `SessionFileReader.cs`
-
-Implementation of the session file reader responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test missing or malformed session files, stale session records, multiple logged-in users, user switching, logout races, permission denial, and environments with no graphical session. Include both Wayland and X11 metadata. Avoid relying on one distribution's file layout unless that behavior is explicitly guarded and documented.

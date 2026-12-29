@@ -1,34 +1,15 @@
-# Android application module
+# Android values resources
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+This folder documents Android values XML resources, including string, color, dimension, style, and other scalar resource definitions. Values resources provide named configuration consumed by the Android resource system and can affect UI text, layout, theming, and localization.
 
-## How it fits into Tether
+## Resource rules
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Use stable, descriptive resource names and keep user-visible strings suitable for localization. Avoid embedding user data, secrets, or environment-specific values in resources. Shared values belong in the common main source set; flavor or build-type overrides should be deliberate and documented.
 
-## File-by-file guide
+Resource names are generated into the app's resource namespace. Renaming or deleting a value can break Kotlin and XML references at compile time or change runtime appearance if a qualifier silently selects a different value.
 
-### `colors.xml`
+## Validation
 
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `strings.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `themes.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build affected variants and inspect resource merge conflicts. Check long strings, localization behavior, accessibility text, dark/light themes, and dimension scaling on different screen sizes. Update this README when the values-resource categories or source-set mapping change.

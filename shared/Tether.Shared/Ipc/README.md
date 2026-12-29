@@ -1,26 +1,15 @@
-# Shared IPC constants
+# Shared inter-process communication contracts
 
 ## Purpose
 
-Names and identifiers that must match both ends of local IPC channels.
+This directory contains shared models and definitions used when Tether processes communicate locally. The Windows service/helper boundary and other supported local process integrations depend on these contracts to exchange requests, results, and lifecycle events.
 
-## How it fits into Tether
+## Security boundary
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Local IPC is not automatically trusted. Validate the sender, message type, payload size, required fields, and operation context at the receiving process. Do not treat a named pipe, Unix socket, or local connection as sufficient authorization by itself. Keep privileged actions behind host-side policy checks and avoid forwarding arbitrary commands.
 
-## File-by-file guide
+IPC DTOs must not expose secrets or private key material unnecessarily. Ensure error responses are bounded and do not reveal internal paths, credentials, or stack traces.
 
-### `IpcConstants.cs`
+## Compatibility and validation
 
-Implementation of the ipc constants responsibility within shared ipc constants. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Changes to message names, fields, enum values, or serialization require coordinated updates to both IPC endpoints and any shared consumers. Test malformed messages, wrong sender, stale session, disconnect, duplicate request, concurrent clients, and shutdown during an operation. Update this README when the IPC transport or contract categories change.

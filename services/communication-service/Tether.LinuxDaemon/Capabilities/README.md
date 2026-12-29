@@ -1,46 +1,22 @@
-# Host communication and platform integration
+# Linux host capability adapters
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package implements Linux-specific host operations exposed through Tether's capability model. It translates an authorized protocol request into a constrained Linux API or system operation. The package must respect Linux privilege separation, user-session boundaries, and distribution variation rather than assuming every host has the same commands or desktop stack.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **LinuxAdminManager.cs** — coordinates supported Linux administrative actions. Keep the operation set explicit and avoid arbitrary shell command construction. Validate arguments and privilege requirements on the host.
+- **LinuxApplicationManager.cs** — enumerates and manages supported applications. Treat desktop-entry metadata, application IDs, and launch parameters as untrusted; report missing or unsupported launch targets.
+- **LinuxHardwareExecutor.cs** — performs supported hardware/system operations through Linux facilities. Bound execution, handle missing utilities/devices, and report permission failures distinctly.
+- **LinuxLaptopStateCollector.cs** — collects host state for the phone dashboard. Minimize collected information and avoid exposing sensitive user or process data.
+- **LinuxMediaController.cs** — adapts supported media controls to Linux desktop/media-session facilities. Handle absent or multiple media sessions without selecting an unrelated user's session.
+- **LinuxNotificationController.cs** — integrates with Linux notification facilities where supported. Keep notification access scoped to the correct desktop session and report unavailable services honestly.
 
-## File-by-file guide
+## Platform and privilege boundaries
 
-### `LinuxAdminManager.cs`
+The daemon's service identity may differ from the logged-in desktop user. Desktop actions must cross a deliberate session boundary and should not inherit arbitrary environment state. Use allowlisted operations and safe argument passing. A trusted device is not a blanket authorization for all capabilities; enforce capability grants and per-operation policy before executing.
 
-Implementation of the linux admin manager responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `LinuxApplicationManager.cs`
-
-Implementation of the linux application manager responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxHardwareExecutor.cs`
-
-Implementation of the linux hardware executor responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxLaptopStateCollector.cs`
-
-Implementation of the linux laptop state collector responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxMediaController.cs`
-
-Implementation of the linux media controller responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxNotificationController.cs`
-
-Implementation of the linux notification controller responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test missing utilities, denied privileges, unsupported distro/session, multiple user sessions, desktop bus unavailable, malformed arguments, command timeout, child-process failure, and daemon restart. Verify that no handler becomes an unrestricted shell or filesystem access path.

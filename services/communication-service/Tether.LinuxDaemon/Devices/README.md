@@ -1,30 +1,17 @@
-# Host communication and platform integration
+# Linux connected-device state
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package maintains the Linux daemon's view of connected Tether peers. It connects transport-level peer identity with device/session state so protocol handlers can reason about the active device without treating network metadata as identity.
 
-## How it fits into Tether
+## Integration responsibilities
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+A candidate peer arrives through discovery and transport. Pairing establishes cryptographic identity; the trust subsystem persists the approved peer. Device management should then track the active connection and its lifecycle. Keep stable cryptographic identity separate from friendly name, IP address, interface, and other mutable metadata.
 
-## File-by-file guide
+## Security and lifecycle rules
 
-### `LinuxDevice.cs`
+Reject duplicate or inconsistent registrations, clean up state on disconnect, and prevent a stale device record from inheriting a later connection's permissions. Concurrent reconnects and daemon restarts must not leave orphaned sessions. Do not log private identity material or persist session-only secrets as device metadata.
 
-Implementation of the linux device responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `LinuxDeviceManager.cs`
-
-Implementation of the linux device manager responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test first registration, already-trusted reconnect, identity mismatch, simultaneous connections, duplicate device IDs, abrupt disconnect, graceful close, daemon restart, and trust-store failure. Confirm that an untrusted device cannot acquire capability access by presenting a previously seen display name or network address.

@@ -1,34 +1,17 @@
-# Repository directory
+# Tether.EventBus project
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This project implements the host-side event bus used to distribute typed state and lifecycle events between Tether components. It is an internal coordination library, not a network transport and not an authorization mechanism.
 
-## How it fits into Tether
+## Event contract
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep event payloads typed, minimal, and explicit about ownership and lifetime. Producers should publish confirmed facts rather than optimistic requests. Consumers should tolerate duplicate or delayed delivery unless the implementation guarantees stronger ordering or delivery semantics. Do not put credentials, private keys, pairing codes, or authentication proofs into event payloads.
 
-## File-by-file guide
+## Lifecycle and failure behavior
 
-### `IEventBus.cs`
+Subscription and disposal must be deterministic. A disposed consumer must not receive callbacks, and a faulty subscriber should not prevent unrelated consumers from receiving important state changes. Avoid unbounded queues and synchronous callback chains that can deadlock service shutdown.
 
-Implementation of the ievent bus responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `InMemoryEventBus.cs`
-
-Implementation of the in memory event bus responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `Tether.EventBus.csproj`
-
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test subscribe/unsubscribe, multiple subscribers, duplicate events, concurrent publishers, handler exceptions, cancellation, and disposal during delivery. Build all projects that reference this library after changing event types or delivery semantics. Update this README when the public event contract changes.

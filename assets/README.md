@@ -1,26 +1,19 @@
-# Repository directory
+# Tether shared assets
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory holds shared static assets used by the Tether repository where a platform-specific resource folder would be inappropriate. Assets may support branding, documentation, or packaging, but they are not executable application logic.
 
-## How it fits into Tether
+## Asset handling
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep each asset in the directory that matches its actual consumer. Android drawable/mipmap resources belong in the Android source-set resource tree; Windows tile and installer assets belong with their native project or installer; documentation screenshots belong under docs/assets. Use this directory only for assets that are genuinely shared or repository-level.
 
-## File-by-file guide
+Do not assume that an asset is packaged into every platform build. Build systems include resources according to explicit project references and source-set rules. If a shared asset is moved or renamed, search all references and update build, website, and documentation links.
 
-### `tether.ico`
+## Quality and security
 
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
+Avoid committing generated build output, private screenshots, machine-specific captures, or images containing personal information. Preserve source attribution and license requirements. Prefer appropriate dimensions and formats for the consuming platform, and avoid unnecessary duplication of large binaries.
 
-## Dependencies, requirements and impact
+## Validation
 
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Check that every asset reference resolves, that packaging includes the intended resource, and that no variant accidentally receives a development-only asset. Update this README when the directory's asset categories or consumers change.

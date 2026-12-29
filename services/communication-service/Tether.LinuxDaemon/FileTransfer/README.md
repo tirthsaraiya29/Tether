@@ -1,30 +1,15 @@
-# Host communication and platform integration
+# Linux host file transfer
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package implements the Linux side of Tether's file-transfer capability. It handles transfer authorization and host filesystem interaction separately from the main control channel. The Android client may request a transfer, but the daemon must independently validate the peer, authorization proof, destination, and transfer limits.
 
-## How it fits into Tether
+## Implementation expectations
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The Linux implementation must preserve the same security contract as Windows while using Linux filesystem semantics. Treat filenames and paths as untrusted. Resolve destinations safely, reject traversal and symlink escapes, handle case sensitivity correctly, and avoid following unexpected links or mount boundaries. Enforce payload limits, bounded streaming, timeouts, and disk-space checks. Use temporary files and atomic finalization where appropriate.
 
-## File-by-file guide
+Transfer state must be scoped to the intended peer and session. Expired or replayed authorization must be rejected. Cancellation, connection loss, daemon termination, and disk-full errors must not leave a partial file that appears complete. Return explicit outcomes to Android and clean up temporary state deterministically.
 
-### `LinuxFileTransferServer.cs`
+## Validation
 
-Implementation of the linux file transfer server responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxTokenStore.cs`
-
-Implementation of the linux token store responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Exercise small, large, and zero-byte transfers; nested paths; traversal; symlink targets; destination collisions; permission denial; insufficient disk space; interrupted writes; cancellation; stale/replayed proofs; and daemon restart. Test on filesystems with different case and permission behavior where practical. Coordinate protocol and response changes with Windows and Android.

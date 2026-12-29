@@ -1,26 +1,17 @@
-# Host communication and platform integration
+# Linux remote-input integration
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package is the Linux host input boundary for Tether remote-input operations. It translates authenticated and authorized input events from the phone into input actions within the active Linux desktop session. Input injection is security-sensitive and must be scoped to the correct user and graphical session.
 
-## How it fits into Tether
+## Session constraints
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Wayland and X11 have different input-control models. A privileged daemon must not assume it can inject input into any desktop simply because it runs as root. Use the supported compositor/session mechanism and preserve explicit user consent and permission requirements. When the active session is unavailable, locked, logged out, or no longer matches the target session, stop input delivery.
 
-## File-by-file guide
+## Security requirements
 
-### `LinuxUinputInjector.cs`
+Validate event type, key/button identifiers, coordinates, ranges, and rate. Reject malformed or oversized sequences. Bind input to the active authorized session and ensure that disconnect or revocation immediately stops queued input. Do not allow the phone to select arbitrary process/window targets unless the feature contract explicitly supports and validates that behavior.
 
-Implementation of the linux uinput injector responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test supported Wayland and X11 paths separately, portal or permission denial, session switch, screen lock, logout, compositor restart, invalid key/button codes, high-rate input, stale session IDs, and abrupt phone disconnect. Verify that queued events are discarded after session authorization ends.

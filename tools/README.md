@@ -1,21 +1,20 @@
-# tools
+# Tether developer and operator tools
 
 ## Purpose
 
-Standalone administrative and login-time tools that complement the host services. They use explicit local integration boundaries and are packaged separately from the primary UI.
+This directory contains command-line utilities that support Tether development and host operation. These tools are distinct from the Android app, Windows desktop UI, communication services, and installer. They should expose a narrow, understandable interface and reuse shared contracts where appropriate rather than reimplementing protocol or trust rules.
 
-## Structure
+## Tool layout
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **tetherctl/** — command-line control and administration interface for supported Tether host operations. It should provide clear command parsing, useful status output, and explicit errors when the daemon or service is unavailable.
+- **tether-greeter/** — Linux greeter/session-facing integration used by the supported Tether sign-in or unlock workflow. Its behavior is security-sensitive and must preserve ordinary system authentication and recovery routes.
 
-## Requirements and impact
+## Operational boundaries
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+A CLI command is a user request, not authorization. The host service or daemon must validate peer identity, capability, policy, and privilege before executing sensitive work. Avoid putting credentials in command-line arguments because process listings and shell history can expose them. Do not print private keys, pairing proofs, or tokens.
 
-## Child directories
+Tools should fail clearly when the host is not installed, the service is stopped, the user lacks permission, or the requested capability is unsupported. Do not silently fall back to a less secure execution path.
 
-- `tether-greeter/`
-- `tetherctl/`
+## Validation
+
+Build each tool on its supported platform, test help and invalid arguments, and exercise service-unavailable, permission-denied, timeout, and partial-failure cases. Keep packaging and installer references synchronized. Update child READMEs when command surfaces or runtime responsibilities change.

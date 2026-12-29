@@ -1,58 +1,21 @@
-# Repository directory
+# Linux host documentation
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory documents the Linux-specific behavior of Tether's host implementation. The Linux daemon is a separate native integration from the Windows service: it uses Linux session, desktop, service-management, filesystem, and security facilities while preserving the shared Tether protocol and capability contract.
 
-## How it fits into Tether
+## What belongs here
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Document supported distributions and runtime prerequisites, daemon installation and removal, systemd lifecycle, permissions, configuration, desktop-session discovery, and troubleshooting. Be explicit about whether a behavior applies to a system daemon, a logged-in user session, or both. Do not describe a feature as universally supported merely because it works on one desktop environment.
 
-## File-by-file guide
+## Desktop-session distinctions
 
-### `ARCHITECTURE.md`
+Wayland and X11 are different integration targets. Screen capture and input may require compositor portals or session-specific permissions on Wayland. A daemon launched by systemd does not automatically inherit the user's DBus session, runtime directory, or graphical environment. User logout, session switching, screen lock, and compositor restart must be considered in lifecycle documentation.
 
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
+## Security and operations
 
-### `COMPATIBILITY.md`
+Describe required privileges narrowly. Explain how trust material is stored, how the service is supervised, and how an administrator can diagnose failures without exposing private keys, pairing codes, or authentication proofs. Keep systemd unit, installer, SELinux policy, and runtime instructions aligned.
 
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
+## Validation
 
-### `INSTALLATION.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-### `LOGIN_UI.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-### `PAM_SECURITY.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-### `RECOVERY.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-### `REMOTE_DESKTOP_STREAMING_V2.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-### `SCREEN_SHARING.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-### `TESTING.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Verify every command on a clean supported Linux installation or disposable VM. Test both successful setup and failure paths, including missing dependencies, permission denial, daemon restart, and unsupported desktop services. Link implementation details to the relevant Tether.LinuxDaemon and installer README files.

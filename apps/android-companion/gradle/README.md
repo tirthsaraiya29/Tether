@@ -1,34 +1,17 @@
-# Android build configuration
+# Android Gradle support files
 
 ## Purpose
 
-Gradle wrapper and dependency version catalog; changes affect build reproducibility and dependency resolution.
+This directory contains Gradle infrastructure used by the Android companion build. It is build tooling rather than application runtime code. Changes can affect dependency resolution, reproducibility, plugin compatibility, and every generated Android variant.
 
-## How it fits into Tether
+## Ownership
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep the Gradle wrapper and its supporting configuration aligned with the Gradle version declared by the Android project. Do not manually replace wrapper files with arbitrary downloads or commit local Gradle caches. Wrapper changes should be intentional, reviewed, and tested on supported developer and CI environments.
 
-## File-by-file guide
+## Reproducibility and safety
 
-### `gradle-daemon-jvm.properties`
+Do not commit credentials or machine-specific repository configuration. Keep dependency repositories explicit and use the project's version catalog/build configuration as the source of truth for versions. Avoid adding dynamic dependencies that make the same commit resolve to different artifacts over time.
 
-Configuration consumed by the associated build, runtime, installer or hosting tool. It supplies settings and packaging/deployment behavior; changes can affect reproducibility, runtime defaults or installation outcomes.
+## Validation
 
-### `libs.versions.toml`
-
-Configuration consumed by the associated build, runtime, installer or hosting tool. It supplies settings and packaging/deployment behavior; changes can affect reproducibility, runtime defaults or installation outcomes.
-
-## Child directories
-
-- **`wrapper/`**: Gradle wrapper and dependency version catalog; changes affect build reproducibility and dependency resolution.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Run the wrapper from a clean checkout, verify wrapper distribution resolution, and build the Android module. Test on Windows and Linux where both environments are supported. Update this README when wrapper or Gradle infrastructure changes.

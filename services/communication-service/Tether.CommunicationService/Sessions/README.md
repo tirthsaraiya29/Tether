@@ -1,26 +1,21 @@
-# Host communication and platform integration
+# Windows host session lifecycle
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package owns the lifecycle of active Tether communication sessions on the Windows host. It coordinates session creation, lookup, state transitions, and cleanup after normal closure or failure. A session is a scoped interaction with a particular peer; it must not become a permanent authorization grant simply because the device was paired once.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`SessionManager.cs`** — creates and tracks active sessions and coordinates their lifecycle with device and transport state. It should reject duplicate or inconsistent session transitions and release resources when a peer disconnects or a session expires.
 
-## File-by-file guide
+## Integration
 
-### `SessionManager.cs`
+The transport layer establishes the connection and provides peer identity. Device management associates that peer with a device record. Pairing/trust establishes whether the identity is known. The session manager then owns the active interaction lifecycle used by the packet router and capability handlers. Session-scoped authorization and transfer tokens must be invalidated when the session ends.
 
-Implementation of the session manager responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Lifecycle invariants
 
-## Dependencies, requirements and impact
+Keep connected, trusted, paired, authorized, and active-session states separate. Handle simultaneous connection attempts and race conditions deterministically. A network interruption must not leave an apparently live session or permit stale operations to continue. Cleanup should be idempotent and should not allow an exception in one cleanup step to skip release of unrelated resources.
 
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
+## Validation
 
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test normal connect/disconnect, abrupt socket close, timeout, reconnect, duplicate session creation, host sleep/resume, service restart, concurrent operations, cancellation, and cleanup exceptions. Confirm that stale session identifiers and authorization material cannot be reused after teardown.

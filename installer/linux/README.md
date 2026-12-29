@@ -1,54 +1,19 @@
-# Repository directory
+# Linux installation and removal
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory contains the Linux-specific installation path for Tether's daemon and its operating-system integration. It is responsible for placing the daemon and supporting files, setting ownership and permissions, registering systemd integration, and providing a predictable upgrade and removal experience.
 
-## How it fits into Tether
+## Deployment responsibilities
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Coordinate installer paths and service configuration with Tether.LinuxDaemon and its systemd unit. The daemon must run with only the privileges and filesystem access it needs. User trust records and configuration should survive ordinary upgrades; destructive reset behavior must be explicit and separate from normal uninstall or upgrade.
 
-## File-by-file guide
+The installer should detect unsupported prerequisites and report them clearly. Do not assume all Linux distributions use the same package manager, SELinux policy, filesystem layout, or desktop environment. Keep distro-specific behavior isolated and documented.
 
-### `build_dev.sh`
+## SELinux
 
-Implementation of the build dev responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+The selinux/ child directory contains policy support for enforcing systems. Policy must be scoped to the daemon's actual executable, data paths, sockets, and required operations. Avoid broad allow rules used only to suppress denials.
 
-### `build_release.sh`
+## Validation
 
-Implementation of the build release responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `install.sh`
-
-Implementation of the install responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `install_dev.sh`
-
-Implementation of the install dev responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `lib_tether_linux.sh`
-
-Shared privileged shell safety library for Linux install/uninstall flows. It detects platform paths, validates PAM fallback stacks, stages configuration changes and applies safe ownership/labels.
-
-### `test_installer_lifecycle.sh`
-
-Implementation of the test installer lifecycle responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `uninstall.sh`
-
-Implementation of the uninstall responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Child directories
-
-- **`selinux/`**: Privileged install, upgrade, removal and lifecycle-test scripts. They modify service and PAM state; preserve rollback and ordinary authentication fallback.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test clean install, repeat install, upgrade, interrupted install, rollback, service enable/start/stop/restart, permission changes, uninstall, and preservation of user data. Test SELinux-enforcing behavior where supported. Inspect systemd journal output and ensure no secrets are logged.

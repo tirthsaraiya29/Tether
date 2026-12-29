@@ -1,38 +1,20 @@
-# Host communication and platform integration
+# Windows host security primitives
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package contains Windows-specific identity and security support used by the communication service. It protects the host's identity, supports migration to the current pairing model, and provides security checks that depend on Windows facilities such as CNG and TPM-backed key storage.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **`FreshPairingMigration.cs`** — handles the host-side transition to the current fresh-pairing identity model. Migration must be explicit and deterministic: stale pins or old identity material must not be silently accepted as current trust.
+- **`TetherSecurityAudit.cs`** — performs or coordinates host security-state checks used by the service. Keep findings tied to observable state and avoid treating an audit result as a substitute for runtime authorization.
+- **`WindowsIdentity.cs`** — provides the Windows host identity representation and related identity operations. Stable identity must be derived from protected key material, not mutable display metadata.
+- **`WindowsTpmCng.cs`** — integrates with Windows CNG and TPM-backed cryptographic facilities where supported. Preserve key isolation, provider selection, algorithm constraints, and clear failure behavior when hardware-backed operations are unavailable.
 
-## File-by-file guide
+## Security invariants
 
-### `FreshPairingMigration.cs`
+Do not export private key material. Do not silently fall back from a required protected key to an unprotected software key. Distinguish unavailable hardware, corrupt key state, access denied, and invalid identity. Migration must not create a trust bypass or erase the only recovery path without an explicit documented operation.
 
-Implementation of the fresh pairing migration responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `TetherSecurityAudit.cs`
-
-Implementation of the tether security audit responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `WindowsIdentity.cs`
-
-Implementation of the windows identity responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `WindowsTpmCng.cs`
-
-Implementation of the windows tpm cng responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test supported TPM/CNG configurations, software/hardware provider differences where allowed, missing provider, permission denial, corrupted key metadata, identity rotation, migration from prior state, and restart. Verify that Android pinning and host identity presentation remain compatible. Security changes require review of the trust store, pairing manager, transport validation, and recovery behavior together.

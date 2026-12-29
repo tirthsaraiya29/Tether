@@ -1,20 +1,22 @@
-# updater
+# Tether Windows updater
 
 ## Purpose
 
-Windows updater project. The updater executable is kept separate from the main desktop UI and communication service so update application can run with its own lifecycle and permissions.
+This directory contains the Windows update application used to replace or update Tether components independently of the running desktop UI or communication service. Keeping update installation in a separate process helps avoid locked binaries and allows the updater to coordinate service shutdown, file replacement, restart, and failure recovery.
 
-## Structure
+## Project layout
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **Tether.Updater/** — executable updater project and its implementation.
+- **assets/** — resources packaged with the updater. Keep asset references and project build actions aligned.
 
-## Requirements and impact
+## Update safety
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Treat update metadata and downloaded artifacts as untrusted until their origin, version, and integrity have been verified according to the release policy. Do not install an artifact solely because a server returned a URL or because the filename looks correct. Preserve the currently installed version or a defined rollback path until the new version is successfully staged.
 
-## Child directories
+The updater must coordinate service and UI shutdown without leaving the host permanently stopped. Handle locked files, insufficient permissions, disk exhaustion, interrupted download, interrupted replacement, and restart failure. Never log update credentials or private signing material.
 
-- `Tether.Updater/`
+## Integration and validation
+
+The desktop UI initiates the user-facing update flow; release workflows publish artifacts and metadata; the installer owns initial deployment. Keep version parsing, artifact naming, signature/hash validation, and install layout consistent across these components.
+
+Test no-update, valid update, invalid signature/hash, wrong version, network interruption, disk full, locked executable, service stop timeout, failed replacement, rollback, and restart. Update the child README when updater project or asset responsibilities change.

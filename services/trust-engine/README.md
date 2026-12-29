@@ -1,20 +1,19 @@
-# trust-engine
+# Tether trust engine
 
 ## Purpose
 
-Trust engine project. It owns trust-state transitions consumed by host security and enforcement components.
+The trust engine owns the host-side rules and lifecycle for trusted device relationships. It provides a clear separation between discovering a device, establishing its cryptographic identity during pairing, validating that identity on reconnect, and authorizing the capabilities available to that device.
 
-## Structure
+## Trust model
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+Trust must be based on cryptographic identity material created or confirmed through the supported pairing protocol. Device names, IP addresses, mDNS records, and a successful TLS handshake are not sufficient. Existing pinned identities remain authoritative; a mismatch is a security failure that requires an explicit reset or rotation procedure.
 
-## Requirements and impact
+Keep trust records protected, validate their integrity, and fail closed when records are corrupt or inaccessible. Capability grants must be distinct from peer identity: a paired device does not automatically receive every operation.
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+## Integration
 
-## Child directories
+The communication service consumes trust decisions during connection and request handling. Android stores the corresponding host pin. Platform-specific key providers and persistence mechanisms may differ, but the externally observable trust contract must remain compatible across Windows and Linux.
 
-- `Tether.TrustEngine/`
+## Validation
+
+Test first pairing, reconnect, pin mismatch, corrupt/missing store, permission denial, concurrent updates, identity rotation, unpair/reset, and daemon/service restart. Coordinate any trust schema or cryptographic identity change with Android, Windows, Linux, and release migration behavior.

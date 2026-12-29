@@ -1,20 +1,17 @@
-# com
+# Android instrumentation package namespace
 
 ## Purpose
 
-Android instrumentation-test source hierarchy. Tests here execute on an Android device or emulator and validate behavior that requires platform services unavailable to local unit tests.
+This directory is the com namespace root for Android device-executed instrumentation tests. It contains package organization only; the tests themselves live in the deeper Tether phone package.
 
-## Structure
+## Namespace rules
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+Keep the instrumentation package aligned with the production app's Java/Kotlin namespace. Package moves can affect test discovery, imports, manifest/test runner behavior, and the relationship between tests and the implementation they cover.
 
-## Requirements and impact
+## Test boundary
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+This source tree is for tests that require an Android runtime or device services. Pure model, parser, and deterministic protocol tests should remain in the JVM unit-test source set. Use disposable test identities and state, never production signing material or a personal paired host.
 
-## Child directories
+## Validation
 
-- `tether/`
+Run the instrumentation task on an emulator or device and confirm the expected package is discovered. Update this README when the test namespace or its child packages change.

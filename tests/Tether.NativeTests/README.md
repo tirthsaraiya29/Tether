@@ -1,30 +1,17 @@
-# Native test harness
+# Windows native test project
 
 ## Purpose
 
-C/C++ tests for native Windows integration and ABI/interop contracts.
+This project contains tests for Tether's native Windows components, especially code that cannot be adequately validated through managed .NET tests. It exists to cover C/C++ interfaces, COM lifecycle, native resource handling, and the Windows Credential Provider boundary.
 
-## How it fits into Tether
+## What belongs here
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Add tests for native helper behavior, GUID and registration contracts, serialization boundaries, memory/resource ownership, error paths, and provider behavior that can be isolated from LogonUI. Keep tests independent of a developer's actual Windows sign-in configuration.
 
-## File-by-file guide
+## Test safety
 
-### `Tether.NativeTests.vcxproj`
+Credential Provider and sign-in-path changes must be tested on disposable VMs or controlled test machines. Never disable standard Windows credential providers or test unregistration/recovery on the only machine available. Avoid embedding real credentials or relying on a production user profile.
 
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
+## Validation
 
-### `main.cpp`
-
-Native test harness entry point that executes C++ assertions for native integration contracts.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build and run this project with the supported Windows native toolchain. Cover malformed input, allocation/cleanup, COM reference lifetime, service/helper disconnect, unavailable phone, and fallback to ordinary Windows sign-in. Pair native test results with the actual installer/provider registration test because unit tests alone cannot prove that LogonUI loads the deployed DLL correctly.

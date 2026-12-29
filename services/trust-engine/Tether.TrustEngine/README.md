@@ -1,30 +1,17 @@
-# Trust-state engine
+# Tether.TrustEngine project
 
 ## Purpose
 
-Maintains trust transitions shared by host security components and informs enforcement/credential filtering.
+This project contains the concrete host-side trust engine implementation. It coordinates the rules and persistence that determine whether a previously paired device remains trusted and whether its identity is valid for a new connection or operation.
 
-## How it fits into Tether
+## Trust lifecycle
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+A device begins as an untrusted discovery candidate. Pairing establishes its cryptographic identity through the supported exchange. The trust engine persists the approved identity and supplies the result to transport, device, session, and protocol components. A reconnect must match the approved identity; display names, addresses, and discovery metadata are not identity.
 
-## File-by-file guide
+## Security requirements
 
-### `Tether.TrustEngine.csproj`
+Treat missing, corrupt, inaccessible, or inconsistent trust records as explicit failures. Do not silently replace a pin or downgrade a failed check into a fresh pairing. Keep capability grants separate from device identity. Protect persisted records with the platform-appropriate storage mechanism and avoid logging key material or authentication proofs.
 
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
+## Validation
 
-### `TrustStateManager.cs`
-
-Implementation of the trust state manager responsibility within trust-state engine. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the project and test first pairing, reconnect, identity mismatch, corrupt/missing storage, permission denial, concurrent updates, explicit unpair, rotation, and service restart. Coordinate schema or identity changes with Android, Windows communication service, Linux daemon, and migration behavior.

@@ -1,30 +1,15 @@
-# Android build configuration
+# Gradle wrapper distribution files
 
 ## Purpose
 
-Gradle wrapper and dependency version catalog; changes affect build reproducibility and dependency resolution.
+This directory contains the Gradle wrapper support files that allow maintainers and CI to invoke a known Gradle distribution without requiring a separately installed Gradle version.
 
-## How it fits into Tether
+## Wrapper contract
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The wrapper properties file selects the distribution URL and related download/validation settings. Keep the distribution version aligned with the Android module's plugin compatibility and repository CI. The wrapper JAR is executable build tooling and should be updated only through a deliberate Gradle wrapper upgrade using a trusted distribution.
 
-## File-by-file guide
+Do not commit downloaded distributions, caches, or local machine configuration. Do not point the wrapper at an untrusted mirror. Changes to wrapper settings affect every build launched through gradlew or gradlew.bat.
 
-### `gradle-wrapper.jar`
+## Validation
 
-Gradle wrapper binary used to bootstrap the pinned Gradle build; update only as part of an intentional wrapper upgrade.
-
-### `gradle-wrapper.properties`
-
-Configuration consumed by the associated build, runtime, installer or hosting tool. It supplies settings and packaging/deployment behavior; changes can affect reproducibility, runtime defaults or installation outcomes.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Run the wrapper from a clean checkout on each supported developer OS. Confirm the expected Gradle version, verify that the Android module configures successfully, and run the normal build/test tasks. Update this guide when the wrapper distribution or verification behavior changes.

@@ -1,42 +1,19 @@
-# Host communication and platform integration
+# Linux daemon security and host identity
 
 ## Purpose
 
-Contains the Windows service, Linux daemon and Windows interactive-session helper implementing host-side protocol and OS integration.
+This package contains Linux-specific security support used by the daemon. Its job is to preserve host identity and security guarantees while adapting to Linux key-storage and permission facilities. Do not assume that the Linux implementation can reuse Windows TPM/CNG behavior or that every distribution exposes identical protected-key capabilities.
 
-## How it fits into Tether
+## Security expectations
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Keep long-term host identity separate from display metadata and network addresses. Protect private key material with the supported OS facility and file permissions. If the required protection is unavailable, corrupted, or inaccessible, report that condition clearly; do not silently downgrade to an unprotected identity when the release policy requires protected storage.
 
-## File-by-file guide
+Migration must be deliberate and versioned. Old identity material or pinned peers must not be accepted as current merely because a file exists. Security checks should describe observable state and must not be mistaken for authorization of a particular operation.
 
-### `FreshPairingMigration.cs`
+## Integration
 
-Implementation of the fresh pairing migration responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Pairing establishes the peer relationship. The trust store persists approved identities. Transport validates the remote peer. Protocol and capability handlers enforce request-specific authorization. Keep these responsibilities separate and coordinate any identity encoding or migration change with Android and Windows.
 
-### `LinuxIdentity.cs`
+## Validation
 
-Implementation of the linux identity responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxPamAuthServer.cs`
-
-Implementation of the linux pam auth server responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxSecurityAudit.cs`
-
-Implementation of the linux security audit responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `LinuxUnlockAuthorizationService.cs`
-
-Implementation of the linux unlock authorization service responsibility within host communication and platform integration. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test first initialization, existing identity load, missing/corrupt key files, permission denial, concurrent startup, identity rotation, migration, backup/restore, and daemon restart. Verify ownership and permissions on created files and ensure diagnostics never include private key material, pairing codes, or authentication proofs.

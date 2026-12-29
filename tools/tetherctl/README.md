@@ -1,30 +1,19 @@
-# Repository directory
+# tetherctl command-line interface
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+tetherctl is Tether's command-line interface for supported host administration and inspection tasks. It gives operators a scriptable surface for interacting with the local Tether host without requiring the Android UI. It is a client of the host service/daemon, not a replacement for the service's authorization logic.
 
-## How it fits into Tether
+## Command and service boundary
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Commands should map to explicit supported operations and use the documented local IPC or control interface. The service or daemon remains responsible for authenticating the caller, validating parameters, checking policy, and performing privileged actions. Never treat possession of the CLI binary as authorization.
 
-## File-by-file guide
+Keep command names and output stable enough for scripts, but make failures explicit: host not installed, service stopped, permission denied, unsupported capability, invalid arguments, timeout, and operation failure should be distinguishable. Avoid placing secrets in command-line arguments or shell history.
 
-### `Program.cs`
+## Output and safety
 
-Implementation of the program responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+Use structured output where automation needs it and human-readable output for interactive use. Do not print private keys, pairing codes, authentication proofs, tokens, or sensitive file contents. Destructive or privileged operations should require clear target selection and confirmation where appropriate.
 
-### `Tether.Cli.csproj`
+## Validation
 
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test help, invalid commands, malformed values, service unavailable, permission denied, timeout, cancellation, and partial failure. Verify that CLI output reflects the host's confirmed result rather than optimistic success. Keep command behavior synchronized with the service protocol and update this README when the command surface changes.

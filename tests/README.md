@@ -1,32 +1,23 @@
-# Repository directory
+# Tether test projects
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+The tests directory contains automated checks for Tether's host-side behavior, native Windows components, and Linux implementation. Tests are not optional documentation: they are the executable record of expected protocol behavior, security invariants, lifecycle guarantees, and platform compatibility.
 
-## How it fits into Tether
+## Test projects
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **Tether.Tests/** — managed .NET tests for shared and service-level behavior. Use this project for deterministic unit tests, protocol validation, state transitions, and logic that can be exercised without a real desktop session.
+- **Tether.NativeTests/** — native tests for Windows C/C++ components such as the Credential Provider and related helpers. These tests cover native interfaces, memory/resource behavior, and platform-specific contracts that managed tests cannot adequately exercise.
+- **Tether.LinuxTests/** — Linux-focused tests for daemon and platform integration behavior. Keep distro/session-specific assumptions explicit and distinguish unit coverage from tests requiring a running desktop or system service.
 
-## File-by-file guide
+## Test design
 
-### `tether_greeter_test.py`
+Prefer tests that assert observable behavior and security outcomes rather than implementation details. Include negative cases: malformed frames, stale proofs, wrong identities, missing permissions, interrupted operations, and cleanup after failure. Tests should not depend on live credentials, real user secrets, or a developer's personal machine state.
 
-Implementation of the tether greeter test responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+For protocol changes, cover both valid and invalid serialization and confirm that Android, Windows, and Linux remain compatible. For privileged operations, use mocks or disposable test environments and never weaken production checks merely to make tests pass.
 
-## Child directories
+## Running and interpreting tests
 
-- **`Tether.LinuxTests/`**: Tests discovery, pairing, trust, authorization, PAM, input, terminal, file transfer, desktop and daemon lifecycle behavior.
-- **`Tether.NativeTests/`**: C/C++ tests for native Windows integration and ABI/interop contracts.
-- **`Tether.Tests/`**: Supporting files for this directory's subsystem.
+Use the root solution and CI workflow as the source of truth for supported commands and runner requirements. Some native and desktop tests require a matching OS runner; a green Linux job does not prove Windows Credential Provider behavior, and a Windows build does not prove Wayland session integration.
 
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Update the relevant child README when adding or moving test projects, and keep test names aligned with the behavior they protect.

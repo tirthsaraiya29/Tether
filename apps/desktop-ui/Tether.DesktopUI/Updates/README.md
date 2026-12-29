@@ -1,46 +1,17 @@
-# Repository directory
+# Windows desktop update UI
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory contains the desktop application's update-related presentation and coordination code. It informs the user about available releases, presents update status, and hands installation work to the separate Tether.Updater process. It should not directly replace binaries or duplicate updater installation logic.
 
-## How it fits into Tether
+## Update lifecycle
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The UI may check release metadata, present version information, collect user confirmation, and initiate the updater hand-off. The updater owns artifact validation and installation. Keep the boundary clear so the UI cannot accidentally bypass integrity checks or leave a service stopped after a failed update.
 
-## File-by-file guide
+## Trust and user experience
 
-### `UpdateBannerControl.xaml`
+Treat release metadata and download status as untrusted until verified by the update subsystem. Display accurate version and progress information. Distinguish no update, update available, download failure, verification failure, installation failure, and restart required. Do not report success based solely on starting the updater process.
 
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
+## Validation
 
-### `UpdateBannerControl.xaml.cs`
-
-Implementation of the update banner control.xaml responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UpdateEnvironment.cs`
-
-Implementation of the update environment responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UpdateManifest.cs`
-
-Implementation of the update manifest responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `UpdateWatcherService.cs`
-
-Implementation of the update watcher service responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-### `WindowsNotificationHelper.cs`
-
-Implementation of the windows notification helper responsibility within repository directory. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test no-update, available update, user cancellation, updater missing, updater launch failure, stale metadata, interrupted download, verification failure, install failure, and successful restart. Coordinate artifact naming and version parsing with the updater and versioned-build workflow. Update this README when the UI-side update flow changes.

@@ -1,42 +1,25 @@
-# Repository directory
+# OSS scanner preflight configuration
 
 ## Purpose
 
-Supporting files for this directory's subsystem.
+This directory contains Tether's repository-local configuration and policy documents for the OSS scanner preflight. The scanner is a repository hygiene and release-readiness check; it is not part of the installed Tether application and must not be treated as a runtime dependency.
 
-## How it fits into Tether
-
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The files form one configuration unit. The Docker image defines the scanner environment, the project manifest identifies the repository and scan inputs, the threat model provides security context, and the report/patch guidance defines how findings are interpreted and remediated.
 
 ## File-by-file guide
 
-### `Dockerfile`
+- **`Dockerfile`** — builds the scanner execution environment. Review base-image provenance, package installation, pinned tool versions, non-root execution, filesystem access, and network behavior. Keep the image reproducible and avoid embedding credentials.
+- **`project.yaml`** — declares project metadata and scanner configuration. Treat paths, exclusions, tool settings, and policy thresholds as executable inputs: an overly broad exclusion can hide real findings, while an invalid path can cause preflight failures.
+- **`threat_model.md`** — records Tether's assets, trust boundaries, adversaries, attack surfaces, and security assumptions. Keep it aligned with the actual Windows, Linux, Android, network, pairing, update, and privileged-operation architecture.
+- **`report_guidelines.md`** — defines how scanner results should be classified, evidenced, and reported. It should distinguish confirmed vulnerabilities from suspicious patterns, false positives, and documentation-only observations.
+- **`patch_guidelines.md`** — defines remediation expectations. Fixes should address root causes, preserve platform parity, add regression coverage, and avoid weakening authentication or recovery behavior to silence a finding.
 
-Supporting file for this directory's repository directory subsystem. Its consumer is determined by the extension and parent build/runtime configuration; review it with adjacent implementation and packaging rules.
+## How preflight fits into CI
 
-### `patch_guidelines.md`
+The workflow in `.github/workflows/oss-scanner-preflight.yml` consumes this directory. The scanner should run against the intended checkout and use the declared project configuration. A successful preflight means the scanner setup and required checks completed; it does not, by itself, prove that Tether is vulnerability-free or replace independent security review.
 
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
+## Safe maintenance
 
-### `project.yaml`
+When changing the manifest, verify every referenced path against the repository tree and confirm that exclusions are narrow, justified, and documented. When changing the Dockerfile, rebuild from a clean environment and check that tools are installed reproducibly. When changing the threat model, trace each claim to the current implementation rather than describing planned behavior as shipped behavior.
 
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
-
-### `report_guidelines.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-### `threat_model.md`
-
-Documentation describing the related architecture, workflow, security expectations or operating procedure. Keep it aligned with implemented behavior.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Validate the preflight workflow after changes, inspect its logs and exit status, and confirm that errors are actionable. Never commit API keys, scanner tokens, private reports, or machine-specific paths.

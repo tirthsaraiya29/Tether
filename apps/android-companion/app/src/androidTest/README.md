@@ -1,20 +1,19 @@
-# androidTest
+# Android instrumentation tests
 
 ## Purpose
 
-Android instrumentation-test source hierarchy. Tests here execute on an Android device or emulator and validate behavior that requires platform services unavailable to local unit tests.
+This source set contains Android instrumentation tests. Unlike JVM unit tests under src/test, these tests execute with an Android runtime on a device or emulator and can exercise framework APIs, Android Keystore behavior, package installation, permissions, and lifecycle behavior that cannot be represented accurately by plain JVM tests.
 
-## Structure
+## Package structure
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+The java/ subtree follows the application's Kotlin package namespace. The leaf test package contains tests for Android platform behavior. Keep test classes close to the package and feature they validate so the relationship between implementation and coverage remains clear.
 
-## Requirements and impact
+## Test expectations
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+Instrumentation tests should use isolated test identities and disposable app state. Never use a developer's real pairing keys, release keystore, or personal host trust store. Clean up created keys, files, notifications, and service state. Avoid tests that depend on a specific physical device unless the requirement is explicitly hardware-specific and the test is clearly marked.
 
-## Child directories
+Security-sensitive tests should verify negative outcomes as well as successful use: unavailable StrongBox, key-generation failure, invalid key state, permission denial, process recreation, and stale state. Do not weaken production requirements to make an emulator pass.
 
-- `java/`
+## Validation
+
+Run the instrumentation task on an emulator/device with the required API level and hardware capabilities. A test skipped because the environment lacks StrongBox does not prove StrongBox behavior. Keep hardware-dependent expectations explicit and update this guide when new instrumentation categories are introduced.

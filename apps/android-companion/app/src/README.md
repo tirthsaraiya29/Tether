@@ -1,25 +1,24 @@
-# src
+# Android source sets
 
 ## Purpose
 
-Directory namespace for src. Its child directories separate related implementation or resources. Follow the nearest README in each child for file-level responsibilities, dependencies and change impact.
+This directory is the Android Gradle module's source-set boundary. Its children are not interchangeable folders: Gradle uses their names to decide which Kotlin sources and resources are compiled into normal, bypass, debug, release, unit-test, and instrumentation-test variants.
 
-## Structure
+## Source-set map
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **main/** — production application manifest, common Kotlin implementation, and resources shared by the applicable variants.
+- **bypass/** — resources and/or source additions unique to the bypass flavor. Keep them out of normal APKs.
+- **bypassDebug/** — debug-only additions for the bypass flavor. These must not be included in bypass release or normal builds.
+- **normalDebug/** — debug-only additions for the normal flavor. Keep development affordances out of release builds.
+- **test/** — JVM unit tests. These run without installing the application and should cover deterministic logic and protocol/security behavior.
+- **androidTest/** — instrumentation tests that run on an Android device or emulator and exercise Android framework services and device-dependent behavior.
 
-## Requirements and impact
+## Build and security implications
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+A file's location can change the contents and behavior of a generated APK even if the source code itself is unchanged. Moving a resource between source sets can expose a debug or bypass resource in a production variant. Moving Kotlin code can alter which flavor contains a feature or test. Review the Gradle variant configuration before moving files.
 
-## Child directories
+Do not use source-set placement as the only security control for a sensitive host operation. The host must enforce authorization independently. Keep debug/bypass warnings and signing expectations aligned with the release policy.
 
-- `androidTest/`
-- `bypass/`
-- `bypassDebug/`
-- `main/`
-- `normalDebug/`
-- `test/`
+## Validation
+
+Build normal and bypass debug variants and every affected release variant. Run the unit tests and relevant instrumentation tests. Inspect the resulting APK manifest and packaged resources when source-set placement changes. Update this map when a source set is added, removed, or renamed.

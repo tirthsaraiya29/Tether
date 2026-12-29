@@ -1,30 +1,17 @@
-# Recovery engine
+# Tether.RecoveryEngine project
 
 ## Purpose
 
-Coordinates restoration from interrupted or degraded Tether security/enforcement states.
+This project implements the host-side recovery engine used by Tether's security-sensitive workflows. It coordinates recovery from interrupted or failed operations and helps restore a known, usable state without weakening the host's ordinary authentication or administrative recovery mechanisms.
 
-## How it fits into Tether
+## Recovery design
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Recovery actions should be narrow, idempotent, and safe to retry. Validate persisted state before acting on it; a file or marker is not automatically authentic. Keep recovery separate from the operation that originally failed so that partial state can be diagnosed and repaired without repeating unsafe actions.
 
-## File-by-file guide
+## Integration
 
-### `RecoveryManager.cs`
+The panic engine may create state that requires recovery. Communication service and platform sign-in components report relevant failures. Trust and security components supply identity and policy context. The recovery engine coordinates these components but should not take ownership of their private credentials or long-term key material.
 
-Implementation of the recovery manager responsibility within recovery engine. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `Tether.RecoveryEngine.csproj`
-
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test successful recovery, repeated attempts, stale/corrupt state, interrupted recovery, missing dependencies, permission denial, service restart, and recovery through ordinary OS authentication. Verify that an untrusted peer cannot invoke recovery to bypass policy. Update this README when recovery state or orchestration changes.

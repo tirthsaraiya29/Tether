@@ -1,50 +1,29 @@
-# Repository directory
+# GitHub Actions workflows
 
-## Purpose
+## Purpose and responsibility
 
-Supporting files for this directory's subsystem.
+This directory defines Tether's automated build, verification, security-review, release, retention, and repository-maintenance pipelines. A workflow is executable project policy: its triggers determine when work runs, its permissions determine what automation can change, and its job graph determines which platform builds and checks must pass before an artifact or release is trusted.
 
-## How it fits into Tether
+These files do not implement Tether's runtime features. They orchestrate the tools that compile and inspect the Android companion, Windows host components, Linux daemon, native Credential Provider, installers, and supporting repository assets.
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+## Workflow inventory
 
-## File-by-file guide
+- **`artifact-retention.yml`** — applies repository artifact-retention policy. Changes affect how long CI outputs remain available for debugging and release traceability.
+- **`codeql.yml`** — configures CodeQL analysis. Preserve language coverage, build-mode assumptions, permissions, and upload behavior.
+- **`cross-platform-ci.yml`** — primary cross-platform validation pipeline. It coordinates platform-specific builds and tests. Its Windows routing distinguishes trusted main/manual/release work from pull-request work: the self-hosted `tether-asus-windows` runner is considered only for eligible trusted runs when runner discovery is available; other cases use GitHub-hosted Windows. Android work remains on GitHub-hosted Ubuntu. Do not merge these runner responsibilities or route untrusted pull-request code onto a personal runner.
+- **`oss-scanner-preflight.yml`** — runs the preflight for the repository's OSS scanner configuration and supporting inputs.
+- **`tether_analytics.yml`** — schedules or triggers repository analytics collection.
+- **`tether_security_audit.yml`** — coordinates the project's security-audit workflow. Preserve its reporting, gating, and artifact-handling semantics.
+- **`versioned-build.yml`** — orchestrates version-aware release builds and packaging. Keep version extraction, tag validation, platform build dependencies, signing, and release publication consistent.
 
-### `artifact-retention.yml`
+## Design constraints
 
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
+Use least-privilege `permissions` at workflow and job level. Pin third-party actions to reviewed immutable references where the repository policy requires it. Treat pull-request content, artifacts, workflow inputs, branch names, and downloaded release metadata as untrusted until validated. Do not expose secrets to jobs that do not need them. Avoid printing credentials or signing material in diagnostic output.
 
-### `codeql.yml`
+Runner selection is a security boundary, not just a performance optimization. Self-hosted execution must remain restricted to trusted events and protected refs. A missing runner-status token, API failure, or unavailable personal runner must lead to the documented GitHub-hosted fallback rather than a stuck or unsafe job.
 
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
+## Validation and change procedure
 
-### `cross-platform-ci.yml`
+For workflow changes, inspect the complete job dependency graph and all affected triggers. Validate YAML syntax, expression contexts, permissions, runner labels, artifact names, and output wiring. Use manual dispatch or a safe test branch for behavior that cannot be established by static inspection. After changes, inspect the resulting run and its job logs rather than treating a successful workflow-file commit as proof that the pipeline works.
 
-Reusable and event-triggered cross-platform build/test pipeline. Its Windows routing job selects the repository runner named `tether-asus-windows` when it is online and idle for trusted `main` pushes, manual dispatches and versioned-release calls; otherwise it falls back to `windows-2025`. Pull requests and non-main refs stay on GitHub-hosted Windows. Runner discovery requires the optional `TETHER_RUNNER_STATUS_TOKEN` repository secret (fine-grained token scoped to Tether with **Administration: Read**); without it or when the runner API is unavailable, routing safely falls back to `windows-2025`. Android builds run on GitHub-hosted Ubuntu and compile the normal/bypass variants; Android resource documentation belongs under `apps/android-companion/docs/resources/`, never inside the compiled `app/src/main/res/` tree.
-
-### `oss-scanner-preflight.yml`
-
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
-
-### `tether_analytics.yml`
-
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
-
-### `tether_security_audit.yml`
-
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
-
-### `versioned-build.yml`
-
-Structured automation configuration consumed by GitHub Actions. It defines triggers, jobs, permissions and validation steps; changes affect CI/release behavior and should be reviewed for least privilege and secret exposure.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Update this README whenever workflows are added, removed, renamed, or materially change their responsibilities. Keep platform-specific build details in the relevant workflow and project documentation.

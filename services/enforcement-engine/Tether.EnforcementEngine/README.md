@@ -1,30 +1,17 @@
-# Enforcement engine
+# Tether.EnforcementEngine project
 
 ## Purpose
 
-Coordinates enforcement actions after policy/security decisions using shared events and platform actions.
+This project contains the concrete implementation of Tether's host-side enforcement engine. It is the project-level implementation behind the enforcement subsystem documented in the parent directory. Its responsibility is to evaluate policy and produce decisions that host capability handlers must obey.
 
-## How it fits into Tether
+## Integration
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The communication service supplies validated request context. Shared contracts define the request and decision types. The enforcement engine evaluates peer, session, capability, and operation context without taking over the platform-specific action itself. Keep policy evaluation separate from execution so a capability handler cannot bypass a denial by calling an OS API directly.
 
-## File-by-file guide
+## Security requirements
 
-### `EnforcementManager.cs`
+Treat missing, malformed, stale, or inconsistent policy state as a failure, not an implicit allow. Avoid rules based on mutable device display names or network addresses. Keep denial messages useful for diagnostics but avoid exposing internal sensitive state to the phone. Do not log secrets or authentication proofs.
 
-Implementation of the enforcement manager responsibility within enforcement engine. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-### `Tether.EnforcementEngine.csproj`
-
-Build/project definition declaring target framework or toolchain, source inclusion, dependencies and build properties. Changes affect compilation and packaging.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the project and run the managed test suite. Cover allowed and denied operations, wrong peer, stale session, revoked capability, unavailable policy state, concurrent requests, and restart. Coordinate any public decision contract changes with the communication service and shared DTOs.

@@ -1,20 +1,13 @@
-# res
+# Bypass debug resource mapping
 
 ## Purpose
 
-Resources unique to the bypass debug Android variant. Gradle merges these with shared production resources only when building that variant; do not place them in shared or release source sets.
+This documentation folder describes resources assigned to the bypass-debug Android variant. It exists to explain variant-specific packaging and is not compiled as an Android resource directory itself.
 
-## Structure
+## Source-set isolation
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+Debug-only resources must remain separate from bypass-wide resources and from shared production resources. Keep diagnostics and test affordances out of release builds. Never store secrets or real test credentials in debug resources.
 
-## Requirements and impact
+## Validation
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
-
-## Child directories
-
-- `xml/`
+Build bypass debug, bypass release, normal debug, and normal release after changing this mapping. Inspect merged resource and manifest output to confirm only the intended variant receives each declaration. Update this guide when the source-set layout changes.

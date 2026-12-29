@@ -1,35 +1,20 @@
-# Android application module
+# Android main production source set
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+The main source set contains the common production Android manifest, Kotlin implementation, and resources used by the app's applicable normal and bypass variants. It is the shared production baseline; flavor- or build-type-specific additions belong in their dedicated source sets.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **AndroidManifest.xml** — declares the app's Android components, permissions, services, receivers, intent filters, and platform configuration. Exported components and permission changes are security-sensitive.
+- **ic_launcher-playstore.png** — store/listing artwork for the Android application. It affects branding and distribution presentation, not application logic.
+- **java/** — production Kotlin/Java source namespace. The phone package contains discovery, transport, pairing, trust, capability clients, update flows, and Compose UI.
+- **res/** — shared Android resources consumed by the app's main source set.
 
-## File-by-file guide
+## Build and security impact
 
-### `AndroidManifest.xml`
+A manifest edit can change component exposure and permission behavior. A resource edit can affect all variants that inherit main resources. A package move can change generated class names, manifest references, and reflection/serialization behavior. Keep debug/bypass behavior out of main unless it is genuinely part of production behavior.
 
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
+## Validation
 
-### `ic_launcher-playstore.png`
-
-Static image/icon asset consumed by the app, website, documentation or installer. It affects presentation and packaged branding, not business logic.
-
-## Child directories
-
-- **`java/`**: Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
-- **`res/`**: Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build all applicable variants after manifest/resource changes. Inspect the merged manifest and packaged resources, test runtime permission behavior, and verify exported component exposure. Update this README when the main source set adds a new top-level resource or code area.

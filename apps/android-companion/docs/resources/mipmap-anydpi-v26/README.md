@@ -1,30 +1,13 @@
-# Android application module
+# Adaptive launcher icon resources
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+This folder documents Android launcher icon resources using the any-density API 26+ qualifier. These resources allow supported Android launchers to render the app icon using adaptive foreground/background layers rather than relying only on a single flattened bitmap.
 
-## How it fits into Tether
+## Platform behavior
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+The resource names and XML declarations must match the Android manifest and the icon assets in the density-specific mipmap folders. Keep foreground and background artwork aligned with the Tether brand and ensure the icon remains recognizable when the launcher applies different masks.
 
-## File-by-file guide
+## Validation
 
-### `ic_launcher.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-### `ic_launcher_round.xml`
-
-Declarative platform/resource configuration consumed by Android, WPF, Windows or the installer. It registers components, defines resources or applies platform policy; changes can affect launch behavior, UI or packaging.
-
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Build the Android APK and inspect the installed launcher icon on API 26+ devices and emulators. Test different launcher masks, light/dark launcher surfaces, and icon scaling. Confirm that fallback icons remain available for older API levels and that normal/bypass variants do not unintentionally diverge. Update this guide when adaptive icon resources or references change.

@@ -1,26 +1,17 @@
-# Shared network constants
+# Shared network primitives
 
 ## Purpose
 
-Ports and network identifiers shared by host components and Android assumptions.
+This directory contains network-related types or helpers reused by Tether host projects. Shared network code should capture common protocol mechanics and definitions while leaving platform-specific socket, certificate, and service lifecycle behavior in the owning Windows or Linux implementation.
 
-## How it fits into Tether
+## Protocol safety
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+Network data is untrusted even when received over TLS. Keep framing explicit, enforce payload and collection limits, handle partial reads/writes, and use bounded timeouts. Do not confuse network reachability with device trust or capability authorization. Avoid adding shared abstractions that hide important differences between Windows and Linux transport behavior.
 
-## File-by-file guide
+## Compatibility
 
-### `NetworkConstants.cs`
+A change to a shared frame, endpoint, protocol constant, or serialization helper can affect Android, Windows, and Linux. Review every consumer and keep version negotiation and rejection behavior explicit.
 
-Implementation of the network constants responsibility within shared network constants. It owns the behavior indicated by its type/name and collaborates with neighboring services and shared contracts; it relies on relevant platform APIs, project dependencies and configuration. Changes can affect this subsystem's runtime behavior, so preserve callers, serialized contracts and failure handling.
+## Validation
 
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Test malformed and oversized data, partial frames, cancellation, timeouts, disconnects, concurrent clients, and serialization compatibility. Build all consuming host projects and coordinate wire-visible changes with the Android client. Update this README when shared network primitives are added or removed.

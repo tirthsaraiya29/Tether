@@ -1,22 +1,23 @@
-# apps
+# Tether application projects
 
 ## Purpose
 
-Product applications live here. Android companion, Windows desktop UI and updater are separated into independent projects so each can use its native platform stack and release lifecycle.
+The `apps/` directory contains user-facing applications and platform-specific client utilities. These are the installable or directly user-operated parts of Tether, separated from privileged host services and shared protocol contracts so each platform can use its native framework, packaging format, and lifecycle.
 
-## Structure
+## Project layout
 
-This directory is a structural boundary in the Tether repository. It groups child packages/source sets rather than owning a separate runtime by itself. The nearest child README documents the files and implementation responsibilities at the next level.
+- **`android-companion/`** — Kotlin and Jetpack Compose phone application. It discovers and pairs with Tether hosts, maintains the phone-side trust relationship, presents host capabilities, and provides user interfaces for remote operations such as device management, file transfer, remote input, desktop access, and terminal interaction. Gradle source sets and build variants determine which resources and code are included in each APK.
+- **`desktop-ui/`** — Windows desktop user interface. It provides the interactive desktop experience and communicates with the host-side service through the supported local IPC boundary. UI code should not silently take ownership of privileged service operations.
+- **`updater/`** — Windows updater application. It handles update installation as a separate process so replacing application binaries does not depend on the running UI or service holding files open.
 
-## Requirements and impact
+## Architectural boundaries
 
-- **Build/runtime owner:** the parent project and its build configuration determine how these child directories are compiled, packaged or deployed.
-- **Dependencies:** follow the child README and parent project references for concrete platform APIs, shared contracts and runtime services. Do not assume a source set or resource folder is included in every build variant.
-- **Change impact:** moving files between these directories can change package namespaces, Gradle source-set inclusion, resource merging, test execution or deployment packaging. Preserve those boundaries when adding or moving files.
-- **Validation:** run the owning project build and the tests for the affected source set, then the relevant cross-platform CI checks where shared protocol or security contracts are involved.
+The applications communicate with the host through the documented protocol and service interfaces. Shared DTOs and event contracts live under `shared/`; host-side transport, authorization, and OS integration live under `services/`. Keep those boundaries explicit. A UI action is a request, not proof that the host operation succeeded. Display confirmed service results and surface denied, unavailable, and interrupted states distinctly.
 
-## Child directories
+Android build variants are not interchangeable. Normal and bypass variants have different source-set and signing implications; never move variant-only code or resources into a shared directory without reviewing the Gradle configuration and release policy.
 
-- `android-companion/`
-- `desktop-ui/`
-- `updater/`
+## Change impact and validation
+
+Moving code between projects can change dependency graphs, package identities, resource merging, permissions, IPC behavior, or installer contents. For Android changes, run the relevant Gradle assemble and unit-test tasks. For Windows UI/updater changes, build the owning .NET projects and test install, update, restart, and failure/recovery behavior. For protocol or DTO changes, validate both Android and host implementations.
+
+Each child README is the authoritative next-level guide. Update this overview when an application is added, retired, renamed, or changes its platform responsibility.

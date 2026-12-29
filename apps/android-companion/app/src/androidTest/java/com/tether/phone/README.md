@@ -1,26 +1,17 @@
-# Android application module
+# Android Keystore instrumentation test
 
 ## Purpose
 
-Installable app build configuration, production sources, variant resources and tests. Gradle variants produce normal/bypass debug and release APKs.
+This package contains device-executed tests for the Android phone application's protected unlock-key behavior. The current test class, UnlockKeyKeystoreTest.kt, validates key-management behavior that depends on Android Keystore and cannot be fully proven by a plain JVM test.
 
-## How it fits into Tether
+## File guide
 
-This directory is a responsibility boundary within Tether. Read its files as a cooperating unit: the parent project supplies build/runtime configuration, neighboring directories provide collaborators, and shared contracts define cross-process or cross-platform expectations. The code is described by responsibility and integration rather than by individual source lines.
+- **UnlockKeyKeystoreTest.kt** — exercises the unlock-key keystore contract on an Android runtime. It protects the expected behavior around key creation/access and the platform-backed storage used by Tether's unlock flow. Keep assertions aligned with the current key alias and security policy rather than assuming emulator hardware provides the same protection as a supported physical device.
 
-## File-by-file guide
+## Security considerations
 
-### `UnlockKeyKeystoreTest.kt`
+Do not use production keys or a real paired host in this test. Test data must be disposable. A test environment without usable StrongBox must not cause production code to silently downgrade if StrongBox is a release requirement. Distinguish unsupported hardware from a genuine implementation failure and make skips visible in CI.
 
-Automated test coverage for unlock key keystore. It arranges controlled inputs, exercises the relevant contract and checks expected outcomes; it depends on the test framework and implementation under test, and protects this subsystem against regressions.
+## Validation
 
-## Dependencies, requirements and impact
-
-- **Needs:** the parent project's build configuration, shared contracts, relevant platform APIs and runtime settings. A source file is not independently deployable unless its project definition says so.
-- **Used by:** the parent application/service and adjacent subsystems; protocol or serialized-contract changes may require coordinated Android, Windows and Linux updates.
-- **Affects:** source changes alter runtime behavior; configuration changes alter builds, permissions or deployment; resource changes affect presentation/packaging; tests affect regression coverage. Security-sensitive paths must fail closed without silently removing recovery or ordinary authentication fallbacks.
-- **Validation:** run the narrow project build/tests first, then relevant cross-platform CI and security checks. For identity, pairing, PAM, Credential Provider, installer or updater changes, exercise success and failure/recovery paths.
-
-## Maintenance
-
-This is a responsibility-level guide, not line-by-line commentary. Update it when files, ownership or integration contracts change. Never add secrets, credentials or machine-specific private paths.
+Run the instrumentation test on a device/emulator with the required Android API level. Where hardware-backed guarantees are claimed, use a device that actually provides the relevant hardware and verify the key security level. Clean up test keys and state after execution.
