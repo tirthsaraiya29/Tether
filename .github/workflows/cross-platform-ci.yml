@@ -86,7 +86,7 @@ jobs:
         id: route
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.TETHER_RUNNER_STATUS_TOKEN || github.token }}
           REPOSITORY: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
@@ -115,7 +115,10 @@ jobs:
             exit 0
           fi
 
-          response="$(gh api "repos/$REPOSITORY/actions/runners?per_page=100")"
+          if ! response="$(gh api "repos/$REPOSITORY/actions/runners?per_page=100" 2>/dev/null)"; then
+  echo "::warning::Runner inventory API is unavailable. Falling back to GitHub-hosted Windows. Add TETHER_RUNNER_STATUS_TOKEN with repository Administration: Read permission to enable ASUS selection."
+  exit 0
+fi
           if jq -e '
             [.runners[]?
               | select(.name == "tether-asus-windows")
