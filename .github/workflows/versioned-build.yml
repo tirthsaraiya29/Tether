@@ -202,6 +202,7 @@ jobs:
 
   windows-runner-route:
     name: Select an available Windows release runner
+    timeout-minutes: 5
     needs: [version-check, cross-platform-gate]
     if: needs.version-check.outputs.should_build == 'true'
     runs-on: ubuntu-latest
@@ -242,6 +243,7 @@ jobs:
 
   build-and-package:
     name: Build Windows and Android binaries into one release artifact
+    timeout-minutes: 120
     needs: [version-check, cross-platform-gate, windows-runner-route]
     if: needs.version-check.outputs.should_build == 'true'
     runs-on: ${{ fromJSON(needs.windows-runner-route.outputs.windows_runner) }}
