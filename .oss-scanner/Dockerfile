@@ -51,24 +51,42 @@ RUN set -eux; \
 WORKDIR /src
 COPY . /src
 
-# Linux native/PAM build and unit tests.
+# Compile native/PAM code while the image is still privileged. These checks
+# exercise the PAM build itself, not a simulated desktop login session.
 RUN make -C services/pam-tether clean \
     && make -C services/pam-tether test \
     && make -C services/pam-tether pam_tether.so
 
-# Restore once, then compile and run the Linux daemon/CLI regression suite.
+# Compile daemon and CLI before switching to an unprivileged test identity.
 RUN dotnet restore tests/Tether.LinuxTests/Tether.LinuxTests.csproj \
     && dotnet build services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj \
         --configuration Release --no-restore \
     && dotnet build tools/tetherctl/Tether.Cli.csproj --configuration Release \
-    && dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj \
-        --configuration Release --no-restore \
+    && chmod +x /src/apps/android-companion/gradlew
+
+# The daemon deliberately refuses to launch desktop tools as root when there is
+# no real logind graphical session. Docker build containers are headless and
+# have no logind seat, so running integration-style unit tests as root tests
+# the production safety refusal instead of the behavior under test. Run the
+# suite as an ordinary user; production root/session enforcement remains intact.
+RUN useradd --create-home --uid 10001 --shell /bin/bash tether-ci \
+    && chown -R tether-ci:tether-ci /src \
+    && chmod -R a+rX "${ANDROID_HOME}"
+
+USER tether-ci
+ENV HOME=/home/tether-ci \
+    DOTNET_CLI_HOME=/home/tether-ci/.dotnet \
+    GRADLE_USER_HOME=/home/tether-ci/.gradle \
+    ANDROID_USER_HOME=/home/tether-ci/.android
+
+# Run the full Linux regression suite without requiring a graphical login.
+RUN dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj \
+        --configuration Release --no-restore --no-build \
         --logger "console;verbosity=minimal"
 
 # Build both distribution flavors and run their JVM unit tests. Debug variants
 # deliberately do not require release-signing credentials.
 RUN cd /src/apps/android-companion \
-    && chmod +x ./gradlew \
     && ./gradlew --no-daemon \
         :app:assembleNormalDebug \
         :app:assembleBypassDebug \
