@@ -7,6 +7,30 @@ on:
   push:
     branches:
       - main
+    paths:
+      - ".version"
+      - "apps/android-companion/app/**"
+      - "apps/android-companion/gradle/**"
+      - "apps/android-companion/*.gradle*"
+      - "apps/android-companion/gradle.properties"
+      - "apps/android-companion/gradlew*"
+      - "services/communication-service/**"
+      - "services/event-bus/**"
+      - "services/trust-engine/**"
+      - "services/recovery-engine/**"
+      - "services/enforcement-engine/**"
+      - "services/panic-engine/**"
+      - "shared/**"
+      - "installer/**"
+      - "tests/**"
+      - "tools/tetherctl/**"
+      - "TetherCredentialProvider/**"
+      - "apps/desktop-ui/**"
+      - "Tether.slnx"
+      - "Directory.Build.*"
+      - "global.json"
+      - ".github/workflows/versioned-build.yml"
+      - ".github/workflows/cross-platform-ci.yml"
   workflow_dispatch:
 
 permissions:
@@ -16,7 +40,7 @@ permissions:
 
 concurrency:
   group: version-gated-release-${{ github.ref }}
-  cancel-in-progress: false
+  # Keep the newest relevant main-branch build; stale queued/running runs are superseded.\n  cancel-in-progress: true
 
 jobs:
   version-check:
