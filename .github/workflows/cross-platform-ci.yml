@@ -141,6 +141,7 @@ jobs:
       linux: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.linux == 'true' }}
       windows: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.windows == 'true' }}
       android: ${{ github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == 'v2.0.0') || steps.filter.outputs.android == 'true' }}
+      release_version: ${{ steps.filter.outputs.release_version == 'true' }}
     steps:
       - name: Fetch push history for path comparison
         if: github.event_name == 'push'
@@ -194,11 +195,13 @@ jobs:
               - 'apps/android-companion/gradle.properties'
               - 'apps/android-companion/gradlew*'
               - '.github/workflows/**'
+            release_version:
+              - '.version'
 
   linux-daemon:
     name: Linux daemon build and tests
     needs: detect-changes
-    if: needs.detect-changes.outputs.linux == 'true'
+    if: needs.detect-changes.outputs.linux == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -272,9 +275,10 @@ jobs:
       - name: Run Linux tests
         run: dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj --configuration Release --no-restore --logger "trx;LogFileName=linux-tests.trx"
 
-      - name: Publish self-contained Linux release binaries (glibc x64 and arm64)
+      - name: Publish self-contained Linux x64 release binaries
+        if: github.event_name != 'workflow_call'
         run: |
-          for RID in linux-x64 linux-arm64; do
+          for RID in linux-x64; do
             dotnet publish services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/daemon" --nologo -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
             dotnet publish tools/tetherctl/Tether.Cli.csproj --configuration Release --runtime "$RID" --self-contained true --output "$RUNNER_TEMP/tether-$RID/cli" --nologo
             test -x "$RUNNER_TEMP/tether-$RID/daemon/Tether.LinuxDaemon"
@@ -282,6 +286,7 @@ jobs:
           done
 
       - name: Package self-contained Linux x64 release bundle
+        if: github.event_name != 'workflow_call'
         run: |
           BUNDLE="$RUNNER_TEMP/tether-linux-x64"
           mkdir -p "$BUNDLE/selinux"
@@ -299,7 +304,7 @@ jobs:
           sha256sum "$RUNNER_TEMP/tether-linux-x64.tar.gz" > "$RUNNER_TEMP/tether-linux-x64.tar.gz.sha256"
 
       - name: Upload Linux x64 release bundle
-        if: inputs.suppress_artifacts != true && steps.signer.outputs.pin != ''
+        if: github.event_name != 'workflow_call' && inputs.suppress_artifacts != true && steps.signer.outputs.pin != ''
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: tether-linux-x64-release
@@ -320,7 +325,7 @@ jobs:
   linux-arm64-release:
     name: Linux ARM64 self-contained release bundle
     needs: detect-changes
-    if: needs.detect-changes.outputs.linux == 'true'
+    if: needs.detect-changes.outputs.linux == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout
@@ -409,7 +414,7 @@ jobs:
   windows:
     name: Windows service, desktop, Credential Provider, and tests
     needs: [detect-changes, runner-route]
-    if: needs.detect-changes.outputs.windows == 'true'
+    if: needs.detect-changes.outputs.windows == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
     runs-on: ${{ fromJSON(needs.runner-route.outputs.windows_runner) }}
     steps:
       - name: Checkout
@@ -471,7 +476,8 @@ jobs:
           $serviceProject = "services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj"
           $helperProject = "services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj"
 
-          foreach ($architecture in @("x64", "arm64")) {
+          $architectures = if ($env:GITHUB_EVENT_NAME -eq "workflow_call") { @("arm64") } else { @("x64", "arm64") }
+          foreach ($architecture in $architectures) {
             $rid = "win-$architecture"
             foreach ($configuration in @("Debug", "Release")) {
               $desktopOut = Join-Path $env:RUNNER_TEMP "ci-$architecture-$configuration-desktop"
@@ -517,7 +523,7 @@ jobs:
   android:
     name: Android companion build and unit tests
     needs: detect-changes
-    if: needs.detect-changes.outputs.android == 'true'
+    if: needs.detect-changes.outputs.android == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -548,6 +554,7 @@ jobs:
         uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4.0.0
 
       - name: Create ephemeral Android CI release signing identity
+        if: github.event_name != 'workflow_call'
         shell: bash
         run: |
           set -euo pipefail
@@ -575,9 +582,14 @@ jobs:
         working-directory: apps/android-companion
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_call" ]]; then
+            ./gradlew --no-daemon :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+          else
+            ./gradlew --no-daemon :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+          fi
 
       - name: Verify flavor package IDs and shortcut targets
+        if: github.event_name != 'workflow_call'
         working-directory: apps/android-companion
         shell: bash
         run: |
