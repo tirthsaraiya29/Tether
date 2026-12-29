@@ -61,6 +61,15 @@ jobs:
             exit 1
           fi
 
+          # A manual dispatch is an explicit request to execute the complete
+          # release pipeline. Keep version-format and main-branch validation,
+          # but do not let the automatic version gate skip any build jobs.
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "Manual dispatch: forcing the complete release bundle pipeline for $VERSION."
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           select_prior_run() {
             local runs_json="$1"
             local current_run_number="$2"
