@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using Makaretu.Dns;
 using Tether.Shared.Logging;
 
@@ -6,7 +7,7 @@ namespace Tether.CommunicationService.Discovery;
 
 public sealed class MdnsAdvertiser : IDisposable
 {
-    public const string ServiceBaseName = "tether";
+    public const string ServiceBaseName = "_tether._tcp";
     public const string InstanceName = "TetherWindows";
 
     private readonly ITetherLogger _logger;
@@ -22,19 +23,24 @@ public sealed class MdnsAdvertiser : IDisposable
             Stop();
 
             _discovery = new ServiceDiscovery();
-            _profile = new ServiceProfile(InstanceName, ServiceBaseName, (ushort)port);
-            _profile.AddProperty("v", "2.0");
+            string shortId = string.IsNullOrWhiteSpace(id)
+                ? "host"
+                : new string(id.Where(char.IsLetterOrDigit).Take(8).ToArray());
+            string instanceName = $"{InstanceName}-{shortId}";
+            _profile = new ServiceProfile(instanceName, ServiceBaseName, (ushort)port);
+            _profile.AddProperty("v", "3.0");
             _profile.AddProperty("id", id);
             _profile.AddProperty("name", name);
             _profile.AddProperty("caps", caps);
             _profile.AddProperty("pqc", pqc ? "true" : "false");
+            _profile.AddProperty("os", "windows");
             if (ftPort.HasValue)
             {
                 _profile.AddProperty("ft_port", ftPort.Value.ToString());
             }
 
             _discovery.Advertise(_profile);
-            _logger.Info($"mDNS advertised: {InstanceName}._tether._tcp.local on port {port} (id={id}, pqc={pqc}, ft_port={ftPort}).");
+            _logger.Info($"mDNS advertised: {instanceName}.{ServiceBaseName}.local on port {port} (id={id}, os=windows, pqc={pqc}, ft_port={ftPort}).");
         }
         catch (Exception ex)
         {

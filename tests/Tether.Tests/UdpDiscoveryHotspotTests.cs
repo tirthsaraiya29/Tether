@@ -309,4 +309,50 @@ public class UdpDiscoveryHotspotTests
         Assert.Contains("localport=37123", ruleArgs);
         Assert.Contains("action=allow", ruleArgs);
     }
+
+    [Fact]
+    public void MdnsAdvertiser_UsesUnderscoreTcpServiceType()
+    {
+        Assert.Equal("_tether._tcp", MdnsAdvertiser.ServiceBaseName);
+        var profile = new Makaretu.Dns.ServiceProfile("TetherWindows-12345678", MdnsAdvertiser.ServiceBaseName, (ushort)NetworkConstants.ControlPort);
+        Assert.Equal("_tether._tcp.local", profile.QualifiedServiceName.ToString());
+    }
+
+    [Theory]
+    [InlineData("::ffff:192.168.1.50", true)]
+    [InlineData("::ffff:10.0.0.5", true)]
+    [InlineData("fe80::1", true)]
+    [InlineData("fd12:3456:789a::1", true)]
+    [InlineData("::ffff:127.0.0.1", false)]
+    [InlineData("::ffff:100.64.0.1", false)]
+    [InlineData("::ffff:8.8.8.8", false)]
+    [InlineData("::1", false)]
+    [InlineData("2001:db8::1", false)]
+    public void IsPrivateOrLinkLocalAddress_EnforcesDualModeBoundaries(string ipStr, bool expected)
+    {
+        var ip = IPAddress.Parse(ipStr);
+        Assert.Equal(expected, UdpDiscovery.IsPrivateOrLinkLocalAddress(ip));
+    }
+
+    [Fact]
+    public void ValidateInboundProbe_AcceptsIpv4MappedPrivateAndRejectsPublic()
+    {
+        using var discovery = CreateDiscoveryInstance();
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "TETHER_DISCOVERY_PROBE",
+            deviceId = "android-dualmode-123",
+            tcpPort = NetworkConstants.ControlPort
+        });
+
+        var mappedPrivate = new IPEndPoint(IPAddress.Parse("192.168.1.50").MapToIPv6(), NetworkConstants.DiscoveryPort);
+        Assert.True(discovery.ValidateInboundProbe(payload, mappedPrivate, out string? devId));
+        Assert.Equal("android-dualmode-123", devId);
+
+        var mappedCgnat = new IPEndPoint(IPAddress.Parse("100.64.0.10").MapToIPv6(), NetworkConstants.DiscoveryPort);
+        Assert.False(discovery.ValidateInboundProbe(payload, mappedCgnat, out _));
+
+        var mappedWan = new IPEndPoint(IPAddress.Parse("8.8.8.8").MapToIPv6(), NetworkConstants.DiscoveryPort);
+        Assert.False(discovery.ValidateInboundProbe(payload, mappedWan, out _));
+    }
 }

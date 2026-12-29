@@ -8,7 +8,7 @@ namespace Tether.LinuxDaemon.Discovery;
 
 public sealed class LinuxMdnsAdvertiser : IDisposable
 {
-    public const string ServiceBaseName = "tether";
+    public const string ServiceBaseName = "_tether._tcp";
     public const string InstanceName = "TetherLinux";
 
     private readonly ITetherLogger _logger;
@@ -41,7 +41,7 @@ public sealed class LinuxMdnsAdvertiser : IDisposable
             }
 
             _discovery.Advertise(_profile);
-            _logger.Info($"Linux mDNS advertised: {instanceName}._{ServiceBaseName}._tcp.local on port {port} (id={id}, os=linux).");
+            _logger.Info($"Linux mDNS advertised: {instanceName}.{ServiceBaseName}.local on port {port} (id={id}, os=linux).");
         }
         catch (Exception ex)
         {

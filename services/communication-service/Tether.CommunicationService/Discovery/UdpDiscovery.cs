@@ -39,6 +39,8 @@ public sealed class UdpDiscovery : IDisposable
     private UdpClient? _udpClient;
     private CancellationTokenSource? _cts;
     private Task? _workerTask;
+    private readonly List<Task> _sendTasks = new();
+    private readonly object _sendTasksLock = new();
     private readonly NetworkAddressChangedEventHandler _addressChangedHandler;
     private readonly NetworkAvailabilityChangedEventHandler _availabilityChangedHandler;
     private Action? _triggerBurst;
@@ -75,6 +77,22 @@ public sealed class UdpDiscovery : IDisposable
         if (b[0] == 169 && b[1] == 254) return true;
 
         // Reject 100.64.0.0/10 (CGNAT), 127.0.0.0/8 (loopback), 224+/multicast, 0.0.0.0, 255.255.255.255
+        return false;
+    }
+
+    public static bool IsPrivateOrLinkLocalAddress(IPAddress addr)
+    {
+        if (addr.IsIPv4MappedToIPv6) addr = addr.MapToIPv4();
+        if (addr.AddressFamily == AddressFamily.InterNetwork) return IsPrivateIpv4(addr);
+        if (addr.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (IPAddress.IsLoopback(addr)) return false;
+            byte[] b = addr.GetAddressBytes();
+            // fe80::/10 link-local
+            if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true;
+            // fc00::/7 unique local
+            if ((b[0] & 0xfe) == 0xfc) return true;
+        }
         return false;
     }
 
@@ -134,8 +152,15 @@ public sealed class UdpDiscovery : IDisposable
         catch { }
         _triggerBurst = null;
         try { _cts?.Cancel(); } catch { }
-        try { _udpClient?.Close(); } catch { }
         try { _workerTask?.Wait(TimeSpan.FromSeconds(2)); } catch { }
+        Task[] pendingSends;
+        lock (_sendTasksLock)
+        {
+            pendingSends = _sendTasks.ToArray();
+            _sendTasks.Clear();
+        }
+        try { Task.WhenAll(pendingSends).Wait(TimeSpan.FromSeconds(2)); } catch { }
+        try { _udpClient?.Close(); } catch { }
         try { _cts?.Dispose(); } catch { }
         _cts = null;
         _udpClient = null;
@@ -241,7 +266,8 @@ public sealed class UdpDiscovery : IDisposable
         }
 
         var remoteIp = remoteEndPoint.Address;
-        if (!IsPrivateIpv4(remoteIp))
+        if (remoteIp.IsIPv4MappedToIPv6) remoteIp = remoteIp.MapToIPv4();
+        if (!IsPrivateOrLinkLocalAddress(remoteIp))
         {
             return false;
         }
@@ -296,6 +322,15 @@ public sealed class UdpDiscovery : IDisposable
         }
     }
 
+    private void TrackSendTask(Task task)
+    {
+        lock (_sendTasksLock)
+        {
+            _sendTasks.RemoveAll(t => t.IsCompleted);
+            _sendTasks.Add(task);
+        }
+    }
+
     private async Task RunDiscoveryLoopAsync(CancellationToken ct)
     {
         // A transient bind failure must not permanently disable discovery while the
@@ -307,12 +342,26 @@ public sealed class UdpDiscovery : IDisposable
             UdpClient? client = null;
             try
             {
-                client = new UdpClient();
-                client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                client.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
-                client.EnableBroadcast = true;
-                _udpClient = client;
-                _logger.Info($"UDP discovery socket successfully bound to 0.0.0.0:{UdpPort}.");
+                try
+                {
+                    client = new UdpClient(AddressFamily.InterNetworkV6);
+                    client.Client.DualMode = true;
+                    client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                    client.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, UdpPort));
+                    client.EnableBroadcast = true;
+                    _udpClient = client;
+                    _logger.Info($"UDP discovery socket successfully bound to DualMode [::]:{UdpPort}.");
+                }
+                catch
+                {
+                    client?.Dispose();
+                    client = new UdpClient(AddressFamily.InterNetwork);
+                    client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                    client.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
+                    client.EnableBroadcast = true;
+                    _udpClient = client;
+                    _logger.Info($"UDP discovery socket successfully bound to 0.0.0.0:{UdpPort}.");
+                }
                 break;
             }
             catch (Exception ex)
@@ -343,7 +392,12 @@ public sealed class UdpDiscovery : IDisposable
             type = "TETHER_DISCOVERY_RESPONSE",
             deviceId = _identity.DeviceId,
             deviceName = _identity.DeviceName,
-            tcpPort = TcpPort
+            tcpPort = TcpPort,
+            ft_port = NetworkConstants.FileTransferPort,
+            pqc = true,
+            os = "windows",
+            capabilities = Worker.AdvertisedCaps,
+            capabilityVersion = Tether.Shared.Security.TetherCapabilities.ModelVersion
         });
 
         async Task SendDiscoveryToTargetsAsync()
@@ -356,31 +410,37 @@ public sealed class UdpDiscovery : IDisposable
                 {
                     await _udpClient.SendAsync(responsePayload, responsePayload.Length, target);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    _logger.Debug($"UDP Discovery send to {target} failed: {ex.Message}");
+                }
             }
         }
 
         _triggerBurst = () =>
         {
-            _ = Task.Run(async () =>
+            TrackSendTask(Task.Run(async () =>
             {
                 for (int i = 0; i < 3 && !ct.IsCancellationRequested; i++)
                 {
                     await SendDiscoveryToTargetsAsync();
                     try { await Task.Delay(500, ct); } catch { break; }
                 }
-            }, ct);
+            }, ct));
         };
 
         // Start background periodic broadcast loop across subnet broadcasts and default gateways
-        _ = Task.Run(async () =>
+        TrackSendTask(Task.Run(async () =>
         {
             while (!ct.IsCancellationRequested)
             {
                 await SendDiscoveryToTargetsAsync();
                 try { await Task.Delay(2500, ct); } catch { break; }
             }
-        }, ct);
+        }, ct));
+
+        // Immediate burst on startup to announce to local network
+        _triggerBurst();
 
         // Inbound UDP packet listener loop
         while (!ct.IsCancellationRequested)
