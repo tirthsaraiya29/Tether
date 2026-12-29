@@ -623,8 +623,31 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4.0.0
 
-      - name: Create ephemeral Android CI release signing identity
-        if: github.event_name != 'workflow_call'
+      # The persistent ASUS runner is Windows-only. Keep all commands native to
+      # PowerShell there; Git Bash is not guaranteed on a service-runner PATH.
+      - name: Create ephemeral Android CI release signing identity on Windows
+        if: runner.os == 'Windows' && github.event_name != 'workflow_call'
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $storeFile = Join-Path $env:RUNNER_TEMP 'tether-ci-release.jks'
+          $randomBytes = New-Object byte[] 24
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+          try { $rng.GetBytes($randomBytes) } finally { $rng.Dispose() }
+          $storePassword = ([BitConverter]::ToString($randomBytes)).Replace('-', '').ToLowerInvariant()
+          $keyAlias = 'tether-ci-release'
+          $keytool = Join-Path $env:JAVA_HOME 'bin/keytool.exe'
+          & $keytool -genkeypair -noprompt -keystore $storeFile -storetype JKS -storepass $storePassword -keypass $storePassword -alias $keyAlias -keyalg RSA -keysize 3072 -validity 2 -dname 'CN=Tether CI, OU=CI, O=Tether, L=CI, ST=CI, C=US'
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $storeFile)) { throw 'Could not create the ephemeral Android CI signing identity.' }
+          @(
+            "TETHER_RELEASE_STORE_FILE=$storeFile"
+            "TETHER_RELEASE_STORE_PASSWORD=$storePassword"
+            "TETHER_RELEASE_KEY_ALIAS=$keyAlias"
+            "TETHER_RELEASE_KEY_PASSWORD=$storePassword"
+          ) | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      - name: Create ephemeral Android CI release signing identity on Linux
+        if: runner.os != 'Windows' && github.event_name != 'workflow_call'
         shell: bash
         run: |
           set -euo pipefail
@@ -648,9 +671,31 @@ jobs:
             echo "TETHER_RELEASE_KEY_PASSWORD=$STORE_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Build and test Android companion
+      # The wrapper already pins Gradle 9.9.4. Avoid setup-gradle's cache
+      # cleanup Gradle 8.11 on Java 25 and Git-for-Windows gzip assumptions.
+      - name: Set up Gradle caching on Linux
+        if: runner.os != 'Windows'
+        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4.0.0
+
+      - name: Build and test Android companion on Windows
+        if: runner.os == 'Windows'
         working-directory: apps/android-companion
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_call') {
+            & .\gradlew.bat --no-daemon :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+          } else {
+            & .\gradlew.bat --no-daemon :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Android Gradle build failed with exit code $LASTEXITCODE." }
+
+      - name: Build and test Android companion on Linux
+        if: runner.os != 'Windows'
+        working-directory: apps/android-companion
+        shell: bash
+        run: |
+          set -euo pipefail
           chmod +x ./gradlew
           if [[ "$GITHUB_EVENT_NAME" == "workflow_call" ]]; then
             ./gradlew --no-daemon :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
@@ -658,8 +703,44 @@ jobs:
             ./gradlew --no-daemon :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
           fi
 
-      - name: Verify flavor package IDs and shortcut targets
-        if: github.event_name != 'workflow_call'
+      - name: Verify flavor package IDs and shortcut targets on Windows
+        if: runner.os == 'Windows' && github.event_name != 'workflow_call'
+        working-directory: apps/android-companion
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $aapt = Get-ChildItem -Path (Join-Path $env:ANDROID_HOME 'build-tools') -Filter 'aapt.exe' -Recurse | Sort-Object { [version]$_.Directory.Name } | Select-Object -Last 1
+          if ($null -eq $aapt) { throw 'Android build-tools aapt.exe was not found.' }
+
+          $normalApk = 'app/build/outputs/apk/normal/release/app-normal-release.apk'
+          $bypassApk = 'app/build/outputs/apk/bypass/release/app-bypass-release.apk'
+          foreach ($apk in @($normalApk, $bypassApk)) {
+            if (!(Test-Path $apk)) { throw "Expected release APK is missing: $apk" }
+          }
+
+          $normalBadging = (& $aapt.FullName dump badging $normalApk) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or !$normalBadging.Contains("package: name='com.tether.phone'")) { throw 'Normal release APK has an unexpected package ID.' }
+          $bypassBadging = (& $aapt.FullName dump badging $bypassApk) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or !$bypassBadging.Contains("package: name='com.tether.phone.bypass'")) { throw 'Bypass release APK has an unexpected package ID.' }
+
+          $normalResources = (& $aapt.FullName dump resources $normalApk) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or !$normalResources.Contains(':xml/shortcuts')) { throw 'Normal APK is missing its compiled shortcuts resource.' }
+          $bypassResources = (& $aapt.FullName dump resources $bypassApk) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or !$bypassResources.Contains(':xml/shortcuts')) { throw 'Bypass APK is missing its compiled shortcuts resource.' }
+
+          $normalShortcuts = Get-Content 'app/src/main/res/xml/shortcuts.xml' -Raw
+          $bypassShortcuts = Get-Content 'app/src/bypass/res/xml/shortcuts.xml' -Raw
+          foreach ($expected in @('android:targetPackage="com.tether.phone"', 'android:targetClass="com.tether.phone.MainActivity"')) {
+            if (!$normalShortcuts.Contains($expected)) { throw "Normal shortcuts are missing $expected" }
+          }
+          if ($normalShortcuts.Contains('android:targetPackage="com.tether.phone.bypass"')) { throw 'Normal shortcuts target the bypass package.' }
+          foreach ($expected in @('android:targetPackage="com.tether.phone.bypass"', 'android:targetClass="com.tether.phone.MainActivity"')) {
+            if (!$bypassShortcuts.Contains($expected)) { throw "Bypass shortcuts are missing $expected" }
+          }
+          if ($bypassShortcuts.Contains('android:targetPackage="com.tether.phone"')) { throw 'Bypass shortcuts target the normal package.' }
+
+      - name: Verify flavor package IDs and shortcut targets on Linux
+        if: runner.os != 'Windows' && github.event_name != 'workflow_call'
         working-directory: apps/android-companion
         shell: bash
         run: |
@@ -674,10 +755,6 @@ jobs:
           BYPASS_APK="app/build/outputs/apk/bypass/release/app-bypass-release.apk"
           "$AAPT" dump badging "$NORMAL_APK" | grep -F "package: name='com.tether.phone'"
           "$AAPT" dump badging "$BYPASS_APK" | grep -F "package: name='com.tether.phone.bypass'"
-
-          # Confirm the shortcut resource is present in each APK's compiled
-          # resource table. Do not address it as a raw ZIP asset: AGP/AAPT can
-          # package compiled XML resources under generated asset paths.
           "$AAPT" dump resources "$NORMAL_APK" | grep -F ':xml/shortcuts'
           "$AAPT" dump resources "$BYPASS_APK" | grep -F ':xml/shortcuts'
 
@@ -685,14 +762,12 @@ jobs:
           BYPASS_SHORTCUT_SOURCE="app/src/bypass/res/xml/shortcuts.xml"
           test -s "$NORMAL_SHORTCUT_SOURCE"
           test -s "$BYPASS_SHORTCUT_SOURCE"
-
           grep -F 'android:targetPackage="com.tether.phone"' "$NORMAL_SHORTCUT_SOURCE"
           grep -F 'android:targetClass="com.tether.phone.MainActivity"' "$NORMAL_SHORTCUT_SOURCE"
           if grep -F 'android:targetPackage="com.tether.phone.bypass"' "$NORMAL_SHORTCUT_SOURCE"; then
             echo "::error::Normal flavor shortcuts target the bypass package."
             exit 1
           fi
-
           grep -F 'android:targetPackage="com.tether.phone.bypass"' "$BYPASS_SHORTCUT_SOURCE"
           grep -F 'android:targetClass="com.tether.phone.MainActivity"' "$BYPASS_SHORTCUT_SOURCE"
           if grep -F 'android:targetPackage="com.tether.phone"' "$BYPASS_SHORTCUT_SOURCE"; then
