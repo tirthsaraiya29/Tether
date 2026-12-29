@@ -106,7 +106,7 @@ jobs:
             echo "Reusable workflow call is not from main; keeping hosted Windows."
             exit 0
           fi
-          if [[ "$EVENT_NAME" != "push" && "$EVENT_NAME" != "workflow_call" ]]; then
+          if [[ "$EVENT_NAME" != "push" && "$EVENT_NAME" != "workflow_call" && "$EVENT_NAME" != "workflow_dispatch" ]]; then
             echo "Event '$EVENT_NAME' is not approved for the persistent ASUS runner."
             exit 0
           fi
@@ -411,6 +411,7 @@ jobs:
 
   windows:
     name: Windows service, desktop, Credential Provider, and tests
+    timeout-minutes: 90
     needs: [detect-changes, runner-route]
     if: needs.detect-changes.outputs.windows == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
     runs-on: ${{ fromJSON(needs.runner-route.outputs.windows_runner) }}
@@ -520,6 +521,7 @@ jobs:
 
   android:
     name: Android companion build and unit tests
+    timeout-minutes: 60
     needs: detect-changes
     if: needs.detect-changes.outputs.android == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
     runs-on: ubuntu-24.04
