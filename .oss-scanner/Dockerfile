@@ -61,6 +61,8 @@ RUN make -C services/pam-tether clean \
 RUN dotnet restore tests/Tether.LinuxTests/Tether.LinuxTests.csproj \
     && dotnet build services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj \
         --configuration Release --no-restore \
+    && dotnet build tests/Tether.LinuxTests/Tether.LinuxTests.csproj \
+        --configuration Release --no-restore \
     && dotnet build tools/tetherctl/Tether.Cli.csproj --configuration Release \
     && chmod +x /src/apps/android-companion/gradlew
 

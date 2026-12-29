@@ -432,7 +432,7 @@ jobs:
       - name: Derive trusted Android release signer fingerprint
         id: signer
         if: github.event_name != 'pull_request'
-        shell: pwsh
+        shell: powershell
         env:
           TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
           TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
@@ -447,7 +447,7 @@ jobs:
           [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:TETHER_RELEASE_KEYSTORE_BASE64))
           & (Join-Path $env:JAVA_HOME "bin/keytool.exe") -exportcert -keystore $keyPath -storetype PKCS12 -storepass $env:TETHER_RELEASE_STORE_PASSWORD -alias $env:TETHER_RELEASE_KEY_ALIAS -file $certPath
           if ($LASTEXITCODE -ne 0 -or !(Test-Path $certPath)) { throw "Could not export the trusted Android release certificate." }
-          $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($certPath)))
+          $pin = (Get-FileHash -LiteralPath $certPath -Algorithm SHA256).Hash
           if ($pin.Length -ne 64) { throw "Invalid Android release certificate fingerprint." }
           "pin=$pin" | Add-Content -Path $env:GITHUB_OUTPUT -Encoding utf8
           "TETHER_ANDROID_SIGNING_CERT_SHA256=$pin" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
@@ -463,7 +463,7 @@ jobs:
         uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2.0.0
 
       - name: Restore and test Windows managed projects
-        shell: pwsh
+        shell: powershell
         run: |
           dotnet restore tests/Tether.Tests/Tether.Tests.csproj
           dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release --no-restore -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
@@ -471,7 +471,7 @@ jobs:
           dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release --no-restore --logger "trx;LogFileName=windows-tests.trx"
 
       - name: Validate Windows x64 and ARM64 Debug and Release executables
-        shell: pwsh
+        shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
           $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
@@ -505,7 +505,7 @@ jobs:
           }
 
       - name: Build Windows Credential Provider and native regression harness
-        shell: pwsh
+        shell: powershell
         run: |
           msbuild TetherCredentialProvider/TetherCredentialProvider.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
           msbuild tests/Tether.NativeTests/Tether.NativeTests.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
