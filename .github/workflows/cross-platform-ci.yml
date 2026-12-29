@@ -116,9 +116,9 @@ jobs:
           fi
 
           if ! response="$(gh api "repos/$REPOSITORY/actions/runners?per_page=100" 2>/dev/null)"; then
-  echo "::warning::Runner inventory API is unavailable. Falling back to GitHub-hosted Windows. Add TETHER_RUNNER_STATUS_TOKEN with repository Administration: Read permission to enable ASUS selection."
-  exit 0
-fi
+            echo "::warning::Runner inventory API is unavailable. Falling back to GitHub-hosted Windows. Add TETHER_RUNNER_STATUS_TOKEN with repository Administration: Read permission to enable ASUS selection."
+            exit 0
+          fi
           if jq -e '
             [.runners[]?
               | select(.name == "tether-asus-windows")
