@@ -69,12 +69,13 @@ if ($installedVersion.Count -lt 1) {
   throw "Installed Inno Setup version does not match latest release $innoVersion. Registry reports: $reported"
 }
 
-# Confirm ISCC starts. FileVersionInfo is informational because it may be 0.0.0.0.
-$compilerHelp = (& $iscc "/?" 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $compilerHelp -notmatch "Inno Setup 7") {
-  throw "The installed Inno Setup $innoVersion compiler did not pass its command-line startup check."
+# Verify the compiler executable is present. Do not invoke ISCC with /?:
+# Inno Setup reports usage on stderr and PowerShell treats native stderr as a
+# terminating error under ErrorActionPreference=Stop, even when ISCC is healthy.
+if (!(Test-Path -LiteralPath $iscc -PathType Leaf)) {
+  throw "The installed Inno Setup compiler executable is missing: $iscc"
 }
-$fileVersion = (Get-Item $iscc).VersionInfo.ProductVersion
+$fileVersion = (Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion
 if ($fileVersion -and $fileVersion -ne "0.0.0.0" -and
     $fileVersion -notmatch "^$([regex]::Escape($innoVersion))(?:\.|$)") {
   throw "ISCC.exe file metadata reports unexpected version '$fileVersion' (expected $innoVersion)."

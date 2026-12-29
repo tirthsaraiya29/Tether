@@ -285,7 +285,7 @@ jobs:
       # The repository's .version file is the single source of truth.
       - name: Synchronize installer and Android versions from .version
         id: release-version
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
           $ErrorActionPreference = "Stop"
           $version = (Get-Content -Raw ".version").Trim()
@@ -346,7 +346,7 @@ jobs:
         uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4.0.0
 
       - name: Restore Android release signing key
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         env:
           TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
           TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
@@ -366,7 +366,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TETHER_RELEASE_STORE_FILE=$keyPath" -Encoding utf8
 
       - name: Build Android debug and signed release variants
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         working-directory: apps/android-companion
         env:
           TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
@@ -476,11 +476,11 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TETHER_ANDROID_SIGNING_CERT_SHA256=$expectedDigest" -Encoding utf8
 
       - name: Install and verify latest stable Inno Setup compiler
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: ./installer/windows/install-latest-inno-setup.ps1
 
       - name: Build Windows x64 Debug and Release installers from Tether.iss
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
           $ErrorActionPreference = "Stop"
           $version = $env:TETHER_VERSION
@@ -560,7 +560,7 @@ jobs:
           }
 
       - name: Assemble one versioned package directory
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         working-directory: apps/android-companion
         run: |
           $ErrorActionPreference = "Stop"

@@ -432,7 +432,7 @@ jobs:
       - name: Derive trusted Android release signer fingerprint
         id: signer
         if: github.event_name != 'pull_request'
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         env:
           TETHER_RELEASE_KEYSTORE_BASE64: ${{ secrets.TETHER_RELEASE_KEYSTORE_BASE64 }}
           TETHER_RELEASE_STORE_PASSWORD: ${{ secrets.TETHER_RELEASE_STORE_PASSWORD }}
@@ -463,7 +463,7 @@ jobs:
         uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2.0.0
 
       - name: Restore and test Windows managed projects
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
           dotnet restore tests/Tether.Tests/Tether.Tests.csproj
           dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release --no-restore -p:TetherAndroidSigningCertSha256="${{ steps.signer.outputs.pin }}"
@@ -471,7 +471,7 @@ jobs:
           dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release --no-restore --logger "trx;LogFileName=windows-tests.trx"
 
       - name: Validate Windows x64 and ARM64 Debug and Release executables
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
           $ErrorActionPreference = "Stop"
           $desktopProject = "apps/desktop-ui/Tether.DesktopUI/Tether.DesktopUI.csproj"
@@ -505,7 +505,7 @@ jobs:
           }
 
       - name: Build Windows Credential Provider and native regression harness
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
           msbuild TetherCredentialProvider/TetherCredentialProvider.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0
           msbuild tests/Tether.NativeTests/Tether.NativeTests.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0

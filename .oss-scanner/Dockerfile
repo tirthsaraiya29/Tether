@@ -3,7 +3,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0-noble
 ENV DEBIAN_FRONTEND=noninteractive \
     ANDROID_HOME=/opt/android-sdk \
     ANDROID_SDK_ROOT=/opt/android-sdk \
-    JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 \
+    JAVA_HOME=/opt/java-25 \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1
 
@@ -25,9 +25,20 @@ RUN apt-get update \
         pkg-config \
         libpam0g-dev \
         libssl-dev \
-        openjdk-21-jdk-headless \
     && rm -rf /var/lib/apt/lists/*
 
+# Gradle toolchain is pinned to Java 25 by the Android build. Install
+# an actual JDK 25 in the image so Foojay auto-provisioning is not required
+# (and cannot fail due to an unavailable Linux x86_64 download mapping).
+RUN set -eux; \
+    mkdir -p /opt/java-25; \
+    curl --fail --location --retry 5 --retry-all-errors \
+        https://api.adoptium.net/v3/binary/latest/25/ga/linux/x64/jdk/hotspot/normal/eclipse \
+        -o /tmp/temurin-25.tar.gz; \
+    tar -xzf /tmp/temurin-25.tar.gz -C /opt/java-25 --strip-components=1; \
+    rm -f /tmp/temurin-25.tar.gz; \
+    test -x "${JAVA_HOME}/bin/java"; \
+    "${JAVA_HOME}/bin/java" -version
 # Tether's app/build.gradle.kts declares release(37) with minorApiLevel = 1.
 # Android SDK platform package IDs use the dotted minor version (android-37.1),
 # not the invalid "android-37-ext1" spelling.
