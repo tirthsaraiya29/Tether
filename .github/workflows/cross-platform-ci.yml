@@ -552,7 +552,7 @@ jobs:
 
       - name: Set up Android SDK on Windows
         if: runner.os == 'Windows'
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
           $ErrorActionPreference = 'Stop'
           $sdkRoot = Join-Path $env:RUNNER_TEMP 'android-sdk'
@@ -575,26 +575,49 @@ jobs:
 
       - name: Set up Android SDK on Linux
         if: runner.os != 'Windows'
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
-
-      - name: Install Android 17 SDK packages on Windows
-        if: runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager.bat --licenses
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          sdkmanager.bat "platforms;android-37.0" "build-tools;36.0.0"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
+          sdk_root="$RUNNER_TEMP/android-sdk"
+          archive="$RUNNER_TEMP/android-commandline-tools.zip"
+          mkdir -p "$sdk_root/cmdline-tools"
+          curl --fail --location --retry 3 --retry-all-errors --output "$archive" "https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip"
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          test -x "$RUNNER_TEMP/cmdline-tools/bin/sdkmanager"
+          mkdir -p "$sdk_root/cmdline-tools/latest"
+          cp -a "$RUNNER_TEMP/cmdline-tools/." "$sdk_root/cmdline-tools/latest/"
+          rm -rf "$RUNNER_TEMP/cmdline-tools" "$archive"
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+            echo "$sdk_root/cmdline-tools/latest/bin"
+            echo "$sdk_root/platform-tools"
+          } >> "$GITHUB_ENV"
+          {
+            echo "$sdk_root/cmdline-tools/latest/bin"
+            echo "$sdk_root/platform-tools"
+          } >> "$GITHUB_PATH"
+
+      - name: Install Android 17 SDK packages on Windows
+        if: runner.os == 'Windows'
+        shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdkManager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
+          if (-not (Test-Path $sdkManager)) { throw "Android SDK manager not found: $sdkManager" }
+          & $sdkManager --sdk_root=$env:ANDROID_HOME --licenses
+          if ($LASTEXITCODE -ne 0) { throw "Android SDK license acceptance failed with exit code $LASTEXITCODE." }
+          & $sdkManager --sdk_root=$env:ANDROID_HOME "platform-tools" "platforms;android-37" "build-tools;36.0.0"
+          if ($LASTEXITCODE -ne 0) { throw "Android SDK package installation failed with exit code $LASTEXITCODE." }
+          "TETHER_CI_ANDROID_API=37" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
       - name: Install Android 17 SDK packages on Linux
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-37" "build-tools;36.0.0"
           echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
