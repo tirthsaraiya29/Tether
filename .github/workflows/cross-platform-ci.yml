@@ -421,7 +421,10 @@ jobs:
     timeout-minutes: 90
     needs: [detect-changes, runner-route]
     if: needs.detect-changes.outputs.windows == 'true' && (github.event_name != 'push' || needs.detect-changes.outputs.release_version != 'true')
-    runs-on: ${{ fromJSON(needs.runner-route.outputs.windows_runner) }}
+    # These tests exercise Windows junctions and protected registry ACLs.
+    # The persistent ASUS runner service uses a restricted service identity,
+    # so run this privileged OS-integration suite on GitHub's hosted Windows VM.
+    runs-on: windows-2025
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v4.2.2

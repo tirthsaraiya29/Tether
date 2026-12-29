@@ -83,8 +83,8 @@ RUN dotnet restore tests/Tether.LinuxTests/Tether.LinuxTests.csproj \
 # the production safety refusal instead of the behavior under test. Run the
 # suite as an ordinary user; production root/session enforcement remains intact.
 RUN useradd --create-home --uid 10001 --shell /bin/bash tether-ci \
-    && chown -R tether-ci:tether-ci /src \
-    && chmod -R a+rX "${ANDROID_HOME}"
+    && chown -R tether-ci:tether-ci /src "${ANDROID_HOME}" \
+    && chmod -R u+rwX,go+rX "${ANDROID_HOME}"
 
 USER tether-ci
 ENV HOME=/home/tether-ci \
