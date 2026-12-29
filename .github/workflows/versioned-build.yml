@@ -59,7 +59,7 @@ jobs:
       - name: Validate version and select a strictly earlier baseline run
         id: version
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.TETHER_RUNNER_STATUS_TOKEN || github.token }}
           CURRENT_RUN_NUMBER: ${{ github.run_number }}
         shell: bash
         run: |
@@ -252,7 +252,10 @@ jobs:
             exit 0
           fi
 
-          response="$(gh api "repos/$REPOSITORY/actions/runners?per_page=100")"
+          if ! response="$(gh api "repos/$REPOSITORY/actions/runners?per_page=100" 2>/dev/null)"; then
+  echo "::warning::Runner inventory API is unavailable. Falling back to GitHub-hosted Windows. Add TETHER_RUNNER_STATUS_TOKEN with repository Administration: Read permission to enable ASUS selection."
+  exit 0
+fi
           if jq -e '
             [.runners[]?
               | select(.name == "tether-asus-windows")
