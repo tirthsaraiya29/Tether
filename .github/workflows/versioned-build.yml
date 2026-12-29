@@ -40,7 +40,8 @@ permissions:
 
 concurrency:
   group: version-gated-release-${{ github.ref }}
-  # Keep the newest relevant main-branch build; stale queued/running runs are superseded.\n  cancel-in-progress: true
+  # Keep the newest relevant main-branch build; stale queued/running runs are superseded.
+  cancel-in-progress: true
 
 jobs:
   version-check:
