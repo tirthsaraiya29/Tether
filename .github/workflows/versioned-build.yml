@@ -349,6 +349,15 @@ jobs:
             }
           }
 
+          # The reusable CI gate runs unit tests only during a release call;
+          # validate the compiled shortcut resources in the actual release APKs.
+          foreach ($apk in @($normalRelease, $bypassRelease)) {
+            $resources = (& $aapt dump resources $apk) -join "`n"
+            if ($LASTEXITCODE -ne 0 -or $resources -notmatch ':xml/shortcuts') {
+              throw "Release APK is missing its compiled shortcuts resource: $apk"
+            }
+          }
+
           $normalSignature = (& $apksigner verify --verbose --print-certs $normalRelease) -join "`n"
           if ($LASTEXITCODE -ne 0) { throw "Normal release APK signature verification failed." }
           $bypassSignature = (& $apksigner verify --verbose --print-certs $bypassRelease) -join "`n"
