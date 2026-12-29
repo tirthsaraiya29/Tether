@@ -560,8 +560,10 @@ jobs:
           $latestRoot = Join-Path $toolsRoot 'latest'
           $archive = Join-Path $env:RUNNER_TEMP 'android-commandline-tools.zip'
           New-Item -ItemType Directory -Force -Path $latestRoot | Out-Null
-          $uri = 'https://dl.google.com/android/repository/commandlinetools-win-12266719_latest.zip'
-          Invoke-WebRequest -Uri $uri -OutFile $archive
+          $uri = 'https://dl.google.com/android/repository/commandlinetools-win-13114758_latest.zip'
+          & curl.exe --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 900 --output $archive $uri
+          if ($LASTEXITCODE -ne 0) { throw "Android command-line tools download failed with exit code $LASTEXITCODE." }
+          if (!(Test-Path $archive) -or (Get-Item $archive).Length -lt 10MB) { throw 'Android command-line tools archive is missing or unexpectedly small.' }
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP -Force
           $extracted = Join-Path $env:RUNNER_TEMP 'cmdline-tools'
           if (-not (Test-Path (Join-Path $extracted 'bin/sdkmanager.bat'))) { throw 'Android command-line tools archive did not contain sdkmanager.bat.' }
@@ -581,7 +583,7 @@ jobs:
           sdk_root="$RUNNER_TEMP/android-sdk"
           archive="$RUNNER_TEMP/android-commandline-tools.zip"
           mkdir -p "$sdk_root/cmdline-tools"
-          curl --fail --location --retry 3 --retry-all-errors --output "$archive" "https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip"
+          curl --fail --location --retry 3 --retry-all-errors --output "$archive" "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip"
           unzip -q "$archive" -d "$RUNNER_TEMP"
           test -x "$RUNNER_TEMP/cmdline-tools/bin/sdkmanager"
           mkdir -p "$sdk_root/cmdline-tools/latest"
@@ -596,26 +598,26 @@ jobs:
             echo "$sdk_root/platform-tools"
           } >> "$GITHUB_PATH"
 
-      - name: Install Android 17 SDK packages on Windows
+      - name: Install Android 37.1 SDK packages on Windows
         if: runner.os == 'Windows'
         shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
           $ErrorActionPreference = 'Stop'
           $sdkManager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
           if (-not (Test-Path $sdkManager)) { throw "Android SDK manager not found: $sdkManager" }
-          & $sdkManager --sdk_root=$env:ANDROID_HOME --licenses
+          1..100 | ForEach-Object { 'y' } | & $sdkManager --sdk_root=$env:ANDROID_HOME --licenses
           if ($LASTEXITCODE -ne 0) { throw "Android SDK license acceptance failed with exit code $LASTEXITCODE." }
-          & $sdkManager --sdk_root=$env:ANDROID_HOME "platform-tools" "platforms;android-37" "build-tools;36.0.0"
+          & $sdkManager --sdk_root=$env:ANDROID_HOME "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
           if ($LASTEXITCODE -ne 0) { throw "Android SDK package installation failed with exit code $LASTEXITCODE." }
           "TETHER_CI_ANDROID_API=37" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
 
-      - name: Install Android 17 SDK packages on Linux
+      - name: Install Android 37.1 SDK packages on Linux
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null
-          sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-37" "build-tools;36.0.0"
+          sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
           echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
