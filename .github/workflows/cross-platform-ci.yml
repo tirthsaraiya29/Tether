@@ -629,6 +629,7 @@ jobs:
           echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
+        if: runner.os != 'Windows'
         uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4.0.0
 
       # The persistent ASUS runner is Windows-only. Keep all commands native to
@@ -679,22 +680,20 @@ jobs:
             echo "TETHER_RELEASE_KEY_PASSWORD=$STORE_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      # The wrapper already pins Gradle 9.9.4. Avoid setup-gradle's cache
-      # cleanup Gradle 8.11 on Java 25 and Git-for-Windows gzip assumptions.
-      - name: Set up Gradle caching on Linux
-        if: runner.os != 'Windows'
-        uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4.0.0
-
       - name: Build and test Android companion on Windows
         if: runner.os == 'Windows'
         working-directory: apps/android-companion
         shell: powershell -ExecutionPolicy Bypass -command ". '{0}'"
         run: |
           $ErrorActionPreference = 'Stop'
+          & (Join-Path $env:JAVA_HOME 'bin/java.exe') -version
+          if ($LASTEXITCODE -ne 0) { throw 'The configured Java 25 runtime could not start.' }
+          & .\gradlew.bat --version
+          if ($LASTEXITCODE -ne 0) { throw "Gradle wrapper bootstrap failed with exit code $LASTEXITCODE." }
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_call') {
-            & .\gradlew.bat --no-daemon :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+            & .\gradlew.bat --no-daemon --stacktrace --info --console=plain :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
           } else {
-            & .\gradlew.bat --no-daemon :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
+            & .\gradlew.bat --no-daemon --stacktrace --info --console=plain :app:assembleNormalDebug :app:assembleBypassDebug :app:assembleNormalRelease :app:assembleBypassRelease :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
           }
           if ($LASTEXITCODE -ne 0) { throw "Android Gradle build failed with exit code $LASTEXITCODE." }
 
