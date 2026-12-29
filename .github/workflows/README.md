@@ -20,7 +20,7 @@ Structured automation configuration consumed by GitHub Actions. It defines trigg
 
 ### `cross-platform-ci.yml`
 
-Reusable and event-triggered cross-platform build/test pipeline. Its Windows routing job selects the repository runner named `tether-asus-windows` when it is online and idle for trusted `main` pushes, manual dispatches and versioned-release calls; otherwise it falls back to `windows-2025`. Pull requests and non-main refs stay on GitHub-hosted Windows. Android builds run on GitHub-hosted Ubuntu and compile the normal/bypass variants; Android resource documentation belongs under `apps/android-companion/docs/resources/`, never inside the compiled `app/src/main/res/` tree.
+Reusable and event-triggered cross-platform build/test pipeline. Its Windows routing job selects the repository runner named `tether-asus-windows` when it is online and idle for trusted `main` pushes, manual dispatches and versioned-release calls; otherwise it falls back to `windows-2025`. Pull requests and non-main refs stay on GitHub-hosted Windows. Runner discovery requires the optional `TETHER_RUNNER_STATUS_TOKEN` repository secret (fine-grained token scoped to Tether with **Administration: Read**); without it or when the runner API is unavailable, routing safely falls back to `windows-2025`. Android builds run on GitHub-hosted Ubuntu and compile the normal/bypass variants; Android resource documentation belongs under `apps/android-companion/docs/resources/`, never inside the compiled `app/src/main/res/` tree.
 
 ### `oss-scanner-preflight.yml`
 
