@@ -82,7 +82,7 @@ jobs:
     outputs:
       android_runner: ${{ steps.route.outputs.android_runner }}
     steps:
-      - name: Select ASUS when online and idle, otherwise use GitHub-hosted Windows
+      - name: Select ASUS when online and idle, otherwise use GitHub-hosted Ubuntu
         id: route
         shell: bash
         env:
@@ -548,7 +548,7 @@ jobs:
           java-version: "25"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
 
       - name: Install Android 17 SDK packages on Windows
         if: runner.os == 'Windows'
