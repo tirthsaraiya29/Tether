@@ -3,9 +3,11 @@ name: Version-gated release bundle
 on:
   # Every main push is checked so a failed version build can be retried by a
   # subsequent push without requiring another .version increment.
+  # Manual runs are available for controlled retries and recovery.
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,6 +39,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          # This workflow publishes releases from main only, including manual runs.
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Version-gated release bundles must run from the main branch."
+            exit 1
+          fi
 
           # .version is intentionally read only by this workflow at runtime.
           VERSION="$(tr -d '[:space:]' < .version)"
