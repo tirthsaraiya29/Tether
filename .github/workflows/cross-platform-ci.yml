@@ -605,8 +605,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $sdkManager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
           if (-not (Test-Path $sdkManager)) { throw "Android SDK manager not found: $sdkManager" }
-          1..100 | ForEach-Object { 'y' } | & $sdkManager --sdk_root=$env:ANDROID_HOME --licenses
-          if ($LASTEXITCODE -ne 0) { throw "Android SDK license acceptance failed with exit code $LASTEXITCODE." }
+          $licenseInput = Join-Path $env:RUNNER_TEMP 'android-sdk-license-answers.txt'
+          $answers = (1..100 | ForEach-Object { 'y' }) -join "`r`n"
+          [IO.File]::WriteAllText($licenseInput, $answers + "`r`n", [Text.Encoding]::ASCII)
+          $licenseCommand = '"' + $sdkManager + '" --sdk_root="' + $env:ANDROID_HOME + '" --licenses < "' + $licenseInput + '"'
+          & $env:ComSpec /d /c $licenseCommand
+          $licenseExitCode = $LASTEXITCODE
+          Remove-Item $licenseInput -Force
+          if ($licenseExitCode -ne 0) { throw "Android SDK license acceptance failed with exit code $licenseExitCode." }
           & $sdkManager --sdk_root=$env:ANDROID_HOME "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
           if ($LASTEXITCODE -ne 0) { throw "Android SDK package installation failed with exit code $LASTEXITCODE." }
           "TETHER_CI_ANDROID_API=37" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
@@ -616,7 +622,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          # Process substitution keeps yes's expected SIGPIPE from failing the
+          # step under pipefail once sdkmanager has accepted every license.
+          sdkmanager --sdk_root="$ANDROID_HOME" --licenses < <(yes) >/dev/null
           sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-37.1" "build-tools;37.0.0"
           echo "TETHER_CI_ANDROID_API=37" >> "$GITHUB_ENV"
 
