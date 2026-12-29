@@ -10,8 +10,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 ENV PATH=/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:$PATH
 
 # Install the native Linux toolchain and the JDK used by the Android Gradle build.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update \
+    && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         ca-certificates \
         curl \
         unzip \

@@ -1,0 +1,29 @@
+# Git metadata and CI configuration are not build inputs.
+.git
+.github
+
+# Generated .NET, native, Android, and frontend outputs.
+**/bin/
+**/obj/
+**/build/
+**/.gradle/
+**/TestResults/
+**/node_modules/
+**/.vercel/
+
+# IDE and local-machine state.
+**/.idea/
+**/.vscode/
+**/local.properties
+
+# Credentials and local secrets must never enter the scanner image.
+**/.env
+**/.env.*
+**/*.jks
+**/*.keystore
+**/*.p12
+**/secrets/**
+
+# Generated test output and logs.
+**/*.trx
+**/*.log
