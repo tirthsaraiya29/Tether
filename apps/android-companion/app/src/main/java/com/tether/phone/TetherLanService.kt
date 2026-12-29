@@ -748,9 +748,16 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
     }
 
+    private fun normalizeHostAddress(hostAddress: String): String {
+        val withoutScope = hostAddress.substringBefore('%').trim().lowercase(Locale.US)
+        return if (withoutScope.startsWith("::ffff:")) withoutScope.removePrefix("::ffff:") else withoutScope
+    }
+
     private fun isIpInActiveLocalSubnet(targetIpStr: String): Boolean {
+        val scope = targetIpStr.substringAfter('%', "").takeIf { it.isNotBlank() }
+        val normalizedTarget = normalizeHostAddress(targetIpStr)
         val targetAddr = try {
-            InetAddress.getByName(targetIpStr) as? Inet4Address
+            InetAddress.getByName(normalizedTarget)
         } catch (_: Exception) { null } ?: return false
         if (!isPrivateAddress(targetAddr)) return false
         try {
@@ -758,11 +765,24 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             while (interfaces != null && interfaces.hasMoreElements()) {
                 val iface = interfaces.nextElement()
                 if (!isAllowedDiscoveryInterface(iface)) continue
+                if (targetAddr is java.net.Inet6Address && scope != null &&
+                    !iface.name.equals(scope, ignoreCase = true) &&
+                    iface.index.toString() != scope) {
+                    continue
+                }
                 for (ifaceAddr in iface.interfaceAddresses) {
                     val addr = ifaceAddr.address
-                    if (addr is Inet4Address && isPrivateAddress(addr)) {
+                    if (targetAddr is Inet4Address && addr is Inet4Address && isPrivateAddress(addr)) {
                         val prefix = ifaceAddr.networkPrefixLength
                         if (prefix in 8..30 && isIpInSubnet(targetAddr, addr, prefix)) {
+                            return true
+                        }
+                    } else if (targetAddr is java.net.Inet6Address && addr is java.net.Inet6Address && isPrivateAddress(addr)) {
+                        if (targetAddr.isLinkLocalAddress && addr.isLinkLocalAddress) {
+                            return true
+                        }
+                        val prefix = ifaceAddr.networkPrefixLength.toInt()
+                        if (prefix in 7..126 && isIpv6InPrefix(targetAddr, addr, prefix)) {
                             return true
                         }
                     }
@@ -770,6 +790,21 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         } catch (_: Exception) {}
         return false
+    }
+
+    private fun isIpv6InPrefix(target: java.net.Inet6Address, subnet: java.net.Inet6Address, prefixLength: Int): Boolean {
+        val tb = target.address
+        val sb = subnet.address
+        val fullBytes = prefixLength / 8
+        val remBits = prefixLength % 8
+        for (i in 0 until fullBytes) {
+            if (tb[i] != sb[i]) return false
+        }
+        if (remBits > 0) {
+            val mask = (0xFF shl (8 - remBits)) and 0xFF
+            if ((tb[fullBytes].toInt() and mask) != (sb[fullBytes].toInt() and mask)) return false
+        }
+        return true
     }
 
     private fun handleNetworkStateChange(trigger: String) {
@@ -1265,10 +1300,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         if (pinned is PinnedKeyResult.Present) {
             return securityEngine.computePublicKeyFingerprint(pinned.keyBytes)
         }
-        val discovered = discoveryManager.getDiscoveredDevices().firstOrNull { 
-            it.hostAddress.equals(hostAddress, ignoreCase = true) || 
-            (hostAddress == "127.0.0.1" && it.hostAddress.equals("localhost", ignoreCase = true)) ||
-            (hostAddress.equals("localhost", ignoreCase = true) && it.hostAddress == "127.0.0.1")
+        val normalizedTarget = normalizeHostAddress(hostAddress)
+        val discovered = discoveryManager.getDiscoveredDevices().firstOrNull {
+            val normalizedDiscovered = normalizeHostAddress(it.hostAddress)
+            normalizedDiscovered == normalizedTarget ||
+            (normalizedTarget == "127.0.0.1" && normalizedDiscovered == "localhost") ||
+            (normalizedTarget == "localhost" && normalizedDiscovered == "127.0.0.1")
         }
         if (discovered != null && discovered.deviceId.isNotBlank()) {
             return discovered.deviceId

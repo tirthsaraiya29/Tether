@@ -453,7 +453,7 @@ class NsdResolveQueue(
 
     private data class PendingResolve(
         val serviceInfo: NsdServiceInfo,
-        val onResolved: (NsdServiceInfo) -> Unit,
+        val onResolved: (NsdServiceInfo) -> Boolean,
         val onError: (NsdServiceInfo?, Int) -> Unit,
     )
 
@@ -465,7 +465,7 @@ class NsdResolveQueue(
 
     fun resolveOrEnqueue(
         serviceInfo: NsdServiceInfo,
-        onResolved: (NsdServiceInfo) -> Unit,
+        onResolved: (NsdServiceInfo) -> Boolean,
         onError: (NsdServiceInfo?, Int) -> Unit,
     ) {
         synchronized(lock) {
@@ -553,9 +553,13 @@ class NsdResolveQueue(
                     }
 
                     override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                        try {
+                        val accepted = try {
                             item.onResolved(serviceInfo)
-                        } finally {
+                        } catch (e: Exception) {
+                            Log.w("NsdResolveQueue", "Error handling onServiceUpdated: ${e.message}")
+                            false
+                        }
+                        if (accepted) {
                             finish(0, null)
                         }
                     }
@@ -836,10 +840,10 @@ class TetherDiscoveryManager(
             serviceInfo,
             onResolved = { resolvedInfo ->
                 val host: InetAddress? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    resolvedInfo.hostAddresses.firstOrNull { it is Inet4Address }
-                        ?: resolvedInfo.hostAddresses.firstOrNull { !it.isLinkLocalAddress }
-                        ?: resolvedInfo.hostAddresses.firstOrNull()
-                        ?: resolvedInfo.host
+                    resolvedInfo.hostAddresses.firstOrNull { it is Inet4Address && isPrivateAddress(it) }
+                        ?: resolvedInfo.hostAddresses.firstOrNull { it is Inet6Address && isPrivateAddress(it) && !it.isLinkLocalAddress }
+                        ?: resolvedInfo.hostAddresses.firstOrNull { isPrivateAddress(it) }
+                        ?: resolvedInfo.host?.takeIf { isPrivateAddress(it) }
                 } else {
                     try {
                         resolvedInfo.host ?: (NsdServiceInfo::class.java.getMethod("getHost").invoke(resolvedInfo) as? InetAddress)
@@ -848,24 +852,28 @@ class TetherDiscoveryManager(
                     }
                 }
                 val port: Int = resolvedInfo.port
-                val hostAddr = host?.hostAddress ?: return@resolveOrEnqueue
+                val hostAddr = host?.hostAddress ?: return@resolveOrEnqueue false
 
                 if (!isPrivateAddress(host)) {
-                    Log.w(TAG, "Discarding resolved mDNS address $hostAddr: Not a private LAN IP")
-                    return@resolveOrEnqueue
+                    Log.w(TAG, "Discarding resolved mDNS address $hostAddr: Not a private LAN IP; waiting for update")
+                    return@resolveOrEnqueue false
                 }
 
                 val txtAttributes = parseAttributes(resolvedInfo)
                 val os = (txtAttributes["os"] ?: "windows").lowercase(java.util.Locale.US)
                 val defaultName = if (os == "linux") "Tether Linux Host" else "Tether Windows PC"
-                val deviceId = txtAttributes["id"] ?: resolvedInfo.serviceName
+                val deviceId = txtAttributes["id"]
+                if (deviceId.isNullOrBlank()) {
+                    Log.d(TAG, "mDNS service ${resolvedInfo.serviceName} resolved $hostAddr:$port without TXT 'id'; waiting for update")
+                    return@resolveOrEnqueue false
+                }
                 val name = txtAttributes["name"] ?: resolvedInfo.serviceName.ifBlank { defaultName }
 
                 val phonePublicKey = securityEngine.getPublicKeyBytes()
                 val phoneId = securityEngine.computePublicKeyFingerprint(phonePublicKey)
                 if (deviceId.equals(phoneId, ignoreCase = true) || deviceId.replace(":", "").equals(phoneId.replace(":", ""), ignoreCase = true)) {
                     Log.d(TAG, "[XFER-TRACE] ignoring own mDNS advertisement ($phoneId)")
-                    return@resolveOrEnqueue
+                    return@resolveOrEnqueue true
                 }
 
                 val version = txtAttributes["v"] ?: "1.0"
@@ -886,6 +894,7 @@ class TetherDiscoveryManager(
                 Log.i(TAG, "Resolved Tether device: $device")
                 discoveredDevices[deviceId] = device
                 mainHandler.post { externalListener?.onDeviceDiscovered(device) }
+                true
             },
         ) { info, errorCode ->
             Log.w(TAG, "Service resolve failed for ${info?.serviceName}, error=$errorCode")

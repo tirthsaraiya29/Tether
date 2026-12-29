@@ -31,8 +31,8 @@ rem  Locate MSBuild
 rem ----------------------------------------------------------------------------
 set "MSBUILD_EXE="
 if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
-    for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe 2^>nul`) do (
-        if exist "%%i" set "MSBUILD_EXE=%%i"
+    for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -all -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe 2^>nul`) do (
+        if not defined MSBUILD_EXE if exist "%%i" if exist "%%~dpiSdkResolvers\Microsoft.DotNet.MSBuildSdkResolver\" set "MSBUILD_EXE=%%i"
     )
 )
 if not defined MSBUILD_EXE if exist "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" set "MSBUILD_EXE=C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe"
@@ -93,7 +93,12 @@ rem  Step 3: Build solution (Debug, Any CPU) + Credential Provider (Debug x64)
 rem ----------------------------------------------------------------------------
 echo  [3/8] Building Tether.slnx (Debug, Any CPU)...
 echo ============================================================================
-"%MSBUILD_EXE%" "%ROOT_DIR%\Tether.slnx" /p:Configuration=Debug /p:Platform="Any CPU" /v:m /nologo
+"%MSBUILD_EXE%" "%ROOT_DIR%\Tether.slnx" /t:Restore /p:Configuration=Debug /p:Platform="Any CPU" /v:m /nologo /nr:false
+if errorlevel 1 (
+    echo [ERROR] Restoring NuGet packages for Tether.slnx failed.
+    goto :error
+)
+"%MSBUILD_EXE%" "%ROOT_DIR%\Tether.slnx" /p:Configuration=Debug /p:Platform="Any CPU" /v:m /nologo /nr:false
 if errorlevel 1 (
     echo [ERROR] Building Tether.slnx in Debug failed.
     goto :error
@@ -115,7 +120,7 @@ echo ===========================================================================
 set "COMM_EXE="
 for /f "delims=" %%f in ('dir /b /s "%ROOT_DIR%\services\communication-service\Tether.CommunicationService\bin\Debug\Tether.CommunicationService.exe" 2^>nul') do set "COMM_EXE=%%f"
 if not defined COMM_EXE (
-    echo [ERROR] Tether.CommunicationService.exe (Debug) not found.
+    echo [ERROR] Tether.CommunicationService.exe ^(Debug^) not found.
     goto :error
 )
 echo     Service exe: %COMM_EXE%
@@ -130,7 +135,7 @@ if errorlevel 1 (
     echo [*] Service TetherCommService created.
 ) else (
     sc config TetherCommService binPath= "%COMM_EXE%" >nul
-    echo [*] Service TetherCommService already registered (binPath updated).
+    echo [*] Service TetherCommService already registered ^(binPath updated^).
 )
 
 rem ----------------------------------------------------------------------------
@@ -145,7 +150,7 @@ if exist "%ROOT_DIR%\TetherCredentialProvider\x64\Debug\TetherCredentialProvider
     if exist "%ROOT_DIR%\x64\Debug\TetherCredentialProvider.dll" set "CRED_DLL=%ROOT_DIR%\x64\Debug\TetherCredentialProvider.dll"
 )
 if not defined CRED_DLL (
-    echo [ERROR] TetherCredentialProvider.dll (Debug x64) not found.
+    echo [ERROR] TetherCredentialProvider.dll ^(Debug x64^) not found.
     goto :error
 )
 
@@ -193,6 +198,11 @@ rem  Step 8: Build Android Debug APK, named with the short commit hash
 rem ----------------------------------------------------------------------------
 echo  [8/8] Building Android Debug APK...
 echo ============================================================================
+if defined GRADLE_OPTS (
+    echo "%GRADLE_OPTS%" | findstr /I /C:"preferIPv4Stack" >nul || set "GRADLE_OPTS=%GRADLE_OPTS% -Djava.net.preferIPv4Stack=true"
+) else (
+    set "GRADLE_OPTS=-Djava.net.preferIPv4Stack=true"
+)
 cd /d "%ROOT_DIR%\apps\android-companion"
 call gradlew.bat :app:assembleDebug --no-daemon
 if errorlevel 1 (
@@ -201,7 +211,13 @@ if errorlevel 1 (
 )
 cd /d "%ROOT_DIR%"
 
-set "BUILT_DEBUG_APK=%ROOT_DIR%\apps\android-companion\app\build\outputs\apk\debug\app-debug.apk"
+set "BUILT_DEBUG_APK=%ROOT_DIR%\apps\android-companion\app\build\outputs\apk\normal\debug\app-normal-debug.apk"
+if not exist "%BUILT_DEBUG_APK%" (
+    set "BUILT_DEBUG_APK=%ROOT_DIR%\apps\android-companion\app\build\outputs\apk\debug\app-debug.apk"
+)
+if not exist "%BUILT_DEBUG_APK%" (
+    for /f "delims=" %%f in ('dir /b /s "%ROOT_DIR%\apps\android-companion\app\build\intermediates\apk\normal\debug\*.apk" 2^>nul') do set "BUILT_DEBUG_APK=%%f"
+)
 if not exist "%BUILT_DEBUG_APK%" (
     for /f "delims=" %%f in ('dir /b /s "%ROOT_DIR%\apps\android-companion\app\build\intermediates\apk\debug\app-debug.apk" 2^>nul') do set "BUILT_DEBUG_APK=%%f"
 )

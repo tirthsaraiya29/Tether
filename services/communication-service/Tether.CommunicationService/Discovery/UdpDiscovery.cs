@@ -400,10 +400,26 @@ public sealed class UdpDiscovery : IDisposable
             capabilityVersion = Tether.Shared.Security.TetherCapabilities.ModelVersion
         });
 
+        bool loggedTargets = false;
+        bool loggedNoTargets = false;
         async Task SendDiscoveryToTargetsAsync()
         {
             if (_udpClient == null) return;
             var targets = GetDiscoveryTargetEndPoints(UdpPort);
+            if (targets.Count == 0)
+            {
+                if (!loggedNoTargets)
+                {
+                    loggedNoTargets = true;
+                    _logger.Warning("UDP Discovery: No eligible private LAN targets found (check active network adapter).");
+                }
+                return;
+            }
+            if (!loggedTargets)
+            {
+                loggedTargets = true;
+                _logger.Info($"UDP Discovery: Broadcasting to {targets.Count} target(s): {string.Join(", ", targets.Select(t => t.Address))}");
+            }
             foreach (var target in targets)
             {
                 try
@@ -443,19 +459,29 @@ public sealed class UdpDiscovery : IDisposable
         _triggerBurst();
 
         // Inbound UDP packet listener loop
+        var loggedProbes = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 var result = await _udpClient.ReceiveAsync(ct);
 
-                if (!ValidateInboundProbe(result.Buffer, result.RemoteEndPoint, out _))
+                if (!ValidateInboundProbe(result.Buffer, result.RemoteEndPoint, out string? probeDeviceId))
                 {
                     continue;
                 }
 
-                LastDiscoveryIp = result.RemoteEndPoint.Address.ToString();
-                _logger.Debug($"UDP Discovery: Received valid probe from {LastDiscoveryIp}. Responding...");
+                var senderIp = result.RemoteEndPoint.Address;
+                if (senderIp.IsIPv4MappedToIPv6) senderIp = senderIp.MapToIPv4();
+                LastDiscoveryIp = senderIp.ToString();
+                if (loggedProbes.TryAdd(LastDiscoveryIp, 1))
+                {
+                    _logger.Info($"UDP Discovery: Received valid probe from {LastDiscoveryIp} (deviceId={probeDeviceId ?? "unknown"}). Responding...");
+                }
+                else
+                {
+                    _logger.Debug($"UDP Discovery: Received valid probe from {LastDiscoveryIp}. Responding...");
+                }
                 await _udpClient.SendAsync(responsePayload, responsePayload.Length, result.RemoteEndPoint);
             }
             catch (OperationCanceledException) { break; }
