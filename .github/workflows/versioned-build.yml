@@ -200,11 +200,51 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  build-and-package:
-    name: Build Windows and Android binaries into one release artifact
+  windows-runner-route:
+    name: Select an available Windows release runner
     needs: [version-check, cross-platform-gate]
     if: needs.version-check.outputs.should_build == 'true'
-    runs-on: windows-2025
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      windows_runner: ${{ steps.route.outputs.windows_runner }}
+    steps:
+      - name: Select ASUS when online and idle, otherwise use GitHub-hosted Windows
+        id: route
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          echo 'windows_runner=["windows-2025"]' >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_REF_NAME" != "main" ]]; then
+            echo "Non-main ref; keeping GitHub-hosted Windows."
+            exit 0
+          fi
+
+          response="$(gh api "repos/$REPOSITORY/actions/runners?per_page=100")"
+          if jq -e '
+            [.runners[]?
+              | select(.name == "tether-asus-windows")
+              | select(.status == "online" and .busy == false)
+              | ([.labels[]?.name | ascii_downcase] | contains(["self-hosted", "windows", "x64"]))
+            ] | any
+          ' <<< "$response" >/dev/null; then
+            echo 'windows_runner=["self-hosted","Windows","X64"]' >> "$GITHUB_OUTPUT"
+            echo "ASUS runner is online and idle; selecting tether-asus-windows."
+          else
+            echo "ASUS runner is offline, busy, or missing default labels; using windows-2025."
+          fi
+
+  build-and-package:
+    name: Build Windows and Android binaries into one release artifact
+    needs: [version-check, cross-platform-gate, windows-runner-route]
+    if: needs.version-check.outputs.should_build == 'true'
+    runs-on: ${{ fromJSON(needs.windows-runner-route.outputs.windows_runner) }}
     permissions:
       contents: read
     steps:
