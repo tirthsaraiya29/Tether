@@ -418,6 +418,188 @@ tether_cleanup_installation() {
     fi
 }
 
+tether_apt_update_once() {
+    if [[ "${_TETHER_APT_UPDATED:-0}" -eq 0 ]]; then
+        DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+        _TETHER_APT_UPDATED=1
+    fi
+}
+
+tether_find_dotnet_10_root() {
+    local existing_dotnet=""
+    if command -v dotnet >/dev/null 2>&1; then
+        existing_dotnet="$(readlink -f "$(command -v dotnet)" 2>/dev/null || command -v dotnet)"
+    fi
+    local sudo_home=""
+    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        sudo_home="$(getent passwd "${SUDO_USER}" 2>/dev/null | cut -d: -f6 || true)"
+    fi
+
+    local candidate
+    for candidate in \
+        "${existing_dotnet:+$(dirname "${existing_dotnet}")}" \
+        "/usr/local/share/dotnet" \
+        "/usr/share/dotnet" \
+        "/usr/lib/dotnet" \
+        "/opt/dotnet" \
+        "/root/.dotnet" \
+        "${sudo_home:+${sudo_home}/.dotnet}"; do
+        [[ -n "${candidate}" && -x "${candidate}/dotnet" ]] || continue
+        if "${candidate}/dotnet" --list-sdks 2>/dev/null | grep -Eq '^10\.'; then
+            echo "${candidate}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+tether_ensure_build_deps() {
+    local need_deps=0
+    local need_selinux_tools=0
+    local have_dotnet_10=0
+
+    if tether_find_dotnet_10_root >/dev/null 2>&1; then
+        have_dotnet_10=1
+    fi
+
+    command -v gcc >/dev/null 2>&1 || need_deps=1
+    command -v make >/dev/null 2>&1 || need_deps=1
+    [[ -f /usr/include/security/pam_modules.h ]] || need_deps=1
+    command -v tar >/dev/null 2>&1 || need_deps=1
+    command -v gzip >/dev/null 2>&1 || need_deps=1
+    if [[ "${have_dotnet_10}" -eq 0 ]]; then
+        need_deps=1
+    fi
+    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+        need_deps=1
+    fi
+    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+        if ! command -v checkmodule >/dev/null 2>&1 || ! command -v semodule_package >/dev/null 2>&1; then
+            need_selinux_tools=1
+            need_deps=1
+        fi
+    fi
+
+    if [[ "${need_deps}" -eq 0 ]]; then
+        return 0
+    fi
+
+    if [[ "${TETHER_SKIP_AUTO_DEPS:-0}" -eq 1 ]]; then
+        echo "[WARN] Build dependencies are missing and TETHER_SKIP_AUTO_DEPS=1 is set."
+        return 0
+    fi
+
+    echo "[INFO] Installing missing build dependencies (compiler, PAM headers, .NET prerequisites)..."
+    if command -v apt-get >/dev/null 2>&1; then
+        tether_apt_update_once
+        local pkgs=(gcc make libpam0g-dev curl ca-certificates tar gzip libicu-dev libssl-dev zlib1g)
+        if [[ "${need_selinux_tools}" -eq 1 ]]; then
+            pkgs+=(checkpolicy policycoreutils)
+        fi
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}" \
+            || { echo "[ERROR] Failed to install build dependencies via apt-get." >&2; return 1; }
+    elif command -v dnf >/dev/null 2>&1; then
+        local pkgs=(gcc make pam-devel curl ca-certificates tar gzip libicu openssl-libs zlib)
+        if [[ "${need_selinux_tools}" -eq 1 ]]; then
+            pkgs+=(checkpolicy policycoreutils-python-utils)
+        fi
+        dnf install -y "${pkgs[@]}" \
+            || { echo "[ERROR] Failed to install build dependencies via dnf." >&2; return 1; }
+    elif command -v yum >/dev/null 2>&1; then
+        local pkgs=(gcc make pam-devel curl ca-certificates tar gzip libicu openssl-libs zlib)
+        if [[ "${need_selinux_tools}" -eq 1 ]]; then
+            pkgs+=(checkpolicy policycoreutils-python-utils)
+        fi
+        yum install -y "${pkgs[@]}" \
+            || { echo "[ERROR] Failed to install build dependencies via yum." >&2; return 1; }
+    elif command -v pacman >/dev/null 2>&1; then
+        local pkgs=(gcc make pam curl ca-certificates tar gzip icu openssl zlib)
+        pacman -Sy --noconfirm --needed "${pkgs[@]}" \
+            || { echo "[ERROR] Failed to install build dependencies via pacman." >&2; return 1; }
+    elif command -v zypper >/dev/null 2>&1; then
+        local pkgs=(gcc make pam-devel curl ca-certificates tar gzip libicu-devel openssl zlib)
+        if [[ "${need_selinux_tools}" -eq 1 ]]; then
+            pkgs+=(checkpolicy policycoreutils)
+        fi
+        zypper --non-interactive install "${pkgs[@]}" \
+            || { echo "[ERROR] Failed to install build dependencies via zypper." >&2; return 1; }
+    elif command -v apk >/dev/null 2>&1; then
+        local pkgs=(gcc make musl-dev linux-pam-dev curl ca-certificates tar gzip icu-libs openssl zlib)
+        apk add --no-cache "${pkgs[@]}" \
+            || { echo "[ERROR] Failed to install build dependencies via apk." >&2; return 1; }
+    else
+        echo "[WARN] Unsupported package manager; ensure gcc, make, PAM headers, curl/wget, libicu, and libssl are installed."
+    fi
+}
+
+tether_ensure_dotnet_sdk() {
+    local found_root
+    if found_root="$(tether_find_dotnet_10_root)"; then
+        export DOTNET_ROOT="${found_root}"
+        export PATH="${found_root}:${PATH}"
+        export DOTNET_CLI_TELEMETRY_OPTOUT=1
+        export DOTNET_NOLOGO=1
+        echo "[INFO] Using .NET 10 SDK at ${found_root}."
+        return 0
+    fi
+
+    if [[ "${TETHER_SKIP_AUTO_DEPS:-0}" -eq 1 ]]; then
+        echo "[ERROR] .NET 10 SDK is required for source builds and TETHER_SKIP_AUTO_DEPS=1 is set." >&2
+        return 1
+    fi
+
+    echo "[INFO] .NET 10 SDK not found; installing via official Microsoft installer..."
+    local install_dir="/usr/local/share/dotnet"
+    local tmp_installer
+    tmp_installer="$(mktemp /tmp/tether-dotnet-install.XXXXXX.sh)"
+
+    if command -v curl >/dev/null 2>&1; then
+        if ! curl -fsSL https://dot.net/v1/dotnet-install.sh -o "${tmp_installer}"; then
+            rm -f -- "${tmp_installer}"
+            echo "[ERROR] Failed to download dotnet-install.sh with curl." >&2
+            return 1
+        fi
+    elif command -v wget >/dev/null 2>&1; then
+        if ! wget -qO "${tmp_installer}" https://dot.net/v1/dotnet-install.sh; then
+            rm -f -- "${tmp_installer}"
+            echo "[ERROR] Failed to download dotnet-install.sh with wget." >&2
+            return 1
+        fi
+    else
+        rm -f -- "${tmp_installer}"
+        echo "[ERROR] Neither curl nor wget is available to download .NET 10 SDK." >&2
+        return 1
+    fi
+
+    chmod +x "${tmp_installer}"
+    if ! bash "${tmp_installer}" --channel 10.0 --install-dir "${install_dir}"; then
+        rm -f -- "${tmp_installer}"
+        echo "[ERROR] Failed to install .NET 10 SDK via dotnet-install.sh." >&2
+        return 1
+    fi
+    rm -f -- "${tmp_installer}"
+
+    local had_system_dotnet=0
+    if command -v dotnet >/dev/null 2>&1 && [[ "$(command -v dotnet)" != "/usr/local/bin/dotnet" ]]; then
+        had_system_dotnet=1
+    fi
+
+    export DOTNET_ROOT="${install_dir}"
+    export PATH="${install_dir}:${PATH}"
+    export DOTNET_CLI_TELEMETRY_OPTOUT=1
+    export DOTNET_NOLOGO=1
+
+    if [[ "${had_system_dotnet}" -eq 0 ]]; then
+        ln -sf "${install_dir}/dotnet" /usr/local/bin/dotnet
+    fi
+
+    if ! "${install_dir}/dotnet" --list-sdks 2>/dev/null | grep -Eq '^10\.'; then
+        echo "[ERROR] .NET 10 SDK installation completed but no 10.x SDK was detected in ${install_dir}." >&2
+        return 1
+    fi
+    echo "[INFO] Installed .NET 10 SDK to ${install_dir}."
+}
+
 tether_ensure_remote_desktop_deps() {
     # Persist and load the uinput kernel module so /dev/uinput is available across reboots.
     if [[ -d /etc/modules-load.d ]]; then
@@ -462,7 +644,7 @@ tether_ensure_remote_desktop_deps() {
 
     echo "[INFO] Installing missing Linux Remote Desktop dependencies (GStreamer, PipeWire, FFmpeg, PyGObject)..."
     if command -v apt-get >/dev/null 2>&1; then
-        DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
+        tether_apt_update_once
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-ugly gstreamer1.0-pipewire python3-gi gir1.2-glib-2.0 x11-xserver-utils \

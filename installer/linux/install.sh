@@ -39,8 +39,10 @@ if [[ -n "${PREBUILT_DIR}" ]]; then
     }
     tether_verify_bundle_profile "${PREBUILT_DIR}" "production"
 else
-    echo "[INFO] No prebuilt bundle supplied; using the developer/source build path."
-    command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK is required for source builds. For release installs, set TETHER_PREBUILT_DIR to a matching release bundle."; exit 1; }
+    echo "[INFO] No prebuilt bundle supplied; installing prerequisites and building in Release (production) mode..."
+    tether_ensure_build_deps
+    tether_ensure_dotnet_sdk
+    command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK is required for source builds."; exit 1; }
     dotnet --list-sdks | grep -Eq '^10\.' || { echo "[ERROR] .NET 10 SDK is required for source builds."; exit 1; }
     command -v gcc >/dev/null 2>&1 || { echo "[ERROR] gcc is required to compile PAM for source builds."; exit 1; }
     command -v make >/dev/null 2>&1 || { echo "[ERROR] make is required to compile PAM for source builds."; exit 1; }
