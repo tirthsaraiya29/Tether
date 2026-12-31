@@ -340,6 +340,7 @@ done
 sleep 3
 systemctl is-active --quiet tether.service || {
     echo "[ERROR] Tether daemon did not remain active through stabilization; rolling back."
+    journalctl -u tether.service -n 25 --no-pager >&2 || true
     exit 1
 }
 
