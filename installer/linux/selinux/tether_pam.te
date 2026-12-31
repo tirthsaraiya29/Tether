@@ -18,7 +18,7 @@ require {
     type proc_t;
     type sysfs_t;
     class filesystem { associate };
-    class dir { create search getattr read open add_name write remove_name setattr relabelfrom relabelto mounton };
+    class dir { create search getattr read open add_name write remove_name rmdir setattr relabelfrom relabelto mounton };
     class file { create read write getattr setattr open unlink lock append map execute execute_no_trans entrypoint ioctl };
     class lnk_file { read getattr };
     class sock_file { create unlink write getattr open read setattr };
@@ -51,7 +51,7 @@ typeattribute tether_log_t file_type;
 
 allow { tether_exec_t tether_var_run_t tether_var_lib_t tether_log_t } fs_t:filesystem associate;
 allow tether_var_run_t tmpfs_t:filesystem associate;
-allow init_t { tether_var_run_t tether_var_lib_t tether_log_t }:dir { create setattr getattr search read open add_name write remove_name relabelfrom relabelto mounton };
+allow init_t { tether_var_run_t tether_var_lib_t tether_log_t }:dir { create rmdir setattr getattr search read open add_name write remove_name relabelfrom relabelto mounton };
 
 # Confine the systemd-launched daemon to its own tether_t domain.
 type_transition init_t tether_exec_t:process tether_t;
