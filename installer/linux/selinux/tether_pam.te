@@ -1,6 +1,7 @@
 module tether_pam 1.0;
 
 require {
+    role system_r;
     attribute domain;
     attribute file_type;
     type fs_t;
@@ -44,6 +45,7 @@ type tether_log_t;
 
 typeattribute tether_t domain;
 permissive tether_t;
+role system_r types tether_t;
 typeattribute tether_exec_t file_type;
 typeattribute tether_var_run_t file_type;
 typeattribute tether_var_lib_t file_type;
