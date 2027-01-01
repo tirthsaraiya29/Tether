@@ -132,23 +132,23 @@ Every frame consists of:
 
 Commands are authorized against granted capabilities prior to execution:
 
-| Capability Scope | Granted Actions / Commands | Risk Level |
-| :--- | :--- | :--- |
-| `MEDIA` | Volume adjustment, brightness, playback control, app mixer | Low |
-| `CLIPBOARD` | Read / write clipboard contents | Low |
-| `FILES` | Direct HTTPS file transfer & Share-to-PC intent receiver | Medium |
-| `NOTIFICATIONS` | Notification mirror & dismissal | Medium |
-| `TERMINAL` | Interactive CMD, PowerShell, WSL access | High |
-| `POWER_ELEVATED` | Shutdown, Reboot, Sleep, System Halt | High / Critical |
+| Capability Scope | Granted Actions / Commands                                  | Risk Level      |
+| :--------------- | :---------------------------------------------------------- | :-------------- |
+| `MEDIA`          | Volume adjustment, brightness, playback control, app mixer  | Low             |
+| `CLIPBOARD`      | Read / write clipboard contents                             | Low             |
+| `FILES`          | Direct HTTPS file transfer & Share-to-PC intent receiver    | Medium          |
+| `NOTIFICATIONS`  | Notification mirror & dismissal                             | Medium          |
+| `TERMINAL`       | Interactive CMD, PowerShell, WSL access                     | High            |
+| `POWER_ELEVATED` | Shutdown, Reboot, Sleep, System Halt                        | High / Critical |
 
 ---
 
 ## 9. Threat Model Summary
 
-| Threat Scenario | Mitigation Strategy |
-| :--- | :--- |
-| **Passive Wi-Fi Eavesdropping** | Encrypted over TLS 1.3. Eavesdroppers see zero plaintext data or secrets. |
-| **Active MITM Proxy Attack** | Proofs incorporate public keys ($PK_{Phone}$ / $PK_{Win}$). Verification fails if MITM proxies TLS. |
-| **Offline PIN Brute-Force** | J-PAKE (RFC 8236): the transcript contains no offline-verifiable PIN proof, so a captured exchange cannot be checked against PIN guesses. |
-| **Online PIN Guessing** | Wrong PIN fails the PAKE key-confirmation MAC. Windows limits failed attempts to 3 per request ID, throttles sources, and caps pending requests. |
-| **Key Swap / Impersonation** | Post-pairing key changes trigger `KEY_MISMATCH` alert and immediate fail-closed connection termination. |
+| Threat Scenario                  | Mitigation Strategy                                                                                                                     |
+| :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- |
+| **Passive Wi-Fi Eavesdropping**  | Encrypted over TLS 1.3. Eavesdroppers see zero plaintext data or secrets.                                                               |
+| **Active MITM Proxy Attack**     | Proofs incorporate public keys ($PK_{Phone}$ / $PK_{Win}$). Verification fails if MITM proxies TLS.                                     |
+| **Offline PIN Brute-Force**      | J-PAKE (RFC 8236): the transcript contains no offline-verifiable PIN proof, so a captured exchange cannot be checked against PIN guesses. |
+| **Online PIN Guessing**          | Wrong PIN fails the PAKE key-confirmation MAC. Windows limits failed attempts to 3 per request ID, throttles sources, and caps pending requests. |
+| **Key Swap / Impersonation**     | Post-pairing key changes trigger `KEY_MISMATCH` alert and immediate fail-closed connection termination.                                 |

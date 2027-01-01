@@ -41,19 +41,6 @@ object LaptopStateCache {
         if (vol < 0 && bright < 0) return null
         return Pair(vol.coerceAtLeast(0), bright.coerceAtLeast(0))
     }
-    fun saveLaptopTelemetry(context: Context, t: LaptopTelemetry) {
-        val json = JSONObject().apply {
-            put("powerState", t.powerState.name)
-            put("batteryPercent", t.batteryPercent)
-            put("isCharging", t.isCharging)
-            put("wallpaperPath", t.wallpaperPath ?: "")
-            put("lastSeenAtMs", t.lastSeenAtMs)
-        }
-        prefs(context).edit {
-            putString(KEY_LAPTOP_TELEMETRY, json.toString())
-            putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
-        }
-    }
     fun getLaptopTelemetry(context: Context): LaptopTelemetry? {
         val raw = prefs(context).getString(KEY_LAPTOP_TELEMETRY, null) ?: return null
         return try {
@@ -682,7 +669,7 @@ object LaptopStateCache {
                 val dispName = s.optString("displayName", s.optString("DisplayName", svcName))
                 list.add(WindowsServiceItem(
                     name = svcName,
-                    displayName = if (dispName.isNotBlank()) dispName else svcName,
+                    displayName = dispName.ifBlank { svcName },
                     status = s.optString("status", s.optString("Status", "Stopped")),
                     canStop = s.optBoolean("canStop", s.optBoolean("CanStop", true))
                 ))
@@ -770,6 +757,7 @@ object LaptopStateCache {
     }
     fun clearAll(context: Context): Boolean {
         try { iconCacheDir(context).deleteRecursively() } catch (_: Exception) {}
-        return prefs(context).edit().clear().commit()
+        prefs(context).edit(commit = true) { clear() }
+        return true
     }
 }

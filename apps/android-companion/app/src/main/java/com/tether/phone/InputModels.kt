@@ -22,22 +22,13 @@ const val VK_RETURN: Short = 0x0D
 const val VK_SHIFT: Short = 0x10
 const val VK_CONTROL: Short = 0x11
 const val VK_MENU: Short = 0x12 
-const val VK_PAUSE: Short = 0x13
-const val VK_CAPITAL: Short = 0x14
 const val VK_ESCAPE: Short = 0x1B
-const val VK_SPACE: Short = 0x20
-const val VK_PRIOR: Short = 0x21 
-const val VK_NEXT: Short = 0x22 
-const val VK_END: Short = 0x23
-const val VK_HOME: Short = 0x24
 const val VK_LEFT: Short = 0x25
 const val VK_UP: Short = 0x26
 const val VK_RIGHT: Short = 0x27
 const val VK_DOWN: Short = 0x28
-const val VK_INSERT: Short = 0x2D
 const val VK_DELETE: Short = 0x2E
 const val VK_LWIN: Short = 0x5B
-const val VK_RWIN: Short = 0x5C
 sealed class InputEvent {
     abstract fun toBinaryFrame(): ByteArray
     data class RelativeMove(
@@ -116,14 +107,6 @@ sealed class InputEvent {
     }
 }
 object InputFactory {
-    fun createClick(buttonId: Byte): List<InputEvent> = listOf(
-        InputEvent.ButtonState(buttonId, BUTTON_STATE_DOWN),
-        InputEvent.ButtonState(buttonId, BUTTON_STATE_UP)
-    )
-    fun createKeyTap(vkCode: Short, flags: Byte = KEY_STATE_DOWN): List<InputEvent> = listOf(
-        InputEvent.VirtualKey(vkCode, flags),
-        InputEvent.VirtualKey(vkCode, KEY_STATE_UP)
-    )
     fun createUnicodeText(text: String): List<InputEvent.UnicodeChar> {
         val events = ArrayList<InputEvent.UnicodeChar>(text.length)
         for (ch in text) {

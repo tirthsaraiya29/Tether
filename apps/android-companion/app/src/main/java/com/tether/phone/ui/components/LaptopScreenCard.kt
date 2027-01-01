@@ -106,7 +106,6 @@ fun LaptopScreenCard(
                 ) {
                     WindowsLogoSilhouette(
                         modifier = Modifier.size(96.dp),
-                        alpha = 0.08f,
                     )
                 }
             }
@@ -334,12 +333,12 @@ private fun rememberWallpaperBitmap(wallpaperPath: String?): ImageBitmap? {
     return bitmap
 }
 @Composable
-private fun WindowsLogoSilhouette(modifier: Modifier = Modifier, alpha: Float = 0.08f) {
+private fun WindowsLogoSilhouette(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val gap = 4.dp.toPx()
         val halfW = (size.width - gap) / 2f
         val halfH = (size.height - gap) / 2f
-        val color = Color.White.copy(alpha = alpha)
+        val color = Color.White.copy(alpha = 0.08f)
         drawRect(color = color, topLeft = Offset(0f, 0f), size = Size(halfW, halfH))
         drawRect(color = color, topLeft = Offset(halfW + gap, 0f), size = Size(halfW, halfH))
         drawRect(color = color, topLeft = Offset(0f, halfH + gap), size = Size(halfW, halfH))

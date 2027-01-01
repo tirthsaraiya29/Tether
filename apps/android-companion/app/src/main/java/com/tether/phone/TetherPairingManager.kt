@@ -262,7 +262,7 @@ class TetherPairingManager(
                     return PairingResult.Error("Host ML-DSA-87 identity does not match the locally pinned key. Interactive re-pairing required.")
                 }
             }
-            var localHybridCipher: HybridSessionCipher? = null
+            var localHybridCipher: HybridSessionCipher?
             if (!respJson.optBoolean("pqc", false)) {
                 hybridKem.zeroize()
                 return PairingResult.Error("Host does not support mandatory X25519 + ML-KEM-1024 hybrid key establishment")
@@ -345,10 +345,7 @@ class TetherPairingManager(
                         verifiedJson.optString("status") != "OK") {
                         return PairingResult.Error("Windows host rejected HANDSHAKE_PROOF")
                     }
-                    localHybridCipher?.let {
-                        transport.enableHybridSessionCipher(it)
-                        localHybridCipher = null
-                    }
+                    transport.enableHybridSessionCipher(localHybridCipher)
                     val attestationOutcome = performRemoteAttestation(transport, phonePubKeyBytes)
                     if (attestationOutcome.error != null) {
                         Log.e(TAG, "Remote hardware attestation was rejected; sensitive session access is denied.")
@@ -381,7 +378,6 @@ class TetherPairingManager(
                         )
                     }
                     pendingHybridCipher = localHybridCipher
-                    localHybridCipher = null
                     java.util.Arrays.fill(clientNonce, 0.toByte())
                     java.util.Arrays.fill(serverNonce, 0.toByte())
                     java.util.Arrays.fill(pqcTranscript, 0.toByte())
@@ -444,7 +440,7 @@ class TetherPairingManager(
             if (pinChars.isEmpty()) {
                 return PairingResult.Error("Pairing PIN is empty")
             }
-            var serverRound1Json = pakeRound1Json
+            val serverRound1Json = pakeRound1Json
             var pakeAttempts = 0
             while (true) {
                 pakeAttempts++

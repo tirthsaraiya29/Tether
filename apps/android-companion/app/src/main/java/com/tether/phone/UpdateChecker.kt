@@ -21,7 +21,6 @@ data class UpdateInfo(
 )
 object UpdateChecker {
     private const val TAG = "UpdateChecker"
-    private const val MAX_RESPONSE_BYTES = 1024 * 1024
     private const val MAX_MANIFEST_BYTES = 512 * 1024
     private const val MAX_REDIRECTS = 5
     private const val UPDATE_MANIFEST_ASSET_NAME = "update-manifest.json"
@@ -153,14 +152,14 @@ object UpdateChecker {
             host == "github-releases.githubusercontent.com" ||
             host == "release-assets.githubusercontent.com"
     }
-    private fun readBoundedUtf8(connection: HttpsURLConnection, maxBytes: Int): String? {
+    private fun readBoundedUtf8(connection: HttpsURLConnection): String? {
         val buffer = ByteArray(8192)
         val output = java.io.ByteArrayOutputStream()
         connection.inputStream.use { input ->
             while (true) {
                 val read = input.read(buffer)
                 if (read < 0) break
-                if (output.size() + read > maxBytes) return null
+                if (output.size() + read > MAX_MANIFEST_BYTES) return null
                 output.write(buffer, 0, read)
             }
         }
@@ -196,7 +195,7 @@ object UpdateChecker {
                     continue
                 }
                 if (code != HttpsURLConnection.HTTP_OK) return null
-                val manifestJson = readBoundedUtf8(connection, MAX_MANIFEST_BYTES) ?: return null
+                val manifestJson = readBoundedUtf8(connection) ?: return null
                 return selectApkSha256FromManifest(manifestJson, apkAssetName, tagName)
             }
         } catch (e: Exception) {
@@ -256,10 +255,8 @@ object UpdateChecker {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val snoozeUntilMs = prefs.getLong(KEY_SNOOZE_UNTIL_MS, 0L)
         val snoozedVersion = prefs.getString(KEY_SNOOZED_VERSION, null) ?: return false
-        if (isNewerVersion(snoozedVersion, remoteVersion)) {
-            return false
-        }
-        return System.currentTimeMillis() < snoozeUntilMs
+        return !isNewerVersion(snoozedVersion, remoteVersion) &&
+            System.currentTimeMillis() < snoozeUntilMs
     }
     fun snooze(context: Context, version: String, hours: Int) {
         val snoozeUntil = System.currentTimeMillis() + (hours * 3600L * 1000L)

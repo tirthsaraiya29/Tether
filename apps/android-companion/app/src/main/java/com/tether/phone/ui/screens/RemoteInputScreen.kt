@@ -4,7 +4,6 @@ import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -68,10 +65,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.tether.phone.BUTTON_STATE_DOWN
-import com.tether.phone.BUTTON_STATE_UP
-import com.tether.phone.InputEvent
 import com.tether.phone.MOUSE_BUTTON_LEFT
 import com.tether.phone.MOUSE_BUTTON_MIDDLE
 import com.tether.phone.MOUSE_BUTTON_RIGHT
@@ -102,14 +95,11 @@ import com.tether.phone.ui.theme.SurfaceElevated
 import com.tether.phone.ui.theme.TextMuted
 import com.tether.phone.ui.theme.TextPrimary
 import com.tether.phone.ui.theme.TextSecondary
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 data class TouchPoint(val id: Long, val position: Offset)
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteInputScreen(
     transportState: TransportState = TetherLanService.instance?.currentState ?: TransportState.DISCONNECTED,
-    onBackClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -345,22 +335,22 @@ fun RemoteInputScreen(
                             }
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            for (point in activeTouchPoints) {
+                            for ((_, position) in activeTouchPoints) {
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         0.0f to LiquidCyan.copy(alpha = 0.5f),
                                         0.6f to LiquidCyan.copy(alpha = 0.15f),
                                         1.0f to Color.Transparent,
-                                        center = point.position,
+                                        center = position,
                                         radius = 60.dp.toPx()
                                     ),
-                                    center = point.position,
+                                    center = position,
                                     radius = 60.dp.toPx()
                                 )
                                 drawCircle(
                                     color = LiquidCyan,
                                     radius = 8.dp.toPx(),
-                                    center = point.position
+                                    center = position
                                 )
                             }
                         }
@@ -730,7 +720,7 @@ fun SensitivityBottomSheet(
             )
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "Pointer Speed: ${String.format(java.util.Locale.US, "%.1f", inputEngine.pointerSensitivity)}x",
+                text = "Pointer Speed: ${String.format(Locale.US, "%.1f", inputEngine.pointerSensitivity)}x",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextPrimary
             )

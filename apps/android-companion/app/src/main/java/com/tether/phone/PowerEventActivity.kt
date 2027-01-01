@@ -94,10 +94,8 @@ class PowerEventActivity : FragmentActivity() {
         } catch (e: Exception) {
             Log.w(TAG, "Failed acquiring screen wakeup lock: ${e.message}")
         }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        }
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
         eventType = intent.getStringExtra(EXTRA_POWER_EVENT_TYPE) ?: "LOCK"
         eventTimestamp = intent.getLongExtra(EXTRA_POWER_EVENT_TIMESTAMP, 0L)
         lockSessionId = intent.getStringExtra(PowerEventActionReceiver.EXTRA_LOCK_SESSION_ID)
@@ -223,7 +221,7 @@ class PowerEventActivity : FragmentActivity() {
         if (running != null) {
             running.onStartCommand(dismissIntent, 0, 0)
         } else {
-            androidx.core.content.ContextCompat.startForegroundService(this, dismissIntent)
+            ContextCompat.startForegroundService(this, dismissIntent)
         }
         val nm = NotificationManagerCompat.from(this)
         nm.cancel(PowerEventActionReceiver.POWER_EVENT_NOTIFICATION_ID)

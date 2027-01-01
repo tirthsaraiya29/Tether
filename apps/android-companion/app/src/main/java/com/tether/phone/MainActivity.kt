@@ -19,7 +19,10 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.Toast
 import android.net.Uri
+import androidx.core.net.toUri
 import java.io.File
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -96,7 +99,7 @@ class MainActivity : FragmentActivity() {
         bypassCredentialStagePending = false
         bypassCredentialTimeoutJob?.cancel()
         bypassCredentialTimeoutJob = null
-        if (result.resultCode == Activity.RESULT_OK) {
+        if (result.resultCode == RESULT_OK) {
             launchBypassBiometricStage()
         } else {
             rejectBypassAuthorization(
@@ -358,7 +361,7 @@ class MainActivity : FragmentActivity() {
         val prefs = getSharedPreferences(preferenceName, MODE_PRIVATE)
         if (migrationApplied || prefs.getBoolean("fresh_pairing_required", false)) {
             Toast.makeText(this, R.string.security_fresh_pairing_notice, Toast.LENGTH_LONG).show()
-            prefs.edit().remove("fresh_pairing_required").commit()
+            prefs.edit().remove("fresh_pairing_required").apply()
         }
         isPanicActive.value = prefs.getBoolean(panicStateKey, false)
         if (BuildConfig.BYPASS_BUILD) {
@@ -393,9 +396,9 @@ class MainActivity : FragmentActivity() {
             brightnessLevel.intValue = cachedMetrics.second
         }
         lifecycleScope.launch(Dispatchers.IO) {
-            val oldPng = java.io.File(filesDir, "laptop_wallpaper.png")
+            val oldPng = File(filesDir, "laptop_wallpaper.png")
             if (oldPng.exists()) try { oldPng.delete() } catch (_: Exception) {}
-            val wpFile = java.io.File(filesDir, "laptop_wallpaper.jpg")
+            val wpFile = File(filesDir, "laptop_wallpaper.jpg")
             val wpPath = if (wpFile.exists() && wpFile.length() > 0) wpFile.absolutePath else null
             withContext(Dispatchers.Main) {
                 if (cachedTelem == null) {
@@ -621,7 +624,7 @@ class MainActivity : FragmentActivity() {
                                             }
                                         } else if (currentUpdateInfo.releaseUrl.isNotBlank()) {
                                             try {
-                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(currentUpdateInfo.releaseUrl))
+                                                val intent = Intent(Intent.ACTION_VIEW, currentUpdateInfo.releaseUrl.toUri())
                                                 startActivity(intent)
                                                 updateViewModel.dismissDialog()
                                             } catch (e: Exception) {
@@ -705,7 +708,7 @@ class MainActivity : FragmentActivity() {
                 intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {
                 @Suppress("DEPRECATION")
-                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
             }
             if (!streamUris.isNullOrEmpty()) {
                 uris.addAll(streamUris)
@@ -735,7 +738,7 @@ class MainActivity : FragmentActivity() {
     private fun createTempTextFileUri(text: String): Uri? {
         return try {
             val prefix = if (text.startsWith("http://") || text.startsWith("https://")) "shared_link" else "shared_text"
-            val file = java.io.File(cacheDir, "${prefix}_${System.currentTimeMillis()}.txt")
+            val file = File(cacheDir, "${prefix}_${System.currentTimeMillis()}.txt")
             file.writeText(text)
             Uri.fromFile(file)
         } catch (e: Exception) {
@@ -795,7 +798,7 @@ class MainActivity : FragmentActivity() {
                 }
                 if (succeeded > 0) {
                     val msg = if (succeeded == 1) getString(R.string.toast_sharing_to_pc)
-                    else getString(R.string.toast_files_sending_to_pc, succeeded)
+                    else resources.getQuantityString(R.plurals.toast_files_sending_to_pc, succeeded, succeeded)
                     Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                 }
                 if (failed > 0) {
@@ -871,7 +874,7 @@ class MainActivity : FragmentActivity() {
         try {
             val referrerName = intent.getStringExtra("android.intent.extra.REFERRER_NAME")
             if (!referrerName.isNullOrBlank()) {
-                val uri = Uri.parse(referrerName)
+                val uri = referrerName.toUri()
                 if (uri.scheme == "android-app" && !uri.host.isNullOrBlank()) return uri.host
             }
             val referrer = referrer
@@ -1130,7 +1133,7 @@ class MainActivity : FragmentActivity() {
             bypassCredentialStagePending = true
             bypassCredentialTimeoutJob?.cancel()
             bypassCredentialTimeoutJob = lifecycleScope.launch {
-                delay(60_000L)
+                delay(60.seconds)
                 if (bypassCredentialStagePending) {
                     bypassCredentialStagePending = false
                     Log.w("TetherActivity", "Device-credential confirmation did not return within 60000ms.")
@@ -1216,7 +1219,7 @@ class MainActivity : FragmentActivity() {
             Log.w("TetherUI", "App is not exempted from battery optimizations. Requesting exemption.")
             try {
                 val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = Uri.parse("package:$packageName")
+                    data = "package:$packageName".toUri()
                 }
                 batteryOptimizationLauncher.launch(intent)
             } catch (e: Exception) {
@@ -1291,7 +1294,7 @@ class MainActivity : FragmentActivity() {
                 allowedAuthenticators
             }
             val completed = java.util.concurrent.atomic.AtomicBoolean(false)
-            var biometricPrompt: BiometricPrompt? = null
+            val biometricPrompt: BiometricPrompt
             var timeoutJob: Job? = null
             fun finish(success: Boolean) {
                 if (completed.compareAndSet(false, true)) {
@@ -1328,19 +1331,19 @@ class MainActivity : FragmentActivity() {
                 },
             )
             timeoutJob = lifecycleScope.launch {
-                delay(timeoutMs.coerceAtLeast(1L))
+                delay(timeoutMs.coerceAtLeast(1L).milliseconds)
                 if (completed.compareAndSet(false, true)) {
                     Log.w("TetherActivity", "System authentication timed out after ${timeoutMs}ms.")
-                    biometricPrompt?.cancelAuthentication()
+                    biometricPrompt.cancelAuthentication()
                     callback(false)
                 }
             }
             try {
                 val promptInfo = promptBuilder.build()
                 if (cryptoObject != null) {
-                    biometricPrompt?.authenticate(promptInfo, cryptoObject)
+                    biometricPrompt.authenticate(promptInfo, cryptoObject)
                 } else if (!requireCryptoObject) {
-                    biometricPrompt?.authenticate(promptInfo)
+                    biometricPrompt.authenticate(promptInfo)
                 } else {
                     finish(false)
                 }
@@ -1627,7 +1630,7 @@ class MainActivity : FragmentActivity() {
     private fun openAppSettings() {
         try {
             val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.parse("package:$packageName")
+                data = "package:$packageName".toUri()
             }
             startActivity(intent)
         } catch (e: Exception) {
@@ -1749,7 +1752,7 @@ class MainActivity : FragmentActivity() {
                     actionText = "GRANT",
                     onClick = {
                         try {
-                            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
+                            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:$packageName".toUri())
                             startActivity(intent)
                         } catch (_: Exception) {
                             try {
@@ -1788,7 +1791,7 @@ class MainActivity : FragmentActivity() {
                 actionText = "CONFIGURE",
                 onClick = {
                     try {
-                        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri())
                         startActivity(intent)
                     } catch (_: Exception) {
                         openAppSettings()
@@ -1808,7 +1811,7 @@ class MainActivity : FragmentActivity() {
                     actionText = "CONFIGURE",
                     onClick = {
                         try {
-                            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))
+                            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "package:$packageName".toUri())
                             startActivity(intent)
                         } catch (_: Exception) {
                             openAppSettings()
@@ -1837,9 +1840,7 @@ class MainActivity : FragmentActivity() {
                 }
             )
         )
-        val canInstallPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            packageManager.canRequestPackageInstalls()
-        } else true
+        val canInstallPackages = packageManager.canRequestPackageInstalls()
         list.add(
             PermissionItemState(
                 id = "install_packages",
@@ -1849,9 +1850,9 @@ class MainActivity : FragmentActivity() {
                 isGranted = canInstallPackages,
                 actionText = "CONFIGURE",
                 onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !canInstallPackages) {
+                    if (!canInstallPackages) {
                         try {
-                            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri())
                             startActivity(intent)
                         } catch (_: Exception) {
                             openAppSettings()
@@ -1934,17 +1935,6 @@ class MainActivity : FragmentActivity() {
             uiConnectionStatusText.value = getString(R.string.status_restarting_stack)
         } catch (e: Exception) {
             Log.e("TetherActivity", "Failed to restart LAN transport", e)
-        }
-    }
-    private fun syncLanState() {
-        if (isEnvironmentRestricted.value || !checkPermissions()) return
-        val serviceIntent = Intent(this, TetherLanService::class.java).apply {
-            action = "ACTION_GET_STATUS"
-        }
-        try {
-            startForegroundService(serviceIntent)
-        } catch (e: Exception) {
-            Log.e("TetherActivity", "Failed to sync LAN state", e)
         }
     }
 }

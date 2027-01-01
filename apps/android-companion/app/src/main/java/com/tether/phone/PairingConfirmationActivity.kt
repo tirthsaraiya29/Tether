@@ -64,7 +64,7 @@ class PairingConfirmationActivity : ComponentActivity() {
     private val isSubmittingState = mutableStateOf(false)
     private val attemptsExhaustedState = mutableStateOf(false)
     private val pairingReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
             when (intent?.action) {
                 TetherLanService.ACTION_PAIRING_INVALID_PIN -> {
                     val remaining = intent.getIntExtra(TetherLanService.EXTRA_REMAINING_ATTEMPTS, 0)

@@ -5,12 +5,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.provider.Settings
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,9 +22,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import com.tether.phone.SyncedNotification
 import com.tether.phone.TetherLanService
 import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
@@ -33,7 +33,6 @@ import com.tether.phone.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationSyncScreen(
     onBack: () -> Unit
@@ -88,7 +87,7 @@ fun NotificationSyncScreen(
                     title = { Text("Notification Bridge", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                         }
                     },
                     actions = {
@@ -159,7 +158,7 @@ fun NotificationSyncScreen(
                                 checked = mirrorPhoneToPc,
                                 onCheckedChange = { checked ->
                                     mirrorPhoneToPc = checked
-                                    prefs.edit().putBoolean("mirror_phone_to_pc", checked).apply()
+                                    prefs.edit { putBoolean("mirror_phone_to_pc", checked) }
                                 },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = LiquidCyan,

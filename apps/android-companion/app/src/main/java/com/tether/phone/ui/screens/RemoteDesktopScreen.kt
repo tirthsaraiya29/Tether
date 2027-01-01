@@ -7,7 +7,6 @@ import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,6 +17,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FeaturedPlayList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -51,10 +52,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import java.io.BufferedInputStream
-import java.security.MessageDigest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import okhttp3.Call
+import kotlin.time.Duration.Companion.milliseconds
 private fun mapDesktopPoint(
     offset: Offset,
     box: IntSize,
@@ -77,7 +78,6 @@ private fun mapDesktopPoint(
     val ny = (offset.y / box.height.toFloat()).coerceIn(0f, 1f)
     return Pair((nx * 65535f).roundToInt().coerceIn(0, 65535), (ny * 65535f).roundToInt().coerceIn(0, 65535))
 }
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteDesktopScreen(
     onBack: () -> Unit
@@ -100,6 +100,7 @@ fun RemoteDesktopScreen(
     DisposableEffect(videoSurfaceView) {
         val listener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                videoSurface?.release()
                 videoSurface = Surface(texture)
             }
             override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
@@ -171,7 +172,7 @@ fun RemoteDesktopScreen(
             var h264FallbackReason: String? = null
             try {
                 val surface = videoSurface
-                if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && surface?.isValid == true) {
+                if (service.connectedPeerOs.equals("linux", ignoreCase = true) && surface?.isValid == true) {
                     try {
                         val videoRate = targetFps.takeIf { it in setOf(30, 60, 90, 120, 144, 165, 240) } ?: 60
                         val videoResponse = FileTransferClient.openDesktopVideo(
@@ -196,13 +197,13 @@ fun RemoteDesktopScreen(
                                 if (width <= 0 || height <= 0) throw java.io.IOException("Host returned invalid H.264 dimensions")
                                 videoWidth = width
                                 videoHeight = height
-                                val body = response.body ?: throw java.io.IOException("Host returned an empty H.264 stream")
+                                val body = response.body
                                 H264SurfaceDecoder(surface, width, height, videoRate, view.display?.refreshRate ?: 60f).use { decoder ->
                                     decoder.decode(body.byteStream())
                                 }
                                 return@withContext
                             }
-                            val rawErr = response.body?.string()?.take(512)?.ifBlank { null }
+                            val rawErr = response.body.string().take(512).ifBlank { null }
                             h264FallbackReason = rawErr?.let {
                                 runCatching { org.json.JSONObject(it).optString("error").ifBlank { it } }.getOrDefault(it)
                             }
@@ -228,7 +229,7 @@ fun RemoteDesktopScreen(
                     },
                 ).use { response ->
                     if (!response.isSuccessful) {
-                        val rawErr = response.body?.string()?.take(512)?.ifBlank { null }
+                        val rawErr = response.body.string().take(512).ifBlank { null }
                         val mjpegErr = rawErr?.let {
                             runCatching { org.json.JSONObject(it).optString("error").ifBlank { it } }.getOrDefault(it)
                         }
@@ -236,7 +237,7 @@ fun RemoteDesktopScreen(
                         isStreaming = false
                         return@use
                     }
-                    val rawStream: InputStream = response.body?.byteStream() ?: return@use
+                    val rawStream: InputStream = response.body.byteStream()
                     val bis = BufferedInputStream(rawStream, 65536)
                     val headerBuf = ByteArrayOutputStream(256)
                     val maxHeaderBytes = 8192
@@ -292,7 +293,7 @@ fun RemoteDesktopScreen(
                             isStreaming = false
                             break
                         }
-                        if (contentLength > 0 && contentLength <= 10_485_760) {
+                        if (contentLength in 1..10_485_760) {
                             val imgBytes = ByteArray(contentLength)
                             var readTotal = 0
                             while (readTotal < contentLength && isActive && isStreaming) {
@@ -338,9 +339,9 @@ fun RemoteDesktopScreen(
             clickMutex.withLock {
                 repeat(clickCount.coerceAtLeast(1)) {
                     service?.sendInputFrame(InputEvent.ButtonState(buttonId, BUTTON_STATE_DOWN).toBinaryFrame())
-                    delay(35L)
+                    delay(35.milliseconds)
                     service?.sendInputFrame(InputEvent.ButtonState(buttonId, BUTTON_STATE_UP).toBinaryFrame())
-                    if (clickCount > 1) delay(35L)
+                    if (clickCount > 1) delay(35.milliseconds)
                 }
             }
         }
@@ -472,7 +473,7 @@ fun RemoteDesktopScreen(
                         },
                         navigationIcon = {
                             IconButton(onClick = onBack) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                             }
                         },
                         actions = {
@@ -519,7 +520,7 @@ fun RemoteDesktopScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Default.FeaturedPlayList, contentDescription = "Select Window", tint = TextPrimary)
+                                Icon(Icons.AutoMirrored.Filled.FeaturedPlayList, contentDescription = "Select Window", tint = TextPrimary)
                             }
                             IconButton(onClick = { isStreaming = !isStreaming }) {
                                 Icon(
@@ -649,6 +650,7 @@ fun RemoteDesktopScreen(
                                     contentScale = ContentScale.Fit
                                 )
                             } else if (usingH264 && videoWidth > 0) {
+                                // Video renders directly onto TextureView surface underneath.
                             } else if (streamError != null) {
                                 Column(
                                     modifier = Modifier
@@ -691,9 +693,9 @@ fun RemoteDesktopScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val streamModeLabel = when {
-                                    usingH264 -> "H.264 · ${targetFps} target"
+                                    usingH264 -> "H.264 · $targetFps target"
                                     service?.connectedPeerOs.equals("linux", ignoreCase = true) -> "MJPEG compatibility"
-                                    else -> "${targetFps} FPS target"
+                                    else -> "$targetFps FPS target"
                                 }
                                 Text(streamModeLabel, color = LiquidCyan, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -828,7 +830,7 @@ fun RemoteDesktopScreen(
                                 Text("Entire Desktop Display", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                             }
                         }
-                        Divider(color = GlassBorder)
+                        HorizontalDivider(color = GlassBorder)
                     }
                     items(openWindows) { win ->
                         Surface(

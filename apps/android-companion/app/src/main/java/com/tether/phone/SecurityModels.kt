@@ -71,15 +71,6 @@ data class AudioDeviceItem(
     val isDefault: Boolean = false,
     val isInput: Boolean = false
 )
-data class MediaPlaybackState(
-    val title: String = "",
-    val artist: String = "",
-    val album: String = "",
-    val isPlaying: Boolean = false,
-    val position: Long = 0L,
-    val duration: Long = 0L,
-    val thumbnail: String = ""
-)
 data class TerminalTab(
     val id: String = "",
     val shellType: String = "",
@@ -182,12 +173,4 @@ data class InstalledAppItem(
     val name: String = "",
     val path: String = "",
     val iconB64: String? = null
-)
-data class RunningWindowItem(
-    val hwnd: Long = 0L,
-    val title: String = "",
-    val processName: String = "",
-    val pid: Int = 0,
-    val isMinimized: Boolean = false,
-    val isMaximized: Boolean = false
 )

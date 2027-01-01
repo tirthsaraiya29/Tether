@@ -18,6 +18,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,7 +45,7 @@ import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-@OptIn(ExperimentalMaterial3Api::class)
+import kotlin.time.Duration.Companion.milliseconds
 @Composable
 fun RemoteTerminalScreen(
     onBack: () -> Unit
@@ -72,12 +74,12 @@ fun RemoteTerminalScreen(
     val outputScrollState = rememberScrollState()
     LaunchedEffect(Unit) {
         while (isActive) {
-            delay(500)
+            delay(500.milliseconds)
             cursorVisible = !cursorVisible
         }
     }
     LaunchedEffect(Unit) {
-        delay(200)
+        delay(200.milliseconds)
         focusRequester.requestFocus()
         keyboardController?.show()
     }
@@ -160,9 +162,9 @@ fun RemoteTerminalScreen(
                             } catch (_: Exception) {}
                         } else if (type == "TERMINAL_SESSION_CLOSED" && sessId.isNotEmpty()) {
                             val remaining = activeSessions.filter { it.id != sessId }
-                            activeSessions = if (remaining.isEmpty()) {
+                            activeSessions = remaining.ifEmpty {
                                 listOf(TerminalTab(id = "default", shellType = defaultShell, workingDir = ""))
-                            } else remaining
+                            }
                             if (currentSessionId == sessId) {
                                 currentSessionId = activeSessions.first().id
                             }
@@ -235,7 +237,7 @@ fun RemoteTerminalScreen(
                     title = { Text("Remote Terminal", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                         }
                     },
                     actions = {
@@ -243,7 +245,7 @@ fun RemoteTerminalScreen(
                             Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = LiquidCyan)
                         }
                         IconButton(onClick = { service?.requestTerminalSessions() }) {
-                            Icon(Icons.Default.List, contentDescription = "List Terminal Sessions", tint = LiquidCyan)
+                            Icon(Icons.AutoMirrored.Filled.List, contentDescription = "List Terminal Sessions", tint = LiquidCyan)
                         }
                         IconButton(onClick = { showNewSessionDialog = true }) {
                             Icon(Icons.Default.Add, contentDescription = "New Terminal Session", tint = LiquidCyan)
@@ -254,7 +256,7 @@ fun RemoteTerminalScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
                 )
-                ScrollableTabRow(
+                PrimaryScrollableTabRow(
                     selectedTabIndex = activeSessions.indexOfFirst { it.id == currentSessionId }.coerceAtLeast(0),
                     containerColor = SurfaceElevated.copy(alpha = 0.6f),
                     contentColor = LiquidCyan,
@@ -283,9 +285,9 @@ fun RemoteTerminalScreen(
                                                 .clickable {
                                                     service?.sendTerminalClose(tab.id)
                                                     val remaining = activeSessions.filter { it.id != tab.id }
-                                                    activeSessions = if (remaining.isEmpty()) {
+                                                    activeSessions = remaining.ifEmpty {
                                                         listOf(TerminalTab(id = "default", shellType = defaultShell, workingDir = ""))
-                                                    } else remaining
+                                                    }
                                                     if (currentSessionId == tab.id) {
                                                         currentSessionId = activeSessions.first().id
                                                     }

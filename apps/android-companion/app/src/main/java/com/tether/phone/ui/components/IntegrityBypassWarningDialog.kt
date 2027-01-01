@@ -17,6 +17,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 private object NoFlingBehavior : FlingBehavior {
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
 }
@@ -32,7 +33,7 @@ fun IntegrityBypassWarningDialog(
     LaunchedEffect(noticeStartedAtMs) {
         while (elapsedMs < 20_000L) {
             elapsedMs = SystemClock.elapsedRealtime() - noticeStartedAtMs
-            delay(100L)
+            delay(100.milliseconds)
         }
     }
     val noticeComplete by remember {

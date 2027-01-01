@@ -7,7 +7,6 @@ class TetherNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val TAG = "TetherNotifListener"
         const val ACTION_NOTIFICATION_POSTED = "com.tether.phone.NOTIFICATION_POSTED"
-        const val ACTION_DISMISS_NOTIFICATION = "com.tether.phone.DISMISS_NOTIFICATION"
         const val EXTRA_NOTIF_ID = "extra_notif_id"
         const val EXTRA_NOTIF_PKG = "extra_notif_pkg"
         const val EXTRA_NOTIF_TITLE = "extra_notif_title"
@@ -49,12 +48,5 @@ class TetherNotificationListenerService : NotificationListenerService() {
         sendBroadcast(intent)
     }
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-    }
-    fun dismissNotificationByKey(key: String) {
-        try {
-            cancelNotification(key)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed cancelling notification: ${e.message}")
-        }
     }
 }

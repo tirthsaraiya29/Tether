@@ -16,7 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
-import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 class RemoteInputEngine(
     context: Context,
     private val sendFrameCallback: (ByteArray) -> Unit = { frame ->
@@ -69,11 +69,7 @@ class RemoteInputEngine(
         try { engineScope.cancel() } catch (_: Exception) {}
     }
     fun dispatchEvent(event: InputEvent) {
-        val frame = event.toBinaryFrame()
-        if (frame.isNotEmpty()) {
-            val firstByte = frame[0]
-        }
-        sendFrameCallback(frame)
+        sendFrameCallback(event.toBinaryFrame())
     }
     fun dispatchEvents(events: List<InputEvent>) {
         engineScope.launch(clickLane) {
@@ -121,21 +117,15 @@ class RemoteInputEngine(
     fun triggerSingleTapClick() {
         engineScope.launch(clickLane) {
             dispatchEvent(InputEvent.ButtonState(MOUSE_BUTTON_LEFT, BUTTON_STATE_DOWN))
-            delay(CLICK_HOLD_DELAY_MS)
+            delay(CLICK_HOLD_DELAY_MS.milliseconds)
             dispatchEvent(InputEvent.ButtonState(MOUSE_BUTTON_LEFT, BUTTON_STATE_UP))
         }
     }
     fun triggerTwoFingerTapClick() {
         engineScope.launch(clickLane) {
             dispatchEvent(InputEvent.ButtonState(MOUSE_BUTTON_RIGHT, BUTTON_STATE_DOWN))
-            delay(CLICK_HOLD_DELAY_MS)
+            delay(CLICK_HOLD_DELAY_MS.milliseconds)
             dispatchEvent(InputEvent.ButtonState(MOUSE_BUTTON_RIGHT, BUTTON_STATE_UP))
-        }
-    }
-    fun startTapAndHoldDrag() {
-        if (!isTapAndHoldActive) {
-            isTapAndHoldActive = true
-            dispatchEvent(InputEvent.ButtonState(MOUSE_BUTTON_LEFT, BUTTON_STATE_DOWN))
         }
     }
     fun stopTapAndHoldDrag() {
@@ -177,7 +167,7 @@ class RemoteInputEngine(
         engineScope.launch(clickLane) {
             val flags = if (isExtended) KEY_STATE_EXTENDED else KEY_STATE_DOWN
             dispatchEvent(InputEvent.VirtualKey(vkCode, flags))
-            delay(CLICK_HOLD_DELAY_MS)
+            delay(CLICK_HOLD_DELAY_MS.milliseconds)
             dispatchEvent(InputEvent.VirtualKey(vkCode, KEY_STATE_UP))
         }
     }

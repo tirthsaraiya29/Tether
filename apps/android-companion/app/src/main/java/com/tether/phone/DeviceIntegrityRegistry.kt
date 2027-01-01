@@ -1,6 +1,8 @@
 package com.tether.phone
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.edit
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -23,43 +25,16 @@ class DeviceIntegrityRegistry(private val context: Context) {
             "developer_bypass_notice_acknowledged_v1"
     }
     private val keyDeveloperBypassEnabled = "developer_bypass_enabled"
-    private val keyDeveloperBypassReason = "developer_bypass_reason"
-    private val keyDeveloperBypassAt = "developer_bypass_at"
-    fun isDeveloperBypassEnabled(): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(keyDeveloperBypassEnabled, false)
-    fun getDeveloperBypassReason(): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(keyDeveloperBypassReason, "") ?: ""
     fun hasAcknowledgedDeveloperBypassNotice(): Boolean {
         val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return preferences.getBoolean(KEY_DEVELOPER_BYPASS_NOTICE_ACKNOWLEDGED, false) ||
             preferences.getBoolean(keyDeveloperBypassEnabled, false)
     }
-    fun acknowledgeDeveloperBypassNotice(): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_DEVELOPER_BYPASS_NOTICE_ACKNOWLEDGED, true)
-            .commit()
-    fun recordDeveloperBypass(report: IntegrityReport) {
-        val failedChecks = buildList {
-            if (!report.isBootloaderLocked) add("bootloader lock")
-            if (!report.isNotRooted) add("root status")
-            if (!report.isDevOptionsDisabled) add("developer options")
-            if (!report.isUsbDebuggingDisabled) add("USB debugging")
-            if (!report.isAppIntegrityValid) add("APK signing identity")
-            if (!report.isSecureLockscreenEnabled) add("secure device lock screen")
+    fun acknowledgeDeveloperBypassNotice(): Boolean {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) {
+            putBoolean(KEY_DEVELOPER_BYPASS_NOTICE_ACKNOWLEDGED, true)
         }
-        val reason = if (failedChecks.isEmpty()) {
-            "Developer override explicitly authorized after the warning and device authentication. All mandatory integrity checks passed at activation."
-        } else {
-            "Developer override explicitly authorized after the warning and device authentication. Failed mandatory checks: ${failedChecks.joinToString(", ")}."
-        }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(keyDeveloperBypassEnabled, true)
-            .putString(keyDeveloperBypassReason, reason)
-            .putLong(keyDeveloperBypassAt, System.currentTimeMillis())
-            .commit()
+        return true
     }
     suspend fun runAttestationPipelineAsync(): IntegrityReport = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()

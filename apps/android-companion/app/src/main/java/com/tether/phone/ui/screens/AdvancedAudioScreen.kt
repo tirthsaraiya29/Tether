@@ -15,6 +15,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -34,7 +37,6 @@ import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
 import org.json.JSONArray
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdvancedAudioScreen(
     onBack: () -> Unit
@@ -166,7 +168,7 @@ fun AdvancedAudioScreen(
                     title = { Text("Audio & Media Deck", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                         }
                     },
                     actions = {
@@ -240,7 +242,7 @@ fun AdvancedAudioScreen(
                                 Spacer(modifier = Modifier.width(16.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        if (mediaTitle.isNotEmpty()) mediaTitle else "No Active Media",
+                                        mediaTitle.ifEmpty { "No Active Media" },
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -249,7 +251,7 @@ fun AdvancedAudioScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        if (mediaArtist.isNotEmpty()) mediaArtist else "Media Session",
+                                        mediaArtist.ifEmpty { "Media Session" },
                                         color = LiquidCyan,
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 1,
@@ -358,7 +360,7 @@ fun AdvancedAudioScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        if (isMasterMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                        if (isMasterMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                                         contentDescription = "Master Mute",
                                         tint = if (isMasterMuted) AlertRed else LiquidCyan,
                                         modifier = Modifier.size(20.dp)
@@ -455,7 +457,7 @@ fun AdvancedAudioScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.VolumeUp, contentDescription = null, tint = LiquidCyan)
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = LiquidCyan)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(app.processName, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -508,7 +510,7 @@ fun AdvancedAudioScreen(
                                 }
                             ) {
                                 Icon(
-                                    if (muted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                    if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                                     contentDescription = "Mute App",
                                     tint = if (muted) AlertRed else TextSecondary
                                 )
@@ -562,7 +564,7 @@ fun AdvancedAudioScreen(
                                 }
                             }
                         }
-                        Divider(color = GlassBorder)
+                        HorizontalDivider(color = GlassBorder)
                     }
                 }
             },

@@ -1,7 +1,4 @@
 package com.tether.phone.ui.components
-import android.graphics.RenderEffect
-import android.graphics.Shader
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -71,7 +68,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -395,11 +391,6 @@ fun TacticalAction(
         animationSpec = tween(300, easing = LinearOutSlowInEasing),
         label = "Glow",
     )
-    val tilt by animateFloatAsState(
-        targetValue = if (isPressed) 4f else 0f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 300f),
-        label = "Tilt",
-    )
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -459,7 +450,7 @@ fun TacticalAction(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.graphicsLayer {
                     translationY = if (isPressed) 1.dp.toPx() else 0f
                 },
@@ -471,7 +462,7 @@ fun TacticalAction(
                     color = (if (enabled) accentColor else TextMuted).copy(alpha = 0.7f),
                     letterSpacing = 0.5.sp,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -683,14 +674,14 @@ fun CompromisedEnvironmentOverlay(
                 text = "MANDATORY CHECKS FAILED",
                 style = MaterialTheme.typography.headlineMedium,
                 color = AlertRed,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(28.dp))
             Text(
                 text = "TETHER HAS RESTRICTED ACCESS BECAUSE ONE OR MORE MANDATORY DEVICE-INTEGRITY CHECKS FAILED.",
                 color = TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 28.dp),
             )
             if (failedChecks.isNotEmpty()) {
@@ -737,7 +728,7 @@ fun CompromisedEnvironmentOverlay(
                     text = "ADVANCED USERS ONLY • AUTHENTICATION AND FULL RISK ACKNOWLEDGEMENT REQUIRED",
                     color = TextSecondary,
                     style = MaterialTheme.typography.labelSmall,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
                 )
             }
@@ -753,7 +744,7 @@ fun CommandConfirmationDialog(
     onDismiss: () -> Unit,
 ) {
     val terminal = isConfirmed && success != null
-    val failed = terminal && success == false
+    val failed = isConfirmed && success == false
     val accent = if (failed) AlertRed else if (terminal) IntegrityGreen else LiquidCyan
     Box(
         modifier = Modifier

@@ -99,13 +99,13 @@ android {
                     throw GradleException("Configured Android release keystore does not exist: $keystorePath")
                 }
                 val storePasswordChars = storePasswordValue!!.toCharArray()
-                val keyStore = sequenceOf("JKS", "PKCS12").mapNotNull { type ->
+                val keyStore = sequenceOf("JKS", "PKCS12").firstNotNullOfOrNull { type ->
                     runCatching {
                         KeyStore.getInstance(type).apply {
                             FileInputStream(releaseKeystoreFile).use { load(it, storePasswordChars) }
                         }.takeIf { it.containsAlias(keyAliasValue!!) }
                     }.getOrNull()
-                }.firstOrNull() ?: throw GradleException(
+                } ?: throw GradleException(
                     "Unable to open the configured Android release keystore or find alias '$keyAliasValue'."
                 )
                 val certificate = keyStore.getCertificate(keyAliasValue!!)
@@ -174,14 +174,14 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.process)
-    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.appcompat)
     implementation(libs.google.material)
     implementation(libs.bouncycastle.bcprov)
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation(libs.okhttp)
     testImplementation(libs.junit)
-    testImplementation("org.json:json:20260814")
+    testImplementation(libs.org.json)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

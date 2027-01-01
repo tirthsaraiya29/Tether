@@ -2,7 +2,6 @@ package com.tether.phone
 import android.os.Build
 import android.media.MediaCodec
 import android.media.MediaFormat
-import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.view.Surface
 import java.io.BufferedInputStream
@@ -11,11 +10,11 @@ import java.io.InputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 class H264SurfaceDecoder(
-    private val surface: Surface,
-    private val width: Int,
-    private val height: Int,
+    surface: Surface,
+    width: Int,
+    height: Int,
     private val fps: Int,
-    private val displayRefreshRate: Float
+    displayRefreshRate: Float
 ) : AutoCloseable {
     private val stopped = AtomicBoolean(false)
     private var codec: MediaCodec? = null

@@ -2,22 +2,16 @@ package com.tether.phone.ui.screens
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import android.content.Intent
-import android.graphics.RenderEffect
-import android.graphics.Shader
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.util.Log
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
@@ -34,7 +28,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
@@ -49,15 +42,12 @@ import com.tether.phone.R
 import com.tether.phone.*
 import com.tether.phone.ui.components.*
 import com.tether.phone.ui.theme.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 @Composable
 fun TetherAppScreen(
     laptopTelemetry: LaptopTelemetry = LaptopTelemetry(),
     windowsFingerprint: String = "",
     statusText: String,
     statusColor: Color,
-    connectionStatus: String,
     isConnected: Boolean,
     isPanicActive: Boolean,
     verificationStep: TrustVerificationStep,
@@ -632,10 +622,10 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = LiquidCyan
                     )
-                    val (fpText, fpColor) = when {
-                        (trustState == TrustState.PAIRED) && windowsFingerprint.isNotBlank() && (windowsFingerprint != "NONE") ->
+                    val (fpText, fpColor) = when (trustState) {
+                        TrustState.PAIRED if windowsFingerprint.isNotBlank() && (windowsFingerprint != "NONE") ->
                             windowsFingerprint to IntegrityGreen
-                        trustState == TrustState.PAIRED ->
+                        TrustState.PAIRED ->
                             "PAIRED & PINNED" to IntegrityGreen
                         else ->
                             "NOT PINNED" to AlertRed
@@ -840,7 +830,7 @@ fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = fa
         }
         if (integrityBypassEnabled) {
             Spacer(modifier = Modifier.height(18.dp))
-            Divider(color = AlertRed.copy(alpha = 0.55f))
+            HorizontalDivider(color = AlertRed.copy(alpha = 0.55f))
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "DEVELOPER BYPASS ACTIVE — ACCESS RESTRICTION OVERRIDDEN",
@@ -970,10 +960,10 @@ fun PairingScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
-                    val (fpText, fpColor) = when {
-                        trustState == TrustState.PAIRED && windowsFingerprint.isNotBlank() && windowsFingerprint != "NONE" ->
+                    val (fpText, fpColor) = when (trustState) {
+                        TrustState.PAIRED if windowsFingerprint.isNotBlank() && windowsFingerprint != "NONE" ->
                             windowsFingerprint to IntegrityGreen
-                        trustState == TrustState.PAIRED ->
+                        TrustState.PAIRED ->
                             "PAIRED & PINNED" to IntegrityGreen
                         else ->
                             "NOT PINNED" to AlertRed
@@ -1145,7 +1135,6 @@ fun LaptopControlScreen(
         }
     }
 }
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TetherNavigationShell(
     laptopTelemetry: LaptopTelemetry = LaptopTelemetry(),
@@ -1309,7 +1298,6 @@ fun TetherNavigationShell(
                             onLaptopCardClick = onLaptopCardClick,
                             statusText = statusText,
                             statusColor = statusColor,
-                            connectionStatus = connectionStatus,
                             isConnected = isConnected,
                             isPanicActive = isPanicActive,
                             verificationStep = verificationStep,

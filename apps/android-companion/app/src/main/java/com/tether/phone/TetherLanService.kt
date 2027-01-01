@@ -16,8 +16,10 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
-import android.net.wifi.WifiManager
 import java.net.Inet4Address
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import java.net.InetAddress
 import java.net.NetworkInterface
 import android.os.Build
@@ -202,7 +204,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private val wallpaperWriteMutex = kotlinx.coroutines.sync.Mutex()
     @Volatile private var lastNotifiedLockSessionId: String? = null
     @Volatile private var lastNotifiedLockAtMs: Long = 0L
-    @Volatile private var pendingUnlockUntilMs: Long = 0L
     @Volatile var connectedPeerName: String = "Paired PC"
     @Volatile var connectedPeerOs: String = "windows"
     @Volatile
@@ -229,7 +230,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         currentBrightnessLevel = -1
     }
     private fun onHostConnected() {
-        while (inputFrameChannel.tryReceive().isSuccess) {  }
+        while (inputFrameChannel.tryReceive().isSuccess) {
+            // Drain stale frames queued before reconnect.
+        }
         resetPeerTelemetry()
         LaptopStateCache.claimOwner(applicationContext, activeTransport?.getPeerIdentityFingerprint())
         pendingUnlockRequests.clear()
@@ -249,7 +252,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private fun onHostDisconnected() {
         readyTransitionJob?.cancel()
         readyTransitionJob = null
-        while (inputFrameChannel.tryReceive().isSuccess) {  }
+        while (inputFrameChannel.tryReceive().isSuccess) {
+            // Drain stale frames queued before disconnect.
+        }
         pendingUnlockRequests.clear()
         pendingTokenRequests.values.forEach { it.completeExceptionally(IllegalStateException("Host disconnected")) }
         pendingTokenRequests.clear()
@@ -381,7 +386,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 prioritizeScreenSync(value)
             }
         }
-    private var activeScreenSyncJob: kotlinx.coroutines.Job? = null
+    private var activeScreenSyncJob: Job? = null
     fun prioritizeScreenSync(screenName: String) {
         if (isHeavyTaskActive && screenName != "RemoteInput" && screenName != "RemoteDesktop") return
         activeScreenSyncJob?.cancel()
@@ -486,25 +491,25 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             try {
                 if (isHeavyTaskActive) return@launch
                 dispatchCommand("laptop_state_get")
-                delay(120)
+                delay(120.milliseconds)
                 if (isHeavyTaskActive) return@launch
                 dispatchCommand("volume_get")
                 dispatchCommand("brightness_get")
-                delay(120)
+                delay(120.milliseconds)
                 if (isHeavyTaskActive) return@launch
                 requestAudioSessions()
                 requestAudioDevices()
-                delay(120)
+                delay(120.milliseconds)
                 if (isHeavyTaskActive) return@launch
                 requestAdminTelemetry()
                 requestHardwareSpecs()
                 requestBatteryHealth()
-                delay(120)
+                delay(120.milliseconds)
                 if (isHeavyTaskActive) return@launch
                 requestPowerPlans()
                 requestRunningWindows()
                 requestInstalledApps()
-                delay(150)
+                delay(150.milliseconds)
                 if (isHeavyTaskActive) return@launch
                 requestWindowsServices()
                 requestWindowsUpdates()
@@ -559,7 +564,27 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         val transcript: ByteArray,
         val transport: TetherTransport,
         val peerAddress: String?,
-    )
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is PreparedUnlock) return false
+            return requestId == other.requestId &&
+                challenge == other.challenge &&
+                timestampMs == other.timestampMs &&
+                transcript.contentEquals(other.transcript) &&
+                transport == other.transport &&
+                peerAddress == other.peerAddress
+        }
+        override fun hashCode(): Int {
+            var result = requestId.hashCode()
+            result = 31 * result + challenge.hashCode()
+            result = 31 * result + timestampMs.hashCode()
+            result = 31 * result + transcript.contentHashCode()
+            result = 31 * result + transport.hashCode()
+            result = 31 * result + (peerAddress?.hashCode() ?: 0)
+            return result
+        }
+    }
     data class PendingUnlockRequest(
         val requestId: String,
         val createdAtMs: Long,
@@ -878,7 +903,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 ContextCompat.RECEIVER_EXPORTED,
             )
         }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+        Handler(Looper.getMainLooper()).postDelayed({
             if (instance != null) {
                 scheduleAlarmForHealthCheck()
                 startRequestIdCleanup()
@@ -1201,7 +1226,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 val discoveryDeadline = System.currentTimeMillis() + 5000L
                 while (expectedFingerprint.isNullOrBlank() && isActive &&
                     System.currentTimeMillis() < discoveryDeadline) {
-                    delay(100)
+                    delay(100.milliseconds)
                     expectedFingerprint = resolveExpectedFingerprint(hostAddress)
                 }
             }
@@ -1251,7 +1276,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         recordVerifiedAttestation(result.attestationSecurityLevel, result.attestationVerifiedAtMs)
                         readyTransitionJob?.cancel()
                         readyTransitionJob = serviceScope.launch {
-                            delay(150)
+                            delay(150.milliseconds)
                             if (isActive && activeTransport?.generationId == transport.generationId && transport.isConnected()) {
                                 currentState = TransportState.READY
                                 dispatchCommand("volume_get")
@@ -1406,7 +1431,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     recordVerifiedAttestation(result.attestationSecurityLevel, result.attestationVerifiedAtMs)
                     readyTransitionJob?.cancel()
                     readyTransitionJob = serviceScope.launch {
-                        delay(200)
+                        delay(200.milliseconds)
                         if (isActive && activeTransport?.generationId == transport.generationId && transport.isConnected()) {
                             currentState = TransportState.READY
                             dispatchCommand("volume_get")
@@ -1762,7 +1787,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         lastNotifiedLockSessionId = null
                         prefs.edit { remove("is_unlock_prompt_dismissed") }
                         currentPowerState = LaptopPowerState.CONNECTED_UNLOCKED
-                        val nm = androidx.core.app.NotificationManagerCompat.from(this)
+                        val nm = NotificationManagerCompat.from(this)
                         nm.cancel(PowerEventActionReceiver.POWER_EVENT_NOTIFICATION_ID)
                         nm.cancel(UnlockPromptNotifier.UNLOCK_NOTIFICATION_ID)
                     }
@@ -2528,7 +2553,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val options = android.app.ActivityOptions.makeBasic().apply {
-                    setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    pendingIntentBackgroundActivityStartMode = android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
                 }
                 fullScreenPendingIntent.send(this, 0, null, null, null, null, options.toBundle())
             } else {
@@ -2628,7 +2653,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 put("timestamp", System.currentTimeMillis())
             }
             transport.sendFrame(requestJson.toString().toByteArray(StandardCharsets.UTF_8))
-            return kotlinx.coroutines.withTimeout(8000L) { deferred.await() }
+            return kotlinx.coroutines.withTimeout(8.seconds) { deferred.await() }
         } finally {
             pendingUnlockChallenges.remove(requestId)
         }
@@ -2705,8 +2730,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         put("command", "unlock")
                         put("timestamp", prepared.timestampMs)
                         put("unlockChallenge", prepared.challenge)
-                        put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
-                        put("pqcUnlockProof", android.util.Base64.encodeToString(pqcSignature, android.util.Base64.NO_WRAP))
+                        put("unlockProof", Base64.encodeToString(signature, Base64.NO_WRAP))
+                        put("pqcUnlockProof", Base64.encodeToString(pqcSignature, Base64.NO_WRAP))
                     }
                     transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
                     Log.i(TAG, "Dispatched hybrid biometric/PQC unlock (reqId=${sanitizeLog(prepared.requestId)})")
@@ -2731,9 +2756,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 return@withContext Result.failure(IllegalStateException("Transport socket is disconnected"))
             }
             val engine = ProductionSecurityEngine()
-            val unlockSpki = android.util.Base64.encodeToString(
+            val unlockSpki = Base64.encodeToString(
                 engine.getUnlockPublicKeyBytes(),
-                android.util.Base64.NO_WRAP
+                Base64.NO_WRAP
             )
             val reqId = UUID.randomUUID().toString()
             val timestampMs = System.currentTimeMillis()
@@ -2750,11 +2775,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     put("requestId", reqId)
                     put("unlockPublicKey", unlockSpki)
                     put("timestamp", timestampMs)
-                    put("signature", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
-                    put("pqcSignature", android.util.Base64.encodeToString(pqcSignature, android.util.Base64.NO_WRAP))
+                    put("signature", Base64.encodeToString(signature, Base64.NO_WRAP))
+                    put("pqcSignature", Base64.encodeToString(pqcSignature, Base64.NO_WRAP))
                 }
                 transport.sendFrame(requestJson.toString().toByteArray(StandardCharsets.UTF_8))
-                Result.success(kotlinx.coroutines.withTimeout(8000L) { deferred.await() })
+                Result.success(kotlinx.coroutines.withTimeout(8.seconds) { deferred.await() })
             } finally {
                 pendingEnrollRequests.remove(reqId)
             }
@@ -2763,7 +2788,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Result.failure(e)
         }
     }
-    suspend fun requestFileTransferToken(): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun requestFileTransferToken(): String = kotlinx.coroutines.withContext(Dispatchers.IO) {
         if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
             throw IllegalStateException("TLS session not connected")
         }
@@ -2784,7 +2809,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 throw IllegalStateException("Transport socket is disconnected")
             }
             transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
-            kotlinx.coroutines.withTimeout(10000L) {
+            kotlinx.coroutines.withTimeout(10.seconds) {
                 deferred.await()
             }
         } finally {
@@ -3071,7 +3096,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         return true
     }
     private fun capabilityForFrameType(type: String): TetherCapability? {
-        val upper = type.uppercase(java.util.Locale.US)
+        val upper = type.uppercase(Locale.US)
         return when {
             upper.startsWith("NOTIFICATION_") -> TetherCapability.NOTIFICATIONS
             upper.startsWith("FS_") || upper == "FILE_TRANSFER_TOKEN_REQUEST" -> TetherCapability.FILES
@@ -3140,8 +3165,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
     }
     fun getDiscoveredDevices(): List<DiscoveredDevice> = discoveryManager.getDiscoveredDevices()
-    val activeHostAddress: String?
-        get() = connectedHostAddress
     override fun onDestroy() {
         instance = null
         serviceJob.cancelChildren()
@@ -3187,11 +3210,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         } catch (_: Exception) {
             false
         }
-    }
-    private fun computeSha256(input: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val bytes = digest.digest(input.toByteArray(StandardCharsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
     }
     fun sendNotificationMirror(id: Long, app: String, title: String, body: String, timestamp: Long) {
         val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
@@ -3329,14 +3347,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-    fun sendSetMicGain(gain: Int) {
-        val json = JSONObject().apply {
-            put("type", "SET_MIC_GAIN")
-            put("requestId", UUID.randomUUID().toString())
-            put("gain", gain)
-        }
-        sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
-    }
     fun sendSetMasterMute(mute: Boolean) {
         dispatchCommand(if (mute) "mute_on" else "mute_off")
     }
@@ -3432,7 +3442,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     fun requestInstalledApps() {
         val json = JSONObject().apply {
             put("type", "APP_GET_INSTALLED")
-            put("requestId", java.util.UUID.randomUUID().toString())
+            put("requestId", UUID.randomUUID().toString())
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
@@ -3488,7 +3498,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
     private fun requiresValidAttestationForCommand(normCmd: String): Boolean {
-        val lower = normCmd.lowercase(java.util.Locale.US)
+        val lower = normCmd.lowercase(Locale.US)
         return lower !in setOf("volume_get", "get_volume", "brightness_get", "get_brightness", "laptop_state_get", "get_laptop_state")
     }
     fun isAttestationValid(): Boolean {
@@ -3542,7 +3552,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private fun scheduleAttestationRefresh(transport: TetherTransport) {
         attestationRefreshJob?.cancel()
         attestationRefreshJob = serviceScope.launch {
-            delay(50L * 60_000L)
+            delay(50.minutes)
             if (isActive && activeTransport?.generationId == transport.generationId && transport.isConnected()) {
                 synchronized(attestationLock) {
                     if (attestationState == AttestationState.VALID) {

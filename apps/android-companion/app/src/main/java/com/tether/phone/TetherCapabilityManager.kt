@@ -83,10 +83,6 @@ class TetherCapabilityManager {
         }
         return negotiatedCapabilities
     }
-    fun clearCapabilities() {
-        negotiatedCapabilities = emptySet()
-        peerOs = ""
-    }
     fun isCapabilityGranted(capability: TetherCapability): Boolean {
         return negotiatedCapabilities.contains(capability)
     }

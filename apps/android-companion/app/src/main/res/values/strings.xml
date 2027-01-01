@@ -1,21 +1,13 @@
 <resources>
-    <string name="app_name">Tether</string>
     <string name="security_fresh_pairing_notice">Tether security has been updated. Pair your PC again and re-enter your saved sign-in details.</string>
     <string name="security_reset_failed">Tether could not finish its security update. Old pairing data was not reused. Please restart the app and try again.</string>
     <string name="share_to_pc">Share to PC</string>
     <string name="toast_sharing_to_pc">Sending file to PC&#8230;</string>
-    <string name="toast_files_sending_to_pc">Sending %1$d files to PC&#8230;</string>
-    <string name="title_tether_phone">🔒 Tether Phone</string>
-    <string name="status_starting">Starting&#8230;</string>
-    <string name="btn_panic_mode">🚨 PANIC MODE</string>
+    <plurals name="toast_files_sending_to_pc">
+        <item quantity="one">Sending %1$d file to PC&#8230;</item>
+        <item quantity="other">Sending %1$d files to PC&#8230;</item>
+    </plurals>
     <string name="status_initializing">Initializing&#8230;</string>
-    <string name="status_not_connected">Not connected to PC</string>
-    <string name="status_tether_active">✅ Tether Active\nPhone ready</string>
-    <string name="error_permissions_denied">Permissions denied - app cannot function</string>
-    <string name="toast_panic_sent">PANIC sent to PC</string>
-    <string name="toast_permissions_required">Network permissions required for Tether to work</string>
-    <string name="action_lock">INITIATE LOCK SYSTEM</string>
-    <string name="action_panic">FORCE TERMINATE LINK</string>
     <string name="shortcut_lock_short_label">Lock Laptop</string>
     <string name="shortcut_lock_long_label">Send secure lock protocol over Tether</string>
     <string name="shortcut_unlock_short_label">Unlock Laptop</string>
@@ -33,14 +25,8 @@
     <string name="status_secure_nodes">SECURE NODES: %1$d</string>
     <string name="status_broadcasting">DISCOVERING LAN</string>
     <string name="status_scanning_host">SCANNING WI-FI LAN FOR HOST&#8230;</string>
-    <string name="status_hardware_offline">HARDWARE OFFLINE</string>
     <string name="status_restarting_stack">RESTARTING LAN TRANSPORT&#8230;</string>
-    <string name="status_link_severed">LAN LINK SEVERED</string>
-    <string name="status_access_denied">ACCESS DENIED</string>
     <string name="status_verifying_environment">VERIFYING ENVIRONMENT&#8230;</string>
-    <string name="toast_unlock_dispatched">🔓 UNLOCK COMMAND DISPATCHED</string>
-    <string name="toast_lock_dispatched">🔒 LOCK COMMAND DISPATCHED</string>
-    <string name="toast_panic_active">🚨 EMERGENCY DISCONNECT ACTIVE</string>
     <string name="dialog_confirm_protocol">CONFIRM %1$s PROTOCOL</string>
     <string name="dialog_confirm_message">Are you sure you want to execute the %1$s directive on the target host?</string>
     <string name="auth_title">BIOMETRIC AUTHENTICATION</string>
@@ -49,37 +35,21 @@
     <string name="toast_biometric_unavailable">Strong biometric authentication is unavailable. Unlock requires a fresh biometric.</string>
     <string name="status_lockdown_active">LOCKDOWN ACTIVE</string>
     <string name="status_trust_revoked">TRUST REVOKED - HARDWARE ISOLATED</string>
-    <string name="dialog_pairing_title">🔐 PAIRING QR CODE</string>
-    <string name="dialog_pairing_message">Scan this with Tether Desktop to pair</string>
     <string name="btn_done">DONE</string>
-    <string name="btn_copy_key">COPY KEY</string>
-    <string name="toast_key_copied">Key copied to clipboard</string>
     <string name="update_downloading">Downloading update…</string>
     <string name="update_install_permission_required">Tether needs "Install unknown apps" permission. Grant it in Permissions, then tap Download again.</string>
     <string name="update_signature_mismatch">Update blocked: package signature does not match the installed app.</string>
     <string name="update_download_failed">Update download failed. Try again from GitHub Releases.</string>
-    <string name="error_qr_failed">Failed to generate QR code: %1$s</string>
     <string name="auth_trust_restoration">SYSTEM TRUST RESTORATION</string>
     <string name="auth_confirm_master_code">Confirm master security code</string>
     <string name="auth_biometric_validation">BIOMETRIC VALIDATION</string>
     <string name="auth_scan_fingerprint">Scan registered fingerprint token</string>
     <string name="btn_abort">ABORT</string>
-    <string name="toast_auth_chain_severed">AUTHENTICATION CHAIN SEVERED</string>
-    <string name="notification_trust_restored_title">TRUST RESTORED</string>
-    <string name="notification_trust_restored_text">Local validation pipeline successful.</string>
-    <string name="toast_no_paired_nodes">NO PAIRED NODES FOUND</string>
-    <string name="dialog_select_host">SELECT TARGET HOST</string>
-    <string name="toast_target_acquired">TARGET ACQUIRED: %1$s</string>
-    <string name="btn_cancel">CANCEL</string>
-    <string name="error_system">SYSTEM ERROR: %1$s</string>
+    <string name="btn_cancel">Cancel</string>
     <string name="status_permissions_required">PERMISSIONS REQUIRED</string>
-    <string name="toast_system_access_denied">SYSTEM ACCESS DENIED</string>
-    <string name="status_broadcast_active">BROADCAST ACTIVE</string>
-    <string name="status_waiting_nodes">WAITING FOR HOST NODES</string>
 
     <string name="nav_command_interface">COMMAND INTERFACE</string>
     <string name="nav_dashboard">DASHBOARD</string>
-    <string name="nav_hardware">HARDWARE</string>
     <string name="nav_security">SECURITY</string>
     <string name="nav_pair">PAIR</string>
     <string name="app_title">TETHER</string>
@@ -97,11 +67,6 @@
     <string name="identity_message">Scan registered biometric to decrypt link.</string>
     <string name="btn_verify">VERIFY</string>
     <string name="header_system_config">SYSTEM CONFIG</string>
-    <string name="label_biometric_gateway">BIOMETRIC GATEWAY</string>
-    <string name="desc_biometric_gateway">Enforce validation on activation.</string>
-    <string name="label_lock_threshold">LOCK THRESHOLD</string>
-    <string name="label_ui_hardening">UI HARDENING</string>
-    <string name="desc_ui_hardening">Prevent capture and caching.</string>
     <string name="label_battery_persistence">BATTERY PERSISTENCE</string>
     <string name="desc_battery_optimized">System may kill background mesh.</string>
     <string name="desc_battery_unrestricted">Unrestricted background access active.</string>
@@ -110,13 +75,10 @@
     <string name="desc_restart_server">Purge LAN sockets and restart Network Discovery.</string>
     <string name="btn_fix">FIX</string>
     <string name="header_integrity_core">INTEGRITY CORE</string>
-    <string name="header_hardware_interface">HARDWARE INTERFACE</string>
     <string name="label_volume">VOLUME</string>
     <string name="label_brightness">BRIGHTNESS</string>
     <string name="header_device_pairing">DEVICE PAIRING</string>
     <string name="desc_pairing">Show QR code on your phone to pair with Tether Desktop</string>
-    <string name="btn_show_pairing_qr">SHOW PAIRING QR</string>
-    <string name="desc_pairing_key">The QR code contains your phone\'s public key.\nScan it with Tether Desktop to establish a secure connection.</string>
     <string name="btn_execute">EXECUTE</string>
     <string name="header_security_lockdown">SECURITY LOCKDOWN</string>    <string name="label_vault_enforced">VAULT ENFORCED</string>
     <string name="label_tap_to_decrypt">TAP TO DECRYPT</string>
@@ -133,9 +95,6 @@
     <string name="label_secure">SECURE</string>
     <string name="label_fail">FAIL</string>
 
-    <string name="toast_voice_shutdown">🛑 VOICE SHORTCUT: EXECUTING SHUTDOWN</string>
-    <string name="toast_voice_sleep">💤 VOICE SHORTCUT: EXECUTING SLEEP</string>
-    <string name="toast_voice_reboot">🔄 VOICE SHORTCUT: EXECUTING REBOOT</string>
 
     <string name="notification_title">Tether Shield Active</string>
     <string name="notification_text">Maintaining secure local Wi-Fi / LAN communication link&#8230;</string>
@@ -161,8 +120,6 @@
     <string name="laptop_state_restarting">Waiting for laptop to come back online…</string>
     <string name="laptop_state_shutting_down">Shutting down…</string>
     <string name="laptop_state_powered_off">LAPTOP POWERED OFF</string>
-    <string name="laptop_battery_unknown">--%</string>
-    <string name="laptop_last_seen_just_now">just now</string>
     <string name="laptop_reset_state">RESET LAPTOP STATE</string>
     <string name="laptop_details_title">LAPTOP HOST STATUS</string>
 

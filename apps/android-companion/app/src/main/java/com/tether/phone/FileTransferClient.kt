@@ -271,11 +271,11 @@ object FileTransferClient {
                     return if (matchesKeyType(keyType)) arrayOf("TetherIdentity") else emptyArray()
                 }
                 override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String? {
-                    val supportsEc = keyType == null || keyType.isEmpty() || keyType.any { matchesKeyType(it) }
+                    val supportsEc = keyType.isNullOrEmpty() || keyType.any { matchesKeyType(it) }
                     return if (supportsEc) "TetherIdentity" else null
                 }
                 override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, engine: SSLEngine?): String? {
-                    val supportsEc = keyType == null || keyType.isEmpty() || keyType.any { matchesKeyType(it) }
+                    val supportsEc = keyType.isNullOrEmpty() || keyType.any { matchesKeyType(it) }
                     return if (supportsEc) "TetherIdentity" else null
                 }
                 override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> = emptyArray()
@@ -495,7 +495,7 @@ object FileTransferClient {
             if (!response.isSuccessful) {
                 throw Exception("Failed to list directory: ${response.code} ${response.message}")
             }
-            val responseBody = response.body?.string() ?: throw Exception("Empty response body")
+            val responseBody = response.body.string()
             val jsonArray = JSONArray(responseBody)
             val result = mutableListOf<FileNode>()
             for (i in 0 until jsonArray.length()) {
@@ -573,10 +573,10 @@ object FileTransferClient {
                 buildRequest = { Request.Builder().url(url) }
             ) { response ->
                 if (!response.isSuccessful) {
-                    val detail = response.body?.string()?.take(512)?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
+                    val detail = response.body.string().take(512).takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
                     throw IOException("Failed to download file: HTTP ${response.code} ${response.message}$detail")
                 }
-                val body = response.body ?: throw IOException("Empty response body")
+                val body = response.body
                 val totalBytes = body.contentLength()
                 val expectedHashHex = response.header("X-Tether-File-SHA512")
                     ?.trim()
@@ -594,7 +594,7 @@ object FileTransferClient {
                     throw IOException("Insufficient free storage to stage the download safely")
                 }
                 stagingFile = java.io.File.createTempFile("tether-download-", ".part", context.cacheDir)
-                FileOutputStream(stagingFile!!).use { outputStream ->
+                FileOutputStream(stagingFile).use { outputStream ->
                     body.byteStream().use { inputStream ->
                         val buffer = ByteArray(128 * 1024)
                         var bytesRead: Int
@@ -632,7 +632,7 @@ object FileTransferClient {
                     throw IOException("SHA-512 integrity verification failed; destination was not modified")
                 }
                 context.contentResolver.openOutputStream(destUri, "wt")?.use { outputStream ->
-                    FileInputStream(stagingFile!!).use { inputStream ->
+                    FileInputStream(stagingFile).use { inputStream ->
                         val buffer = ByteArray(128 * 1024)
                         var bytesRead: Int
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
@@ -773,7 +773,7 @@ object FileTransferClient {
                     }
                 ) { response ->
                     if (!response.isSuccessful) {
-                        val detail = response.body?.string()?.take(512)?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
+                        val detail = response.body.string().take(512).takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
                         throw IOException("File upload rejected (HTTP ${response.code} ${response.message})$detail")
                     }
                     FileTransferNotificationManager.showComplete(
@@ -823,7 +823,7 @@ object FileTransferClient {
             if (!response.isSuccessful) {
                 throw Exception("Failed to search files: ${response.code} ${response.message}")
             }
-            val responseBody = response.body?.string() ?: throw Exception("Empty response body")
+            val responseBody = response.body.string()
             val jsonArray = JSONArray(responseBody)
             val result = mutableListOf<FileNode>()
             for (i in 0 until jsonArray.length()) {
@@ -997,9 +997,9 @@ object FileTransferClient {
             buildRequest = { Request.Builder().url(url) }
         ) { response ->
             if (!response.isSuccessful) {
-                return@executeWithAuthRetry emptyList<DesktopWindow>()
+                return@executeWithAuthRetry emptyList()
             }
-            val responseBody = response.body?.string() ?: return@executeWithAuthRetry emptyList<DesktopWindow>()
+            val responseBody = response.body.string()
             val jsonArray = JSONArray(responseBody)
             val result = mutableListOf<DesktopWindow>()
             for (i in 0 until jsonArray.length()) {
@@ -1053,9 +1053,9 @@ object FileTransferClient {
             buildRequest = { Request.Builder().url(url) }
         ) { response ->
             if (!response.isSuccessful) {
-                return@executeWithAuthRetry emptyList<InstalledAppItem>()
+                return@executeWithAuthRetry emptyList()
             }
-            val responseBody = response.body?.string() ?: return@executeWithAuthRetry emptyList<InstalledAppItem>()
+            val responseBody = response.body.string()
             val jsonArray = JSONArray(responseBody)
             val result = mutableListOf<InstalledAppItem>()
             for (i in 0 until jsonArray.length()) {
@@ -1098,7 +1098,7 @@ object FileTransferClient {
         val requestBuilder = Request.Builder().url(url)
         addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
         client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
-            if (!response.isSuccessful) null else response.body?.bytes()
+            if (!response.isSuccessful) null else response.body.bytes()
         }
     }
 }

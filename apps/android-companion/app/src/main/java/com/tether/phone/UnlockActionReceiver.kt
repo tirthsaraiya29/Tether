@@ -8,7 +8,6 @@ class UnlockActionReceiver : BroadcastReceiver() {
         const val TAG = "UnlockActionReceiver"
         const val ACTION_UNLOCK = "com.tether.phone.ACTION_UNLOCK"
         const val ACTION_DISMISS = "com.tether.phone.ACTION_DISMISS"
-        const val EXTRA_PEER_NAME = "extra_peer_name"
     }
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return

@@ -25,7 +25,6 @@ class UpdateSnoozeReceiver : BroadcastReceiver() {
                 NotificationManagerCompat.from(context).cancel(UpdateCheckService.NOTIFICATION_ID)
             }
             ACTION_SNOOZE_EXPIRED -> {
-                val version = intent.getStringExtra(EXTRA_VERSION) ?: ""
                 UpdateCheckService.startCheck(context)
             }
         }

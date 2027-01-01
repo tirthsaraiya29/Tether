@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This source set contains Android instrumentation tests. Unlike JVM unit tests under src/test, these tests execute with an Android runtime on a device or emulator and can exercise framework APIs, Android Keystore behavior, package installation, permissions, and lifecycle behavior that cannot be represented accurately by plain JVM tests.
+This source set contains Android instrumentation tests. Unlike JVM unit tests under src/test, these execute on an Android device or emulator. They exercise framework APIs, Android Keystore behavior, package installation, permissions, and lifecycle behavior that plain JVM tests cannot model accurately.
 
 ## Package structure
 

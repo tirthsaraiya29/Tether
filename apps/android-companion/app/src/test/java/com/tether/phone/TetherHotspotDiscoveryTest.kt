@@ -137,9 +137,9 @@ class TetherHotspotDiscoveryTest {
     @Test
     fun testResolveInterfaceDiscoveryTargets_ExcludesGlobalBroadcast() {
         val targets = resolveInterfaceDiscoveryTargets()
-        for (target in targets) {
-            assertFalse("Global broadcast 255.255.255.255 must never be used", target.subnetBroadcast?.hostAddress == "255.255.255.255")
-            for (cand in target.candidateIps) {
+        for ((_, _, subnetBroadcast, candidateIps) in targets) {
+            assertFalse("Global broadcast 255.255.255.255 must never be used", subnetBroadcast?.hostAddress == "255.255.255.255")
+            for (cand in candidateIps) {
                 assertFalse("Global broadcast must not be a candidate", cand.hostAddress == "255.255.255.255")
                 assertFalse("Loopback must not be a candidate", cand.isLoopbackAddress)
                 assertTrue("Candidate must be private IPv4", isPrivateAddress(cand))

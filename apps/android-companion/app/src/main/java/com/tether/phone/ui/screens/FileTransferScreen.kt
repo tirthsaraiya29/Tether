@@ -1,15 +1,15 @@
 package com.tether.phone.ui.screens
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,7 +28,7 @@ import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+import kotlin.time.Duration.Companion.milliseconds
 @Composable
 fun FileTransferScreen(
     onBack: () -> Unit
@@ -79,7 +79,7 @@ fun FileTransferScreen(
                     isLoading = true
                     errorMessage = null
                     if (token == null) {
-                        token = service?.requestFileTransferToken()
+                        token = service.requestFileTransferToken()
                     }
                     val currentToken = token
                     if (currentToken == null) {
@@ -104,14 +104,14 @@ fun FileTransferScreen(
                             )
                         }
                         if (currentPath == null && !isSearchActive &&
-                            service?.connectedPeerOs.equals("linux", ignoreCase = true)) {
+                            service.connectedPeerOs.equals("linux", ignoreCase = true)) {
                             homeDirectoryPath = files.firstOrNull { it.isDirectory && it.name.equals("Home", ignoreCase = true) }?.path
                                 ?: files.firstOrNull { it.isDirectory }?.path
                         }
                     } catch (e: Exception) {
                         val msg = e.message ?: ""
                         if (msg.contains("401") || msg.contains("Unauthorized", ignoreCase = true) || msg.contains("Token validation failed", ignoreCase = true)) {
-                            val freshToken = service?.requestFileTransferToken()
+                            val freshToken = service.requestFileTransferToken()
                             if (freshToken != null) {
                                 token = freshToken
                                 if (isSearchActive && searchQuery.isNotBlank()) {
@@ -189,7 +189,7 @@ fun FileTransferScreen(
     }
     LaunchedEffect(searchQuery, isSearchActive) {
         if (isSearchActive && searchQuery.isNotBlank()) {
-            delay(300)
+            delay(300.milliseconds)
             refreshFileList()
         }
     }
@@ -247,21 +247,21 @@ fun FileTransferScreen(
                                 onBack()
                             } else {
                                 val normalized = currentPath!!.replace('\\', '/').trimEnd('/')
-                                if (normalized == homeDirectoryPath) {
-                                    currentPath = null
+                                currentPath = if (normalized == homeDirectoryPath) {
+                                    null
                                 } else {
                                     val lastSlash = normalized.lastIndexOf('/')
                                     val parent = if (lastSlash > 0) normalized.substring(0, lastSlash) else ""
                                     if (lastSlash <= 0 || (lastSlash == 2 && normalized.getOrNull(1) == ':') ||
                                         parent == "/home" || parent == "/var/home" || parent == "/") {
-                                        currentPath = null
+                                        null
                                     } else {
-                                        currentPath = parent
+                                        parent
                                     }
                                 }
                             }
                         }) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                         }
                     },
                     actions = {
@@ -476,7 +476,7 @@ fun FileTransferScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = if (file.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                        imageVector = if (file.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
                                         contentDescription = null,
                                         tint = if (file.isDirectory) LiquidCyan else TextSecondary
                                     )
@@ -533,7 +533,7 @@ fun FileTransferScreen(
                                 Text("Download to Phone", color = TextPrimary)
                             }
                         }
-                        Divider(color = GlassBorder)
+                        HorizontalDivider(color = GlassBorder)
                     }
                     Surface(
                         modifier = Modifier
@@ -552,7 +552,7 @@ fun FileTransferScreen(
                             Text("Rename", color = TextPrimary)
                         }
                     }
-                    Divider(color = GlassBorder)
+                    HorizontalDivider(color = GlassBorder)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -565,12 +565,12 @@ fun FileTransferScreen(
                         color = Color.Transparent
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.DriveFileMove, contentDescription = null, tint = MatrixGold)
+                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, tint = MatrixGold)
                             Spacer(modifier = Modifier.width(12.dp))
                             Text("Move", color = TextPrimary)
                         }
                     }
-                    Divider(color = GlassBorder)
+                    HorizontalDivider(color = GlassBorder)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()

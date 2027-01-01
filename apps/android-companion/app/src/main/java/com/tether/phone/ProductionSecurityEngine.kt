@@ -6,6 +6,7 @@ import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
+import androidx.core.content.edit
 import android.util.Log
 import java.io.File
 import androidx.biometric.BiometricPrompt
@@ -23,11 +24,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKeyFactory
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import org.bouncycastle.crypto.params.MLDSAParameters
-import org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters
-import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters
-import org.bouncycastle.crypto.params.ParametersWithRandom
-import org.bouncycastle.crypto.signers.MLDSASigner
 import java.security.SecureRandom
 import javax.security.auth.x500.X500Principal
 sealed class PinnedKeyResult {
@@ -78,18 +74,15 @@ class ProductionSecurityEngine {
             else -> throw SecurityException("Unsupported AndroidKeyStore key type for $alias.")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val securityLevel = info.getSecurityLevel()
+            val securityLevel = info.securityLevel
             if (securityLevel != KeyProperties.SECURITY_LEVEL_STRONGBOX) {
                 throw SecurityException("$alias is not protected by StrongBox (security level $securityLevel).")
             }
-        } else if (!info.isInsideSecureHardware()) {
+        } else if (!info.isInsideSecureHardware) {
             throw SecurityException("$alias is not hardware-backed; Tether refuses software key fallback.")
         }
     }
     private fun <T> generateWithStrongBox(generate: (useStrongBox: Boolean) -> T): T {
-        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            "Tether requires Android 9 or later with StrongBox Keymaster support."
-        }
         return generate(true)
     }
     fun applyFreshPairingMigration(context: Context): Boolean = synchronized(keyCacheLock) {
@@ -182,7 +175,7 @@ class ProductionSecurityEngine {
                     .setCertificateSubject(X500Principal("CN=TetherAndroidDevice, O=Tether, OU=Mobile"))
                     .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)
                     .setKeySize(256)
-                if (useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (useStrongBox) {
                     builder.setIsStrongBoxBacked(true)
                 }
                 return builder.build()
@@ -211,7 +204,7 @@ class ProductionSecurityEngine {
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setRandomizedEncryptionRequired(true)
                     .setKeySize(256)
-                if (useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (useStrongBox) {
                     builder.setIsStrongBoxBacked(true)
                 }
                 return builder.build()
@@ -266,7 +259,7 @@ class ProductionSecurityEngine {
                     KeyProperties.AUTH_BIOMETRIC_STRONG,
                 )
             }
-            if (useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (useStrongBox) {
                 builder.setIsStrongBoxBacked(true)
             }
             return builder.build()
@@ -284,11 +277,6 @@ class ProductionSecurityEngine {
         val cert = keyStore.getCertificate(UNLOCK_KEY_ALIAS) as? X509Certificate
             ?: throw IllegalStateException("Unlock key certificate is unavailable")
         return cert.publicKey.encoded
-    }
-    fun hasUnlockKey(): Boolean = try {
-        keyStore.containsAlias(UNLOCK_KEY_ALIAS)
-    } catch (_: Exception) {
-        false
     }
     fun createUnlockSignatureCryptoObject(transcript: ByteArray): BiometricPrompt.CryptoObject? {
         return try {
@@ -561,20 +549,10 @@ class ProductionSecurityEngine {
             false
         }
     }
-    fun getPinnedKeyDecrypted(context: Context): ByteArray? = synchronized(keyCacheLock) {
-        when (val result = getPinnedKeyResult(context)) {
-            is PinnedKeyResult.Present -> result.keyBytes.copyOf()
-            is PinnedKeyResult.Unprovisioned -> null
-            is PinnedKeyResult.Corrupted -> throw SecurityException(
-                "Stored pinned key is corrupted or cannot be decrypted",
-                result.exception
-            )
-        }
-    }
     fun clearPinnedKey(context: Context) = synchronized(keyCacheLock) {
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().remove(PINNED_WINDOWS_KEY_PREF).remove(PINNED_HOST_PQC_KEY_PREF).apply()
+            prefs.edit { remove(PINNED_WINDOWS_KEY_PREF).remove(PINNED_HOST_PQC_KEY_PREF) }
             cachedPinnedKeyResult = PinnedKeyResult.Unprovisioned
             FileTransferClient.clearCache()
             Log.i(TAG, "Cleared pinned Windows public keys from storage.")

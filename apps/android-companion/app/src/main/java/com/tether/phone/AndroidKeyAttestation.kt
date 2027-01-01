@@ -1,5 +1,4 @@
 package com.tether.phone
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -18,9 +17,6 @@ object AndroidKeyAttestation {
         challenge: ByteArray,
         deviceIdentitySpkiDer: ByteArray,
     ): KeyAttestationEvidence {
-        require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            "Hardware key attestation requires Android 9 or later with StrongBox."
-        }
         require(challenge.size >= 16) { "Attestation challenge must be at least 16 bytes." }
         val alias = ATTESTATION_ALIAS_PREFIX + System.nanoTime()
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

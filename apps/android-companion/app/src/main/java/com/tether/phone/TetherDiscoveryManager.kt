@@ -63,15 +63,12 @@ fun isAllowedDiscoveryInterface(
 ): Boolean {
     if (!isUp || isLoopback || isPointToPoint) return false
     val lowerName = name.lowercase(java.util.Locale.US)
-    if (lowerName.startsWith("rmnet") || lowerName.startsWith("ccmni") || lowerName.startsWith("radio") ||
+    return !(lowerName.startsWith("rmnet") || lowerName.startsWith("ccmni") || lowerName.startsWith("radio") ||
         lowerName.startsWith("pdp") || lowerName.startsWith("wwan") || lowerName.startsWith("qcom") ||
         lowerName.startsWith("tun") || lowerName.startsWith("tap") || lowerName.startsWith("ppp") ||
         lowerName.startsWith("p2p") || lowerName.startsWith("dummy") || lowerName.startsWith("docker") ||
         lowerName.startsWith("virbr") || lowerName.startsWith("vboxnet") || lowerName.startsWith("ipsec") ||
-        lowerName.startsWith("wg") || lowerName.startsWith("tailscale")) {
-        return false
-    }
-    return true
+        lowerName.startsWith("wg") || lowerName.startsWith("tailscale"))
 }
 fun isAllowedDiscoveryInterface(iface: java.net.NetworkInterface): Boolean {
     return isAllowedDiscoveryInterface(
@@ -98,13 +95,13 @@ fun isIpInSubnet(target: Inet4Address, subnetIp: Inet4Address, prefixLength: Sho
     return (targetInt and maskInt) == (netInt and maskInt)
 }
 fun isValidDeviceId(id: String?): Boolean {
-    if (id.isNullOrBlank() || id.length > 128) return false
-    return id.all { c -> c.isLetterOrDigit() || c == '-' || c == '_' || c == '.' || c == ':' }
+    return !id.isNullOrBlank() && id.length <= 128 &&
+        id.all { c -> c.isLetterOrDigit() || c == '-' || c == '_' || c == '.' || c == ':' }
 }
 fun sanitizeDeviceName(name: String?): String {
     if (name.isNullOrBlank()) return "Tether Device"
     val filtered = name.filter { c -> c.code in 32..126 }.take(64).trim()
-    return if (filtered.isEmpty()) "Tether Device" else filtered
+    return filtered.ifEmpty { "Tether Device" }
 }
 fun calculateSubnetBroadcast(addr: Inet4Address, prefixLength: Short): InetAddress? {
     val prefix = prefixLength.toInt()
@@ -445,7 +442,6 @@ class NsdResolveQueue(
         isResolving = true
         val item = queue.first()
         var completed = false
-        var callbackRef: NsdManager.ServiceInfoCallback? = null
         fun finish(errorCode: Int, errorInfo: NsdServiceInfo?) {
             synchronized(lock) {
                 if (completed) return
@@ -500,7 +496,6 @@ class NsdResolveQueue(
                     }
                     override fun onServiceInfoCallbackUnregistered() {}
                 }
-                callbackRef = callback
                 synchronized(lock) {
                     activeCallback = callback
                     val timeout = Runnable {
@@ -658,15 +653,15 @@ class TetherDiscoveryManager(
                 while (isSearching && !Thread.currentThread().isInterrupted) {
                     try {
                         val interfaceTargets = resolveInterfaceDiscoveryTargets()
-                        for (itf in interfaceTargets) {
+                        for ((_, _, subnetBroadcast, candidateIps) in interfaceTargets) {
                             try {
-                                itf.subnetBroadcast?.let { bcast ->
+                                subnetBroadcast?.let { bcast ->
                                     try {
                                         val sendPacket = DatagramPacket(probeBytes, probeBytes.size, bcast, UDP_DISCOVERY_PORT)
                                         socket.send(sendPacket)
                                     } catch (_: Exception) {}
                                 }
-                                for (cand in itf.candidateIps) {
+                                for (cand in candidateIps) {
                                     try {
                                         val sendPacket = DatagramPacket(probeBytes, probeBytes.size, cand, UDP_DISCOVERY_PORT)
                                         socket.send(sendPacket)
@@ -684,7 +679,7 @@ class TetherDiscoveryManager(
                 try {
                     val recvPacket = DatagramPacket(buffer, buffer.size)
                     socket.receive(recvPacket)
-                    if (recvPacket.length < 10 || recvPacket.length > 1024) continue
+                    if (recvPacket.length !in 10..1024) continue
                     val senderAddr = recvPacket.address
                     if ((senderAddr !is Inet4Address && senderAddr !is Inet6Address) ||
                         !isPrivateAddress(senderAddr) || senderAddr.isLoopbackAddress) {
@@ -892,7 +887,7 @@ class TetherDiscoveryManager(
         }
     }
     fun sendDirectProbe(targetIp: String, port: Int = UDP_DISCOVERY_PORT) {
-        val targetAddr = try { java.net.InetAddress.getByName(targetIp) } catch (_: Exception) { null } ?: return
+        val targetAddr = try { InetAddress.getByName(targetIp) } catch (_: Exception) { null } ?: return
         val currentSocket = udpSocket ?: return
         val phonePublicKey = securityEngine.getPublicKeyBytes()
         val phoneId = securityEngine.computePublicKeyFingerprint(phonePublicKey)

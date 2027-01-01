@@ -8,7 +8,6 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.URL
 import java.net.HttpURLConnection
 import java.security.MessageDigest
 import okhttp3.HttpUrl
@@ -19,7 +18,7 @@ object InAppUpdateInstaller {
     const val ACTION_PACKAGE_INSTALL_STATUS = "com.tether.phone.ACTION_PACKAGE_INSTALL_STATUS"
     data class DownloadResult(val file: File?, val error: String? = null)
     fun hasInstallPermission(context: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+        context.packageManager.canRequestPackageInstalls()
     private const val MAX_REDIRECTS = 5
     private const val MAX_APK_BYTES = 512L * 1024L * 1024L
     private fun isValidSha256Hex(value: String): Boolean =
@@ -40,7 +39,7 @@ object InAppUpdateInstaller {
                 return@withContext DownloadResult(null, "install_permission_required")
             }
             val normalizedExpectedSha256 = expectedSha256?.trim()?.lowercase(java.util.Locale.US)
-            if (normalizedExpectedSha256 == null || normalizedExpectedSha256.isEmpty()) {
+            if (normalizedExpectedSha256.isNullOrEmpty()) {
                 return@withContext DownloadResult(null, "hash_required")
             }
             if (!isValidSha256Hex(normalizedExpectedSha256)) {
@@ -56,10 +55,10 @@ object InAppUpdateInstaller {
             if (targetFile.exists()) targetFile.delete()
             outFile = targetFile
             var current = parsed
-            var response: java.net.HttpURLConnection? = null
+            val response: HttpURLConnection
             var redirects = 0
             while (true) {
-                val c = current.toUrl().openConnection() as? java.net.HttpURLConnection
+                val c = current.toUrl().openConnection() as? HttpURLConnection
                     ?: return@withContext DownloadResult(null, "download_failed")
                 c.requestMethod = "GET"
                 c.setRequestProperty("User-Agent", "Tether-Android-Updater")
@@ -84,7 +83,7 @@ object InAppUpdateInstaller {
                 response = c
                 break
             }
-            val finalConn = response ?: return@withContext DownloadResult(null, "download_failed")
+            val finalConn = response
             if (finalConn.responseCode !in 200..299) {
                 return@withContext DownloadResult(null, "download_failed_http_${finalConn.responseCode}")
             }
@@ -155,31 +154,20 @@ object InAppUpdateInstaller {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
-    @Suppress("DEPRECATION")
     private fun isSameSignature(context: Context, apk: File): Boolean {
         return try {
             val pm = context.packageManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val installed = pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
-                    .signingInfo!!.apkContentsSigners
-                val incoming = pm.getPackageArchiveInfo(apk.absolutePath, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
-                    ?.signingInfo?.apkContentsSigners
-                if (incoming == null) {
-                    Log.w(TAG, "Could not read signatures from downloaded APK")
-                    return false
-                }
-                val installedKeys = installed.map { digestHex(it.toByteArray()) }.toSet()
-                val incomingKeys = incoming.map { digestHex(it.toByteArray()) }.toSet()
-                installedKeys.intersect(incomingKeys).isNotEmpty()
-            } else {
-                @Suppress("DEPRECATION")
-                val installed = pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
-                @Suppress("DEPRECATION")
-                val incoming = pm.getPackageArchiveInfo(apk.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
-                val installedHex = installed.signatures?.firstOrNull()?.toByteArray()?.let { sig -> digestHex(sig) }
-                val incomingHex = incoming?.signatures?.firstOrNull()?.toByteArray()?.let { sig -> digestHex(sig) }
-                installedHex != null && installedHex == incomingHex
+            val installed = pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo!!.apkContentsSigners
+            val incoming = pm.getPackageArchiveInfo(apk.absolutePath, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                ?.signingInfo?.apkContentsSigners
+            if (incoming == null) {
+                Log.w(TAG, "Could not read signatures from downloaded APK")
+                return false
             }
+            val installedKeys = installed.map { digestHex(it.toByteArray()) }.toSet()
+            val incomingKeys = incoming.map { digestHex(it.toByteArray()) }.toSet()
+            installedKeys.intersect(incomingKeys).isNotEmpty()
         } catch (e: Exception) {
             Log.w(TAG, "Signature pre-check failed: ${e.message}")
             false

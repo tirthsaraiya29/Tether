@@ -5,12 +5,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -66,7 +66,6 @@ fun AppThumbnailIcon(
         )
     }
 }
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApplicationManagementScreen(
     onBack: () -> Unit
@@ -205,7 +204,7 @@ fun ApplicationManagementScreen(
                     title = { Text("Application Management", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                         }
                     },
                     actions = {
@@ -247,7 +246,7 @@ fun ApplicationManagementScreen(
                     .padding(padding)
                     .fillMaxSize()
             ) {
-                TabRow(
+                PrimaryTabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = SurfaceElevated.copy(alpha = 0.5f),
                     contentColor = LiquidCyan,
@@ -316,8 +315,8 @@ fun ApplicationManagementScreen(
                                             AppThumbnailIcon(iconB64 = win.iconB64, fallbackIcon = Icons.Default.Window)
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
-                                                val displayTitle = if (win.title.isNotBlank()) win.title else if (win.processName.isNotBlank()) win.processName else "Application Window"
-                                                val displayProc = if (win.processName.isNotBlank()) win.processName else "Process"
+                                                val displayTitle = win.title.ifBlank { win.processName.ifBlank { "Application Window" } }
+                                                val displayProc = win.processName.ifBlank { "Process" }
                                                 Text(
                                                     displayTitle,
                                                     color = TextPrimary,

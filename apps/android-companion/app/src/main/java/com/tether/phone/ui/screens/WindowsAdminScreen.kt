@@ -4,7 +4,6 @@ import java.util.Locale
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,7 +30,7 @@ import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
 import org.json.JSONArray
 import org.json.JSONObject
-@OptIn(ExperimentalMaterial3Api::class)
+import kotlin.time.Duration.Companion.seconds
 @Composable
 fun WindowsAdminScreen(
     onBack: () -> Unit
@@ -238,7 +238,7 @@ fun WindowsAdminScreen(
                                 list.add(
                                     WindowsServiceItem(
                                         name = svcName,
-                                        displayName = if (dispName.isNotBlank()) dispName else svcName,
+                                        displayName = dispName.ifBlank { svcName },
                                         status = s.optString("status", s.optString("Status", "Stopped")),
                                         canStop = s.optBoolean("canStop", s.optBoolean("CanStop", true))
                                     )
@@ -313,7 +313,7 @@ fun WindowsAdminScreen(
         if (service != null && peerStateKey.isNotBlank()) {
             while (true) {
                 service.requestAdminTelemetry()
-                kotlinx.coroutines.delay(3000)
+                kotlinx.coroutines.delay(3.seconds)
             }
         }
     }
@@ -325,7 +325,7 @@ fun WindowsAdminScreen(
                     title = { Text(if (isLinux) "Linux Administration" else "Windows Administration", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                         }
                     },
                     actions = {
@@ -352,7 +352,7 @@ fun WindowsAdminScreen(
                     .padding(padding)
                     .fillMaxSize()
             ) {
-                ScrollableTabRow(
+                PrimaryScrollableTabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = SurfaceElevated.copy(alpha = 0.5f),
                     contentColor = LiquidCyan,
@@ -428,7 +428,7 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                     ) {
                         Column {
                             Text("Processor Activity (CPU)", color = TextPrimary, fontWeight = FontWeight.Bold)
-                            val procName = if (specs.processorName.isNotBlank()) specs.processorName else "${specs.coreCount.takeIf { it > 0 } ?: telemetry.cpuCores.takeIf { it > 0 } ?: 0} Cores"
+                            val procName = specs.processorName.ifBlank { "${specs.coreCount.takeIf { it > 0 } ?: telemetry.cpuCores.takeIf { it > 0 } ?: 0} Cores" }
                             if (procName.isNotBlank() && procName != "0 Cores") {
                                 Text(procName, color = TextMuted, style = MaterialTheme.typography.labelSmall)
                             }
@@ -480,7 +480,7 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                 }
             }
         }
-        val gpuName = if (telemetry.gpuName.isNotBlank()) telemetry.gpuName else specs.gpuName
+        val gpuName = telemetry.gpuName.ifBlank { specs.gpuName }
         val gpuVram = if (telemetry.gpuVramMb > 0) telemetry.gpuVramMb else specs.gpuVramMb
         val uptime = if (telemetry.uptimeSeconds > 0) telemetry.uptimeSeconds else specs.uptimeSeconds
         if (gpuName.isNotBlank() || uptime > 0) {
@@ -495,7 +495,7 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                                     Text("Graphics Processing Unit (GPU)", color = TextMuted, style = MaterialTheme.typography.labelSmall)
                                     Text(gpuName, color = TextPrimary, fontWeight = FontWeight.SemiBold)
                                     if (gpuVram > 0) {
-                                        Text("${gpuVram} MB VRAM (${String.format(Locale.US, "%.1f", gpuVram / 1024.0)} GB)", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                                        Text("$gpuVram MB VRAM (${String.format(Locale.US, "%.1f", gpuVram / 1024.0)} GB)", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }
@@ -503,7 +503,7 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                         if (uptime > 0) {
                             if (gpuName.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(12.dp))
-                                Divider(color = GlassBorder)
+                                HorizontalDivider(color = GlassBorder)
                                 Spacer(modifier = Modifier.height(12.dp))
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -513,7 +513,7 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                                     Text("System Uptime", color = TextMuted, style = MaterialTheme.typography.labelSmall)
                                     val hours = uptime / 3600
                                     val mins = (uptime % 3600) / 60
-                                    Text("${hours} hours, ${mins} mins", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text("$hours hours, $mins mins", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -721,7 +721,7 @@ fun HardwareTabContent(
                     }
                     if (batteryReport.success) {
                         Spacer(modifier = Modifier.height(14.dp))
-                        Divider(color = GlassBorder)
+                        HorizontalDivider(color = GlassBorder)
                         Spacer(modifier = Modifier.height(12.dp))
                         if (batteryReport.batteryName.isNotBlank()) SpecRow("Battery Name", batteryReport.batteryName)
                         if (batteryReport.manufacturer.isNotBlank()) SpecRow("Manufacturer", batteryReport.manufacturer)
