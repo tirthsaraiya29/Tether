@@ -366,8 +366,16 @@ public sealed class TetherSession : IDisposable
                 _logger.Warning($"TetherSession [{SessionId}]: Empty HANDSHAKE_PROOF received. Failing closed.");
                 return false;
             }
-            if (!TryVerifyHandshakeProof(proofBytes, storedSpki, serverNonce, init.PublicKey, out string failureReason) ||
-                !TryVerifyPqcHandshakeProof(proofBytes, knownDevice.PqcPublicKeyBase64, pqcTranscript, out failureReason))
+            if (!ReconnectProofVerifier.TryVerifyBothProofs(
+                    proofBytes,
+                    storedSpki,
+                    knownDevice.PqcPublicKeyBase64,
+                    _identity.GetPublicKeySpkiBase64(),
+                    serverNonce,
+                    clientNonce,
+                    init.PublicKey,
+                    pqcTranscript,
+                    out string failureReason))
             {
                 _logger.Warning($"TetherSession [{SessionId}]: HANDSHAKE_PROOF verification failed: {failureReason}. Failing closed.");
                 return false;
@@ -606,162 +614,6 @@ public sealed class TetherSession : IDisposable
     }
     internal static bool ValidateClientCertificateBinding(X509Certificate2? certificate, string expectedSpkiBase64)
         => Tether.Shared.Security.TlsClientCertificateBinding.IsValid(certificate, expectedSpkiBase64);
-    private static bool TryVerifyPqcHandshakeProof(byte[] proofBytes, string storedPqcPublicKeyBase64, byte[] transcript, out string failureReason)
-    {
-        failureReason = "";
-        try
-        {
-            using var document = JsonDocument.Parse(proofBytes);
-            if (!document.RootElement.TryGetProperty("pqcSignature", out var signatureElement))
-            {
-                failureReason = "Missing ML-DSA-87 proof";
-                return false;
-            }
-            byte[] publicKey = Convert.FromBase64String(storedPqcPublicKeyBase64);
-            byte[] signature = Convert.FromBase64String(signatureElement.GetString() ?? "");
-            try
-            {
-                if (!MlDsa87Signature.Verify(publicKey, transcript, signature))
-                {
-                    failureReason = "ML-DSA-87 proof verification failed";
-                    return false;
-                }
-                return true;
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(publicKey);
-                CryptographicOperations.ZeroMemory(signature);
-            }
-        }
-        catch
-        {
-            failureReason = "Malformed ML-DSA-87 proof";
-            return false;
-        }
-    }
-    private bool TryVerifyHandshakeProof(
-        byte[] proofBytes,
-        string storedPhoneSpkiBase64,
-        byte[] serverNonce,
-        string presentedPhoneSpkiBase64,
-        out string failureReason)
-    {
-        failureReason = "";
-        JsonDocument proofDoc;
-        try
-        {
-            proofDoc = JsonDocument.Parse(proofBytes);
-        }
-        catch (JsonException ex)
-        {
-            string rawSnippet = Encoding.UTF8.GetString(proofBytes);
-            failureReason = $"Malformed JSON ({ex.Message}). Raw: '{rawSnippet}'";
-            return false;
-        }
-        using (proofDoc)
-        {
-            var root = proofDoc.RootElement;
-            if (!root.TryGetProperty("type", out var typeProp) ||
-                !string.Equals(typeProp.GetString(), "HANDSHAKE_PROOF", StringComparison.Ordinal))
-            {
-                string rawSnippet = Encoding.UTF8.GetString(proofBytes);
-                failureReason = $"Missing/invalid 'type'. Raw: '{rawSnippet}'";
-                return false;
-            }
-            if (!root.TryGetProperty("signature", out var sigProp) ||
-                !root.TryGetProperty("clientNonce", out var cNonceProp))
-            {
-                failureReason = "Missing 'signature' or 'clientNonce'";
-                return false;
-            }
-            string? sigStr = sigProp.GetString();
-            string? nonceStr = cNonceProp.GetString();
-            if (string.IsNullOrEmpty(sigStr) || string.IsNullOrEmpty(nonceStr))
-            {
-                failureReason = "'signature' or 'clientNonce' is empty";
-                return false;
-            }
-            byte[] signature;
-            byte[] clientNonce;
-            try
-            {
-                signature = Convert.FromBase64String(sigStr);
-                clientNonce = Convert.FromBase64String(nonceStr);
-            }
-            catch (FormatException)
-            {
-                failureReason = "Invalid base64 in signature/clientNonce";
-                return false;
-            }
-            if (signature.Length == 0 || clientNonce.Length == 0)
-            {
-                failureReason = "Empty signature or clientNonce bytes";
-                return false;
-            }
-            if (!string.Equals(presentedPhoneSpkiBase64, storedPhoneSpkiBase64, StringComparison.Ordinal))
-            {
-                failureReason = "Presented SPKI does not match stored SPKI";
-                return false;
-            }
-            byte[] transcript = BuildHandshakeTranscript(
-                serverNonce,
-                clientNonce,
-                _identity.GetPublicKeySpkiBase64(),
-                presentedPhoneSpkiBase64);
-            if (!VerifyEcdsaSignature(storedPhoneSpkiBase64, transcript, signature))
-            {
-                failureReason = "ECDSA signature verification failed";
-                return false;
-            }
-            return true;
-        }
-    }
-    private static byte[] BuildHandshakeTranscript(
-        byte[] serverNonce,
-        byte[] clientNonce,
-        string windowsSpkiBase64,
-        string phoneSpkiBase64)
-    {
-        byte[] winPubKeyBytes = Encoding.UTF8.GetBytes(windowsSpkiBase64);
-        byte[] phonePubKeyBytes = Encoding.UTF8.GetBytes(phoneSpkiBase64);
-        int totalSize = 4 + serverNonce.Length +
-                        4 + clientNonce.Length +
-                        4 + winPubKeyBytes.Length +
-                        4 + phonePubKeyBytes.Length;
-        byte[] result = new byte[totalSize];
-        int offset = 0;
-        WritePrefixed(result, ref offset, serverNonce);
-        WritePrefixed(result, ref offset, clientNonce);
-        WritePrefixed(result, ref offset, winPubKeyBytes);
-        WritePrefixed(result, ref offset, phonePubKeyBytes);
-        return result;
-    }
-    private static void WritePrefixed(byte[] dest, ref int offset, byte[] data)
-    {
-        BinaryPrimitives.WriteInt32BigEndian(dest.AsSpan(offset, 4), data.Length);
-        offset += 4;
-        Buffer.BlockCopy(data, 0, dest, offset, data.Length);
-        offset += data.Length;
-    }
-    private static bool VerifyEcdsaSignature(string phoneSpkiBase64, byte[] data, byte[] signature)
-    {
-        try
-        {
-            byte[] spki = Convert.FromBase64String(phoneSpkiBase64);
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
-            return ecdsa.VerifyData(
-                data,
-                signature,
-                HashAlgorithmName.SHA256,
-                DSASignatureFormat.Rfc3279DerSequence);
-        }
-        catch
-        {
-            return false;
-        }
-    }
     private async Task CommandAndHeartbeatLoopAsync(CancellationToken ct)
     {
         var stream = _tls!;
