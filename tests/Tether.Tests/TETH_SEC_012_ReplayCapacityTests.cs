@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Tether.CommunicationService.FileTransfer;
 using Tether.CommunicationService.Protocol;
+using Tether.Shared.Security;
 using Xunit;
 namespace Tether.Tests;
 public class TETH_SEC_012_ReplayCapacityTests

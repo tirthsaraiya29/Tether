@@ -22,6 +22,7 @@ using Tether.Shared.Logging;
 using Tether.Shared.Pairing;
 using Tether.Shared.Protocol;
 using Tether.Shared.Security;
+using Tether.Shared.Sessions;
 using Tether.Shared.Transport;
 namespace Tether.LinuxDaemon.Transport;
 public sealed class LinuxSession : IDisposable
@@ -365,12 +366,9 @@ public sealed class LinuxSession : IDisposable
         {
             return false;
         }
-        if (init == null || init.Type != "HANDSHAKE_INIT" || string.IsNullOrEmpty(init.PublicKey) ||
-            string.IsNullOrWhiteSpace(init.PqcPublicKey) || string.IsNullOrWhiteSpace(init.Nonce))
-            return false;
-        if (!ProtocolVersion.IsSupported(init.Version))
+        if (!SessionPolicy.ValidateHandshakeInit(init, out string rejectReason))
         {
-            _logger.Warning($"LinuxSession [{SessionId}]: Rejected HANDSHAKE_INIT with unsupported protocol version '{init.Version}'. Expected '{ProtocolVersion.Current}'.");
+            _logger.Warning($"LinuxSession [{SessionId}]: Rejected HANDSHAKE_INIT ({rejectReason}).");
             return false;
         }
         byte[] phonePqcPublicKeyBytes;

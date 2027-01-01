@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Tether.CommunicationService.Protocol;
+using Tether.Shared.Security;
 using Xunit;
 namespace Tether.Tests;
 public class TETH_SEC_008_ReplayGuardTests

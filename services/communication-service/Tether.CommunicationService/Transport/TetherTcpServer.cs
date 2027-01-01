@@ -13,14 +13,15 @@ using Tether.CommunicationService.Sessions;
 using Tether.EventBus;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
+using Tether.Shared.Sessions;
 namespace Tether.CommunicationService.Transport;
 public sealed class TetherTcpServer : IDisposable
 {
     public const int ListenPort = NetworkConstants.ControlPort;
-    private const int MaxConcurrentSessions = 16;
-    private const int MaxSessionsPerIp = 5;
-    private const int MaxConnectionsPerMinutePerIp = 60;
-    private const int MaxTrackedIps = 1024;
+    private const int MaxConcurrentSessions = SessionPolicy.MaxConcurrentSessions;
+    private const int MaxSessionsPerIp = SessionPolicy.MaxSessionsPerIp;
+    private const int MaxConnectionsPerMinutePerIp = SessionPolicy.MaxConnectionsPerMinutePerIp;
+    private const int MaxTrackedIps = SessionPolicy.MaxTrackedIps;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<IPAddress, int> _activePerIp = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<IPAddress, Queue<DateTime>> _ratePerIp = new();
     private readonly object _rateLock = new();

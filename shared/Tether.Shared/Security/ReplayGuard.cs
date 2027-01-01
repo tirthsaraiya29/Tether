@@ -1,22 +1,29 @@
 using System;
 using System.Collections.Generic;
-namespace Tether.CommunicationService.Protocol;
+
+namespace Tether.Shared.Security;
+
 public sealed class ReplayGuard
 {
     public const int MaxTrackedRequests = 2048;
+
     private static readonly TimeSpan RetentionPadding = TimeSpan.FromSeconds(30);
     private readonly TimeSpan _window;
     private readonly Dictionary<string, DateTimeOffset> _seen = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
+
     public ReplayGuard(TimeSpan? window = null)
     {
         _window = window ?? TimeSpan.FromMinutes(5);
     }
+
     public TimeSpan Window => _window;
+
     public int TrackedCount
     {
         get { lock (_lock) return _seen.Count; }
     }
+
     public bool TryAccept(string? requestId, long timestampMs, bool requireTimestamp, out string reason, DateTimeOffset? nowUtc = null)
     {
         reason = "";
@@ -59,6 +66,7 @@ public sealed class ReplayGuard
                 return false;
             }
         }
+
         lock (_lock)
         {
             PurgeExpiredLocked(now);
@@ -76,10 +84,12 @@ public sealed class ReplayGuard
             return true;
         }
     }
+
     public void Clear()
     {
         lock (_lock) _seen.Clear();
     }
+
     private void PurgeExpiredLocked(DateTimeOffset now)
     {
         if (_seen.Count == 0) return;

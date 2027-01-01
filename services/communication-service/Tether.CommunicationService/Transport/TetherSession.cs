@@ -24,14 +24,15 @@ using Tether.Shared.Logging;
 using Tether.Shared.Pairing;
 using Tether.Shared.Protocol;
 using Tether.Shared.Security;
+using Tether.Shared.Sessions;
 using Tether.Shared.Transport;
 namespace Tether.CommunicationService.Transport;
 public sealed class TetherSession : IDisposable
 {
     private const string ServerCaps = "FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED,INPUT,WINDOWS_ADMIN,APP_MANAGEMENT";
     private const byte PacketTypeInputEvent = 0x05;
-    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(20);
-    private static readonly TimeSpan ProofTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan HandshakeTimeout = SessionPolicy.HandshakeTimeout;
+    private static readonly TimeSpan ProofTimeout = SessionPolicy.ProofTimeout;
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private readonly WindowsIdentity _identity;
@@ -321,20 +322,9 @@ public sealed class TetherSession : IDisposable
             _logger.Warning($"TetherSession [{SessionId}]: Malformed HANDSHAKE_INIT: {ex.Message}");
             return false;
         }
-        if (init == null || !string.Equals(init.Type, "HANDSHAKE_INIT", StringComparison.Ordinal) || string.IsNullOrEmpty(init.PublicKey) ||
-            string.IsNullOrWhiteSpace(init.PqcPublicKey) || string.IsNullOrWhiteSpace(init.Nonce))
+        if (!SessionPolicy.ValidateHandshakeInit(init, out string rejectReason))
         {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT (bad type or missing public key).");
-            return false;
-        }
-        if (!ProtocolVersion.IsSupported(init.Version))
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT with unsupported protocol version '{init.Version}'. Expected '{ProtocolVersion.Current}'.");
-            return false;
-        }
-        if (!string.IsNullOrEmpty(init.DeviceId) && !Regex.IsMatch(init.DeviceId, @"^[a-zA-Z0-9_\-\.:]{1,128}$"))
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT (invalid deviceId format).");
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT ({rejectReason}).");
             return false;
         }
         string? phoneFingerprint = TrustStore.ComputeFingerprintOrNull(init.PublicKey);
