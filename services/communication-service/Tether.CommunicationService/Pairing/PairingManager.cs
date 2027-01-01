@@ -67,13 +67,13 @@ public sealed class PairingManager
         uint Timeout,
         out uint pResponse,
         bool bWait);
-    public const int MaxFailedAttempts = 3;
-    public const int ExpirationSeconds = 120;
-    public const int MaxPendingPerPhone = 2;
-    public const int MaxPendingGlobal = 32;
-    public const int MaxFailuresPerSource = 10;
-    public const int MaxTrackedFailureSources = 1024;
-    public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
+    public const int MaxFailedAttempts = PairingCoordinator.MaxFailedAttempts;
+    public const int ExpirationSeconds = PairingCoordinator.ExpirationSeconds;
+    public const int MaxPendingPerPhone = PairingCoordinator.MaxPendingPerPhone;
+    public const int MaxPendingGlobal = PairingCoordinator.MaxPendingGlobal;
+    public const int MaxFailuresPerSource = PairingCoordinator.MaxFailuresPerSource;
+    public const int MaxTrackedFailureSources = PairingCoordinator.MaxTrackedFailureSources;
+    public static readonly TimeSpan SourceFailureWindow = PairingCoordinator.SourceFailureWindow;
     private static readonly string[] SafeCapabilities =
         { "NOTIFICATIONS", "MEDIA" };
     private static readonly string[] SensitiveCapabilities =
@@ -176,13 +176,11 @@ public sealed class PairingManager
         try
         {
         string requestId = Guid.NewGuid().ToString("N");
-        string pin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
+        string pin = PairingCoordinator.GeneratePin();
         string winFingerprint = Trust.TrustStore.ComputeFingerprintOrNull(winSpkiBase64)
             ?? throw new ArgumentException("Invalid Windows public key base64.", nameof(winSpkiBase64));
-        string winParticipantId = PakeProtocol.ServerParticipantId(winFingerprint);
-        string phoneParticipantId = PakeProtocol.PhoneParticipantId(phoneFingerprint);
-        JPakeParticipant pake = PakeProtocol.CreateParticipant(winParticipantId, pin);
-        JPakeRound1Payload serverRound1 = pake.CreateRound1PayloadToSend();
+        var (winParticipantId, phoneParticipantId, pake, serverRound1) =
+            PairingCoordinator.StartPakeRound1(winFingerprint, phoneFingerprint, pin);
         var respPayload = new HandshakeResponse
         {
             DeviceId = winDeviceId,
@@ -345,23 +343,18 @@ public sealed class PairingManager
                 reason = "PAKE participant identity mismatch";
                 return false;
             }
-            try
+            if (PairingCoordinator.TryAdvanceRound1(pending.Pake, clientRound1, out var round2, out var round2Wire, out string r1Error))
             {
-                pending.Pake.ValidateRound1PayloadReceived(PakeProtocol.FromWire(clientRound1));
-                JPakeRound2Payload round2 = pending.Pake.CreateRound2PayloadToSend();
                 pending.ServerRound2 = round2;
-                serverRound2 = PakeProtocol.ToWire(round2);
+                serverRound2 = round2Wire;
                 return true;
             }
-            catch (Exception ex)
-            {
-                PairingCompletion failure = WrongPinOrInvalidExchange(pending, requestId);
-                retryRound1 = failure.RetryRound1;
-                remainingAttempts = failure.RemainingAttempts;
-                reason = failure.Reason;
-                _logger.Warning($"PairingManager: PAKE round 1 rejected for '{requestId}': {ex.Message}");
-                return false;
-            }
+            PairingCompletion failure = WrongPinOrInvalidExchange(pending, requestId);
+            retryRound1 = failure.RetryRound1;
+            remainingAttempts = failure.RemainingAttempts;
+            reason = failure.Reason;
+            _logger.Warning($"PairingManager: PAKE round 1 rejected for '{requestId}': {r1Error}");
+            return false;
         }
     }
     public PairingCompletion CompletePake(
@@ -401,37 +394,20 @@ public sealed class PairingManager
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "participant_identity_mismatch");
                 return Failure("PAKE participant identity mismatch", Remaining(pending));
             }
-            BigInteger keyingMaterial;
-            JPakeRound3Payload serverRound3;
-            try
-            {
-                pending.Pake.ValidateRound2PayloadReceived(PakeProtocol.FromWire(clientRound2));
-            }
-            catch (Exception)
-            {
-                return WrongPinOrInvalidExchange(pending, requestId);
-            }
             if (clientRound3 == null)
             {
                 _audit?.PairingDenied(pending.Source, pending.PhoneFingerprint, "missing_key_confirmation");
                 return Failure("Missing PAKE key confirmation", Remaining(pending));
             }
-            try
-            {
-                keyingMaterial = pending.Pake.CalculateKeyingMaterial();
-                serverRound3 = pending.Pake.CreateRound3PayloadToSend(keyingMaterial);
-                pending.Pake.ValidateRound3PayloadReceived(PakeProtocol.FromWire(clientRound3), keyingMaterial);
-            }
-            catch (Exception)
+            if (!PairingCoordinator.TryCompleteRound2And3(
+                    pending.Pake, clientRound2, clientRound3, pending.TranscriptHash,
+                    requestId, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer,
+                    out var serverRound3Opt, out var authKeyOpt, out _))
             {
                 return WrongPinOrInvalidExchange(pending, requestId);
             }
-            byte[] authKey = PakeProtocol.DeriveAuthKey(
-                keyingMaterial,
-                pending.TranscriptHash,
-                requestId,
-                _identity.GetPublicKeySpkiDer(),
-                pending.PhoneSpkiDer);
+            JPakeRound3Payload serverRound3 = serverRound3Opt!;
+            byte[] authKey = authKeyOpt!;
             byte[] signature;
             try { signature = Convert.FromBase64String(phoneSignatureBase64); }
             catch (FormatException)

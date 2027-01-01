@@ -60,14 +60,14 @@ public sealed class LinuxPairingManager
 {
     [DllImport("libc", SetLastError = true, EntryPoint = "chown")]
     private static extern int Chown(string pathname, uint owner, uint group);
-    public const int MaxFailedAttempts = 3;
-    public const int ExpirationSeconds = 120;
-    public const int MaxPendingPerPhone = 2;
-    public const int MaxPendingPerSource = 2;
-    public const int MaxPendingGlobal = 32;
-    public const int MaxFailuresPerSource = 10;
-    public const int MaxTrackedFailureSources = 1024;
-    public static readonly TimeSpan SourceFailureWindow = TimeSpan.FromMinutes(10);
+    public const int MaxFailedAttempts = PairingCoordinator.MaxFailedAttempts;
+    public const int ExpirationSeconds = PairingCoordinator.ExpirationSeconds;
+    public const int MaxPendingPerPhone = PairingCoordinator.MaxPendingPerPhone;
+    public const int MaxPendingPerSource = PairingCoordinator.MaxPendingPerSource;
+    public const int MaxPendingGlobal = PairingCoordinator.MaxPendingGlobal;
+    public const int MaxFailuresPerSource = PairingCoordinator.MaxFailuresPerSource;
+    public const int MaxTrackedFailureSources = PairingCoordinator.MaxTrackedFailureSources;
+    public static readonly TimeSpan SourceFailureWindow = PairingCoordinator.SourceFailureWindow;
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private readonly IHostIdentity _identity;
@@ -179,13 +179,11 @@ public sealed class LinuxPairingManager
                 "Too many pending pairing requests. Try again shortly.");
         }
         string requestId = Guid.NewGuid().ToString("N");
-        string pin = RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
+        string pin = PairingCoordinator.GeneratePin();
         string hostFingerprint = LinuxTrustStore.ComputeFingerprintOrNull(hostSpkiBase64)
             ?? throw new ArgumentException("Invalid host public key base64.", nameof(hostSpkiBase64));
-        string hostParticipantId = PakeProtocol.ServerParticipantId(hostFingerprint);
-        string phoneParticipantId = PakeProtocol.PhoneParticipantId(phoneFingerprint);
-        JPakeParticipant pake = PakeProtocol.CreateParticipant(hostParticipantId, pin);
-        JPakeRound1Payload serverRound1 = pake.CreateRound1PayloadToSend();
+        var (hostParticipantId, phoneParticipantId, pake, serverRound1) =
+            PairingCoordinator.StartPakeRound1(hostFingerprint, phoneFingerprint, pin);
         var response = new HandshakeResponse
         {
             DeviceId = hostDeviceId,
@@ -377,36 +375,20 @@ public sealed class LinuxPairingManager
                 RecordSourceFailure(pending.Source);
                 return Failure("PAKE participant identity mismatch", Remaining(pending));
             }
-            try
-            {
-                pending.Pake.ValidateRound2PayloadReceived(PakeProtocol.FromWire(clientRound2));
-            }
-            catch
-            {
-                return WrongPinOrInvalidExchange(pending, requestId);
-            }
             if (clientRound3 == null)
             {
                 RecordSourceFailure(pending.Source);
                 return Failure("Missing PAKE key confirmation", Remaining(pending));
             }
-            BigInteger keyingMaterial;
-            try
-            {
-                keyingMaterial = pending.Pake.CalculateKeyingMaterial();
-                serverRound3 = pending.Pake.CreateRound3PayloadToSend(keyingMaterial);
-                pending.Pake.ValidateRound3PayloadReceived(PakeProtocol.FromWire(clientRound3), keyingMaterial);
-            }
-            catch
+            if (!PairingCoordinator.TryCompleteRound2And3(
+                    pending.Pake, clientRound2, clientRound3, pending.TranscriptHash,
+                    requestId, _identity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer,
+                    out var serverRound3Opt, out var authKeyOpt, out _))
             {
                 return WrongPinOrInvalidExchange(pending, requestId);
             }
-            authKey = PakeProtocol.DeriveAuthKey(
-                keyingMaterial,
-                pending.TranscriptHash,
-                requestId,
-                _identity.GetPublicKeySpkiDer(),
-                pending.PhoneSpkiDer);
+            serverRound3 = serverRound3Opt!;
+            authKey = authKeyOpt!;
             if (string.IsNullOrWhiteSpace(phoneSignatureBase64) || phoneSignatureBase64.Length > 1024)
             {
                 CryptographicOperations.ZeroMemory(authKey);
