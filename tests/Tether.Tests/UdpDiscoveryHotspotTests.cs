@@ -4,6 +4,7 @@ using System.Text.Json;
 using Tether.CommunicationService;
 using Tether.CommunicationService.Discovery;
 using Tether.CommunicationService.Security;
+using Tether.Shared.Discovery;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
 using Xunit;

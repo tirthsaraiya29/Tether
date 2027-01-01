@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
-namespace Tether.CommunicationService.Discovery;
+
+namespace Tether.Shared.Discovery;
+
 public sealed class DiscoveryRateLimiter
 {
     public const int DefaultMaxPerIpPerSecond = 5;
     public const int DefaultMaxGlobalPerSecond = 30;
     public const int DefaultMaxTrackedSources = 256;
-    public const long DefaultWindowTicks = 10_000_000; 
-    public const long DefaultExpiryTicks = 30_000_000; 
+    public const long DefaultWindowTicks = 10_000_000;
+    public const long DefaultExpiryTicks = 30_000_000;
+
     private readonly int _maxPerIp;
     private readonly int _maxGlobal;
     private readonly int _maxTrackedSources;
@@ -17,6 +20,7 @@ public sealed class DiscoveryRateLimiter
     private readonly Dictionary<string, (int count, long windowStartTicks)> _sources = new(StringComparer.OrdinalIgnoreCase);
     private int _globalCount;
     private long _globalWindowStartTicks;
+
     public DiscoveryRateLimiter(
         int maxPerIp = DefaultMaxPerIpPerSecond,
         int maxGlobal = DefaultMaxGlobalPerSecond,
@@ -30,6 +34,7 @@ public sealed class DiscoveryRateLimiter
         _windowTicks = windowTicks;
         _expiryTicks = expiryTicks;
     }
+
     public int TrackedSourceCount
     {
         get
@@ -37,6 +42,7 @@ public sealed class DiscoveryRateLimiter
             lock (_lock) return _sources.Count;
         }
     }
+
     public bool CheckAllowed(string sourceKey, long nowTicks = 0)
     {
         if (string.IsNullOrWhiteSpace(sourceKey)) return false;
@@ -56,6 +62,7 @@ public sealed class DiscoveryRateLimiter
                 }
                 _globalCount++;
             }
+
             if (_sources.TryGetValue(sourceKey, out var entry))
             {
                 if (nowTicks - entry.windowStartTicks > _windowTicks)
@@ -70,46 +77,17 @@ public sealed class DiscoveryRateLimiter
                 _sources[sourceKey] = (entry.count + 1, entry.windowStartTicks);
                 return true;
             }
+
             if (_sources.Count >= _maxTrackedSources)
             {
-                List<string>? expiredKeys = null;
-                foreach (var kvp in _sources)
-                {
-                    if (nowTicks - kvp.Value.windowStartTicks > _expiryTicks)
-                    {
-                        expiredKeys ??= new List<string>();
-                        expiredKeys.Add(kvp.Key);
-                    }
-                }
-                if (expiredKeys != null)
-                {
-                    foreach (var k in expiredKeys)
-                    {
-                        _sources.Remove(k);
-                    }
-                }
-                if (_sources.Count >= _maxTrackedSources)
-                {
-                    string? oldestKey = null;
-                    long oldestTicks = long.MaxValue;
-                    foreach (var kvp in _sources)
-                    {
-                        if (kvp.Value.windowStartTicks < oldestTicks)
-                        {
-                            oldestTicks = kvp.Value.windowStartTicks;
-                            oldestKey = kvp.Key;
-                        }
-                    }
-                    if (oldestKey != null)
-                    {
-                        _sources.Remove(oldestKey);
-                    }
-                }
+                EvictExpiredOrOldest(nowTicks);
             }
+
             _sources[sourceKey] = (1, nowTicks);
             return true;
         }
     }
+
     public void Reset()
     {
         lock (_lock)
@@ -117,6 +95,42 @@ public sealed class DiscoveryRateLimiter
             _sources.Clear();
             _globalCount = 0;
             _globalWindowStartTicks = 0;
+        }
+    }
+
+    private void EvictExpiredOrOldest(long nowTicks)
+    {
+        List<string>? expiredKeys = null;
+        foreach (var kvp in _sources)
+        {
+            if (nowTicks - kvp.Value.windowStartTicks > _expiryTicks)
+            {
+                expiredKeys ??= new List<string>();
+                expiredKeys.Add(kvp.Key);
+            }
+        }
+        if (expiredKeys != null)
+        {
+            foreach (var k in expiredKeys)
+            {
+                _sources.Remove(k);
+            }
+        }
+        if (_sources.Count < _maxTrackedSources) return;
+
+        string? oldestKey = null;
+        long oldestTicks = long.MaxValue;
+        foreach (var kvp in _sources)
+        {
+            if (kvp.Value.windowStartTicks < oldestTicks)
+            {
+                oldestTicks = kvp.Value.windowStartTicks;
+                oldestKey = kvp.Key;
+            }
+        }
+        if (oldestKey != null)
+        {
+            _sources.Remove(oldestKey);
         }
     }
 }

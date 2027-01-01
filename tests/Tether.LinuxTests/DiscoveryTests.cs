@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Tether.LinuxDaemon.Discovery;
+using Tether.Shared.Discovery;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 using Xunit;

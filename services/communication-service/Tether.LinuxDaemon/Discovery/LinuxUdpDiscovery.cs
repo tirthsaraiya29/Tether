@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Tether.Shared.Discovery;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
 using Tether.Shared.Security;
@@ -39,33 +40,9 @@ public sealed class LinuxUdpDiscovery : IDisposable
         _addressChangedHandler = (_, _) => _triggerBurst?.Invoke();
         _availabilityChangedHandler = (_, _) => _triggerBurst?.Invoke();
     }
-    public static bool IsValidDeviceId(string? id)
-    {
-        return !string.IsNullOrWhiteSpace(id) && id.Length <= 128 && DeviceIdRegex.IsMatch(id);
-    }
-    public static bool IsPrivateIpv4(IPAddress addr)
-    {
-        if (addr.AddressFamily != AddressFamily.InterNetwork) return false;
-        byte[] b = addr.GetAddressBytes();
-        if (b[0] == 10) return true;
-        if (b[0] == 172 && (b[1] >= 16 && b[1] <= 31)) return true;
-        if (b[0] == 192 && b[1] == 168) return true;
-        if (b[0] == 169 && b[1] == 254) return true;
-        return false;
-    }
-    public static bool IsPrivateOrLinkLocalAddress(IPAddress addr)
-    {
-        if (addr.IsIPv4MappedToIPv6) addr = addr.MapToIPv4();
-        if (addr.AddressFamily == AddressFamily.InterNetwork) return IsPrivateIpv4(addr);
-        if (addr.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            if (IPAddress.IsLoopback(addr)) return false;
-            byte[] b = addr.GetAddressBytes();
-            if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true;
-            if ((b[0] & 0xfe) == 0xfc) return true;
-        }
-        return false;
-    }
+    public static bool IsValidDeviceId(string? id) => DiscoveryPolicy.IsValidDeviceId(id);
+    public static bool IsPrivateIpv4(IPAddress addr) => DiscoveryPolicy.IsPrivateIpv4(addr);
+    public static bool IsPrivateOrLinkLocalAddress(IPAddress addr) => DiscoveryPolicy.IsPrivateOrLinkLocalAddress(addr);
     public static bool IsAllowedInterface(string name, string description, NetworkInterfaceType type, OperationalStatus status)
     {
         if (status != OperationalStatus.Up) return false;
@@ -91,47 +68,8 @@ public sealed class LinuxUdpDiscovery : IDisposable
     {
         return IsAllowedInterface(ni.Name, ni.Description, ni.NetworkInterfaceType, ni.OperationalStatus);
     }
-    public bool ValidateInboundProbe(byte[] buffer, IPEndPoint remoteEndPoint, out string? probeDeviceId)
-    {
-        probeDeviceId = null;
-        if (buffer.Length < MinPayloadBytes || buffer.Length > MaxPayloadBytes)
-            return false;
-        var remoteIp = remoteEndPoint.Address;
-        if (remoteIp.IsIPv4MappedToIPv6) remoteIp = remoteIp.MapToIPv4();
-        if (!IsPrivateOrLinkLocalAddress(remoteIp))
-            return false;
-        if (!_rateLimiter.CheckAllowed(remoteIp.ToString()))
-            return false;
-        try
-        {
-            string jsonStr = Encoding.UTF8.GetString(buffer);
-            using var doc = JsonDocument.Parse(jsonStr);
-            if (!doc.RootElement.TryGetProperty("type", out var typeProp))
-                return false;
-            string type = typeProp.GetString() ?? "";
-            if (type != "TETHER_DISCOVERY_PROBE")
-                return false;
-            if (doc.RootElement.TryGetProperty("deviceId", out var devIdProp))
-            {
-                string devId = devIdProp.GetString() ?? "";
-                if (!string.IsNullOrEmpty(devId))
-                {
-                    if (!IsValidDeviceId(devId)) return false;
-                    probeDeviceId = devId;
-                }
-            }
-            if (doc.RootElement.TryGetProperty("tcpPort", out var portProp))
-            {
-                if (!portProp.TryGetInt32(out int port) || port != TcpPort)
-                    return false;
-            }
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public bool ValidateInboundProbe(byte[] buffer, IPEndPoint remoteEndPoint, out string? probeDeviceId) =>
+        DiscoveryPolicy.ValidateProbe(buffer, remoteEndPoint, _rateLimiter, out probeDeviceId);
     public void Start()
     {
         Stop();
