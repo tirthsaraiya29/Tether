@@ -11,6 +11,7 @@ using Tether.CommunicationService.FileTransfer;
 using Tether.CommunicationService.Pairing;
 using Tether.CommunicationService.Transport;
 using Tether.Shared.Logging;
+using Tether.Shared.Pairing;
 using Tether.Shared.Security;
 using Xunit;
 namespace Tether.Tests;

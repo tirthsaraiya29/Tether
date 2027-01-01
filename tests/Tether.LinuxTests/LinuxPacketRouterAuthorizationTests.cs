@@ -20,6 +20,8 @@ using Tether.LinuxDaemon.Terminal;
 using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Protocol;
+using Tether.Shared.Transport;
 using Xunit;
 namespace Tether.LinuxTests;
 public class LinuxPacketRouterAuthorizationTests : IDisposable

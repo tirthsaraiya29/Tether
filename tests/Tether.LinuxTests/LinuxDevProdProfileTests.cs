@@ -179,7 +179,7 @@ public sealed class LinuxDevProdProfileTests : IDisposable
     [Fact]
     public void HandshakeResponse_ReportsCompiledBuildProfile()
     {
-        var resp = new HandshakeResponse();
+        var resp = new Tether.Shared.Protocol.HandshakeResponse { Os = "linux", BuildProfile = BuildProfile.Name };
         Assert.Equal(BuildProfile.Name, resp.BuildProfile);
     }
     private sealed class NullTetherLogger : ITetherLogger

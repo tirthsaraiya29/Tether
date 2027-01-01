@@ -20,6 +20,7 @@ using Tether.LinuxDaemon.Terminal;
 using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Transport;
 using Xunit;
 namespace Tether.LinuxTests;
 public sealed class LinuxConcurrencyAndLifecycleTests : IDisposable

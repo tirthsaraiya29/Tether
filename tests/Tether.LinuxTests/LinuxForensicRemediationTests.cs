@@ -12,6 +12,7 @@ using Tether.LinuxDaemon.FileTransfer;
 using Tether.LinuxDaemon.Pairing;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
+using Tether.Shared.Pairing;
 using Tether.Shared.Security;
 using Xunit;
 namespace Tether.LinuxTests;

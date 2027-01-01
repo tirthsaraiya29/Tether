@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.Protocol;
 using Tether.LinuxDaemon.Transport;
+using Tether.Shared.Protocol;
+using Tether.Shared.Transport;
 using Xunit;
 namespace Tether.LinuxTests;
 public class FrameCodecTests

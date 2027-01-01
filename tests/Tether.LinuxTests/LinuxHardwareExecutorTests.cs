@@ -7,6 +7,7 @@ using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Protocol;
 using Tether.LinuxDaemon.Security;
 using Tether.Shared.Logging;
+using Tether.Shared.Protocol;
 using Xunit;
 namespace Tether.LinuxTests;
 public class LinuxHardwareExecutorTests
