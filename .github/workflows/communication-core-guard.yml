@@ -75,9 +75,6 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Restore Tether.SessionHelper (nested publish target)
-        run: dotnet restore services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj -r win-x64
-
       - name: Build Tether.Shared standalone
         run: dotnet build shared/Tether.Shared/Tether.Shared.csproj --configuration Release
 
