@@ -1,0 +1,41 @@
+{
+  "maxFrameBytes": 1048576,
+  "vectors": [
+    {
+      "name": "empty_stream",
+      "frameHex": "",
+      "expectNull": true
+    },
+    {
+      "name": "truncated_length_prefix",
+      "frameHex": "0000",
+      "expectNull": true
+    },
+    {
+      "name": "zero_length_frame",
+      "frameHex": "00000000",
+      "expectNull": true
+    },
+    {
+      "name": "negative_length_frame",
+      "frameHex": "ffffffff",
+      "expectNull": true
+    },
+    {
+      "name": "oversized_frame_header",
+      "frameHex": "00100001",
+      "expectNull": true
+    },
+    {
+      "name": "truncated_body",
+      "frameHex": "000000057b7d",
+      "expectNull": true
+    },
+    {
+      "name": "valid_empty_json_object",
+      "frameHex": "000000027b7d",
+      "expectNull": false,
+      "expectedUtf8": "{}"
+    }
+  ]
+}

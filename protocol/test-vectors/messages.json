@@ -1,0 +1,40 @@
+{
+  "protocolVersion": "3.0",
+  "rejectedVersions": ["", "1.0", "2.0", "3.1"],
+  "handshakeInit": {
+    "type": "HANDSHAKE_INIT",
+    "version": "3.0",
+    "deviceId": "pixel-test-01",
+    "deviceName": "Test Phone",
+    "publicKey": "AAAA",
+    "pqcPublicKey": "BBBB",
+    "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    "isPairingRequested": false,
+    "capabilities": "FILES,MEDIA",
+    "capabilityVersion": 1,
+    "pake": "JPAKE-v1",
+    "hybridX25519Pub": "CCCC",
+    "hybridMlKem1024Pub": "DDDD"
+  },
+  "commandExecuteUnlock": {
+    "type": "COMMAND_EXECUTE",
+    "requestId": "req-unlock-01",
+    "command": "unlock",
+    "timestamp": 1735689600000,
+    "unlockChallenge": "chal-01",
+    "unlockProof": "proof-01",
+    "pqcUnlockProof": "pqc-proof-01"
+  },
+  "confirmCommand": {
+    "type": "CONFIRM_COMMAND",
+    "requestId": "req-unlock-01",
+    "confirmedCommand": "unlock",
+    "success": true,
+    "reason": "OK",
+    "errorCode": null,
+    "state": "COMPLETED",
+    "volumeLevel": 50,
+    "isMuted": false,
+    "brightnessLevel": 75
+  }
+}

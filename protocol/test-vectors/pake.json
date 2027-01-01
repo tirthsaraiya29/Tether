@@ -1,0 +1,10 @@
+{
+  "version": "JPAKE-v1",
+  "authKeyDomain": "TETHER-PAIRING-JPAKE-v5-CNSA2-MLKEM1024-MLDSA87",
+  "group": "NIST_3072",
+  "digest": "SHA-256",
+  "hostFingerprint": "AA:BB:CC:DD",
+  "expectedHostParticipantId": "TETHER-HOST:AA:BB:CC:DD",
+  "phoneFingerprint": "11:22:33:44",
+  "expectedPhoneParticipantId": "TETHER-PHONE:11:22:33:44"
+}
