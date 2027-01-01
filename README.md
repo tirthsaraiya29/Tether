@@ -238,113 +238,97 @@ Tether connects an Android companion application to Windows and Linux hosts thro
 ```mermaid
 flowchart TD
 
-subgraph group_android["Android companion"]
-  node_android_ui["Companion UI<br/>[MainActivity.kt]"]
-  node_identity["Phone identity"]
-  node_discovery["LAN discovery"]
-  node_phone_service["Phone session service"]
-  node_phone_transport["Phone transport<br/>[TetherTransport.kt]"]
-  node_remote_input["Remote input"]
-  node_phone_files["Phone file transfer"]
+subgraph group_phone_controls["Phone controls"]
+  node_phone_user(("Phone user"))
+  node_android_screens["Android screens<br/>[MainScreens.kt]"]
+  node_trust_and_control_actions["Trust and control actions<br/>[MainActivity.kt]"]
 end
 
-subgraph group_windows["Windows connectivity"]
-  node_desktop_ui["Desktop UI<br/>[MainWindow.xaml.cs]"]
-  node_service["Communication service<br/>[Program.cs]"]
-  node_server["TLS session server<br/>[TetherTcpServer.cs]"]
-  node_session["Authenticated session<br/>[TetherSession.cs]"]
-  node_router["Packet router<br/>[PacketRouter.cs]"]
-  node_device_registry["Paired device registry<br/>[DeviceManager.cs]"]
+subgraph group_secure_connection["Secure connection"]
+  node_lan_session_service["LAN session service"]
+  node_phone_pairing["Phone pairing"]
+  node_device_discovery["Device discovery"]
+  node_phone_security_engine["Phone security engine"]
+  node_phone_file_transfer["Phone file transfer"]
 end
 
-subgraph group_security["Trust and security"]
-  node_trust_store[("Trust store<br/>[TrustStore.cs]")]
-  node_pairing["Pairing manager<br/>[PairingManager.cs]"]
-  node_identity_win["Windows identity<br/>[WindowsIdentity.cs]"]
-  node_event_bus["Event bus"]
-  node_trust_engine["Trust state"]
-  node_panic["Panic workflow<br/>[PanicManager.cs]"]
-  node_recovery["Recovery workflow<br/>[RecoveryManager.cs]"]
-  node_enforcement["Lock enforcement"]
+subgraph group_workstation_communication["Workstation communication"]
+  node_windows_session["Windows session<br/>[TetherSession.cs]"]
+  node_windows_packet_router["Windows packet router<br/>[PacketRouter.cs]"]
+  node_windows_pairing["Windows pairing<br/>[PairingManager.cs]"]
+  node_windows_communication_service["Windows communication service"]
+  node_windows_file_transfer["Windows file transfer"]
+  node_windows_capabilities["Windows capabilities<br/>[Capabilities]"]
 end
 
-subgraph group_control["Control and sharing"]
-  node_capabilities["Capability dispatch"]
-  node_hardware["Hardware actions"]
-  node_laptop_state["Laptop state"]
-  node_session_helper["Interactive session helper<br/>[Program.cs]"]
-  node_file_server["File transfer server"]
-  node_token_store[("Transfer tokens<br/>[TokenStore.cs]")]
+subgraph group_workstation_actions["Workstation actions"]
+  node_windows_desktop_controls["Windows desktop controls<br/>[MainWindow.xaml.cs]"]
+  node_update_watcher["Update watcher"]
+  node_linux_daemon["Linux daemon<br/>[Tether.LinuxDaemon]"]
+  node_linux_packet_router["Linux packet router"]
+  node_linux_pairing["Linux pairing"]
+  node_linux_file_transfer["Linux file transfer"]
+  node_linux_desktop_controls["Linux desktop controls"]
+  node_linux_capabilities["Linux capabilities<br/>[Capabilities]"]
 end
 
-node_user(("Phone user"))
-node_phone(("Android device"))
-node_workstation(("Windows workstation"))
+subgraph group_trust_verification["Trust verification"]
+  node_shared_security["Shared security<br/>[Security]"]
+  node_android_attestation_verifier["Android attestation verifier"]
+end
 
-node_user -->|"uses"| node_android_ui
-node_android_ui -.->|"starts session"| node_phone_service
-node_phone_service -->|"uses keys"| node_identity
-node_phone_service -->|"discovers peers"| node_discovery
-node_phone_service -->|"sends frames"| node_phone_transport
-node_phone -.->|"advertises presence"| node_discovery
-node_discovery -.->|"finds service"| node_server
-node_desktop_ui -.->|"configures"| node_service
-node_service -->|"starts listener"| node_server
-node_server -.->|"creates sessions"| node_session
-node_session -->|"authenticates identity"| node_identity_win
-node_session -->|"resolves device"| node_device_registry
-node_device_registry -->|"loads and persists"| node_trust_store
-node_session -.->|"routes frames"| node_router
-node_router -->|"checks capability"| node_capabilities
-node_router -->|"collects state"| node_laptop_state
-node_router -->|"executes commands"| node_hardware
-node_router -->|"handles transfer"| node_file_server
-node_router -->|"requests tokens"| node_token_store
-node_file_server -.->|"transfers files"| node_phone_files
-node_session -.->|"exchanges frames"| node_phone_service
-node_phone_service -.->|"dispatches input"| node_remote_input
-node_hardware -.->|"delegates actions"| node_session_helper
-node_session_helper -.->|"controls session"| node_workstation
-node_pairing -->|"uses identity"| node_identity_win
-node_pairing -->|"registers device"| node_device_registry
-node_pairing -->|"persists pairing"| node_trust_store
-node_pairing -->|"publishes events"| node_event_bus
-node_event_bus -->|"delivers events"| node_trust_engine
-node_event_bus -->|"delivers events"| node_panic
-node_event_bus -->|"delivers events"| node_recovery
-node_event_bus -->|"delivers events"| node_enforcement
-node_event_bus -->|"publishes transitions"| node_trust_engine
-node_event_bus -.->|"signals lockdown"| node_enforcement
-node_phone_service -.->|"shows pairing prompt"| node_user
-node_workstation -.->|"local Wi-Fi"| node_phone
+node_phone_user -->|"opens controls"| node_android_screens
+node_android_screens -.->|"starts trust actions"| node_trust_and_control_actions
+node_trust_and_control_actions -->|"sends commands"| node_lan_session_service
+node_trust_and_control_actions -->|"transfers files"| node_phone_file_transfer
+node_lan_session_service -->|"discovers workstation"| node_device_discovery
+node_lan_session_service -->|"pairs device"| node_phone_pairing
+node_lan_session_service -->|"signs and verifies trust"| node_phone_security_engine
+node_phone_file_transfer -->|"signs transfer"| node_phone_security_engine
+node_phone_file_transfer -->|"transfers files"| node_lan_session_service
+node_windows_session -->|"establishes pairing"| node_windows_pairing
+node_windows_session -->|"routes packets"| node_windows_packet_router
+node_windows_session -->|"handles commands"| node_windows_communication_service
+node_windows_packet_router -->|"verifies Android attestation"| node_android_attestation_verifier
+node_windows_packet_router -->|"routes file transfers"| node_windows_file_transfer
+node_windows_file_transfer -->|"checks capabilities"| node_windows_capabilities
+node_windows_file_transfer -->|"checks process trust"| node_windows_communication_service
+node_windows_communication_service -->|"verifies process trust"| node_shared_security
+node_windows_communication_service -->|"pairs workstation"| node_windows_pairing
+node_windows_desktop_controls -->|"watches updates"| node_update_watcher
+node_windows_desktop_controls -->|"evaluates process trust"| node_shared_security
+node_linux_daemon -->|"pairs Linux device"| node_linux_pairing
+node_linux_daemon -->|"routes packets"| node_linux_packet_router
+node_linux_daemon -->|"handles capabilities"| node_linux_capabilities
+node_linux_packet_router -->|"verifies Android attestation"| node_android_attestation_verifier
+node_linux_packet_router -->|"dispatches Linux actions"| node_linux_capabilities
+node_linux_pairing -->|"verifies pairing"| node_shared_security
+node_linux_file_transfer -->|"controls desktop"| node_linux_desktop_controls
+node_linux_file_transfer -->|"checks process trust"| node_shared_security
 
-click node_android_ui "[https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/MainActivity.kt](https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/MainActivity.kt)"
-click node_identity "[https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/ProductionSecurityEngine.kt](https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/ProductionSecurityEngine.kt)"
-click node_discovery "[https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherDiscoveryManager.kt](https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherDiscoveryManager.kt)"
-click node_phone_service "[https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherLanService.kt](https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherLanService.kt)"
-click node_phone_transport "[https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherTransport.kt](https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherTransport.kt)"
-click node_remote_input "[https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/RemoteInputEngine.kt](https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/RemoteInputEngine.kt)"
-click node_phone_files "[https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/FileTransferClient.kt](https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/FileTransferClient.kt)"
-click node_desktop_ui "[https://github.com/tirthsaraiya29/tether/blob/main/apps/desktop-ui/Tether.DesktopUI/MainWindow.xaml.cs](https://github.com/tirthsaraiya29/tether/blob/main/apps/desktop-ui/Tether.DesktopUI/MainWindow.xaml.cs)"
-click node_service "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Program.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Program.cs)"
-click node_server "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Transport/TetherTcpServer.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Transport/TetherTcpServer.cs)"
-click node_session "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Transport/TetherSession.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Transport/TetherSession.cs)"
-click node_router "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Protocol/PacketRouter.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Protocol/PacketRouter.cs)"
-click node_device_registry "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Devices/DeviceManager.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Devices/DeviceManager.cs)"
-click node_trust_store "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Trust/TrustStore.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Trust/TrustStore.cs)"
-click node_pairing "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Pairing/PairingManager.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Pairing/PairingManager.cs)"
-click node_identity_win "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Security/WindowsIdentity.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Security/WindowsIdentity.cs)"
-click node_event_bus "[https://github.com/tirthsaraiya29/tether/blob/main/services/event-bus/Tether.EventBus/InMemoryEventBus.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/event-bus/Tether.EventBus/InMemoryEventBus.cs)"
-click node_trust_engine "[https://github.com/tirthsaraiya29/tether/blob/main/services/trust-engine/Tether.TrustEngine/TrustStateManager.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/trust-engine/Tether.TrustEngine/TrustStateManager.cs)"
-click node_panic "[https://github.com/tirthsaraiya29/tether/blob/main/services/panic-engine/Tether.PanicEngine/PanicManager.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/panic-engine/Tether.PanicEngine/PanicManager.cs)"
-click node_recovery "[https://github.com/tirthsaraiya29/tether/blob/main/services/recovery-engine/Tether.RecoveryEngine/RecoveryManager.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/recovery-engine/Tether.RecoveryEngine/RecoveryManager.cs)"
-click node_enforcement "[https://github.com/tirthsaraiya29/tether/blob/main/services/enforcement-engine/Tether.EnforcementEngine/EnforcementManager.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/enforcement-engine/Tether.EnforcementEngine/EnforcementManager.cs)"
-click node_capabilities "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Capabilities/CapabilityManager.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Capabilities/CapabilityManager.cs)"
-click node_hardware "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Capabilities/HardwareExecutor.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Capabilities/HardwareExecutor.cs)"
-click node_laptop_state "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Capabilities/LaptopStateCollector.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Capabilities/LaptopStateCollector.cs)"
-click node_session_helper "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.SessionHelper/Program.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.SessionHelper/Program.cs)"
-click node_file_server "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/FileTransfer/FileTransferServer.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/FileTransfer/FileTransferServer.cs)"
-click node_token_store "[https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/FileTransfer/TokenStore.cs](https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/FileTransfer/TokenStore.cs)"
+click node_android_screens "https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/ui/screens/MainScreens.kt"
+click node_trust_and_control_actions "https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/MainActivity.kt"
+click node_lan_session_service "https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherLanService.kt"
+click node_phone_pairing "https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherPairingManager.kt"
+click node_device_discovery "https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/TetherDiscoveryManager.kt"
+click node_phone_security_engine "https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/ProductionSecurityEngine.kt"
+click node_phone_file_transfer "https://github.com/tirthsaraiya29/tether/blob/main/apps/android-companion/app/src/main/java/com/tether/phone/FileTransferClient.kt"
+click node_windows_session "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Transport/TetherSession.cs"
+click node_windows_packet_router "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Protocol/PacketRouter.cs"
+click node_windows_pairing "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/Pairing/PairingManager.cs"
+click node_windows_communication_service "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/TetherWindowsService.cs"
+click node_windows_file_transfer "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.CommunicationService/FileTransfer/FileTransferServer.cs"
+click node_windows_capabilities "https://github.com/tirthsaraiya29/tether/tree/main/services/communication-service/Tether.CommunicationService/Capabilities"
+click node_windows_desktop_controls "https://github.com/tirthsaraiya29/tether/blob/main/apps/desktop-ui/Tether.DesktopUI/MainWindow.xaml.cs"
+click node_update_watcher "https://github.com/tirthsaraiya29/tether/blob/main/apps/desktop-ui/Tether.DesktopUI/Updates/UpdateWatcherService.cs"
+click node_linux_daemon "https://github.com/tirthsaraiya29/tether/tree/main/services/communication-service/Tether.LinuxDaemon"
+click node_linux_packet_router "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.LinuxDaemon/Protocol/LinuxPacketRouter.cs"
+click node_linux_pairing "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.LinuxDaemon/Pairing/LinuxPairingManager.cs"
+click node_linux_file_transfer "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.LinuxDaemon/FileTransfer/LinuxFileTransferServer.cs"
+click node_linux_desktop_controls "https://github.com/tirthsaraiya29/tether/blob/main/services/communication-service/Tether.LinuxDaemon/Desktop/LinuxDesktopManager.cs"
+click node_linux_capabilities "https://github.com/tirthsaraiya29/tether/tree/main/services/communication-service/Tether.LinuxDaemon/Capabilities"
+click node_shared_security "https://github.com/tirthsaraiya29/tether/tree/main/shared/Tether.Shared/Security"
+click node_android_attestation_verifier "https://github.com/tirthsaraiya29/tether/blob/main/shared/Tether.Shared/Security/AndroidAttestationVerifier.cs"
 
 classDef toneNeutral fill:#f8fafc,stroke:#334155,stroke-width:1.5px,color:#0f172a
 classDef toneBlue fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554
@@ -353,11 +337,11 @@ classDef toneMint fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
 classDef toneRose fill:#ffe4e6,stroke:#e11d48,stroke-width:1.5px,color:#881337
 classDef toneIndigo fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81
 classDef toneTeal fill:#ccfbf1,stroke:#0f766e,stroke-width:1.5px,color:#134e4a
-class node_android_ui,node_identity,node_discovery,node_phone_service,node_phone_transport,node_remote_input,node_phone_files,node_user toneBlue
-class node_desktop_ui,node_service,node_server,node_session,node_router,node_device_registry toneAmber
-class node_trust_store,node_pairing,node_identity_win,node_event_bus,node_trust_engine,node_panic,node_recovery,node_enforcement toneMint
-class node_capabilities,node_hardware,node_laptop_state,node_session_helper,node_file_server,node_token_store toneRose
-class node_phone,node_workstation toneIndigo
+class node_phone_user,node_android_screens,node_trust_and_control_actions toneBlue
+class node_lan_session_service,node_phone_pairing,node_device_discovery,node_phone_security_engine,node_phone_file_transfer toneAmber
+class node_windows_session,node_windows_packet_router,node_windows_pairing,node_windows_communication_service,node_windows_file_transfer,node_windows_capabilities toneMint
+class node_windows_desktop_controls,node_update_watcher,node_linux_daemon,node_linux_packet_router,node_linux_pairing,node_linux_file_transfer,node_linux_desktop_controls,node_linux_capabilities toneRose
+class node_shared_security,node_android_attestation_verifier toneIndigo
 ```
 
 ### Network Design Principles
