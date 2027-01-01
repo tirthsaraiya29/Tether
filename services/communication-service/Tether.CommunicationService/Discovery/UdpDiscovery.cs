@@ -23,7 +23,6 @@ public sealed class UdpDiscovery : IDisposable
     public const int MinPayloadBytes = 10;
     public const int MaxProbesPerSecondPerIp = 5;
     public const int MaxProbesPerSecondGlobal = 30;
-    private static readonly Regex DeviceIdRegex = new(@"^[a-zA-Z0-9_\-\.:]{1,128}$", RegexOptions.Compiled);
     private readonly ITetherLogger _logger;
     private readonly WindowsIdentity _identity;
     private UdpClient? _udpClient;

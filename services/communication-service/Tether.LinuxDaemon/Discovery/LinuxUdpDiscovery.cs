@@ -20,7 +20,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
     public const int TcpPort = NetworkConstants.ControlPort;
     public const int MaxPayloadBytes = 1024;
     public const int MinPayloadBytes = 10;
-    private static readonly Regex DeviceIdRegex = new(@"^[a-zA-Z0-9_\-\.:]{1,128}$", RegexOptions.Compiled);
     private readonly ITetherLogger _logger;
     private readonly IHostIdentity _identity;
     private readonly DiscoveryRateLimiter _rateLimiter = new();
