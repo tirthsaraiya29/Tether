@@ -79,7 +79,7 @@ class TetherPairingManager(
         private const val TAG = "TetherPairingManager"
         const val PROTOCOL_VERSION = "3.0"
         const val JPAKE_PROTOCOL_VERSION = "JPAKE-v1"
-        private const val AUTH_KEY_DOMAIN = "TETHER-PAIRING-JPAKE-v5-CNSA2-MLKEM1024-MLDSA87"
+        internal const val AUTH_KEY_DOMAIN = "TETHER-PAIRING-JPAKE-v5-CNSA2-MLKEM1024-MLDSA87"
         fun sanitizeLog(input: String?): String {
             if (input == null) return "null"
             return input

@@ -151,7 +151,7 @@ class TetherTlsTransport(
 ) : TetherTransport {
     companion object {
         private const val TAG = "TetherTlsTransport"
-        private const val MAX_FRAME_SIZE = 1024 * 1024
+        internal const val MAX_FRAME_SIZE = 1024 * 1024
         private fun sanitizeLog(input: String?): String {
             if (input == null) return "null"
             return input
