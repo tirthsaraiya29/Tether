@@ -1,311 +1,92 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
-using System.Net.Sockets;
-using System.Text;
-using System.Text.Json;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
 using Tether.CommunicationService.Security;
 using Tether.Shared.Discovery;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
+using Tether.Shared.Security;
+
 namespace Tether.CommunicationService.Discovery;
+
 public sealed class UdpDiscovery : IDisposable
 {
     public const int UdpPort = NetworkConstants.DiscoveryPort;
     public const int TcpPort = NetworkConstants.ControlPort;
-    public const int MaxPayloadBytes = 1024;
-    public const int MinPayloadBytes = 10;
-    public const int MaxProbesPerSecondPerIp = 5;
-    public const int MaxProbesPerSecondGlobal = 30;
-    private readonly ITetherLogger _logger;
-    private readonly WindowsIdentity _identity;
-    private UdpClient? _udpClient;
-    private CancellationTokenSource? _cts;
-    private Task? _workerTask;
-    private readonly List<Task> _sendTasks = new();
-    private readonly object _sendTasksLock = new();
-    private readonly NetworkAddressChangedEventHandler _addressChangedHandler;
-    private readonly NetworkAvailabilityChangedEventHandler _availabilityChangedHandler;
-    private Action? _triggerBurst;
-    private readonly DiscoveryRateLimiter _rateLimiter = new();
-    public string? LastDiscoveryIp { get; private set; }
+    public const int MaxPayloadBytes = DiscoveryPolicy.MaxPayloadBytes;
+    public const int MinPayloadBytes = DiscoveryPolicy.MinPayloadBytes;
+    public const int MaxProbesPerSecondPerIp = DiscoveryPolicy.MaxProbesPerSecondPerIp;
+    public const int MaxProbesPerSecondGlobal = DiscoveryPolicy.MaxProbesPerSecondGlobal;
+
+    private static readonly WindowsInterfaceProvider InterfaceProvider = new();
+    private readonly UdpDiscoveryHost _host;
+
+    public string? LastDiscoveryIp => _host.LastDiscoveryIp;
+    internal DiscoveryRateLimiter RateLimiter => _host.RateLimiter;
+
     public UdpDiscovery(ITetherLogger logger, WindowsIdentity identity)
     {
-        _logger = logger;
-        _identity = identity;
-        _addressChangedHandler = (_, _) => _triggerBurst?.Invoke();
-        _availabilityChangedHandler = (_, _) => _triggerBurst?.Invoke();
+        _host = new UdpDiscoveryHost(
+            logger,
+            InterfaceProvider,
+            () => new DiscoveryHostConfig(
+                DeviceId: identity.DeviceId,
+                DeviceName: identity.DeviceName,
+                OsName: "windows",
+                Capabilities: Worker.AdvertisedCaps,
+                PqcSupported: true,
+                UdpPort: UdpPort,
+                TcpPort: TcpPort,
+                FileTransferPort: NetworkConstants.FileTransferPort,
+                IncludeSubnetGateways: false));
     }
+
     public static bool IsValidDeviceId(string? id) => DiscoveryPolicy.IsValidDeviceId(id);
     public static bool IsPrivateIpv4(IPAddress addr) => DiscoveryPolicy.IsPrivateIpv4(addr);
     public static bool IsPrivateOrLinkLocalAddress(IPAddress addr) => DiscoveryPolicy.IsPrivateOrLinkLocalAddress(addr);
-    public static bool IsAllowedInterface(string name, string description, NetworkInterfaceType type, OperationalStatus status)
-    {
-        if (status != OperationalStatus.Up) return false;
-        if (type is NetworkInterfaceType.Loopback or
-            NetworkInterfaceType.Tunnel or
-            NetworkInterfaceType.Ppp or
-            NetworkInterfaceType.Slip)
-        {
-            return false;
-        }
-        int typeVal = (int)type;
-        if (typeVal is 243 or 244) return false;
-        string desc = (description + " " + name).ToLowerInvariant();
-        if (desc.Contains("virtual") || desc.Contains("hyper-v") || desc.Contains("vmware") ||
-            desc.Contains("wsl") || desc.Contains("tap-") || desc.Contains("wireguard") ||
-            desc.Contains("tailscale") || desc.Contains("zerotier") || desc.Contains("cisco") ||
-            desc.Contains("cellular") || desc.Contains("mobile broadband") || desc.Contains("wwan"))
-        {
-            return false;
-        }
-        return true;
-    }
-    public static bool IsAllowedInterface(NetworkInterface ni)
-    {
-        return IsAllowedInterface(ni.Name, ni.Description, ni.NetworkInterfaceType, ni.OperationalStatus);
-    }
-    public void Start()
-    {
-        Stop();
-        _cts = new CancellationTokenSource();
-        try
-        {
-            NetworkChange.NetworkAddressChanged += _addressChangedHandler;
-            NetworkChange.NetworkAvailabilityChanged += _availabilityChangedHandler;
-        }
-        catch { }
-        _workerTask = Task.Run(() => RunDiscoveryLoopAsync(_cts.Token));
-        _logger.Info($"UDP Discovery (KDE Connect style) active on port {UdpPort}.");
-    }
-    public void Stop()
-    {
-        try
-        {
-            NetworkChange.NetworkAddressChanged -= _addressChangedHandler;
-            NetworkChange.NetworkAvailabilityChanged -= _availabilityChangedHandler;
-        }
-        catch { }
-        _triggerBurst = null;
-        try { _cts?.Cancel(); } catch { }
-        try { _workerTask?.Wait(TimeSpan.FromSeconds(2)); } catch { }
-        Task[] pendingSends;
-        lock (_sendTasksLock)
-        {
-            pendingSends = _sendTasks.ToArray();
-            _sendTasks.Clear();
-        }
-        try { Task.WhenAll(pendingSends).Wait(TimeSpan.FromSeconds(2)); } catch { }
-        try { _udpClient?.Close(); } catch { }
-        try { _cts?.Dispose(); } catch { }
-        _cts = null;
-        _udpClient = null;
-        _rateLimiter.Reset();
-    }
-    public void Dispose() => Stop();
-    internal DiscoveryRateLimiter RateLimiter => _rateLimiter;
-    public static List<IPEndPoint> GetDiscoveryTargetEndPoints(int port)
-    {
-        var targets = new List<IPEndPoint>();
-        try
-        {
-            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (!IsAllowedInterface(ni)) continue;
-                var ipProps = ni.GetIPProperties();
-                foreach (var unicast in ipProps.UnicastAddresses)
-                {
-                    if (!IsPrivateIpv4(unicast.Address)) continue;
-                    if (unicast.IPv4Mask != null)
-                    {
-                        var ipBytes = unicast.Address.GetAddressBytes();
-                        var maskBytes = unicast.IPv4Mask.GetAddressBytes();
-                        var bcastBytes = new byte[4];
-                        for (int i = 0; i < 4; i++)
-                        {
-                            bcastBytes[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
-                        }
-                        var subnetBcast = new IPAddress(bcastBytes);
-                        if (!targets.Any(t => t.Address.Equals(subnetBcast)))
-                        {
-                            targets.Add(new IPEndPoint(subnetBcast, port));
-                        }
-                    }
-                }
-            }
-        }
-        catch
-        {
-        }
-        return targets;
-    }
-    internal bool CheckRateLimit(IPAddress remoteIp)
-    {
-        return _rateLimiter.CheckAllowed(remoteIp.ToString());
-    }
+
+    public static bool IsAllowedInterface(string name, string description, NetworkInterfaceType type, OperationalStatus status) =>
+        InterfaceProvider.IsAllowedInterface(name, description, type, status);
+
+    public static bool IsAllowedInterface(NetworkInterface ni) =>
+        InterfaceProvider.IsAllowedInterface(ni.Name, ni.Description, ni.NetworkInterfaceType, ni.OperationalStatus);
+
+    public static List<IPEndPoint> GetDiscoveryTargetEndPoints(int port) =>
+        UdpDiscoveryHost.GetDiscoveryTargetEndPoints(port, InterfaceProvider, includeSubnetGateways: false);
+
+    public void Start() => _host.Start();
+    public void Stop() => _host.Stop();
+    public void Dispose() => _host.Dispose();
+
+    internal bool CheckRateLimit(IPAddress remoteIp) => _host.CheckRateLimit(remoteIp);
+
     internal bool ValidateInboundProbe(byte[] buffer, IPEndPoint remoteEndPoint, out string? probeDeviceId) =>
-        DiscoveryPolicy.ValidateProbe(buffer, remoteEndPoint, _rateLimiter, out probeDeviceId);
-    private void TrackSendTask(Task task)
+        _host.ValidateInboundProbe(buffer, remoteEndPoint, out probeDeviceId);
+
+    private sealed class WindowsInterfaceProvider : INetworkInterfaceProvider
     {
-        lock (_sendTasksLock)
+        public bool IsAllowedInterface(string name, string description, NetworkInterfaceType type, OperationalStatus status)
         {
-            _sendTasks.RemoveAll(t => t.IsCompleted);
-            _sendTasks.Add(task);
-        }
-    }
-    private async Task RunDiscoveryLoopAsync(CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested)
-        {
-            UdpClient? client = null;
-            try
+            if (status != OperationalStatus.Up) return false;
+            if (type is NetworkInterfaceType.Loopback or
+                NetworkInterfaceType.Tunnel or
+                NetworkInterfaceType.Ppp or
+                NetworkInterfaceType.Slip)
             {
-                try
-                {
-                    client = new UdpClient(AddressFamily.InterNetworkV6);
-                    client.Client.DualMode = true;
-                    client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                    client.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, UdpPort));
-                    client.EnableBroadcast = true;
-                    _udpClient = client;
-                    _logger.Info($"UDP discovery socket successfully bound to DualMode [::]:{UdpPort}.");
-                }
-                catch
-                {
-                    client?.Dispose();
-                    client = new UdpClient(AddressFamily.InterNetwork);
-                    client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                    client.Client.Bind(new IPEndPoint(IPAddress.Any, UdpPort));
-                    client.EnableBroadcast = true;
-                    _udpClient = client;
-                    _logger.Info($"UDP discovery socket successfully bound to 0.0.0.0:{UdpPort}.");
-                }
-                break;
+                return false;
             }
-            catch (Exception ex)
+            int typeVal = (int)type;
+            if (typeVal is 243 or 244) return false;
+            string desc = (description + " " + name).ToLowerInvariant();
+            if (desc.Contains("virtual") || desc.Contains("hyper-v") || desc.Contains("vmware") ||
+                desc.Contains("wsl") || desc.Contains("tap-") || desc.Contains("wireguard") ||
+                desc.Contains("tailscale") || desc.Contains("zerotier") || desc.Contains("cisco") ||
+                desc.Contains("cellular") || desc.Contains("mobile broadband") || desc.Contains("wwan"))
             {
-                client?.Dispose();
-                _udpClient = null;
-                _logger.Warning($"Could not bind UDP discovery socket on port {UdpPort}: {ex.Message}. Retrying in 5 seconds.");
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(5), ct);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
+                return false;
             }
-        }
-        if (ct.IsCancellationRequested || _udpClient == null)
-        {
-            _udpClient?.Dispose();
-            _udpClient = null;
-            return;
-        }
-        var responsePayload = JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            type = "TETHER_DISCOVERY_RESPONSE",
-            deviceId = _identity.DeviceId,
-            deviceName = _identity.DeviceName,
-            tcpPort = TcpPort,
-            ft_port = NetworkConstants.FileTransferPort,
-            pqc = true,
-            os = "windows",
-            capabilities = Worker.AdvertisedCaps,
-            capabilityVersion = Tether.Shared.Security.TetherCapabilities.ModelVersion
-        });
-        bool loggedTargets = false;
-        bool loggedNoTargets = false;
-        async Task SendDiscoveryToTargetsAsync()
-        {
-            if (_udpClient == null) return;
-            var targets = GetDiscoveryTargetEndPoints(UdpPort);
-            if (targets.Count == 0)
-            {
-                if (!loggedNoTargets)
-                {
-                    loggedNoTargets = true;
-                    _logger.Warning("UDP Discovery: No eligible private LAN targets found (check active network adapter).");
-                }
-                return;
-            }
-            if (!loggedTargets)
-            {
-                loggedTargets = true;
-                _logger.Info($"UDP Discovery: Broadcasting to {targets.Count} target(s): {string.Join(", ", targets.Select(t => t.Address))}");
-            }
-            foreach (var target in targets)
-            {
-                try
-                {
-                    await _udpClient.SendAsync(responsePayload, responsePayload.Length, target);
-                }
-                catch (Exception ex)
-                {
-                    _logger.Debug($"UDP Discovery send to {target} failed: {ex.Message}");
-                }
-            }
-        }
-        _triggerBurst = () =>
-        {
-            TrackSendTask(Task.Run(async () =>
-            {
-                for (int i = 0; i < 3 && !ct.IsCancellationRequested; i++)
-                {
-                    await SendDiscoveryToTargetsAsync();
-                    try { await Task.Delay(500, ct); } catch { break; }
-                }
-            }, ct));
-        };
-        TrackSendTask(Task.Run(async () =>
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                await SendDiscoveryToTargetsAsync();
-                try { await Task.Delay(2500, ct); } catch { break; }
-            }
-        }, ct));
-        _triggerBurst();
-        var loggedProbes = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
-        while (!ct.IsCancellationRequested)
-        {
-            try
-            {
-                var result = await _udpClient.ReceiveAsync(ct);
-                if (!ValidateInboundProbe(result.Buffer, result.RemoteEndPoint, out string? probeDeviceId))
-                {
-                    continue;
-                }
-                var senderIp = result.RemoteEndPoint.Address;
-                if (senderIp.IsIPv4MappedToIPv6) senderIp = senderIp.MapToIPv4();
-                LastDiscoveryIp = senderIp.ToString();
-                if (loggedProbes.TryAdd(LastDiscoveryIp, 1))
-                {
-                    _logger.Info($"UDP Discovery: Received valid probe from {LastDiscoveryIp} (deviceId={probeDeviceId ?? "unknown"}). Responding...");
-                }
-                else
-                {
-                    _logger.Debug($"UDP Discovery: Received valid probe from {LastDiscoveryIp}. Responding...");
-                }
-                await _udpClient.SendAsync(responsePayload, responsePayload.Length, result.RemoteEndPoint);
-            }
-            catch (OperationCanceledException) { break; }
-            catch (JsonException)
-            {
-            }
-            catch (Exception ex)
-            {
-                if (ct.IsCancellationRequested) break;
-                _logger.Debug($"UDP Discovery receive error: {ex.Message}");
-                try { await Task.Delay(1000, ct); } catch { break; }
-            }
+            return true;
         }
     }
 }
