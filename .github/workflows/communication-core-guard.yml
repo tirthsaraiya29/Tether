@@ -7,7 +7,13 @@ on:
       - "shared/Tether.Shared/**"
       - "services/communication-service/**"
       - "protocol/**"
-      - "tests/Tether.LinuxTests/ProtocolConformanceTests.cs"
+      - "apps/android-companion/app/src/main/java/com/tether/phone/TetherPairingManager.kt"
+      - "apps/android-companion/app/src/main/java/com/tether/phone/TetherDiscoveryManager.kt"
+      - "apps/android-companion/app/src/main/java/com/tether/phone/TetherTransport.kt"
+      - "apps/android-companion/app/src/test/java/com/tether/phone/ProtocolConformanceVectorTest.kt"
+      - "apps/android-companion/app/src/test/java/com/tether/phone/PairingCommitAndProtocolTests.kt"
+      - "tests/Tether.LinuxTests/**"
+      - "tests/Tether.Tests/**"
       - "scripts/check-communication-duplication.sh"
       - ".github/workflows/communication-core-guard.yml"
   pull_request:
@@ -15,18 +21,52 @@ on:
       - "shared/Tether.Shared/**"
       - "services/communication-service/**"
       - "protocol/**"
-      - "tests/Tether.LinuxTests/ProtocolConformanceTests.cs"
+      - "apps/android-companion/app/src/main/java/com/tether/phone/TetherPairingManager.kt"
+      - "apps/android-companion/app/src/main/java/com/tether/phone/TetherDiscoveryManager.kt"
+      - "apps/android-companion/app/src/main/java/com/tether/phone/TetherTransport.kt"
+      - "apps/android-companion/app/src/test/java/com/tether/phone/ProtocolConformanceVectorTest.kt"
+      - "apps/android-companion/app/src/test/java/com/tether/phone/PairingCommitAndProtocolTests.kt"
+      - "tests/Tether.LinuxTests/**"
+      - "tests/Tether.Tests/**"
       - "scripts/check-communication-duplication.sh"
       - ".github/workflows/communication-core-guard.yml"
 
 jobs:
-  duplication-and-conformance:
+  duplication-guard:
+    name: Duplication guard (filenames and signatures)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check for duplicated communication core files
+      - name: Check for duplicated communication core files and signatures
         run: bash scripts/check-communication-duplication.sh
+
+  windows-conformance:
+    name: Windows build, communication, and pairing tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Tether.Shared standalone
+        run: dotnet build shared/Tether.Shared/Tether.Shared.csproj --configuration Release
+
+      - name: Build Tether.CommunicationService
+        run: dotnet build services/communication-service/Tether.CommunicationService/Tether.CommunicationService.csproj --configuration Release
+
+      - name: Run Windows communication, pairing, and protocol tests
+        run: >
+          dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release
+          --filter "FullyQualifiedName~ReplayGuard|FullyQualifiedName~ReplayCapacity|FullyQualifiedName~UdpDiscoveryHotspot|FullyQualifiedName~PakePairing|FullyQualifiedName~PairingThrottle|FullyQualifiedName~HandshakeDeviceIdValidation|FullyQualifiedName~PqcHandshakeTranscript"
+
+  linux-conformance:
+    name: Linux build, communication, pairing, and vector tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -38,5 +78,26 @@ jobs:
       - name: Build Tether.LinuxDaemon
         run: dotnet build services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release
 
-      - name: Run protocol conformance tests
-        run: dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj --configuration Release --filter "FullyQualifiedName~ProtocolConformanceTests"
+      - name: Run Linux communication, pairing, and vector conformance tests
+        run: >
+          dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj --configuration Release
+          --filter "FullyQualifiedName~ProtocolConformanceTests|FullyQualifiedName~FrameCodecTests|FullyQualifiedName~DiscoveryTests|FullyQualifiedName~LinuxDevProdProfileTests|FullyQualifiedName~LinuxPairingAndSessionTests|FullyQualifiedName~LinuxPairingCommitAndAttestationTests|FullyQualifiedName~LinuxPairingConsentTests|FullyQualifiedName~LinuxPairingStressAndRegressionTests|FullyQualifiedName~LinuxPacketRouterAuthorizationTests|FullyQualifiedName~LinuxTrustStoreTests"
+
+  android-conformance:
+    name: Android protocol-vector and pairing tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Run Android protocol-vector and pairing unit tests
+        working-directory: apps/android-companion
+        run: >
+          ./gradlew :app:testDebugUnitTest
+          --tests "com.tether.phone.ProtocolConformanceVectorTest"
+          --tests "com.tether.phone.PairingCommitAndProtocolTests"
+          --no-daemon
