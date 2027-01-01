@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using Tether.Shared.Protocol;
 
@@ -19,7 +20,7 @@ public static class SessionPolicy
     public static bool IsValidDeviceId(string? deviceId) =>
         string.IsNullOrEmpty(deviceId) || DeviceIdRegex.IsMatch(deviceId);
 
-    public static bool ValidateHandshakeInit(HandshakeInit? init, out string reason)
+    public static bool ValidateHandshakeInit([NotNullWhen(true)] HandshakeInit? init, out string reason)
     {
         reason = "";
         if (init == null ||
