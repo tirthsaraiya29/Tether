@@ -1,12 +1,10 @@
 package com.tether.phone
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.security.MessageDigest
-
 class PqcHandshakeTranscriptTest {
     @Test
     fun canonicalTranscriptMatchesDotNetVector() {
@@ -81,7 +79,6 @@ class PqcHandshakeTranscriptTest {
             transcript.fill(0)
         }
     }
-
     @Test
     fun rejectsLegacyMlKem768CiphertextLength() {
         val hostSeed = ByteArray(MlDsa87Identity.SEED_SIZE) { 0x11.toByte() }
@@ -104,7 +101,6 @@ class PqcHandshakeTranscriptTest {
                 )
                 fail("ML-KEM-768-sized ciphertext must not be accepted as ML-KEM-1024.")
             } catch (_: IllegalArgumentException) {
-                // Expected: the protocol requires the 1568-byte ML-KEM-1024 ciphertext.
             }
         } finally {
             hostSeed.fill(0)
@@ -113,5 +109,4 @@ class PqcHandshakeTranscriptTest {
             phonePqc.fill(0)
         }
     }
-
 }

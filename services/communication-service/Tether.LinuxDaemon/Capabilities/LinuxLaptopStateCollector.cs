@@ -11,9 +11,7 @@ using System.Threading.Tasks;
 using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Protocol;
 using Tether.Shared.Logging;
-
 namespace Tether.LinuxDaemon.Capabilities;
-
 public static class LinuxLaptopStateCollector
 {
     private static readonly object _wallpaperLock = new();
@@ -21,19 +19,16 @@ public static class LinuxLaptopStateCollector
     private static DateTime _cachedWallpaperMtime;
     private static string? _cachedWallpaperB64;
     private static string? _cachedWallpaperHash;
-
     public static (int batteryLevel, bool isCharging) GetBatteryInfo(ITetherLogger? logger = null)
     {
         int batteryLevel = -1;
         bool isCharging = false;
         bool batteryExplicitlyNotCharging = false;
-
         try
         {
             if (Directory.Exists("/sys/class/power_supply"))
             {
                 var dirs = Directory.GetDirectories("/sys/class/power_supply");
-
                 foreach (var dir in dirs)
                 {
                     string name = Path.GetFileName(dir);
@@ -48,7 +43,6 @@ public static class LinuxLaptopStateCollector
                                 batteryLevel = Math.Clamp(cap, 0, 100);
                             }
                         }
-
                         string statFile = Path.Combine(dir, "status");
                         if (File.Exists(statFile))
                         {
@@ -67,7 +61,6 @@ public static class LinuxLaptopStateCollector
                         break;
                     }
                 }
-
                 if (!isCharging && !batteryExplicitlyNotCharging)
                 {
                     foreach (var dir in dirs)
@@ -91,10 +84,8 @@ public static class LinuxLaptopStateCollector
         {
             logger?.Debug($"LinuxLaptopStateCollector: Battery probe failed: {ex.Message}");
         }
-
         return (batteryLevel, isCharging);
     }
-
     public static string GetLockState(ITetherLogger? logger = null)
     {
         try
@@ -118,17 +109,14 @@ public static class LinuxLaptopStateCollector
         }
         return "UNKNOWN";
     }
-
     private static bool IsSupportedImageFile(string path) =>
         path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
-
     public static string? DetectWallpaperPath(ITetherLogger? logger = null)
     {
         var session = PlatformDetection.GetActiveSessionInfo();
-
         if (!string.IsNullOrEmpty(session.UserName) && PlatformDetection.IsSafeNonRootDesktopSession(session))
         {
             try
@@ -152,7 +140,6 @@ public static class LinuxLaptopStateCollector
             }
             catch { }
         }
-
         try
         {
             string? home = !string.IsNullOrEmpty(session.UserName)
@@ -179,7 +166,6 @@ public static class LinuxLaptopStateCollector
             }
         }
         catch { }
-
         string[] searchDirs = { "/usr/share/backgrounds/gnome", "/usr/share/backgrounds", "/usr/share/wallpapers" };
         foreach (var sDir in searchDirs)
         {
@@ -193,10 +179,8 @@ public static class LinuxLaptopStateCollector
                     return safePath;
             }
         }
-
         return null;
     }
-
     public static (string? b64, string? hash) GetWallpaperThumbnail(ITetherLogger? logger = null)
     {
         lock (_wallpaperLock)
@@ -211,7 +195,6 @@ public static class LinuxLaptopStateCollector
                     _cachedWallpaperHash = null;
                     return (null, null);
                 }
-
                 var fileInfo = new FileInfo(wallpaperPath);
                 if (_cachedWallpaperPath == wallpaperPath &&
                     _cachedWallpaperMtime == fileInfo.LastWriteTimeUtc &&
@@ -219,16 +202,13 @@ public static class LinuxLaptopStateCollector
                 {
                     return (_cachedWallpaperB64, _cachedWallpaperHash);
                 }
-
                 var session = PlatformDetection.GetActiveSessionInfo();
                 byte[]? source = SessionFileReader.ReadBoundedAsync(
                     wallpaperPath, 16 * 1024 * 1024, session, logger, requireImageMagic: true).GetAwaiter().GetResult();
                 if (source == null) return (null, null);
-
                 byte[]? thumbBytes = source.Length <= 800_000
                     ? source
                     : ConvertWallpaperViaStdinAsync(source, session, logger).GetAwaiter().GetResult();
-
                 if (thumbBytes != null && thumbBytes.Length > 0 && SessionFileReader.HasImageMagic(thumbBytes))
                 {
                     string b64 = Convert.ToBase64String(thumbBytes);
@@ -244,11 +224,9 @@ public static class LinuxLaptopStateCollector
             {
                 logger?.Debug($"LinuxLaptopStateCollector: Wallpaper extraction failed: {ex.Message}");
             }
-
             return (null, null);
         }
     }
-
     private static async Task<byte[]?> ConvertWallpaperViaStdinAsync(byte[] source, LinuxSessionInfo session, ITetherLogger? logger)
     {
         string inputPrefix = source.Length >= 8 && source[0] == 0x89 && source[1] == 0x50 ? "png:-"
@@ -256,7 +234,6 @@ public static class LinuxLaptopStateCollector
             : source.Length >= 12 && source[8] == 'W' && source[9] == 'E' ? "webp:-"
             : "";
         if (inputPrefix.Length == 0) return null;
-
         try
         {
             var psi = PlatformDetection.CreateSessionProcessInfo(
@@ -310,7 +287,6 @@ public static class LinuxLaptopStateCollector
             return null;
         }
     }
-
     private static string? RunProcessCapture(ProcessStartInfo psi, TimeSpan timeout, int maxBytes)
     {
         using var process = Process.Start(psi);
@@ -337,7 +313,6 @@ public static class LinuxLaptopStateCollector
         }
         return process.ExitCode == 0 ? Encoding.UTF8.GetString(ms.ToArray()) : null;
     }
-
     private static string? RunBoundedCapture(string tool, IReadOnlyList<string> args, TimeSpan timeout, int maxBytes)
     {
         var psi = new ProcessStartInfo
@@ -352,7 +327,6 @@ public static class LinuxLaptopStateCollector
         psi.Environment["LC_ALL"] = "C";
         return RunProcessCapture(psi, timeout, maxBytes);
     }
-
     public static LaptopStateFrame GetLaptopState(ITetherLogger logger)
     {
         var (bat, charging) = GetBatteryInfo(logger);
@@ -361,7 +335,6 @@ public static class LinuxLaptopStateCollector
         int vol = LinuxHardwareExecutor.GetSystemVolumeLevel(logger);
         bool isMuted = LinuxHardwareExecutor.GetSystemMute(logger) ?? false;
         int bri = LinuxHardwareExecutor.GetBrightnessLevel(logger);
-
         return new LaptopStateFrame
         {
             Type = "LAPTOP_STATE",

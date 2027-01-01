@@ -1,11 +1,8 @@
 package com.tether.phone
-
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class IntegrityUnlockAttemptGuardTest {
-
     @Test
     fun acceptsOnlyTheCurrentUnlockedAttempt() {
         assertTrue(
@@ -16,7 +13,6 @@ class IntegrityUnlockAttemptGuardTest {
             ),
         )
     }
-
     @Test
     fun rejectsAnOlderAttemptAfterANewerAttemptStarts() {
         assertFalse(
@@ -27,7 +23,6 @@ class IntegrityUnlockAttemptGuardTest {
             ),
         )
     }
-
     @Test
     fun rejectsAResultAfterTheAppHasRelocked() {
         assertFalse(

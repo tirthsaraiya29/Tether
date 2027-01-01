@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -14,39 +13,25 @@ import java.net.HttpURLConnection
 import java.security.MessageDigest
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-
-/**
- * Downloads the update APK to app-private storage, verifies it is signed with the
- * same signing key as the installed app (nothing else can install over us anyway,
- * but this blocks installing a rogue downgrade/lookalike), then hands it to the
- * system package installer. The file is deleted after the install intent fires.
- */
 object InAppUpdateInstaller {
-
     private const val TAG = "InAppUpdateInstaller"
     private const val FILE_NAME = "tether-update.apk"
     const val ACTION_PACKAGE_INSTALL_STATUS = "com.tether.phone.ACTION_PACKAGE_INSTALL_STATUS"
-
     data class DownloadResult(val file: File?, val error: String? = null)
-
     fun hasInstallPermission(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
-
     private const val MAX_REDIRECTS = 5
     private const val MAX_APK_BYTES = 512L * 1024L * 1024L
-
     private fun isValidSha256Hex(value: String): Boolean =
         value.length == 64 && value.all { c ->
             (c in '0'..'9') || (c in 'a'..'f') || (c in 'A'..'F')
         }
-
     private fun isAllowedUpdateHost(url: HttpUrl): Boolean {
         if (!url.isHttps) return false
         val host = url.host.lowercase(java.util.Locale.US)
         return host == "github.com" || host == "objects.githubusercontent.com" ||
             host == "github-releases.githubusercontent.com" || host == "release-assets.githubusercontent.com"
     }
-
     suspend fun downloadAndInstall(context: Context, apkUrl: String, expectedSha256: String? = null): DownloadResult = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         var outFile: File? = null
@@ -66,12 +51,10 @@ object InAppUpdateInstaller {
             if (!isAllowedUpdateHost(parsed)) {
                 return@withContext DownloadResult(null, "disallowed_download_host")
             }
-
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val targetFile = File(dir, FILE_NAME)
             if (targetFile.exists()) targetFile.delete()
             outFile = targetFile
-
             var current = parsed
             var response: java.net.HttpURLConnection? = null
             var redirects = 0
@@ -124,12 +107,10 @@ object InAppUpdateInstaller {
                     }
                 }
             }
-
             if (!isSameSignature(context, targetFile)) {
                 targetFile.delete()
                 return@withContext DownloadResult(null, "signature_mismatch")
             }
-
             val pkgInfo = context.packageManager.getPackageArchiveInfo(
                 targetFile.absolutePath,
                 android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
@@ -147,7 +128,6 @@ object InAppUpdateInstaller {
                 targetFile.delete()
                 return@withContext DownloadResult(null, "downgrade_rejected")
             }
-
             val digest = MessageDigest.getInstance("SHA-256")
             targetFile.inputStream().use { input ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -165,7 +145,6 @@ object InAppUpdateInstaller {
                 targetFile.delete()
                 return@withContext DownloadResult(null, "hash_mismatch")
             }
-
             installApk(context, targetFile)
             DownloadResult(targetFile)
         } catch (e: Exception) {
@@ -176,11 +155,6 @@ object InAppUpdateInstaller {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
-
-    /**
-     * A package can only be installed over this one if it is signed with the same key,
-     * so the pre-check is a fail-fast guard, not the sole defense.
-     */
     @Suppress("DEPRECATION")
     private fun isSameSignature(context: Context, apk: File): Boolean {
         return try {
@@ -211,10 +185,8 @@ object InAppUpdateInstaller {
             false
         }
     }
-
     private fun digestHex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
     private fun installApk(context: Context, apk: File) {
         val packageInstaller = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {

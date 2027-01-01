@@ -1,5 +1,4 @@
 package com.tether.phone.ui.components
-
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,12 +13,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.tether.phone.ui.theme.*
-
 @Composable
 fun DeepSpaceCanvasVisualizer() {
     val density = LocalDensity.current
     val gridStep = remember(density) { with(density) { 60.dp.toPx() } }
-
     val transition = rememberInfiniteTransition(label = "Atmosphere")
     val shift by transition.animateFloat(
         initialValue = 0f,
@@ -38,14 +35,12 @@ fun DeepSpaceCanvasVisualizer() {
         ),
         label = "Stars",
     )
-
     val starSeeds = remember {
         val rnd = java.util.Random(42)
         Array(48) {
             floatArrayOf(rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat())
         }
     }
-
     Canvas(
         modifier = Modifier
             .fillMaxSize()
@@ -78,7 +73,6 @@ fun DeepSpaceCanvasVisualizer() {
                     drawCircle(brush = neb1, center = Offset(size.width * 0.2f, size.height * 0.2f), radius = 1200.dp.toPx())
                     drawCircle(brush = neb2, center = Offset(size.width * 0.8f, size.height * 0.8f), radius = 1000.dp.toPx())
                     drawCircle(brush = neb3, center = Offset(size.width * 0.9f, size.height * 0.4f), radius = 800.dp.toPx())
-
                     var x = (shift % gridStep) - gridStep
                     while (x < (size.width + gridStep)) {
                         drawLine(
@@ -99,7 +93,6 @@ fun DeepSpaceCanvasVisualizer() {
                         )
                         y += gridStep
                     }
-
                     for (star in starSeeds) {
                         drawCircle(
                             color = Color.White.copy(alpha = star[3] * starShimmer),

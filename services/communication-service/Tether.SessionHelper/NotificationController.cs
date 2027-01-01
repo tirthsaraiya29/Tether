@@ -4,14 +4,11 @@ using System.Threading.Tasks;
 using Windows.Data.Xml.Dom;
 using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
-
 namespace Tether.SessionHelper;
-
 internal sealed class NotificationController
 {
     private static UserNotificationListener? _listener;
     private static Action<NotificationPayload>? _onNotificationPosted;
-
     public static async Task InitializeAsync(Action<NotificationPayload> onNotificationPosted)
     {
         _onNotificationPosted = onNotificationPosted;
@@ -40,7 +37,6 @@ internal sealed class NotificationController
         }
         catch { }
     }
-
     public static async Task<bool> DismissNotificationAsync(uint notificationId)
     {
         try
@@ -54,10 +50,8 @@ internal sealed class NotificationController
             return false;
         }
     }
-
     private static System.Windows.Forms.NotifyIcon? _fallbackNotifyIcon;
     private static readonly object _notifyLock = new();
-
     public static void ShowToastOnDesktop(string title, string body, string? sourceApp = null)
     {
         string appName = string.IsNullOrEmpty(sourceApp) ? "Tether" : sourceApp;
@@ -74,7 +68,6 @@ internal sealed class NotificationController
         </binding>
     </visual>
 </toast>";
-
             var doc = new XmlDocument();
             doc.LoadXml(xml);
             var toast = new ToastNotification(doc);
@@ -82,7 +75,6 @@ internal sealed class NotificationController
             toastShown = true;
         }
         catch { }
-
         if (!toastShown)
         {
             try
@@ -103,7 +95,6 @@ internal sealed class NotificationController
             catch { }
         }
     }
-
     private static NotificationPayload? ExtractNotificationPayload(UserNotification notif)
     {
         try
@@ -114,10 +105,8 @@ internal sealed class NotificationController
             {
                 return null;
             }
-
             string title = "";
             string body = "";
-
             var toastBinding = notif.Notification?.Visual?.GetBinding(KnownNotificationBindings.ToastGeneric);
             if (toastBinding != null)
             {
@@ -130,9 +119,7 @@ internal sealed class NotificationController
                     idx++;
                 }
             }
-
             if (string.IsNullOrEmpty(title) && string.IsNullOrEmpty(body)) return null;
-
             return new NotificationPayload
             {
                 Id = notif.Id,
@@ -148,7 +135,6 @@ internal sealed class NotificationController
         }
     }
 }
-
 public sealed class NotificationPayload
 {
     public uint Id { get; set; }

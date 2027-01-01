@@ -11,7 +11,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using Tether.Shared.Events;
 using Tether.Shared.IPC;
-
 namespace Tether.DesktopUI
 {
     public partial class App : Application
@@ -20,22 +19,17 @@ namespace Tether.DesktopUI
         private const string MutexName = "TetherDesktopUISingleInstanceMutex";
         private const string InstancePipeName = "TetherDesktopUIInstancePipe";
         private CancellationTokenSource? _pipeCts;
-
         protected override void OnStartup(StartupEventArgs e)
         {
-            // Intercept fatal XAML and UI Thread crashes
             this.DispatcherUnhandledException += (sender, args) =>
             {
                 MessageBox.Show($"UI Crash: {args.Exception.Message}\n\n{args.Exception.InnerException?.Message}",
                                 "Tether Fatal Error",
                                 MessageBoxButton.OK,
                                 MessageBoxImage.Error);
-
                 args.Handled = true;
                 Environment.Exit(1);
             };
-
-            // Intercept background thread and early memory allocation crashes
             AppDomain.CurrentDomain.UnhandledException += (sender, args) =>
             {
                 if (args.ExceptionObject is Exception ex)
@@ -46,38 +40,26 @@ namespace Tether.DesktopUI
                                     MessageBoxImage.Error);
                 }
             };
-
-            // Check for elevated helper commands before single instance check
             if (e.Args.Length > 0 && e.Args[0].Equals("--restart-service", StringComparison.OrdinalIgnoreCase))
             {
-                // Launched elevated from the UI after a UAC prompt.
                 ServiceControl.Restart(_ => { });
                 Environment.Exit(0);
                 return;
             }
-
             _singleInstanceMutex = new Mutex(true, MutexName, out bool isNewInstance);
-
             if (!isNewInstance)
             {
-                // Send arguments to running instance and exit duplicate process
                 SendArgsToRunningInstance(e.Args);
                 Environment.Exit(0);
                 return;
             }
-
-            // Start pipe server to receive args from secondary instances
             StartInstancePipeServer();
-
             base.OnStartup(e);
-
-            // Handle initial launch arguments if any
             if (e.Args.Length > 0)
             {
                 ProcessLaunchArgs(e.Args);
             }
         }
-
         private static void SendArgsToRunningInstance(string[] args)
         {
             try
@@ -90,7 +72,6 @@ namespace Tether.DesktopUI
             }
             catch { }
         }
-
         public static PipeSecurity CreateInstancePipeSecurity()
         {
             var pipeSecurity = new PipeSecurity();
@@ -102,7 +83,6 @@ namespace Tether.DesktopUI
                 new SecurityIdentifier(WellKnownSidType.AnonymousSid, null),
                 PipeAccessRights.ReadWrite,
                 AccessControlType.Deny));
-
             var currentUser = WindowsIdentity.GetCurrent().User;
             if (currentUser != null)
             {
@@ -111,15 +91,12 @@ namespace Tether.DesktopUI
                     PipeAccessRights.ReadWrite,
                     AccessControlType.Allow));
             }
-
             return pipeSecurity;
         }
-
         private void StartInstancePipeServer()
         {
             _pipeCts = new CancellationTokenSource();
             var pipeSecurity = CreateInstancePipeSecurity();
-
             Task.Run(async () =>
             {
                 while (!_pipeCts.Token.IsCancellationRequested)
@@ -136,12 +113,10 @@ namespace Tether.DesktopUI
                             0,
                             pipeSecurity);
                         await server.WaitForConnectionAsync(_pipeCts.Token);
-
                         using var ms = new MemoryStream();
                         await server.CopyToAsync(ms, _pipeCts.Token);
                         string json = Encoding.UTF8.GetString(ms.ToArray());
                         var args = JsonSerializer.Deserialize<string[]>(json);
-
                         if (args != null && args.Length > 0)
                         {
                             Dispatcher.Invoke(() =>
@@ -161,7 +136,6 @@ namespace Tether.DesktopUI
                 }
             }, _pipeCts.Token);
         }
-
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
             base.OnSessionEnding(e);
@@ -191,9 +165,7 @@ namespace Tether.DesktopUI
             }
             catch { }
         }
-
         public static void ProcessLaunchArgs(string[] args) => ProcessLaunchArgs(args, out _);
-
         public static bool ProcessLaunchArgs(string[] args, out string? errorMessage)
         {
             errorMessage = null;

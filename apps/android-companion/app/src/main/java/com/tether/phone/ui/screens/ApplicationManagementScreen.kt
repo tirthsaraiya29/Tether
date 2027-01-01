@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -33,7 +32,6 @@ import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.launch
 import org.json.JSONArray
-
 @Composable
 fun AppThumbnailIcon(
     iconB64: String?,
@@ -50,7 +48,6 @@ fun AppThumbnailIcon(
             }
         } else null
     }
-
     if (bitmap != null) {
         Image(
             bitmap = bitmap.asImageBitmap(),
@@ -69,7 +66,6 @@ fun AppThumbnailIcon(
         )
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ApplicationManagementScreen(
@@ -84,21 +80,16 @@ fun ApplicationManagementScreen(
     }.orEmpty()
     var activePeerFingerprint by remember { mutableStateOf(initialPeerFingerprint) }
     val peerStateKey = activePeerFingerprint
-
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Running Windows", "Installed Apps")
-
-    // Never reuse a previous host's cached windows or application list.
     var runningWindows by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getWindows(context) else emptyList()) }
     var installedApps by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getInstalledApps(context) else emptyList()) }
     var appFilter by remember { mutableStateOf("") }
     var token by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     var windowsUnsupportedReason by remember { mutableStateOf<String?>(null) }
-
     DisposableEffect(context) {
         service?.currentActiveScreen = "AppManagement"
-
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -170,24 +161,19 @@ fun ApplicationManagementScreen(
                 }
             }
         }
-
         val filter = IntentFilter().apply {
             addAction(TetherLanService.ACTION_LAN_STATE_CHANGED)
             addAction(TetherLanService.ACTION_WINDOWS_LIST)
             addAction(TetherLanService.ACTION_INSTALLED_APPS)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-
-        // Request instant fresh snapshot over fast binary IPC
         service?.requestRunningWindows()
         service?.requestInstalledApps()
-
         onDispose {
             service?.currentActiveScreen = null
             try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
         }
     }
-
     LaunchedEffect(Unit) {
         if (service != null && hostIp != null) {
             try {
@@ -211,10 +197,8 @@ fun ApplicationManagementScreen(
             }
         }
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
-
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -283,13 +267,11 @@ fun ApplicationManagementScreen(
                         )
                     }
                 }
-
                 if (isLoading && runningWindows.isEmpty() && installedApps.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = LiquidCyan)
                     }
                 } else if (selectedTab == 0) {
-                    // Running Windows
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -304,7 +286,6 @@ fun ApplicationManagementScreen(
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }
-
                         if (runningWindows.isEmpty()) {
                             item {
                                 Box(
@@ -320,7 +301,6 @@ fun ApplicationManagementScreen(
                                 }
                             }
                         }
-
                         items(runningWindows) { win ->
                             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(16.dp)) {
@@ -354,7 +334,6 @@ fun ApplicationManagementScreen(
                                                 )
                                             }
                                         }
-
                                         IconButton(
                                             onClick = {
                                                 service?.sendWindowClose(win.hwnd, false)
@@ -364,10 +343,7 @@ fun ApplicationManagementScreen(
                                             Icon(Icons.Default.Close, contentDescription = "Close Window", tint = AlertRed)
                                         }
                                     }
-
                                     Spacer(modifier = Modifier.height(10.dp))
-
-                                    // Window Control Action Buttons
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -418,12 +394,10 @@ fun ApplicationManagementScreen(
                         }
                     }
                 } else {
-                    // Installed Apps Catalog
                     val filteredApps = remember(installedApps, appFilter) {
                         if (appFilter.isBlank()) installedApps
                         else installedApps.filter { it.name.contains(appFilter, ignoreCase = true) }
                     }
-
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -448,7 +422,6 @@ fun ApplicationManagementScreen(
                                 shape = RoundedCornerShape(12.dp)
                             )
                         }
-
                         item {
                             Text(
                                 "${filteredApps.size} Applications Available",
@@ -457,7 +430,6 @@ fun ApplicationManagementScreen(
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }
-
                         items(filteredApps) { app ->
                             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                                 Row(

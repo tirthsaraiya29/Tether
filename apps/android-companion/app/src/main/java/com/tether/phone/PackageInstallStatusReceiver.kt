@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -7,13 +6,10 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
 import java.io.File
-
 class PackageInstallStatusReceiver : BroadcastReceiver() {
-
     companion object {
         private const val TAG = "PackageInstallStatus"
     }
-
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         when (status) {

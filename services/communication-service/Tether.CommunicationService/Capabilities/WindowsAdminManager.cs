@@ -8,17 +8,13 @@ using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using Tether.Shared.Logging;
-
 namespace Tether.CommunicationService.Capabilities;
-
 public sealed class WindowsAdminManager
 {
     private readonly ITetherLogger _logger;
-
     private static WindowsUpdateInfo? _cachedUpdateInfo;
     private static DateTime _lastUpdateCheck = DateTime.MinValue;
     private static readonly object _updateLock = new();
-
     public WindowsAdminManager(ITetherLogger logger)
     {
         _logger = logger;
@@ -34,7 +30,6 @@ public sealed class WindowsAdminManager
         }
         catch { }
     }
-
     private static (string name, ulong vramMb) GetGpuInfo()
     {
         try
@@ -56,7 +51,6 @@ public sealed class WindowsAdminManager
         catch { }
         return ("Standard Display Adapter", 0);
     }
-
     #region Win32 Memory & Times P/Invoke
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     private class MEMORYSTATUSEX
@@ -71,15 +65,12 @@ public sealed class WindowsAdminManager
         public ulong ullAvailVirtual;
         public ulong ullAvailExtendedVirtual;
     }
-
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetSystemTimes(out FILETIME lpIdleTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
-
     [StructLayout(LayoutKind.Sequential)]
     private struct FILETIME
     {
@@ -87,38 +78,29 @@ public sealed class WindowsAdminManager
         public uint dwHighDateTime;
         public ulong Value => ((ulong)dwHighDateTime << 32) | dwLowDateTime;
     }
-
     private static ulong _lastIdle;
     private static ulong _lastKernel;
     private static ulong _lastUser;
     private static DateTime _lastTimesCheck = DateTime.MinValue;
     private static int _cachedCpuUsage = 0;
     #endregion
-
     #region Win32 Power Schemes
     [DllImport("powrprof.dll", SetLastError = true)]
     private static extern uint PowerGetActiveScheme(IntPtr UserRootPowerKey, out IntPtr ActivePolicyGuid);
-
     [DllImport("powrprof.dll", SetLastError = true)]
     private static extern uint PowerSetActiveScheme(IntPtr UserRootPowerKey, ref Guid SchemeGuid);
-
     [DllImport("powrprof.dll", SetLastError = true)]
     private static extern uint PowerEnumerate(IntPtr RootPowerKey, IntPtr SchemeGuid, IntPtr SubGroupOfPowerSettingsGuid, uint AcessFlags, uint Index, IntPtr Buffer, ref uint BufferSize);
-
     [DllImport("powrprof.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern uint PowerReadFriendlyName(IntPtr RootPowerKey, ref Guid SchemeGuid, IntPtr SubGroupOfPowerSettingsGuid, IntPtr PowerSettingGuid, IntPtr Buffer, ref uint BufferSize);
-
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr hMem);
     #endregion
-
     #region Win32 Printers
     [DllImport("winspool.drv", CharSet = CharSet.Auto, SetLastError = true)]
     private static extern bool EnumPrinters(int flags, string? name, int level, IntPtr pPrinterEnum, int cbBuf, out int pcbNeeded, out int pcReturned);
-
     private const int PRINTER_ENUM_LOCAL = 0x00000002;
     private const int PRINTER_ENUM_CONNECTIONS = 0x00000004;
-
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     private struct PRINTER_INFO_2
     {
@@ -145,11 +127,9 @@ public sealed class WindowsAdminManager
         public uint AveragePPM;
     }
     #endregion
-
     public SystemTelemetrySnapshot GetSystemTelemetry()
     {
         int cpuUsage = GetCpuUsagePercent();
-
         var memStatus = new MEMORYSTATUSEX();
         ulong totalPhysMb = 0;
         ulong availPhysMb = 0;
@@ -160,7 +140,6 @@ public sealed class WindowsAdminManager
             availPhysMb = memStatus.ullAvailPhys / (1024 * 1024);
             memoryLoadPct = (int)memStatus.dwMemoryLoad;
         }
-
         var drives = new List<DiskUsageInfo>();
         try
         {
@@ -177,7 +156,6 @@ public sealed class WindowsAdminManager
             }
         }
         catch { }
-
         var netList = new List<NetworkInterfaceInfo>();
         try
         {
@@ -196,7 +174,6 @@ public sealed class WindowsAdminManager
             }
         }
         catch { }
-
         var (gpuName, gpuVram) = GetGpuInfo();
         return new SystemTelemetrySnapshot
         {
@@ -213,7 +190,6 @@ public sealed class WindowsAdminManager
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         };
     }
-
     private static int GetCpuUsagePercent()
     {
         try
@@ -225,7 +201,6 @@ public sealed class WindowsAdminManager
                     ulong usr = userTime.Value - _lastUser;
                     ulong ker = kernelTime.Value - _lastKernel;
                     ulong idl = idleTime.Value - _lastIdle;
-
                     ulong sys = ker + usr;
                     if (sys > 0)
                     {
@@ -233,7 +208,6 @@ public sealed class WindowsAdminManager
                         _cachedCpuUsage = Math.Clamp((int)cpu, 0, 100);
                     }
                 }
-
                 _lastIdle = idleTime.Value;
                 _lastKernel = kernelTime.Value;
                 _lastUser = userTime.Value;
@@ -243,7 +217,6 @@ public sealed class WindowsAdminManager
         catch { }
         return _cachedCpuUsage;
     }
-
     public BatteryHealthInfo GetBatteryHealth()
     {
         var info = new BatteryHealthInfo();
@@ -258,7 +231,6 @@ public sealed class WindowsAdminManager
                 }
                 break;
             }
-
             using var fullSearcher = new ManagementObjectSearcher(@"root\WMI", "SELECT * FROM BatteryFullChargedCapacity");
             foreach (ManagementObject obj in fullSearcher.Get())
             {
@@ -268,7 +240,6 @@ public sealed class WindowsAdminManager
                 }
                 break;
             }
-
             using var cycleSearcher = new ManagementObjectSearcher(@"root\WMI", "SELECT * FROM BatteryCycleCount");
             foreach (ManagementObject obj in cycleSearcher.Get())
             {
@@ -278,17 +249,14 @@ public sealed class WindowsAdminManager
                 }
                 break;
             }
-
             if (info.DesignedCapacityMwh > 0 && info.FullChargeCapacityMwh > 0)
             {
                 info.WearLevelPercent = Math.Clamp((int)Math.Round((1.0 - (info.FullChargeCapacityMwh / info.DesignedCapacityMwh)) * 100.0), 0, 100);
             }
         }
         catch { }
-
         return info;
     }
-
     public HardwareSpecsInfo GetHardwareSpecs()
     {
         var info = new HardwareSpecsInfo
@@ -297,13 +265,11 @@ public sealed class WindowsAdminManager
             OsDescription = RuntimeInformation.OSDescription,
             UptimeSeconds = Environment.TickCount64 / 1000L
         };
-
         var memStatus = new MEMORYSTATUSEX();
         if (GlobalMemoryStatusEx(memStatus))
         {
             info.TotalMemoryMb = memStatus.ullTotalPhys / (1024 * 1024);
         }
-
         try
         {
             using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\\0");
@@ -313,7 +279,6 @@ public sealed class WindowsAdminManager
         {
             info.ProcessorName = Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER") ?? "x64 Processor";
         }
-
         try
         {
             using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
@@ -322,14 +287,11 @@ public sealed class WindowsAdminManager
             info.BiosVersion = key?.GetValue("BIOSVersion")?.ToString()?.Trim() ?? "";
         }
         catch { }
-
         var (gpu, vram) = GetGpuInfo();
         info.GpuName = gpu;
         info.GpuVramMb = vram;
-
         return info;
     }
-
     public BatteryReportDetails GenerateBatteryReport()
     {
         var report = new BatteryReportDetails();
@@ -348,12 +310,10 @@ public sealed class WindowsAdminManager
             psi.ArgumentList.Add(tempXml);
             using var p = Process.Start(psi);
             p?.WaitForExit(10000);
-
             if (File.Exists(tempXml))
             {
                 var doc = new System.Xml.XmlDocument();
                 doc.Load(tempXml);
-
                 var batteryNode = doc.SelectSingleNode("//Batteries/Battery");
                 if (batteryNode != null)
                 {
@@ -361,15 +321,12 @@ public sealed class WindowsAdminManager
                     report.Manufacturer = batteryNode.SelectSingleNode("Manufacturer")?.InnerText?.Trim() ?? "";
                     report.SerialNumber = batteryNode.SelectSingleNode("SerialNumber")?.InnerText?.Trim() ?? "";
                     report.Chemistry = batteryNode.SelectSingleNode("Chemistry")?.InnerText?.Trim() ?? "LIon";
-
                     double.TryParse(batteryNode.SelectSingleNode("DesignCapacity")?.InnerText, out double design);
                     double.TryParse(batteryNode.SelectSingleNode("FullChargeCapacity")?.InnerText, out double full);
                     int.TryParse(batteryNode.SelectSingleNode("CycleCount")?.InnerText, out int cycles);
-
                     report.DesignCapacityMwh = design;
                     report.FullChargeCapacityMwh = full;
                     report.CycleCount = cycles;
-
                     if (design > 0 && full > 0)
                     {
                         report.HealthPercent = Math.Clamp((int)Math.Round((full / design) * 100.0), 0, 100);
@@ -378,7 +335,6 @@ public sealed class WindowsAdminManager
                     {
                         report.HealthPercent = 100;
                     }
-
                     report.ReportTimestamp = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
                     report.Success = true;
                 }
@@ -392,7 +348,6 @@ public sealed class WindowsAdminManager
         {
             try { if (File.Exists(tempXml)) File.Delete(tempXml); } catch { }
         }
-
         if (!report.Success)
         {
             var health = GetBatteryHealth();
@@ -407,40 +362,33 @@ public sealed class WindowsAdminManager
             report.ReportTimestamp = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
             report.Success = report.DesignCapacityMwh > 0;
         }
-
         return report;
     }
-
     public List<PowerPlanInfo> GetPowerPlans()
     {
         var list = new List<PowerPlanInfo>();
         IntPtr activeGuidPtr = IntPtr.Zero;
         Guid activeGuid = Guid.Empty;
-
         if (PowerGetActiveScheme(IntPtr.Zero, out activeGuidPtr) == 0 && activeGuidPtr != IntPtr.Zero)
         {
             try { activeGuid = Marshal.PtrToStructure<Guid>(activeGuidPtr); }
             finally { LocalFree(activeGuidPtr); }
         }
-
         uint index = 0;
         uint bufferSize = 16;
         IntPtr guidBuffer = Marshal.AllocHGlobal(16);
-
         try
         {
-            while (PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 16 /* ACCESS_SCHEME */, index, guidBuffer, ref bufferSize) == 0)
+            while (PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 16 , index, guidBuffer, ref bufferSize) == 0)
             {
                 var schemeGuid = Marshal.PtrToStructure<Guid>(guidBuffer);
                 string name = GetPowerPlanName(schemeGuid);
-
                 list.Add(new PowerPlanInfo
                 {
                     Guid = schemeGuid.ToString(),
                     Name = string.IsNullOrEmpty(name) ? "Power Plan " + (index + 1) : name,
                     IsActive = schemeGuid == activeGuid
                 });
-
                 index++;
                 bufferSize = 16;
             }
@@ -450,8 +398,6 @@ public sealed class WindowsAdminManager
         {
             Marshal.FreeHGlobal(guidBuffer);
         }
-
-        // Fallback for Session 0 (SYSTEM) where PowerEnumerate may return no plans
         if (list.Count == 0)
         {
             try
@@ -473,7 +419,6 @@ public sealed class WindowsAdminManager
                         output,
                         @"(?:Power Scheme\s+)?GUID:\s+([a-fA-F0-9\-]+)\s+\(([^)]+)\)(\s+\*)?",
                         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
                     foreach (System.Text.RegularExpressions.Match m in matches)
                     {
                         list.Add(new PowerPlanInfo
@@ -487,7 +432,6 @@ public sealed class WindowsAdminManager
             }
             catch { }
         }
-
         if (list.Count == 0)
         {
             list.Add(new PowerPlanInfo
@@ -509,16 +453,13 @@ public sealed class WindowsAdminManager
                 IsActive = false
             });
         }
-
         return list;
     }
-
     public bool SetActivePowerPlan(string guidString)
     {
         if (Guid.TryParse(guidString, out var guid))
         {
             if (PowerSetActiveScheme(IntPtr.Zero, ref guid) == 0) return true;
-
             try
             {
                 var psi = new ProcessStartInfo
@@ -537,13 +478,11 @@ public sealed class WindowsAdminManager
         }
         return false;
     }
-
     private static string GetPowerPlanName(Guid schemeGuid)
     {
         uint nameSize = 0;
         PowerReadFriendlyName(IntPtr.Zero, ref schemeGuid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, ref nameSize);
         if (nameSize == 0) return "";
-
         IntPtr nameBuf = Marshal.AllocHGlobal((int)nameSize);
         try
         {
@@ -558,14 +497,12 @@ public sealed class WindowsAdminManager
             Marshal.FreeHGlobal(nameBuf);
         }
     }
-
     public List<PrinterDeviceDetails> GetPrinters()
     {
         var list = new List<PrinterDeviceDetails>();
         int flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
         EnumPrinters(flags, null, 2, IntPtr.Zero, 0, out int needed, out int count);
         if (needed <= 0) return list;
-
         IntPtr pBuf = Marshal.AllocHGlobal(needed);
         try
         {
@@ -602,10 +539,8 @@ public sealed class WindowsAdminManager
         {
             Marshal.FreeHGlobal(pBuf);
         }
-
         return list;
     }
-
     public List<UsbDeviceInfo> GetUsbDevices()
     {
         var list = new List<UsbDeviceInfo>();
@@ -620,8 +555,6 @@ public sealed class WindowsAdminManager
                     string devId = Convert.ToString(obj["DeviceID"]) ?? "";
                     string status = Convert.ToString(obj["Status"]) ?? "OK";
                     if (string.IsNullOrEmpty(name)) continue;
-
-                    // Filter out internal root hubs, generic hubs, composite devices, virtual router PDOs
                     if (devId.StartsWith(@"USB\ROOT_HUB", StringComparison.OrdinalIgnoreCase) ||
                         devId.StartsWith(@"USB4\ROOT_", StringComparison.OrdinalIgnoreCase) ||
                         devId.Contains("VIRTUAL_POWER", StringComparison.OrdinalIgnoreCase) ||
@@ -633,7 +566,6 @@ public sealed class WindowsAdminManager
                     {
                         continue;
                     }
-
                     list.Add(new UsbDeviceInfo
                     {
                         DeviceId = devId,
@@ -646,7 +578,6 @@ public sealed class WindowsAdminManager
         catch { }
         return list;
     }
-
     public List<WindowsServiceDetails> GetServices(string? search = null)
     {
         var list = new List<WindowsServiceDetails>();
@@ -662,12 +593,10 @@ public sealed class WindowsAdminManager
                     {
                         continue;
                     }
-
                     bool canStop = false;
                     bool canPause = false;
                     try { canStop = sc.CanStop; } catch { }
                     try { canPause = sc.CanPauseAndContinue; } catch { }
-
                     list.Add(new WindowsServiceDetails
                     {
                         ServiceName = sc.ServiceName,
@@ -683,7 +612,6 @@ public sealed class WindowsAdminManager
         catch { }
         return list.OrderBy(s => s.DisplayName).ToList();
     }
-
     public bool ControlService(string serviceName, string action)
     {
         try
@@ -725,7 +653,6 @@ public sealed class WindowsAdminManager
         }
         return false;
     }
-
     public WindowsUpdateInfo CheckWindowsUpdates()
     {
         lock (_updateLock)
@@ -735,7 +662,6 @@ public sealed class WindowsAdminManager
                 return _cachedUpdateInfo;
             }
         }
-
         var info = new WindowsUpdateInfo();
         try
         {
@@ -751,7 +677,6 @@ public sealed class WindowsAdminManager
                     int count = updates.Count;
                     info.PendingUpdatesCount = count;
                     info.IsUpdateAvailable = count > 0;
-
                     for (int i = 0; i < Math.Min(count, 15); i++)
                     {
                         dynamic update = updates.Item(i);
@@ -764,17 +689,14 @@ public sealed class WindowsAdminManager
         {
             info.StatusMessage = "Windows Update COM query completed or unavailable.";
         }
-
         lock (_updateLock)
         {
             _cachedUpdateInfo = info;
             _lastUpdateCheck = DateTime.UtcNow;
         }
-
         return info;
     }
 }
-
 public sealed class SystemTelemetrySnapshot
 {
     public int CpuUsagePercent { get; set; }
@@ -793,7 +715,6 @@ public sealed class SystemTelemetrySnapshot
     public long UptimeSeconds { get; set; }
     public long Timestamp { get; set; }
 }
-
 public sealed class HardwareSpecsInfo
 {
     public string ProcessorName { get; set; } = string.Empty;
@@ -807,7 +728,6 @@ public sealed class HardwareSpecsInfo
     public string OsDescription { get; set; } = string.Empty;
     public long UptimeSeconds { get; set; }
 }
-
 public sealed class BatteryReportDetails
 {
     public bool Success { get; set; }
@@ -822,7 +742,6 @@ public sealed class BatteryReportDetails
     public string ReportTimestamp { get; set; } = string.Empty;
     public string ErrorMessage { get; set; } = string.Empty;
 }
-
 public sealed class DiskUsageInfo
 {
     public string Name { get; set; } = string.Empty;
@@ -833,7 +752,6 @@ public sealed class DiskUsageInfo
     public double FreeGb => FreeGigabytes;
     public string Format { get; set; } = string.Empty;
 }
-
 public sealed class NetworkInterfaceInfo
 {
     public string Name { get; set; } = string.Empty;
@@ -843,7 +761,6 @@ public sealed class NetworkInterfaceInfo
     public long BytesSent { get; set; }
     public long SpeedMbps { get; set; }
 }
-
 public sealed class BatteryHealthInfo
 {
     public double DesignedCapacityMwh { get; set; }
@@ -853,14 +770,12 @@ public sealed class BatteryHealthInfo
     public int WearLevelPct => WearLevelPercent;
     public int CycleCount { get; set; }
 }
-
 public sealed class PowerPlanInfo
 {
     public string Guid { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public bool IsActive { get; set; }
 }
-
 public sealed class PrinterDeviceDetails
 {
     public string Name { get; set; } = string.Empty;
@@ -868,14 +783,12 @@ public sealed class PrinterDeviceDetails
     public string Status { get; set; } = string.Empty;
     public int JobsCount { get; set; }
 }
-
 public sealed class UsbDeviceInfo
 {
     public string DeviceId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
 }
-
 public sealed class WindowsServiceDetails
 {
     public string ServiceName { get; set; } = string.Empty;
@@ -885,7 +798,6 @@ public sealed class WindowsServiceDetails
     public bool CanStop { get; set; }
     public bool CanPauseAndContinue { get; set; }
 }
-
 public sealed class WindowsUpdateInfo
 {
     public int PendingUpdatesCount { get; set; }

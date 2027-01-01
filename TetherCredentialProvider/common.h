@@ -1,7 +1,5 @@
-// common.h
 #pragma once
 #include "helpers.h"
-
 enum TETHER_FIELD_ID
 {
     SFI_TILEIMAGE = 0,
@@ -17,36 +15,32 @@ enum TETHER_FIELD_ID
     SFI_NUM_FIELDS = 10
 };
 typedef TETHER_FIELD_ID SAMPLE_FIELD_ID;
-
 enum TETHER_AUTH_METHOD
 {
     TAM_PHONE_APP = 0,
     TAM_FALLBACK_PIN = 1,
     TAM_FALLBACK_PASSWORD = 2,
-    TAM_MASTER_PIN = 1, // Backward compatibility alias
-    TAM_MASTER_PASSWORD = 2 // Backward compatibility alias
+    TAM_MASTER_PIN = 1, 
+    TAM_MASTER_PASSWORD = 2 
 };
-
 struct FIELD_STATE_PAIR
 {
     CREDENTIAL_PROVIDER_FIELD_STATE cpfs;
     CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE cpfis;
 };
-
 static const FIELD_STATE_PAIR s_rgFieldStatePairs[] =
 {
-    { CPFS_DISPLAY_IN_BOTH,          CPFIS_NONE }, // SFI_TILEIMAGE
-    { CPFS_DISPLAY_IN_BOTH,          CPFIS_NONE }, // SFI_LABEL
-    { CPFS_DISPLAY_IN_BOTH,          CPFIS_NONE }, // SFI_LARGE_TEXT
-    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, // SFI_METHOD_LABEL
-    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, // SFI_METHOD_COMBOBOX
-    { CPFS_HIDDEN,                   CPFIS_NONE }, // SFI_PASSWORD (shown when PIN or Password method chosen)
-    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, // SFI_SUBMIT_BUTTON
-    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, // SFI_LOGONSTATUS_TEXT
-    { CPFS_HIDDEN,                   CPFIS_NONE }, // SFI_UNLOCK_PROMPT_BUTTON (shown only when phone connected)
-    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, // SFI_SERVICE_ACTION_BUTTON
+    { CPFS_DISPLAY_IN_BOTH,          CPFIS_NONE }, 
+    { CPFS_DISPLAY_IN_BOTH,          CPFIS_NONE }, 
+    { CPFS_DISPLAY_IN_BOTH,          CPFIS_NONE }, 
+    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, 
+    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, 
+    { CPFS_HIDDEN,                   CPFIS_NONE }, 
+    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, 
+    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, 
+    { CPFS_HIDDEN,                   CPFIS_NONE }, 
+    { CPFS_DISPLAY_IN_SELECTED_TILE, CPFIS_NONE }, 
 };
-
 static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[] =
 {
     { SFI_TILEIMAGE,        CPFT_TILE_IMAGE,    const_cast<PWSTR>(L"Logo") },
@@ -60,7 +54,6 @@ static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[]
     { SFI_UNLOCK_PROMPT_BUTTON, CPFT_COMMAND_LINK, const_cast<PWSTR>(L"Send unlock prompt to phone") },
     { SFI_SERVICE_ACTION_BUTTON, CPFT_COMMAND_LINK, const_cast<PWSTR>(L"Restart Tether Service") },
 };
-
 static const PWSTR s_rgUnlockMethodStrings[] =
 {
     const_cast<PWSTR>(L"Unlock via Phone App"),

@@ -1,26 +1,21 @@
 ﻿using System;
 using System.Runtime.InteropServices;
-
 namespace Tether.SessionHelper;
-
 internal static class AudioController
 {
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
     private class MMDeviceEnumerator { }
-
     [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator
     {
         [PreserveSig] int EnumAudioEndpoints(int dataFlow, int dwStateMask, out object ppDevices);
         [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppEndpoint);
     }
-
     [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDevice
     {
         [PreserveSig] int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
     }
-
     [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAudioEndpointVolume
     {
@@ -38,22 +33,18 @@ internal static class AudioController
         [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
         [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
     }
-
     private static IAudioEndpointVolume OpenEndpoint()
     {
         var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
         int hr = enumerator.GetDefaultAudioEndpoint(0, 0, out IMMDevice dev);
         if (hr != 0 || dev is null) throw new InvalidOperationException($"GetDefaultAudioEndpoint hr=0x{hr:X8}");
-
         Guid iid = typeof(IAudioEndpointVolume).GUID;
         hr = dev.Activate(ref iid, 1, IntPtr.Zero, out object o);
         Marshal.ReleaseComObject(dev);
         Marshal.ReleaseComObject(enumerator);
-
         if (hr != 0 || o is null) throw new InvalidOperationException($"Activate hr=0x{hr:X8}");
         return (IAudioEndpointVolume)o;
     }
-
     public static int GetMasterVolume()
     {
         var vol = OpenEndpoint();
@@ -64,7 +55,6 @@ internal static class AudioController
         }
         finally { Marshal.ReleaseComObject(vol); }
     }
-
     public static void SetMasterVolume(int percent)
     {
         var vol = OpenEndpoint();
@@ -75,7 +65,6 @@ internal static class AudioController
         }
         finally { Marshal.ReleaseComObject(vol); }
     }
-
     public static int AdjustMasterVolume(int delta)
     {
         var vol = OpenEndpoint();
@@ -90,7 +79,6 @@ internal static class AudioController
         }
         finally { Marshal.ReleaseComObject(vol); }
     }
-
     public static bool GetMute()
     {
         var vol = OpenEndpoint();
@@ -101,7 +89,6 @@ internal static class AudioController
         }
         finally { Marshal.ReleaseComObject(vol); }
     }
-
     public static bool SetMute(bool mute)
     {
         var vol = OpenEndpoint();
@@ -113,7 +100,6 @@ internal static class AudioController
         }
         finally { Marshal.ReleaseComObject(vol); }
     }
-
     public static bool ToggleMute()
     {
         var vol = OpenEndpoint();

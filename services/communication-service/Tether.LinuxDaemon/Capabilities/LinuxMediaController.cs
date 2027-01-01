@@ -8,9 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.Common;
 using Tether.Shared.Logging;
-
 namespace Tether.LinuxDaemon.Capabilities;
-
 public sealed record LinuxMediaMetadata
 {
     public string Title { get; init; } = "";
@@ -21,24 +19,20 @@ public sealed record LinuxMediaMetadata
     public long DurationSeconds { get; init; }
     public string? ThumbnailBase64 { get; init; }
 }
-
 public static class LinuxMediaController
 {
     private const int MaxMetadataBytes = 64 * 1024;
     private const char FieldSeparator = '\u001f';
-
     public static async Task<bool> ExecuteMediaControlAsync(string action, long? seekSec, ITetherLogger logger)
     {
         if (string.IsNullOrWhiteSpace(action)) return false;
         string act = action.Trim().ToLowerInvariant();
-
         if (seekSec.HasValue && act == "seek")
         {
             return await RunPlayerctlAsync(
                 new[] { "position", Math.Clamp(seekSec.Value, 0, 86_400).ToString(CultureInfo.InvariantCulture) },
                 logger);
         }
-
         string? playerctlCmd = act switch
         {
             "play" => "play",
@@ -49,15 +43,12 @@ public static class LinuxMediaController
             "stop" => "stop",
             _ => null
         };
-
         if (playerctlCmd != null)
         {
             return await RunPlayerctlAsync(new[] { playerctlCmd }, logger);
         }
-
         return false;
     }
-
     public static async Task<LinuxMediaMetadata> GetCurrentMetadataAsync(ITetherLogger logger)
     {
         try
@@ -68,23 +59,18 @@ public static class LinuxMediaController
             string? output = await RunPlayerctlCaptureAsync(
                 new[] { "metadata", "--format", format }, session, logger);
             if (string.IsNullOrEmpty(output)) return new LinuxMediaMetadata();
-
             string[] parts = output.Trim('\'', '"', ' ', '\r', '\n').Split(FieldSeparator);
             if (parts.Length < 4) return new LinuxMediaMetadata();
-
             string title = parts[0];
             string artist = parts[1];
             string album = parts[2];
             bool isPlaying = parts[3].Equals("Playing", StringComparison.OrdinalIgnoreCase);
-
             long pos = 0;
             if (parts.Length > 4 && double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double posMicros))
                 pos = (long)(posMicros / 1_000_000.0);
-
             long dur = 0;
             if (parts.Length > 5 && double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double durMicros))
                 dur = (long)(durMicros / 1_000_000.0);
-
             string? thumbB64 = null;
             string? artUrl = parts.Length > 6 ? parts[6] : null;
             if (!string.IsNullOrEmpty(artUrl) && artUrl.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
@@ -97,7 +83,6 @@ public static class LinuxMediaController
                     if (art != null) thumbB64 = Convert.ToBase64String(art);
                 }
             }
-
             return new LinuxMediaMetadata
             {
                 Title = title,
@@ -113,10 +98,8 @@ public static class LinuxMediaController
         {
             logger.Debug($"LinuxMediaController: Metadata query failed: {ex.Message}");
         }
-
         return new LinuxMediaMetadata();
     }
-
     private static async Task<string?> RunPlayerctlCaptureAsync(
         IReadOnlyList<string> args,
         LinuxSessionInfo session,
@@ -156,7 +139,6 @@ public static class LinuxMediaController
             return null;
         }
     }
-
     private static async Task<bool> RunPlayerctlAsync(IReadOnlyList<string> args, ITetherLogger logger)
     {
         try

@@ -1,5 +1,4 @@
 namespace Tether.Shared.Network;
-
 public static class NetworkConstants
 {
     public const int ControlPort = 37123;

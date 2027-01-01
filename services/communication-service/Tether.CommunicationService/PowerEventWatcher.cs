@@ -4,9 +4,7 @@ using System.Diagnostics.Eventing.Reader;
 using System.Management;
 using Microsoft.Win32;
 using Tether.Shared.Logging;
-
 namespace Tether.CommunicationService.Power;
-
 public enum TetherPowerEventType
 {
     None,
@@ -19,38 +17,30 @@ public enum TetherPowerEventType
     Unlock,
     Resume,
 }
-
 public sealed record TetherPowerEvent(
     TetherPowerEventType Type,
     DateTimeOffset TimestampUtc,
     string Source,
     string? LockSessionId = null);
-
 public sealed class PowerEventWatcher : IDisposable
 {
     private const int MaxPending = 32;
     private const double DedupeWindowSeconds = 2.0;
-
     private readonly ITetherLogger _logger;
     private readonly object _lock = new();
     private readonly Queue<TetherPowerEvent> _pending = new();
-
     private ManagementEventWatcher? _wmiShutdownWatcher;
     private ManagementEventWatcher? _wmiPowerWatcher;
     private EventLogWatcher? _eventLogWatcher;
     private bool _disposed;
-
     private TetherPowerEventType _lastRecordedType = TetherPowerEventType.None;
     private DateTimeOffset _lastRecordedAt = DateTimeOffset.MinValue;
     private string? _currentLockSessionId;
-
     public event Action<TetherPowerEvent>? PowerEventOccurred;
-
     public PowerEventWatcher(ITetherLogger logger)
     {
         _logger = logger;
     }
-
     public void Start()
     {
         try
@@ -64,7 +54,6 @@ public sealed class PowerEventWatcher : IDisposable
         {
             _logger.Error($"PowerEventWatcher: SystemEvents subscribe failed: {ex.Message}", ex);
         }
-
         try
         {
             var eventQuery = new EventLogQuery("System", PathType.LogName, "*[System[Provider[@Name='USER32'] and (EventID=1074)]]");
@@ -77,19 +66,16 @@ public sealed class PowerEventWatcher : IDisposable
         {
             _logger.Warning($"PowerEventWatcher: EventLogWatcher subscribe failed: {ex.Message}");
         }
-
         try
         {
             var shutdownQuery = new WqlEventQuery("SELECT * FROM Win32_ComputerShutdownEvent");
             _wmiShutdownWatcher = new ManagementEventWatcher(shutdownQuery);
             _wmiShutdownWatcher.EventArrived += OnWmiShutdown;
             _wmiShutdownWatcher.Start();
-
             var powerQuery = new WqlEventQuery("SELECT * FROM Win32_PowerManagementEvent");
             _wmiPowerWatcher = new ManagementEventWatcher(powerQuery);
             _wmiPowerWatcher.EventArrived += OnWmiPower;
             _wmiPowerWatcher.Start();
-
             _logger.Info("PowerEventWatcher: WMI watchers started.");
         }
         catch (Exception ex)
@@ -97,19 +83,12 @@ public sealed class PowerEventWatcher : IDisposable
             _logger.Error($"PowerEventWatcher: WMI watcher failed: {ex.Message}", ex);
         }
     }
-
-    /// <summary>
-    /// Called by the ServiceBase handler (and HardwareExecutor) for authoritative
-    /// power/session transitions. The optional <paramref name="sessionId"/> lets
-    /// SERVICE_CONTROL_SESSIONCHANGE filter out session 0.
-    /// </summary>
     public void RecordInitiated(TetherPowerEventType type, string source, int? sessionId = null)
     {
         if (type == TetherPowerEventType.None) return;
-        if (sessionId is 0) return; // ignore session 0 (services)
+        if (sessionId is 0) return; 
         Record(type, source);
     }
-
     public IReadOnlyList<TetherPowerEvent> SnapshotAndClear()
     {
         lock (_lock)
@@ -120,12 +99,10 @@ public sealed class PowerEventWatcher : IDisposable
             return list;
         }
     }
-
     public bool HasPending
     {
         get { lock (_lock) return _pending.Count > 0; }
     }
-
     private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
     {
         var type = e.Mode switch
@@ -138,7 +115,6 @@ public sealed class PowerEventWatcher : IDisposable
         if (type != TetherPowerEventType.None)
             Record(type, "SystemEvents.PowerModeChanged");
     }
-
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
         var type = e.Reason switch
@@ -150,7 +126,6 @@ public sealed class PowerEventWatcher : IDisposable
         if (type != TetherPowerEventType.None)
             Record(type, "SystemEvents.SessionSwitch");
     }
-
     private void OnSessionEnding(object sender, SessionEndingEventArgs e)
     {
         var type = e.Reason switch
@@ -162,7 +137,6 @@ public sealed class PowerEventWatcher : IDisposable
         if (type != TetherPowerEventType.None)
             Record(type, "SystemEvents.SessionEnding");
     }
-
     private void OnWmiShutdown(object sender, EventArrivedEventArgs e)
     {
         try
@@ -193,7 +167,6 @@ public sealed class PowerEventWatcher : IDisposable
             _logger.Warning($"PowerEventWatcher: WMI shutdown parse failed: {ex.Message}");
         }
     }
-
     private void OnWmiPower(object sender, EventArrivedEventArgs e)
     {
         try
@@ -223,7 +196,6 @@ public sealed class PowerEventWatcher : IDisposable
             _logger.Warning($"PowerEventWatcher: WMI power parse failed: {ex.Message}");
         }
     }
-
     private void OnEvent1074Written(object? sender, EventRecordWrittenEventArgs e)
     {
         if (e.EventRecord == null) return;
@@ -239,14 +211,12 @@ public sealed class PowerEventWatcher : IDisposable
                 }
             }
             catch { }
-
             if (string.IsNullOrWhiteSpace(shutdownType))
             {
                 var xml = record.ToXml();
                 if (xml.Contains("restart", StringComparison.OrdinalIgnoreCase)) shutdownType = "restart";
                 else if (xml.Contains("power off", StringComparison.OrdinalIgnoreCase) || xml.Contains("shutdown", StringComparison.OrdinalIgnoreCase)) shutdownType = "power off";
             }
-
             var type = shutdownType.ToLowerInvariant() switch
             {
                 var s when s.Contains("restart") || s.Contains("reboot") => TetherPowerEventType.Restart,
@@ -254,7 +224,6 @@ public sealed class PowerEventWatcher : IDisposable
                 var s when s.Contains("logoff") => TetherPowerEventType.Logoff,
                 _ => TetherPowerEventType.Shutdown,
             };
-
             Record(type, "EventLog.USER32.1074");
         }
         catch (Exception ex)
@@ -262,55 +231,43 @@ public sealed class PowerEventWatcher : IDisposable
             _logger.Warning($"PowerEventWatcher: Event 1074 parse failed: {ex.Message}");
         }
     }
-
     private void Record(TetherPowerEventType type, string source)
     {
         TetherPowerEvent? evt = null;
-
         lock (_lock)
         {
             var now = DateTimeOffset.UtcNow;
-
             if (type == _lastRecordedType &&
                 (now - _lastRecordedAt).TotalSeconds < DedupeWindowSeconds)
             {
                 _logger.Info($"PowerEventWatcher: suppressed duplicate {type} (source={source}).");
                 return;
             }
-
             _lastRecordedType = type;
             _lastRecordedAt = now;
-
             if (type == TetherPowerEventType.Lock)
             {
                 _currentLockSessionId = Guid.NewGuid().ToString("N");
             }
-
             string? sessionToken = _currentLockSessionId;
-
             if (type == TetherPowerEventType.Unlock)
             {
                 _currentLockSessionId = null;
             }
-
             evt = new TetherPowerEvent(type, now, source, sessionToken);
             _pending.Enqueue(evt);
             while (_pending.Count > MaxPending) _pending.Dequeue();
         }
-
         _logger.Info($"PowerEventWatcher: recorded {type} (source={source}).");
         try { PowerEventOccurred?.Invoke(evt!); } catch { }
     }
-
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-
         try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
         try { SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
         try { SystemEvents.SessionEnding -= OnSessionEnding; } catch { }
-
         try { _eventLogWatcher?.Dispose(); } catch { }
         try { _wmiShutdownWatcher?.Stop(); _wmiShutdownWatcher?.Dispose(); } catch { }
         try { _wmiPowerWatcher?.Stop(); _wmiPowerWatcher?.Dispose(); } catch { }

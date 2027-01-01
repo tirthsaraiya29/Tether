@@ -1,5 +1,4 @@
 package com.tether.phone.ui.components
-
 import android.os.SystemClock
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
@@ -18,15 +17,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.delay
-
 private object NoFlingBehavior : FlingBehavior {
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
 }
-
-/**
- * Release-build developer override consent. The timer uses monotonic elapsed realtime,
- * and reading progress is counted only from manual, non-fling user scroll gestures.
- */
 @Composable
 fun IntegrityBypassWarningDialog(
     onCancel: () -> Unit,
@@ -36,19 +29,16 @@ fun IntegrityBypassWarningDialog(
     var accepted by remember { mutableStateOf(false) }
     val noticeStartedAtMs = remember { SystemClock.elapsedRealtime() }
     var elapsedMs by remember { mutableLongStateOf(0L) }
-
     LaunchedEffect(noticeStartedAtMs) {
         while (elapsedMs < 20_000L) {
             elapsedMs = SystemClock.elapsedRealtime() - noticeStartedAtMs
             delay(100L)
         }
     }
-
     val noticeComplete by remember {
         derivedStateOf { scrollState.maxValue == 0 || scrollState.value >= scrollState.maxValue }
     }
     val mayAcknowledge = noticeComplete && elapsedMs >= 20_000L
-
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(
@@ -81,7 +71,6 @@ fun IntegrityBypassWarningDialog(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.4.sp,
                 )
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -130,7 +119,6 @@ fun IntegrityBypassWarningDialog(
                         letterSpacing = 1.1.sp,
                     )
                 }
-
                 Text(
                     text = when {
                         !noticeComplete -> "SCROLL TO THE VERY BOTTOM TO CONTINUE"
@@ -199,7 +187,6 @@ fun IntegrityBypassWarningDialog(
         }
     }
 }
-
 @Composable
 private fun WarningSection(title: String, body: String) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {

@@ -16,9 +16,7 @@ using Tether.CommunicationService.Trust;
 using Tether.EventBus;
 using Tether.Shared.Logging;
 using Xunit;
-
 namespace Tether.Tests;
-
 public class TETH_REG_001_WorkflowRejectionTests
 {
     [Theory]
@@ -43,7 +41,6 @@ public class TETH_REG_001_WorkflowRejectionTests
         var sessionManager = new SessionManager(deviceManager, logger);
         var identity = WindowsIdentity.CreateForTesting(logger);
         var pairingManager = new PairingManager(eventBus, logger, identity, deviceManager, throttleStatePath: "");
-
         var router = new PacketRouter(
             logger,
             capManager,
@@ -52,7 +49,6 @@ public class TETH_REG_001_WorkflowRejectionTests
             inputForwarder,
             adminManager: null!,
             sessionManager);
-
         using var session = new TetherSession(
             eventBus,
             logger,
@@ -62,10 +58,8 @@ public class TETH_REG_001_WorkflowRejectionTests
             pairingManager,
             router,
             inputForwarder);
-
         using var responseStream = new MemoryStream();
         session.SetStreamForTesting(responseStream);
-
         var device = new TetherDevice
         {
             DeviceId = "test-device",
@@ -74,32 +68,25 @@ public class TETH_REG_001_WorkflowRejectionTests
             Capabilities = new System.Collections.Generic.List<string> { "*" },
             TrustState = DeviceTrustState.Paired
         };
-
         string reqId = "test-req-123";
         string jsonPayload = JsonSerializer.Serialize(new { type = frameType, requestId = reqId, id = "wf-1" });
         using var doc = JsonDocument.Parse(jsonPayload);
-
         await router.RouteFrameAsync(doc, session, device, responseStream, CancellationToken.None);
-
         responseStream.Seek(0, SeekOrigin.Begin);
         byte[] lenBytes = new byte[4];
         int read = await responseStream.ReadAsync(lenBytes, 0, 4);
         Assert.Equal(4, read);
-
         int frameLen = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(lenBytes);
         byte[] payloadBytes = new byte[frameLen];
         int payloadRead = await responseStream.ReadAsync(payloadBytes, 0, frameLen);
         Assert.Equal(frameLen, payloadRead);
-
         using var respDoc = JsonDocument.Parse(payloadBytes);
         var root = respDoc.RootElement;
-
         Assert.Equal("CONFIRM_ACTION", root.GetProperty("type").GetString());
         Assert.Equal(reqId, root.GetProperty("requestId").GetString());
         Assert.False(root.GetProperty("success").GetBoolean());
         Assert.Equal("Workflow feature not supported", root.GetProperty("reason").GetString());
     }
-
     [Theory]
     [InlineData("workflow_run")]
     [InlineData("workflow_save")]
@@ -110,7 +97,6 @@ public class TETH_REG_001_WorkflowRejectionTests
         string? cap = CapabilityManager.MapCommandToCapability(command);
         Assert.Null(cap);
     }
-
     [Fact]
     public void CapabilityManager_ElevatedCapabilities_DoesNotContainAutomation()
     {

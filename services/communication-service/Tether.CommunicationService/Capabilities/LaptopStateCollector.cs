@@ -11,9 +11,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Win32;
 using Tether.CommunicationService.Sessions;
 using Tether.Shared.Logging;
-
 namespace Tether.CommunicationService.Capabilities;
-
 public sealed record LaptopSnapshot
 {
     [JsonPropertyName("batteryLevel")] public int BatteryLevel { get; init; } = -1;
@@ -25,7 +23,6 @@ public sealed record LaptopSnapshot
     [JsonPropertyName("isMuted")] public bool IsMuted { get; init; }
     [JsonPropertyName("brightnessLevel")] public int BrightnessLevel { get; init; } = -1;
 }
-
 public static class LaptopStateCollector
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -38,16 +35,12 @@ public static class LaptopStateCollector
         public int BatteryLifeTime;
         public int BatteryFullLifeTime;
     }
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS sps);
-
     [DllImport("kernel32.dll", SetLastError = false)]
     private static extern uint WTSGetActiveConsoleSessionId();
-
     [DllImport("wtsapi32.dll", SetLastError = true)]
     private static extern bool WTSQueryUserToken(uint SessionId, out IntPtr phToken);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(
         IntPtr TokenHandle,
@@ -55,24 +48,18 @@ public static class LaptopStateCollector
         IntPtr TokenInformation,
         uint TokenInformationLength,
         out uint ReturnLength);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr hObject);
-
     private const int TokenUserClass = 1;
-
     public static string? GetActiveConsoleUserProfilePath()
     {
         uint activeSessionId = WTSGetActiveConsoleSessionId();
         if (activeSessionId == 0xFFFFFFFF) return null;
-
         if (!WTSQueryUserToken(activeSessionId, out IntPtr hToken)) return null;
-
         try
         {
             GetTokenInformation(hToken, TokenUserClass, IntPtr.Zero, 0, out uint dwLength);
             if (dwLength == 0) return null;
-
             IntPtr tokenInfo = Marshal.AllocHGlobal((int)dwLength);
             try
             {
@@ -81,7 +68,6 @@ public static class LaptopStateCollector
                     IntPtr pSid = Marshal.ReadIntPtr(tokenInfo);
                     var sid = new System.Security.Principal.SecurityIdentifier(pSid);
                     string sidStr = sid.Value;
-
                     using var key = Registry.LocalMachine.OpenSubKey($@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sidStr}");
                     if (key?.GetValue("ProfileImagePath") is string profilePath)
                     {
@@ -101,21 +87,17 @@ public static class LaptopStateCollector
         {
             CloseHandle(hToken);
         }
-
         return null;
     }
-
     private static readonly object _lock = new();
     private static readonly System.Threading.SemaphoreSlim _broadcastGate = new(1, 1);
     private static SessionManager? _sessionManager;
     private static ITetherLogger? _logger;
     private static bool _eventsSubscribed = false;
-
     public static void Initialize(SessionManager sessionManager, ITetherLogger logger)
     {
         _sessionManager = sessionManager;
         _logger = logger;
-
         lock (_lock)
         {
             if (!_eventsSubscribed)
@@ -130,13 +112,11 @@ public static class LaptopStateCollector
             }
         }
     }
-
     private static void OnPowerModeOrSessionChanged(object? sender, EventArgs e)
     {
         var sessionManager = _sessionManager;
         var logger = _logger;
         if (sessionManager == null || logger == null) return;
-
         System.Threading.Tasks.Task.Run(async () =>
         {
             if (!await _broadcastGate.WaitAsync(TimeSpan.FromSeconds(2))) return;
@@ -152,7 +132,6 @@ public static class LaptopStateCollector
             }
         });
     }
-
     private static string DetectLockStateDirect()
     {
         try
@@ -162,14 +141,12 @@ public static class LaptopStateCollector
             {
                 return "LOCKED";
             }
-
             var logonProcesses = Process.GetProcessesByName("LogonUI");
             if (logonProcesses.Length > 0)
             {
                 foreach (var p in logonProcesses) { try { p.Dispose(); } catch { } }
                 return "LOCKED";
             }
-
             return "UNLOCKED";
         }
         catch
@@ -177,14 +154,12 @@ public static class LaptopStateCollector
             return "UNLOCKED";
         }
     }
-
     private static (string? b64, string? hash) ReadWallpaperDirect(int maxW = 640, int maxH = 400)
     {
         try
         {
             string? wallpaperPath = null;
             string? activeUserProfile = GetActiveConsoleUserProfilePath();
-
             if (!string.IsNullOrEmpty(activeUserProfile) && Directory.Exists(activeUserProfile))
             {
                 string transcoded = Path.Combine(activeUserProfile, @"AppData\Roaming\Microsoft\Windows\Themes\TranscodedWallpaper");
@@ -205,8 +180,6 @@ public static class LaptopStateCollector
                     }
                 }
             }
-
-            // Fallback to system default wallpaper if no user wallpaper found
             if (string.IsNullOrEmpty(wallpaperPath))
             {
                 string sysDefault = @"C:\Windows\Web\Wallpaper\Windows\img0.jpg";
@@ -215,31 +188,24 @@ public static class LaptopStateCollector
                     wallpaperPath = sysDefault;
                 }
             }
-
             if (string.IsNullOrEmpty(wallpaperPath) || !File.Exists(wallpaperPath))
             {
                 return (null, null);
             }
-
             byte[] fileBytes = File.ReadAllBytes(wallpaperPath);
             if (fileBytes.Length == 0) return (null, null);
-
             using var msOutput = new MemoryStream();
-
             try
             {
                 using var srcMs = new MemoryStream(fileBytes);
                 using var src = Image.FromStream(srcMs);
                 int origW = src.Width;
                 int origH = src.Height;
-
                 double ratioX = (double)maxW / origW;
                 double ratioY = (double)maxH / origH;
                 double ratio = Math.Min(ratioX, ratioY);
-
                 int newW = Math.Max(1, (int)(origW * ratio));
                 int newH = Math.Max(1, (int)(origH * ratio));
-
                 using var destImage = new Bitmap(newW, newH);
                 using (var graphics = Graphics.FromImage(destImage))
                 {
@@ -248,31 +214,25 @@ public static class LaptopStateCollector
                     graphics.InterpolationMode = InterpolationMode.Bilinear;
                     graphics.SmoothingMode = SmoothingMode.HighSpeed;
                     graphics.PixelOffsetMode = PixelOffsetMode.HighSpeed;
-
                     using var wrapMode = new ImageAttributes();
                     wrapMode.SetWrapMode(WrapMode.TileFlipXY);
                     graphics.DrawImage(src, new Rectangle(0, 0, newW, newH), 0, 0, origW, origH, GraphicsUnit.Pixel);
                 }
-
                 destImage.Save(msOutput, ImageFormat.Jpeg);
             }
             catch
             {
-                // Fallback: If image downscale fails, write raw bytes if small enough
                 if (fileBytes.Length <= 800_000)
                 {
                     msOutput.Write(fileBytes, 0, fileBytes.Length);
                 }
             }
-
             byte[] finalBytes = msOutput.ToArray();
             if (finalBytes.Length == 0) return (null, null);
-
             string b64 = Convert.ToBase64String(finalBytes);
             using var sha256 = SHA256.Create();
             byte[] hashBytes = sha256.ComputeHash(finalBytes);
             string hash = Convert.ToHexString(hashBytes);
-
             return (b64, hash);
         }
         catch
@@ -280,12 +240,10 @@ public static class LaptopStateCollector
             return (null, null);
         }
     }
-
     public static LaptopSnapshot GetLaptopSnapshot(ITetherLogger logger)
     {
         int batteryLevel = -1;
         bool isCharging = false;
-
         if (GetSystemPowerStatus(out SYSTEM_POWER_STATUS sps))
         {
             if (sps.BatteryLifePercent != 255)
@@ -294,12 +252,9 @@ public static class LaptopStateCollector
             }
             isCharging = (sps.ACLineStatus == 1);
         }
-
         string lockState = DetectLockStateDirect();
         string? wallpaperB64 = null;
         string? wallpaperHash = null;
-
-        // Try reading wallpaper directly from active user profile on disk
         var (dirB64, dirHash) = ReadWallpaperDirect();
         if (!string.IsNullOrEmpty(dirB64))
         {
@@ -308,11 +263,9 @@ public static class LaptopStateCollector
         }
         else
         {
-            // Helper fallback
             string programDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Tether");
             try { Directory.CreateDirectory(programDataDir); } catch { }
             string stateFile = Path.Combine(programDataDir, "laptop_state.json");
-
             bool helperOk = HardwareExecutor.RunHelperAsUser(new[] { "dump-laptop-state", stateFile }, logger, out _);
             if (helperOk && File.Exists(stateFile))
             {
@@ -336,12 +289,10 @@ public static class LaptopStateCollector
                 catch { }
             }
         }
-
         int volLevel = HardwareExecutor.GetSystemVolumeLevelInUserSession(logger);
         if (volLevel < 0) volLevel = HardwareExecutor.GetSystemVolumeLevel(logger);
         bool isMuted = HardwareExecutor.GetSystemMuteInUserSession(logger);
         int briLevel = HardwareExecutor.GetSystemBrightnessLevelInUserSession(logger);
-
         return new LaptopSnapshot
         {
             BatteryLevel = batteryLevel,

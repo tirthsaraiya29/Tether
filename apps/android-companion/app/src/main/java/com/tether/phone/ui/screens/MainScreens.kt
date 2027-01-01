@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import android.content.Intent
@@ -52,7 +51,6 @@ import com.tether.phone.ui.components.*
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
 @Composable
 fun TetherAppScreen(
     laptopTelemetry: LaptopTelemetry = LaptopTelemetry(),
@@ -84,7 +82,6 @@ fun TetherAppScreen(
     var visible by remember { mutableStateOf(value = false) }
     var showPanicConfirm by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
-
     if (showPanicConfirm) {
         AlertDialog(
             onDismissRequest = { showPanicConfirm = false },
@@ -124,7 +121,6 @@ fun TetherAppScreen(
             tonalElevation = 8.dp
         )
     }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -176,9 +172,7 @@ fun TetherAppScreen(
                 )
             }
         }
-
         Spacer(modifier = Modifier.height(16.dp))
-
         AnimatedContent(
             targetState = verificationStep,
             label = "SecurityActions",
@@ -245,9 +239,7 @@ fun TetherAppScreen(
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(20.dp))
-
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = tween(durationMillis = 800, delayMillis = 300)) + 
@@ -263,7 +255,6 @@ fun TetherAppScreen(
                     onToggleMute = { onLanActionRequested("volume_mute") },
                     enabled = isConnected,
                 )
-
                 LiquidGlassBrightnessControl(
                     brightnessLevel = brightnessLevel,
                     onBrightnessChange = { level -> onLanActionRequested("brightness_set:$level") },
@@ -271,59 +262,6 @@ fun TetherAppScreen(
                     onBrightnessDown = { onLanActionRequested("BRIGHT_DOWN") },
                     enabled = isConnected,
                 )
-
-                /* Discarded/Excluded: File Explorer & Sharing Quick Access Card
-                ProfessionalGlassSurface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onNavigateToFileTransfer() }
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .background(LiquidCyan.copy(alpha = 0.15f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Folder,
-                                    contentDescription = "File Explorer",
-                                    tint = LiquidCyan,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = "TETHER FILES & EXPLORER",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
-                                )
-                                Text(
-                                    text = "Browse PC & Phone Storage • HTTPS / TLS 1.3",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary
-                                )
-                            }
-                        }
-
-                        Icon(
-                            imageVector = Icons.Default.ArrowForward,
-                            contentDescription = "Open File Explorer",
-                            tint = LiquidCyan
-                        )
-                    }
-                }
-                */
-
                 ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = stringResource(R.string.header_hardware_directives),
@@ -360,16 +298,13 @@ fun TetherAppScreen(
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(64.dp))
     }
 }
-
 @Composable
 fun ScanningVisualizer(color: Color) {
     val density = LocalDensity.current
     val radiusTargetPx = remember(density) { with(density) { 160.dp.toPx() } }
-
     val infiniteTransition = rememberInfiniteTransition(label = "Scanning")
     val radius by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -392,7 +327,6 @@ fun ScanningVisualizer(color: Color) {
         ),
         label = "P",
     )
-
     Box(contentAlignment = Alignment.Center) {
         Canvas(
             modifier = Modifier
@@ -412,7 +346,6 @@ fun ScanningVisualizer(color: Color) {
                 radius = radius * 0.7f,
                 style = Stroke(width = 1.5.dp.toPx()),
             )
-
             drawArc(
                 color = Color.White.copy(alpha = alpha * 0.2f),
                 startAngle = -45f,
@@ -444,7 +377,6 @@ fun ScanningVisualizer(color: Color) {
         }
     }
 }
-
 @Composable
 fun ActiveLinkVisualizer(color: Color, status: String, subStatus: String) {
     val infiniteTransition = rememberInfiniteTransition(label = "Active")
@@ -469,7 +401,6 @@ fun ActiveLinkVisualizer(color: Color, status: String, subStatus: String) {
         ),
         label = "Glow",
     )
-
     Box(contentAlignment = Alignment.Center) {
         Canvas(
             modifier = Modifier
@@ -483,7 +414,6 @@ fun ActiveLinkVisualizer(color: Color, status: String, subStatus: String) {
                 ),
             )
         }
-
         Canvas(
             modifier = Modifier
                 .size(280.dp)
@@ -504,7 +434,6 @@ fun ActiveLinkVisualizer(color: Color, status: String, subStatus: String) {
                 style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
             )
         }
-
         Canvas(
             modifier = Modifier
                 .size(240.dp)
@@ -521,7 +450,6 @@ fun ActiveLinkVisualizer(color: Color, status: String, subStatus: String) {
                 radius = 14.dp.toPx() * glowPulse,
                 center = nodeCenter,
             )
-
             val mirrorCenter = Offset(x = 0f, y = size.height / 2)
             drawCircle(
                 color = color.copy(alpha = 0.6f),
@@ -534,7 +462,6 @@ fun ActiveLinkVisualizer(color: Color, status: String, subStatus: String) {
                 center = mirrorCenter,
             )
         }
-
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -561,7 +488,6 @@ fun ActiveLinkVisualizer(color: Color, status: String, subStatus: String) {
         }
     }
 }
-
 @Composable
 fun PanicRestoreCard(onSideRestore: () -> Unit) {
     ProfessionalGlassSurface(tint = IntegrityGreen, alpha = 0.12f) {
@@ -584,7 +510,6 @@ fun PanicRestoreCard(onSideRestore: () -> Unit) {
         )
     }
 }
-
 @Composable
 fun LoadingSecurityStep(msg: String) {
     Column(
@@ -606,7 +531,6 @@ fun LoadingSecurityStep(msg: String) {
         )
     }
 }
-
 @Composable
 fun BiometricVerificationStep(onVerify: () -> Unit) {
     ProfessionalGlassSurface(tint = LiquidCyan, alpha = 0.12f) {
@@ -629,7 +553,6 @@ fun BiometricVerificationStep(onVerify: () -> Unit) {
         )
     }
 }
-
 @Composable
 fun SettingsScreen(
     trustState: TrustState = TrustState.UNPAIRED,
@@ -644,12 +567,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
     var isBatteryOptimized by remember { mutableStateOf(value = !powerManager.isIgnoringBatteryOptimizations(context.packageName)) }
-
     val scrollState = rememberScrollState()
     var visible by remember { mutableStateOf(value = false) }
     var showForgetConfirm by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
-
     if (showForgetConfirm) {
         AlertDialog(
             onDismissRequest = { showForgetConfirm = false },
@@ -663,7 +584,6 @@ fun SettingsScreen(
             dismissButton = { OutlinedButton(onClick = { showForgetConfirm = false }) { Text("Cancel") } }
         )
     }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -683,7 +603,6 @@ fun SettingsScreen(
             )
         }
         Spacer(modifier = Modifier.height(28.dp))
-
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = tween(durationMillis = 600, delayMillis = 150)) + 
@@ -713,7 +632,6 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = LiquidCyan
                     )
-
                     val (fpText, fpColor) = when {
                         (trustState == TrustState.PAIRED) && windowsFingerprint.isNotBlank() && (windowsFingerprint != "NONE") ->
                             windowsFingerprint to IntegrityGreen
@@ -728,7 +646,6 @@ fun SettingsScreen(
                         color = fpColor,
                         fontSize = 11.sp
                     )
-
                     if (trustState == TrustState.PAIRED) {
                         Spacer(modifier = Modifier.height(8.dp))
                         TacticalAction(
@@ -740,7 +657,6 @@ fun SettingsScreen(
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(28.dp))
         AnimatedVisibility(
             visible = visible,
@@ -784,7 +700,6 @@ fun SettingsScreen(
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(28.dp))
         AnimatedVisibility(
             visible = visible,
@@ -824,7 +739,6 @@ fun SettingsScreen(
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(28.dp))
         AnimatedVisibility(
             visible = visible,
@@ -864,7 +778,6 @@ fun SettingsScreen(
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(28.dp))
         AnimatedVisibility(
             visible = visible,
@@ -875,14 +788,12 @@ fun SettingsScreen(
         }
     }
 }
-
 @Composable
 fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = false, integrityBypassReason: String = "") {
     val evaluator = remember { DeviceIntegrityRegistry(context = context) }
     val report by produceState<IntegrityReport?>(initialValue = null) {
         value = evaluator.runAttestationPipelineAsync()
     }
-
     if (report == null) {
         ProfessionalGlassSurface(tint = LiquidCyan, blur = 20f) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -903,7 +814,6 @@ fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = fa
         return
     }
     val reportValue = report!!
-
     ProfessionalGlassSurface(tint = if (reportValue.allChecksPassed) IntegrityGreen else AlertRed, blur = 20f) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -951,7 +861,6 @@ fun DeviceAttestationCard(context: Context, integrityBypassEnabled: Boolean = fa
         }
     }
 }
-
 @Composable
 fun MetricRow(label: String, pass: Boolean) {
     Row(
@@ -971,7 +880,6 @@ fun MetricRow(label: String, pass: Boolean) {
         )
     }
 }
-
 @Composable
 fun PairingScreen(
     trustState: TrustState = TrustState.UNPAIRED,
@@ -984,9 +892,7 @@ fun PairingScreen(
 ) {
     var visible by remember { mutableStateOf(value = false) }
     LaunchedEffect(Unit) { visible = true }
-
     val scrollState = rememberScrollState()
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1008,7 +914,6 @@ fun PairingScreen(
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
-
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = tween(durationMillis = 800, delayMillis = 200))
@@ -1036,9 +941,7 @@ fun PairingScreen(
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(24.dp))
-
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = tween(durationMillis = 800, delayMillis = 300))
@@ -1084,9 +987,7 @@ fun PairingScreen(
                 }
             }
         }
-
         Spacer(modifier = Modifier.height(32.dp))
-
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = tween(durationMillis = 800, delayMillis = 400)) + 
@@ -1190,7 +1091,6 @@ fun PairingScreen(
         }
     }
 }
-
 @Composable
 fun LaptopControlScreen(
     isConnected: Boolean,
@@ -1202,7 +1102,6 @@ fun LaptopControlScreen(
     val scrollState = rememberScrollState()
     var visible by remember { mutableStateOf(value = false) }
     LaunchedEffect(Unit) { visible = true }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1221,7 +1120,6 @@ fun LaptopControlScreen(
                 letterSpacing = 4.sp
             )
         }
-
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = tween(600, delayMillis = 100)) + slideInVertically(animationSpec = tween(600, delayMillis = 100)) { it / 3 }
@@ -1236,7 +1134,6 @@ fun LaptopControlScreen(
                     onToggleMute = { onLanActionRequested("volume_mute") },
                     enabled = isConnected
                 )
-
                 LiquidGlassBrightnessControl(
                     brightnessLevel = brightnessLevel,
                     onBrightnessChange = { level -> onLanActionRequested("brightness_set:$level") },
@@ -1248,7 +1145,6 @@ fun LaptopControlScreen(
         }
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TetherNavigationShell(
@@ -1293,15 +1189,12 @@ fun TetherNavigationShell(
     val scope = rememberCoroutineScope()
     var currentScreen by remember { mutableStateOf(AppScreen.TELEMETRY_DASHBOARD) }
     var showLinkControlDialog by remember { mutableStateOf(false) }
-
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
     }
-
     BackHandler(enabled = !drawerState.isOpen && currentScreen != AppScreen.TELEMETRY_DASHBOARD) {
         currentScreen = AppScreen.TELEMETRY_DASHBOARD
     }
-
     if (showLinkControlDialog) {
         LinkServiceDialog(
             onRestartService = onRestartServer,
@@ -1309,7 +1202,6 @@ fun TetherNavigationShell(
             onDismiss = { showLinkControlDialog = false }
         )
     }
-
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -1332,7 +1224,6 @@ fun TetherNavigationShell(
                             color = LiquidCyan
                         )
                         Spacer(modifier = Modifier.height(48.dp))
-
                         val navItems = listOf(
                             Triple(stringResource(R.string.nav_dashboard), Icons.Default.Home, AppScreen.TELEMETRY_DASHBOARD),
                             Triple("REMOTE DESKTOP", Icons.Default.DesktopWindows, AppScreen.REMOTE_DESKTOP),
@@ -1347,7 +1238,6 @@ fun TetherNavigationShell(
                             Triple(stringResource(R.string.nav_security), Icons.Default.Settings, AppScreen.SECURITY_SETTINGS),
                             Triple(stringResource(R.string.nav_pair), Icons.Default.QrCode, AppScreen.PAIRING),
                         )
-
                         navItems.forEach { (label, icon, screen) ->
                             NavigationDrawerItem(
                                 label = { Text(label, style = MaterialTheme.typography.labelLarge) },

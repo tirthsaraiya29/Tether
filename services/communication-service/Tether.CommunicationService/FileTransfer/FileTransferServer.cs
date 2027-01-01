@@ -28,16 +28,13 @@ using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
-
 namespace Tether.CommunicationService.FileTransfer;
-
 public class FileTransferServer : IHostedService
 {
-    private const long MaxUploadSizeBytes = 4L * 1024L * 1024L * 1024L; // 4 GB per transfer
-    internal const int MaxJsonPayloadSizeBytes = 64 * 1024;               // 64 KB limit for JSON control payloads
-    private const long MinimumDiskBufferBytes = 250L * 1024L * 1024L;   // 250 MB free space safety margin
+    private const long MaxUploadSizeBytes = 4L * 1024L * 1024L * 1024L; 
+    internal const int MaxJsonPayloadSizeBytes = 64 * 1024;               
+    private const long MinimumDiskBufferBytes = 250L * 1024L * 1024L;   
     private const int MaxConcurrentTransfers = 4;
-
     internal static async Task<(bool Success, string? Content, IResult? ErrorResult)> ReadBoundedJsonBodyAsync(HttpContext context, int maxBytes = MaxJsonPayloadSizeBytes)
     {
         var maxBodyFeature = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
@@ -45,12 +42,10 @@ public class FileTransferServer : IHostedService
         {
             maxBodyFeature.MaxRequestBodySize = maxBytes;
         }
-
         if (context.Request.ContentLength.HasValue && context.Request.ContentLength.Value > maxBytes)
         {
             return (false, null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
         }
-
         using var ms = new MemoryStream();
         var buffer = new byte[4096];
         int totalRead = 0;
@@ -64,10 +59,8 @@ public class FileTransferServer : IHostedService
             }
             ms.Write(buffer, 0, read);
         }
-
         return (true, Encoding.UTF8.GetString(ms.ToArray()), null);
     }
-
     private readonly ITetherLogger _logger;
     private readonly WindowsIdentity _identity;
     private readonly TokenStore _tokenStore;
@@ -77,9 +70,7 @@ public class FileTransferServer : IHostedService
     private readonly IEventBus? _eventBus;
     private readonly Tether.Shared.Security.SlidingWindowIpRateLimiter _rateLimiter = new();
     private WebApplication? _app;
-
     private static readonly SemaphoreSlim _transferThrottle = new(MaxConcurrentTransfers, MaxConcurrentTransfers);
-
     internal sealed class PendingRemoteRequest
     {
         public required string RequestId { get; init; }
@@ -90,25 +81,19 @@ public class FileTransferServer : IHostedService
         public required DateTime CreatedAtUtc { get; init; }
         public CancellationTokenRegistration CancellationTokenRegistration { get; init; }
     }
-
     private static readonly ConcurrentDictionary<string, PendingRemoteRequest> _pendingRequests = new();
-
     internal static void RegisterPendingRequest(string requestId, PendingRemoteRequest request) => _pendingRequests[requestId] = request;
     internal static bool HasPendingRequest(string requestId) => _pendingRequests.ContainsKey(requestId);
     internal static void ClearPendingRequestsForTest() => _pendingRequests.Clear();
-
     private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
-
     private static readonly string[] BlockedDirectoryPrefixes = InitializeBlockedPrefixes();
-
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
-
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct SHFILEOPSTRUCT
     {
@@ -121,15 +106,12 @@ public class FileTransferServer : IHostedService
         public IntPtr hNameMappings;
         public string? lpszProgressTitle;
     }
-
     private const uint FO_DELETE = 0x0003;
     private const ushort FOF_ALLOWUNDO = 0x0040;
     private const ushort FOF_NOCONFIRMATION = 0x0010;
     private const ushort FOF_SILENT = 0x0004;
-
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHEmptyRecycleBin(IntPtr hwnd, string? pszRootPath, uint dwFlags);
-
     #region Win32 Final Path Resolution
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateFile(
@@ -140,14 +122,12 @@ public class FileTransferServer : IHostedService
         uint dwCreationDisposition,
         uint dwFlagsAndAttributes,
         IntPtr hTemplateFile);
-
     [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern uint GetFinalPathNameByHandle(
         SafeFileHandle hFile,
         [Out] StringBuilder lpszFilePath,
         uint cchFilePath,
         uint dwFlags);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetFileInformationByHandle(
@@ -155,13 +135,11 @@ public class FileTransferServer : IHostedService
         int FileInformationClass,
         IntPtr lpFileInformation,
         uint dwBufferSize);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandle(
         SafeFileHandle hFile,
         out BY_HANDLE_FILE_INFORMATION lpFileInformation);
-
     [StructLayout(LayoutKind.Sequential)]
     private struct BY_HANDLE_FILE_INFORMATION
     {
@@ -176,14 +154,12 @@ public class FileTransferServer : IHostedService
         public uint nFileIndexHigh;
         public uint nFileIndexLow;
     }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct FILE_DISPOSITION_INFO
     {
         [MarshalAs(UnmanagedType.U1)]
         public bool DeleteFile;
     }
-
     private const int FileRenameInfo = 3;
     private const int FileDispositionInfo = 4;
     private const uint GENERIC_READ = 0x80000000;
@@ -205,14 +181,12 @@ public class FileTransferServer : IHostedService
     private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
     private const uint FILE_FLAG_OVERLAPPED = 0x40000000;
     private const uint FILE_NAME_NORMALIZED = 0x0;
-
     public static string? GetFinalResolvedPath(SafeFileHandle handle)
     {
         if (handle.IsInvalid || handle.IsClosed)
         {
             return null;
         }
-
         var sb = new StringBuilder(1024);
         uint result = GetFinalPathNameByHandle(handle, sb, (uint)sb.Capacity, FILE_NAME_NORMALIZED);
         if (result >= sb.Capacity)
@@ -220,12 +194,10 @@ public class FileTransferServer : IHostedService
             sb.EnsureCapacity((int)result + 1);
             result = GetFinalPathNameByHandle(handle, sb, (uint)sb.Capacity, FILE_NAME_NORMALIZED);
         }
-
         if (result == 0)
         {
             return null;
         }
-
         string resolved = sb.ToString();
         if (resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
         {
@@ -237,7 +209,6 @@ public class FileTransferServer : IHostedService
         }
         return resolved;
     }
-
     private static string? GetFinalResolvedPath(string path)
     {
         using var handle = CreateFile(
@@ -248,22 +219,18 @@ public class FileTransferServer : IHostedService
             OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS,
             IntPtr.Zero);
-
         if (handle.IsInvalid)
         {
             return null;
         }
-
         return GetFinalResolvedPath(handle);
     }
-
     public static bool PromoteFileHandle(SafeFileHandle handle, string destinationFullPath, bool replaceIfExists = true)
     {
         if (handle.IsInvalid || handle.IsClosed)
         {
             return false;
         }
-
         int nameByteLen = destinationFullPath.Length * sizeof(char);
         int bufferSize = 20 + nameByteLen + sizeof(char);
         IntPtr buffer = Marshal.AllocHGlobal(bufferSize);
@@ -273,17 +240,11 @@ public class FileTransferServer : IHostedService
             {
                 Marshal.WriteByte(buffer, i, 0);
             }
-
-            // ReplaceIfExists (1 = true, 0 = false)
             Marshal.WriteByte(buffer, 0, (byte)(replaceIfExists ? 1 : 0));
-            // RootDirectory = IntPtr.Zero (offsets 8..15 already zero)
-            // FileNameLength in bytes
             Marshal.WriteInt32(buffer, 16, nameByteLen);
-            // FileName Unicode characters starting at offset 20
             IntPtr destNamePtr = IntPtr.Add(buffer, 20);
             char[] chars = destinationFullPath.ToCharArray();
             Marshal.Copy(chars, 0, destNamePtr, chars.Length);
-
             return SetFileInformationByHandle(handle, FileRenameInfo, buffer, (uint)bufferSize);
         }
         finally
@@ -291,14 +252,12 @@ public class FileTransferServer : IHostedService
             Marshal.FreeHGlobal(buffer);
         }
     }
-
     public static bool DeleteHandle(SafeFileHandle handle)
     {
         if (handle.IsInvalid || handle.IsClosed)
         {
             return false;
         }
-
         var dispInfo = new FILE_DISPOSITION_INFO { DeleteFile = true };
         int size = Marshal.SizeOf(dispInfo);
         IntPtr ptr = Marshal.AllocHGlobal(size);
@@ -312,7 +271,6 @@ public class FileTransferServer : IHostedService
             Marshal.FreeHGlobal(ptr);
         }
     }
-
     public static bool ValidateHandleSecurity(
         SafeFileHandle handle,
         string? expectedRootDirectory,
@@ -323,52 +281,42 @@ public class FileTransferServer : IHostedService
     {
         resolvedPath = string.Empty;
         volumeSerialNumber = 0;
-
         if (handle == null || handle.IsInvalid || handle.IsClosed)
         {
             return false;
         }
-
         if (!GetFileInformationByHandle(handle, out var info))
         {
             return false;
         }
-
         volumeSerialNumber = info.dwVolumeSerialNumber;
-
         if (!allowReparsePoint && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
         {
             return false;
         }
-
         if (expectedVolumeSerial.HasValue && volumeSerialNumber != expectedVolumeSerial.Value)
         {
             return false;
         }
-
         string? finalPath = GetFinalResolvedPath(handle);
         if (string.IsNullOrEmpty(finalPath))
         {
             return false;
         }
-
         if (finalPath.StartsWith(@"\\") || finalPath.StartsWith("//"))
         {
             return false;
         }
-
         if (IsPathInBlockedPrefix(finalPath) || IsCrossUserProfileAccess(finalPath))
         {
             return false;
         }
-
         if (!string.IsNullOrWhiteSpace(expectedRootDirectory))
         {
             try
             {
                 string expectedRootWithSep = Path.GetFullPath(expectedRootDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 string finalPathWithSep = Path.GetFullPath(finalPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
                 if (!finalPathWithSep.StartsWith(expectedRootWithSep, StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(Path.GetFullPath(finalPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
                                   Path.GetFullPath(expectedRootDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
@@ -382,16 +330,13 @@ public class FileTransferServer : IHostedService
                 return false;
             }
         }
-
         if (!allowReparsePoint && HasReparsePointInHierarchy(finalPath))
         {
             return false;
         }
-
         resolvedPath = finalPath;
         return true;
     }
-
     public static bool DeleteDirectoryRecursiveSafe(string directoryPath, string rootBoundaryPath, uint expectedVolumeSerial)
     {
         string[] entries;
@@ -403,7 +348,6 @@ public class FileTransferServer : IHostedService
         {
             return false;
         }
-
         foreach (var entry in entries)
         {
             SafeFileHandle hChild = CreateFile(
@@ -414,7 +358,6 @@ public class FileTransferServer : IHostedService
                 OPEN_EXISTING,
                 FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
                 IntPtr.Zero);
-
             if (hChild.IsInvalid)
             {
                 hChild = CreateFile(
@@ -426,26 +369,21 @@ public class FileTransferServer : IHostedService
                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
                     IntPtr.Zero);
             }
-
             if (hChild.IsInvalid)
             {
                 return false;
             }
-
             if (!GetFileInformationByHandle(hChild, out var childInfo))
             {
                 hChild.Dispose();
                 return false;
             }
-
             bool isReparse = (childInfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
             bool isDir = (childInfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-
             if ((childInfo.dwFileAttributes & FILE_ATTRIBUTE_READONLY) != 0)
             {
                 try { File.SetAttributes(entry, (FileAttributes)(childInfo.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY)); } catch { }
             }
-
             if (isReparse)
             {
                 if (!ValidateHandleSecurity(hChild, rootBoundaryPath, expectedVolumeSerial, out _, out _, allowReparsePoint: true))
@@ -453,7 +391,6 @@ public class FileTransferServer : IHostedService
                     hChild.Dispose();
                     return false;
                 }
-
                 bool deleted = DeleteHandle(hChild);
                 hChild.Dispose();
                 if (!deleted) return false;
@@ -465,7 +402,6 @@ public class FileTransferServer : IHostedService
                     hChild.Dispose();
                     return false;
                 }
-
                 hChild.Dispose();
                 if (!DeleteDirectoryRecursiveSafe(childResolved, rootBoundaryPath, expectedVolumeSerial))
                 {
@@ -479,13 +415,11 @@ public class FileTransferServer : IHostedService
                     hChild.Dispose();
                     return false;
                 }
-
                 bool deleted = DeleteHandle(hChild);
                 hChild.Dispose();
                 if (!deleted) return false;
             }
         }
-
         using var hDir = CreateFile(
             directoryPath,
             DELETE,
@@ -494,20 +428,16 @@ public class FileTransferServer : IHostedService
             OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
             IntPtr.Zero);
-
         if (hDir.IsInvalid)
         {
             return false;
         }
-
         if (!ValidateHandleSecurity(hDir, rootBoundaryPath, expectedVolumeSerial, out _, out _, allowReparsePoint: true))
         {
             return false;
         }
-
         return DeleteHandle(hDir);
     }
-
     public static bool IsValidFingerprint(string? fp)
     {
         if (string.IsNullOrWhiteSpace(fp)) return false;
@@ -524,7 +454,6 @@ public class FileTransferServer : IHostedService
         return false;
     }
     #endregion
-
     public FileTransferServer(
         ITetherLogger logger,
         WindowsIdentity identity,
@@ -542,11 +471,9 @@ public class FileTransferServer : IHostedService
         _inputForwarder = inputForwarder;
         _eventBus = eventBus;
     }
-
     private static string[] InitializeBlockedPrefixes()
     {
         var list = new List<string>();
-
         void AddIfValid(string? path)
         {
             if (!string.IsNullOrWhiteSpace(path))
@@ -559,7 +486,6 @@ public class FileTransferServer : IHostedService
                 catch { }
             }
         }
-
         AddIfValid(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         AddIfValid(Environment.GetFolderPath(Environment.SpecialFolder.System));
         AddIfValid(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
@@ -569,14 +495,11 @@ public class FileTransferServer : IHostedService
         AddIfValid(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Tether"));
         AddIfValid(Environment.GetFolderPath(Environment.SpecialFolder.Startup));
         AddIfValid(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup));
-
         return list.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
-
     private static bool IsPathInBlockedPrefix(string normalizedPath)
     {
         string pathWithSep = normalizedPath.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
         foreach (var blocked in BlockedDirectoryPrefixes)
         {
             string blockedWithSep = blocked + Path.DirectorySeparatorChar;
@@ -586,7 +509,6 @@ public class FileTransferServer : IHostedService
                 return true;
             }
         }
-
         if (normalizedPath.Contains("System Volume Information", StringComparison.OrdinalIgnoreCase) ||
             normalizedPath.Contains("$Recycle.Bin", StringComparison.OrdinalIgnoreCase) ||
             normalizedPath.Contains("$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase) ||
@@ -596,10 +518,8 @@ public class FileTransferServer : IHostedService
         {
             return true;
         }
-
         return false;
     }
-
     private static bool HasReparsePointInHierarchy(string path)
     {
         try
@@ -612,7 +532,6 @@ public class FileTransferServer : IHostedService
                     return true;
                 }
             }
-
             var dir = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path).Directory;
             while (dir != null && dir.Parent != null)
             {
@@ -627,10 +546,8 @@ public class FileTransferServer : IHostedService
         {
             return true;
         }
-
         return false;
     }
-
     private static bool IsCrossUserProfileAccess(string normalizedPath)
     {
         try
@@ -638,20 +555,17 @@ public class FileTransferServer : IHostedService
             string? sysDrive = Environment.GetEnvironmentVariable("SystemDrive");
             string usersDir = !string.IsNullOrEmpty(sysDrive) ? Path.Combine(sysDrive, "Users") : @"C:\Users";
             string usersPrefix = usersDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
             string publicDir = Path.Combine(usersDir, "Public") + Path.DirectorySeparatorChar;
             if (normalizedPath.StartsWith(publicDir, StringComparison.OrdinalIgnoreCase) ||
                 normalizedPath.Equals(Path.Combine(usersDir, "Public"), StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
-
             string? activeProfile = Tether.CommunicationService.Capabilities.LaptopStateCollector.GetActiveConsoleUserProfilePath();
             if (string.IsNullOrEmpty(activeProfile))
             {
                 activeProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             }
-
             if (!string.IsNullOrEmpty(activeProfile))
             {
                 string activePrefix = activeProfile.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -661,7 +575,6 @@ public class FileTransferServer : IHostedService
                     return false;
                 }
             }
-
             try
             {
                 using var profileListKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList");
@@ -676,7 +589,6 @@ public class FileTransferServer : IHostedService
                             return true;
                         }
                     }
-
                     foreach (var subKeyName in profileListKey.GetSubKeyNames())
                     {
                         using var subKey = profileListKey.OpenSubKey(subKeyName);
@@ -698,12 +610,10 @@ public class FileTransferServer : IHostedService
                 }
             }
             catch { }
-
             if (normalizedPath.StartsWith(usersPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
-
             return false;
         }
         catch
@@ -711,7 +621,6 @@ public class FileTransferServer : IHostedService
             return false;
         }
     }
-
     public static bool TryGetValidPath(string? inputPath, out string fullPath, bool isUpload = false)
     {
         fullPath = string.Empty;
@@ -719,27 +628,20 @@ public class FileTransferServer : IHostedService
         {
             return false;
         }
-
         try
         {
             if (inputPath.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             {
                 return false;
             }
-
-            // Block UNC network paths
             if (inputPath.StartsWith(@"\\") || inputPath.StartsWith("//"))
             {
                 return false;
             }
-
-            // Block Alternate Data Streams (ADS)
             if (inputPath.Length > 2 && inputPath.IndexOf(':', 2) >= 0)
             {
                 return false;
             }
-
-            // Block dot-dot path traversal sequences and DOS device reserved names in segments
             var segments = inputPath.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
             foreach (var seg in segments)
             {
@@ -747,40 +649,30 @@ public class FileTransferServer : IHostedService
                 {
                     return false;
                 }
-
                 string segBase = Path.GetFileNameWithoutExtension(seg);
                 if (ReservedDeviceNames.Contains(seg) || ReservedDeviceNames.Contains(segBase))
                 {
                     return false;
                 }
             }
-
             var normalized = Path.GetFullPath(inputPath);
             if (!Path.IsPathRooted(normalized) || normalized.StartsWith(@"\\"))
             {
                 return false;
             }
-
-            // Block DOS device reserved names on normalized name
             string fileName = Path.GetFileNameWithoutExtension(normalized);
             if (ReservedDeviceNames.Contains(fileName) || ReservedDeviceNames.Contains(Path.GetFileName(normalized)))
             {
                 return false;
             }
-
-            // Block lexical root traversal into system-protected paths
             if (IsPathInBlockedPrefix(normalized) || IsCrossUserProfileAccess(normalized))
             {
                 return false;
             }
-
-            // Reject any reparse points in path hierarchy
             if (HasReparsePointInHierarchy(normalized))
             {
                 return false;
             }
-
-            // Validate resolved physical destination via OS file handle
             if (File.Exists(normalized) || Directory.Exists(normalized))
             {
                 string? physicalPath = GetFinalResolvedPath(normalized);
@@ -791,20 +683,17 @@ public class FileTransferServer : IHostedService
             }
             else if (isUpload)
             {
-                // For new uploads, verify the parent container resolution
                 string? parentDir = Path.GetDirectoryName(normalized);
                 while (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
                 {
                     parentDir = Path.GetDirectoryName(parentDir);
                 }
-
                 if (!string.IsNullOrEmpty(parentDir))
                 {
                     if (HasReparsePointInHierarchy(parentDir))
                     {
                         return false;
                     }
-
                     string? physicalParent = GetFinalResolvedPath(parentDir);
                     if (physicalParent == null || IsPathInBlockedPrefix(physicalParent) || IsCrossUserProfileAccess(physicalParent))
                     {
@@ -812,7 +701,6 @@ public class FileTransferServer : IHostedService
                     }
                 }
             }
-
             fullPath = normalized;
             return true;
         }
@@ -821,11 +709,9 @@ public class FileTransferServer : IHostedService
             return false;
         }
     }
-
     public static void CancelPendingRequestsForSession(string sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) return;
-
         foreach (var kvp in _pendingRequests)
         {
             if (string.Equals(kvp.Value.ExpectedSessionId, sessionId, StringComparison.Ordinal))
@@ -838,19 +724,16 @@ public class FileTransferServer : IHostedService
             }
         }
     }
-
     public static bool HandleRemoteResponse(string type, string rawJson, string? callerFingerprint, string? callerSessionId)
     {
         if (string.IsNullOrWhiteSpace(callerFingerprint) || !IsValidFingerprint(callerFingerprint))
         {
             return false;
         }
-
         if (string.IsNullOrWhiteSpace(callerSessionId))
         {
             return false;
         }
-
         string requestId = "";
         try
         {
@@ -864,27 +747,22 @@ public class FileTransferServer : IHostedService
         {
             return false;
         }
-
         if (string.IsNullOrWhiteSpace(requestId))
         {
             return false;
         }
-
         if (!_pendingRequests.TryGetValue(requestId, out var pending))
         {
             return false;
         }
-
         if (!string.Equals(pending.ExpectedSessionId, callerSessionId, StringComparison.Ordinal))
         {
             return false;
         }
-
         if (!string.Equals(pending.ExpectedFingerprint, callerFingerprint, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
-
         bool opMatches = pending.ExpectedOperation switch
         {
             "FS_LIST" => string.Equals(type, "FS_LIST_RESULT", StringComparison.OrdinalIgnoreCase),
@@ -894,22 +772,18 @@ public class FileTransferServer : IHostedService
                                 string.Equals(type, "FS_TRANSFER_STATUS", StringComparison.OrdinalIgnoreCase),
             _ => string.Equals(type, pending.ExpectedOperation, StringComparison.OrdinalIgnoreCase)
         };
-
         if (!opMatches)
         {
             return false;
         }
-
         if (!_pendingRequests.TryRemove(requestId, out var consumed))
         {
             return false;
         }
-
         try { consumed.CancellationTokenRegistration.Dispose(); } catch { }
         consumed.Tcs.TrySetResult(rawJson);
         return true;
     }
-
     private IResult? TryResolveTargetSession(
         JsonElement root,
         out TetherSession? targetSession,
@@ -917,10 +791,8 @@ public class FileTransferServer : IHostedService
     {
         targetSession = null;
         targetFingerprint = string.Empty;
-
         string? targetDevice = null;
         bool hasTargetSpecified = false;
-
         if (root.TryGetProperty("fingerprint", out var fProp))
         {
             hasTargetSpecified = true;
@@ -939,17 +811,14 @@ public class FileTransferServer : IHostedService
                 return Results.BadRequest(new { error = "Invalid, missing, or empty deviceId" });
             }
         }
-
         var pairedSessions = _sessionManager.GetActiveSessions()
             .Where(s => s.Device != null && s.Device.TrustState == DeviceTrustState.Paired)
             .ToList();
-
         if (hasTargetSpecified)
         {
             targetSession = pairedSessions.FirstOrDefault(s =>
                 string.Equals(s.Device?.Fingerprint, targetDevice, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(s.Device?.DeviceId, targetDevice, StringComparison.OrdinalIgnoreCase));
-
             if (targetSession?.Device == null)
             {
                 return Results.NotFound(new { error = "No connected companion device matching target" });
@@ -967,11 +836,9 @@ public class FileTransferServer : IHostedService
             }
             targetSession = pairedSessions[0];
         }
-
         targetFingerprint = targetSession.Device!.Fingerprint;
         return null;
     }
-
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         if (_identity.Certificate == null)
@@ -979,7 +846,6 @@ public class FileTransferServer : IHostedService
             _logger.Error("FileTransferServer: Failed to start HTTPS listener because identity certificate is unavailable.");
             throw new InvalidOperationException("Identity certificate is required for HTTPS FileTransferServer.");
         }
-
         _logger.Info("FileTransferServer startup: provisioning LOCAL_UI token.");
         try
         {
@@ -991,14 +857,11 @@ public class FileTransferServer : IHostedService
             _logger.Error($"FileTransferServer startup failed during LOCAL_UI token provisioning: {ex}", ex);
             throw new InvalidOperationException("FileTransferServer could not securely provision the LOCAL_UI token.", ex);
         }
-
         var builder = WebApplication.CreateBuilder();
-
         builder.WebHost.UseKestrel(options =>
         {
             options.Limits.MaxRequestBodySize = MaxUploadSizeBytes;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(30);
-
             options.ListenAnyIP(NetworkConstants.FileTransferPort, listenOptions =>
             {
                 listenOptions.UseHttps(httpsOptions =>
@@ -1015,15 +878,12 @@ public class FileTransferServer : IHostedService
                 });
             });
         });
-
         builder.Services.AddSingleton(_logger);
         builder.Services.AddSingleton(_identity);
         builder.Services.AddSingleton(_tokenStore);
         builder.Services.AddSingleton(_trustStore);
         builder.Services.AddAuthorization();
-
         _app = builder.Build();
-
         _app.Use(async (context, next) =>
         {
             if (!_rateLimiter.IsAllowed(context.Connection.RemoteIpAddress))
@@ -1034,9 +894,7 @@ public class FileTransferServer : IHostedService
             }
             await next();
         });
-
         _app.UseMiddleware<FileTransferAuthMiddleware>();
-
         _app.MapGet("/api/fs/list", (string? path) =>
         {
             try
@@ -1055,12 +913,10 @@ public class FileTransferServer : IHostedService
                         }).ToList();
                     return Results.Ok(drives);
                 }
-
                 if (!TryGetValidPath(path, out var fullPath) || !Directory.Exists(fullPath))
                 {
                     return Results.NotFound(new { error = "Directory not found or access restricted" });
                 }
-
                 using var hDir = CreateFile(
                     fullPath,
                     FILE_LIST_DIRECTORY | GENERIC_READ,
@@ -1069,27 +925,22 @@ public class FileTransferServer : IHostedService
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS,
                     IntPtr.Zero);
-
                 if (hDir.IsInvalid || !ValidateHandleSecurity(hDir, null, null, out var resolvedDirPath, out _, allowReparsePoint: false))
                 {
                     return Results.NotFound(new { error = "Directory not found or access restricted" });
                 }
-
                 var dirInfo = new DirectoryInfo(resolvedDirPath);
                 var entries = new List<object>();
-
                 foreach (var dir in dirInfo.GetDirectories().Take(2000))
                 {
                     if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 || (dir.Attributes & FileAttributes.Hidden) != 0)
                     {
                         continue;
                     }
-
                     if (IsPathInBlockedPrefix(dir.FullName))
                     {
                         continue;
                     }
-
                     entries.Add(new
                     {
                         name = dir.Name,
@@ -1099,14 +950,12 @@ public class FileTransferServer : IHostedService
                         lastModified = (DateTimeOffset)dir.LastWriteTimeUtc
                     });
                 }
-
                 foreach (var file in dirInfo.GetFiles().Take(5000))
                 {
                     if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || (file.Attributes & FileAttributes.Hidden) != 0)
                     {
                         continue;
                     }
-
                     entries.Add(new
                     {
                         name = file.Name,
@@ -1116,7 +965,6 @@ public class FileTransferServer : IHostedService
                         lastModified = (DateTimeOffset)file.LastWriteTimeUtc
                     });
                 }
-
                 return Results.Ok(entries);
             }
             catch (Exception ex)
@@ -1125,21 +973,18 @@ public class FileTransferServer : IHostedService
                 return Results.Problem("Directory listing failed or access denied");
             }
         });
-
         _app.MapGet("/api/fs/download", async (string path, HttpContext context) =>
         {
             if (!await _transferThrottle.WaitAsync(TimeSpan.FromSeconds(5)))
             {
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
-
             try
             {
                 if (!TryGetValidPath(path, out var fullPath) || !File.Exists(fullPath))
                 {
                     return Results.NotFound("File not found or access restricted");
                 }
-
                 var handle = CreateFile(
                     fullPath,
                     GENERIC_READ,
@@ -1148,42 +993,33 @@ public class FileTransferServer : IHostedService
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
                     IntPtr.Zero);
-
                 if (handle.IsInvalid)
                 {
                     return Results.NotFound("File not found or access restricted");
                 }
-
                 if (!ValidateHandleSecurity(handle, null, null, out string resolvedPath, out _, allowReparsePoint: false))
                 {
                     handle.Dispose();
-
                     return Results.BadRequest("Access denied: File failed target resolution or points to a restricted location");
                 }
-
                 if (GetFileInformationByHandle(handle, out var hInfo) && (hInfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
                 {
                     handle.Dispose();
                     return Results.BadRequest("Access denied: Cannot download a directory");
                 }
-
                 var fs = new FileStream(handle, FileAccess.Read, 81920, isAsync: true);
-
                 long totalBytes = fs.Length;
                 byte[] hash = await SHA512.HashDataAsync(fs, context.RequestAborted);
                 string hashHex = Convert.ToHexString(hash).ToLowerInvariant();
                 fs.Seek(0, SeekOrigin.Begin);
-
                 context.Response.StatusCode = StatusCodes.Status200OK;
                 context.Response.ContentType = "application/octet-stream";
                 context.Response.ContentLength = totalBytes;
                 context.Response.Headers["X-Tether-File-SHA512"] = hashHex;
-
                 long totalSent = 0L;
                 var sw = Stopwatch.StartNew();
                 long lastProgressTick = 0;
                 string fileName = Path.GetFileName(resolvedPath);
-
                 await using (fs)
                 {
                     byte[] buffer = new byte[81920];
@@ -1192,7 +1028,6 @@ public class FileTransferServer : IHostedService
                     {
                         await context.Response.Body.WriteAsync(buffer.AsMemory(0, bytesRead), context.RequestAborted);
                         totalSent += bytesRead;
-
                         long nowMs = sw.ElapsedMilliseconds;
                         if (nowMs - lastProgressTick >= 250 || totalSent >= totalBytes)
                         {
@@ -1200,7 +1035,6 @@ public class FileTransferServer : IHostedService
                             double elapsedSec = Math.Max(0.001, sw.Elapsed.TotalSeconds);
                             long speedBps = (long)(totalSent / elapsedSec);
                             long etaSec = (speedBps > 0 && totalBytes > totalSent) ? (totalBytes - totalSent) / speedBps : 0L;
-
                             _eventBus?.Publish(new TetherEvent
                             {
                                 EventType = TetherEventType.FILE_TRANSFER_PROGRESS,
@@ -1218,7 +1052,6 @@ public class FileTransferServer : IHostedService
                     }
                     await context.Response.Body.FlushAsync(context.RequestAborted);
                 }
-
                 _eventBus?.Publish(new TetherEvent
                 {
                     EventType = TetherEventType.FILE_TRANSFER_COMPLETED,
@@ -1230,7 +1063,6 @@ public class FileTransferServer : IHostedService
                         IsUpload = false
                     })
                 });
-
                 _inputForwarder.PostToHelper(new
                 {
                     type = "NOTIFICATION_SHOW_DESKTOP",
@@ -1238,7 +1070,6 @@ public class FileTransferServer : IHostedService
                     body = $"{fileName} was sent to your phone",
                     app = "Tether File Transfer"
                 });
-
                 return Results.Empty;
             }
             catch (OperationCanceledException)
@@ -1269,14 +1100,12 @@ public class FileTransferServer : IHostedService
                 _transferThrottle.Release();
             }
         });
-
         _app.MapPost("/api/fs/upload", async (string? path, HttpContext context) =>
         {
             if (!await _transferThrottle.WaitAsync(TimeSpan.FromSeconds(5)))
             {
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
-
             string tempPath = "";
             try
             {
@@ -1302,12 +1131,10 @@ public class FileTransferServer : IHostedService
                         : $"tether_received_{DateTime.Now:yyyyMMdd_HHmmss}";
                     path = Path.Combine(path, safeName);
                 }
-
                 if (!TryGetValidPath(path, out var fullPath, isUpload: true))
                 {
                     return Results.BadRequest("Destination path is invalid, restricted, or traverses a reparse point");
                 }
-
                 if (Directory.Exists(fullPath))
                 {
                     string safeName = !string.IsNullOrWhiteSpace(fileNameHeader)
@@ -1315,15 +1142,10 @@ public class FileTransferServer : IHostedService
                         : $"tether_received_{DateTime.Now:yyyyMMdd_HHmmss}";
                     fullPath = Path.Combine(fullPath, safeName);
                 }
-
-                // Never silently replace an existing user file. The upload endpoint has no
-                // explicit overwrite-consent handshake, so collisions must fail closed.
                 if (File.Exists(fullPath))
                 {
                     return Results.StatusCode(StatusCodes.Status409Conflict);
                 }
-
-                // Check free space on target volume
                 string? root = Path.GetPathRoot(fullPath);
                 if (!string.IsNullOrEmpty(root))
                 {
@@ -1339,36 +1161,29 @@ public class FileTransferServer : IHostedService
                         }
                     }
                 }
-
                 string expectedHashHex = context.Request.Headers["X-Tether-File-SHA512"].ToString().Trim().ToLowerInvariant();
                 if (string.IsNullOrEmpty(expectedHashHex) || expectedHashHex.Length != 128 || !expectedHashHex.All(Uri.IsHexDigit))
                 {
                     return Results.BadRequest("Missing or malformed required header: X-Tether-File-SHA512");
                 }
-
                 var dir = Path.GetDirectoryName(fullPath);
                 if (dir != null && !Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);
                 }
-
                 tempPath = fullPath + $".tether_tmp_{Guid.NewGuid():N}";
                 if (!TryGetValidPath(tempPath, out _, isUpload: true))
                 {
                     return Results.BadRequest("Temporary upload path is invalid or restricted");
                 }
-
-                // Destination pre-validation before creating temp file
                 if (!TryGetValidPath(fullPath, out _, isUpload: true))
                 {
                     return Results.BadRequest("Destination path failed validation");
                 }
-
                 if (HasReparsePointInHierarchy(fullPath))
                 {
                     return Results.BadRequest("Destination hierarchy contains reparse points");
                 }
-
                 if (File.Exists(fullPath))
                 {
                     var destAttrs = File.GetAttributes(fullPath);
@@ -1377,7 +1192,6 @@ public class FileTransferServer : IHostedService
                         return Results.BadRequest("Cannot overwrite protected or reparse destination file");
                     }
                 }
-
                 var handle = CreateFile(
                     tempPath,
                     GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE,
@@ -1386,14 +1200,12 @@ public class FileTransferServer : IHostedService
                     CREATE_NEW,
                     FILE_ATTRIBUTE_NORMAL,
                     IntPtr.Zero);
-
                 if (handle.IsInvalid)
                 {
                     int err = Marshal.GetLastWin32Error();
                     _logger.Error($"Failed to create temporary file {tempPath}: Win32 error {err}");
                     return Results.Problem("Failed to create temporary upload file");
                 }
-
                 using (handle)
                 using (var tempStream = new FileStream(handle, FileAccess.ReadWrite, 81920, false))
                 {
@@ -1404,7 +1216,6 @@ public class FileTransferServer : IHostedService
                     var sw = Stopwatch.StartNew();
                     long lastProgressTick = 0;
                     string fileName = Path.GetFileName(fullPath);
-
                     while ((bytesRead = await context.Request.Body.ReadAsync(buffer, 0, buffer.Length, context.RequestAborted)) > 0)
                     {
                         totalBytesRead += bytesRead;
@@ -1414,9 +1225,7 @@ public class FileTransferServer : IHostedService
                             try { File.Delete(tempPath); } catch { }
                             return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
                         }
-
                         await tempStream.WriteAsync(buffer, 0, bytesRead, context.RequestAborted);
-
                         long nowMs = sw.ElapsedMilliseconds;
                         if (nowMs - lastProgressTick >= 250 || (expectedTotal > 0 && totalBytesRead >= expectedTotal))
                         {
@@ -1424,7 +1233,6 @@ public class FileTransferServer : IHostedService
                             double elapsedSec = Math.Max(0.001, sw.Elapsed.TotalSeconds);
                             long speedBps = (long)(totalBytesRead / elapsedSec);
                             long etaSec = (speedBps > 0 && expectedTotal > totalBytesRead) ? (expectedTotal - totalBytesRead) / speedBps : 0L;
-
                             _eventBus?.Publish(new TetherEvent
                             {
                                 EventType = TetherEventType.FILE_TRANSFER_PROGRESS,
@@ -1440,15 +1248,11 @@ public class FileTransferServer : IHostedService
                             });
                         }
                     }
-
                     await tempStream.FlushAsync(context.RequestAborted);
-
-                    // Verify content hash directly from open locked handle
                     tempStream.Seek(0, SeekOrigin.Begin);
                     using var sha512 = SHA512.Create();
                     byte[] actualHash = sha512.ComputeHash(tempStream);
                     string actualHashHex = Convert.ToHexString(actualHash).ToLowerInvariant();
-
                     if (!CryptographicOperations.FixedTimeEquals(
                             Encoding.ASCII.GetBytes(expectedHashHex.ToLowerInvariant()),
                             Encoding.ASCII.GetBytes(actualHashHex.ToLowerInvariant())))
@@ -1458,8 +1262,6 @@ public class FileTransferServer : IHostedService
                         try { File.Delete(tempPath); } catch { }
                         return Results.BadRequest("Integrity check failed: SHA-512 mismatch");
                     }
-
-                    // Reparse-point and symlink checks on the open file handle
                     if (!GetFileInformationByHandle(handle, out var handleInfo) ||
                         (handleInfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
                     {
@@ -1467,7 +1269,6 @@ public class FileTransferServer : IHostedService
                         try { File.Delete(tempPath); } catch { }
                         return Results.BadRequest("Temporary file became a reparse point");
                     }
-
                     string? resolvedTemp = GetFinalResolvedPath(handle);
                     if (resolvedTemp == null || !string.Equals(resolvedTemp, Path.GetFullPath(tempPath), StringComparison.OrdinalIgnoreCase))
                     {
@@ -1475,32 +1276,24 @@ public class FileTransferServer : IHostedService
                         try { File.Delete(tempPath); } catch { }
                         return Results.BadRequest("Temporary file resolved path mismatch or symlink detected");
                     }
-
-                    // Target destination checks immediately prior to promotion while handle remains locked
                     if (!TryGetValidPath(fullPath, out _, isUpload: true))
                     {
                         tempStream.Dispose();
                         try { File.Delete(tempPath); } catch { }
                         return Results.BadRequest("Destination path failed revalidation");
                     }
-
                     if (HasReparsePointInHierarchy(fullPath))
                     {
                         tempStream.Dispose();
                         try { File.Delete(tempPath); } catch { }
                         return Results.BadRequest("Destination hierarchy contains reparse points");
                     }
-
-                    // Recheck immediately before promotion. Another transfer or local process may
-                    // have created the destination after the initial validation.
                     if (File.Exists(fullPath))
                     {
                         tempStream.Dispose();
                         try { File.Delete(tempPath); } catch { }
                         return Results.StatusCode(StatusCodes.Status409Conflict);
                     }
-
-                    // Atomically promote the open handle to destination (strictly fail closed, zero copy fallback)
                     if (!PromoteFileHandle(handle, fullPath, replaceIfExists: false))
                     {
                         int err = Marshal.GetLastWin32Error();
@@ -1509,7 +1302,6 @@ public class FileTransferServer : IHostedService
                         try { File.Delete(tempPath); } catch { }
                         return Results.Problem($"Atomic file promotion failed (Win32 error {err})");
                     }
-
                     _eventBus?.Publish(new TetherEvent
                     {
                         EventType = TetherEventType.FILE_TRANSFER_COMPLETED,
@@ -1521,7 +1313,6 @@ public class FileTransferServer : IHostedService
                             IsUpload = false
                         })
                     });
-
                     _inputForwarder.PostToHelper(new
                     {
                         type = "NOTIFICATION_SHOW_DESKTOP",
@@ -1530,7 +1321,6 @@ public class FileTransferServer : IHostedService
                         app = "Tether File Transfer"
                     });
                 }
-
                 return Results.Ok();
             }
             catch (OperationCanceledException)
@@ -1565,13 +1355,10 @@ public class FileTransferServer : IHostedService
                 _transferThrottle.Release();
             }
         });
-
-        // Remote proxy endpoints
         _app.MapPost("/api/fs/remote/list", async (HttpContext context) =>
         {
             var (success, reqJson, errorResult) = await ReadBoundedJsonBodyAsync(context);
             if (!success) return errorResult!;
-
             string path = "";
             JsonDocument doc;
             try
@@ -1586,18 +1373,14 @@ public class FileTransferServer : IHostedService
             {
                 return Results.BadRequest(new { error = "Invalid JSON payload" });
             }
-
             using (doc)
             {
                 var resolveError = TryResolveTargetSession(doc.RootElement, out var targetSession, out string targetFingerprint);
                 if (resolveError != null) return resolveError;
-
                 string reqId = Guid.NewGuid().ToString();
                 var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-
                 using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token);
-
                 var ctr = linkedCts.Token.Register(() =>
                 {
                     if (_pendingRequests.TryRemove(reqId, out var removed))
@@ -1605,7 +1388,6 @@ public class FileTransferServer : IHostedService
                         removed.Tcs.TrySetCanceled();
                     }
                 });
-
                 var pending = new PendingRemoteRequest
                 {
                     RequestId = reqId,
@@ -1617,7 +1399,6 @@ public class FileTransferServer : IHostedService
                     CancellationTokenRegistration = ctr
                 };
                 _pendingRequests[reqId] = pending;
-
                 try
                 {
                     bool sent = _sessionManager.SendRawFrameToDevice(targetFingerprint, JsonSerializer.Serialize(new { type = "FS_LIST", requestId = reqId, path = path }));
@@ -1629,7 +1410,6 @@ public class FileTransferServer : IHostedService
                         }
                         return Results.Problem("Failed to deliver request to target companion device");
                     }
-
                     var resultJson = await tcs.Task;
                     try
                     {
@@ -1663,12 +1443,10 @@ public class FileTransferServer : IHostedService
                 }
             }
         });
-
         _app.MapPost("/api/fs/remote/download", async (HttpContext context) =>
         {
             var (success, reqJson, errorResult) = await ReadBoundedJsonBodyAsync(context);
             if (!success) return errorResult!;
-
             JsonDocument doc;
             string remotePath = "";
             string localDir = "";
@@ -1682,28 +1460,22 @@ public class FileTransferServer : IHostedService
             {
                 return Results.BadRequest(new { error = "Invalid JSON payload" });
             }
-
             using (doc)
             {
                 if (string.IsNullOrWhiteSpace(remotePath) || string.IsNullOrWhiteSpace(localDir))
                 {
                     return Results.BadRequest(new { error = "Missing remotePath or localDir" });
                 }
-
                 if (!TryGetValidPath(localDir, out var validLocalDir) || !Directory.Exists(validLocalDir))
                 {
                     return Results.BadRequest(new { error = "Invalid or restricted local destination directory" });
                 }
-
                 var resolveError = TryResolveTargetSession(doc.RootElement, out var targetSession, out string targetFingerprint);
                 if (resolveError != null) return resolveError;
-
                 string reqId = Guid.NewGuid().ToString();
                 var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-
                 using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token);
-
                 var ctr = linkedCts.Token.Register(() =>
                 {
                     if (_pendingRequests.TryRemove(reqId, out var removed))
@@ -1711,7 +1483,6 @@ public class FileTransferServer : IHostedService
                         removed.Tcs.TrySetCanceled();
                     }
                 });
-
                 var pending = new PendingRemoteRequest
                 {
                     RequestId = reqId,
@@ -1723,13 +1494,11 @@ public class FileTransferServer : IHostedService
                     CancellationTokenRegistration = ctr
                 };
                 _pendingRequests[reqId] = pending;
-
                 try
                 {
                     var token = _tokenStore.GenerateToken(TimeSpan.FromMinutes(10), targetFingerprint, new[] { "FILES" });
                     var fileName = Path.GetFileName(remotePath);
                     var windowsDestPath = Path.Combine(validLocalDir, fileName);
-
                     bool sent = _sessionManager.SendRawFrameToDevice(targetFingerprint, JsonSerializer.Serialize(new
                     {
                         type = "FS_SEND_FILE",
@@ -1738,7 +1507,6 @@ public class FileTransferServer : IHostedService
                         windowsDestPath = windowsDestPath,
                         token = token
                     }));
-
                     if (!sent)
                     {
                         if (_pendingRequests.TryRemove(reqId, out var removed))
@@ -1747,7 +1515,6 @@ public class FileTransferServer : IHostedService
                         }
                         return Results.Problem("Failed to deliver request to target companion device");
                     }
-
                     var resultJson = await tcs.Task;
                     try
                     {
@@ -1785,12 +1552,10 @@ public class FileTransferServer : IHostedService
                 }
             }
         });
-
         _app.MapPost("/api/fs/remote/upload", async (HttpContext context) =>
         {
             var (success, reqJson, errorResult) = await ReadBoundedJsonBodyAsync(context);
             if (!success) return errorResult!;
-
             JsonDocument doc;
             string localPath = "";
             string remoteDir = "";
@@ -1804,28 +1569,22 @@ public class FileTransferServer : IHostedService
             {
                 return Results.BadRequest(new { error = "Invalid JSON payload" });
             }
-
             using (doc)
             {
                 if (string.IsNullOrWhiteSpace(localPath) || string.IsNullOrWhiteSpace(remoteDir))
                 {
                     return Results.BadRequest(new { error = "Missing localPath or remoteDir" });
                 }
-
                 if (!TryGetValidPath(localPath, out var validLocalPath) || !File.Exists(validLocalPath))
                 {
                     return Results.BadRequest(new { error = "Invalid or restricted local source file" });
                 }
-
                 var resolveError = TryResolveTargetSession(doc.RootElement, out var targetSession, out string targetFingerprint);
                 if (resolveError != null) return resolveError;
-
                 string reqId = Guid.NewGuid().ToString();
                 var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-
                 using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token);
-
                 var ctr = linkedCts.Token.Register(() =>
                 {
                     if (_pendingRequests.TryRemove(reqId, out var removed))
@@ -1833,7 +1592,6 @@ public class FileTransferServer : IHostedService
                         removed.Tcs.TrySetCanceled();
                     }
                 });
-
                 var pending = new PendingRemoteRequest
                 {
                     RequestId = reqId,
@@ -1845,12 +1603,10 @@ public class FileTransferServer : IHostedService
                     CancellationTokenRegistration = ctr
                 };
                 _pendingRequests[reqId] = pending;
-
                 try
                 {
                     var token = _tokenStore.GenerateToken(TimeSpan.FromMinutes(10), targetFingerprint, new[] { "FILES" });
                     var fileName = Path.GetFileName(validLocalPath);
-
                     bool sent = _sessionManager.SendRawFrameToDevice(targetFingerprint, JsonSerializer.Serialize(new
                     {
                         type = "FS_RECEIVE_FILE",
@@ -1859,7 +1615,6 @@ public class FileTransferServer : IHostedService
                         fileName = fileName,
                         token = token
                     }));
-
                     if (!sent)
                     {
                         if (_pendingRequests.TryRemove(reqId, out var removed))
@@ -1868,7 +1623,6 @@ public class FileTransferServer : IHostedService
                         }
                         return Results.Problem("Failed to deliver request to target companion device");
                     }
-
                     var resultJson = await tcs.Task;
                     try
                     {
@@ -1906,23 +1660,18 @@ public class FileTransferServer : IHostedService
                 }
             }
         });
-        // Remote Desktop Streaming Endpoint (MJPEG)
         _app.MapGet("/api/desktop/stream", async (HttpContext context, int? fps, int? quality, long? windowId) =>
         {
             context.Response.Headers["Content-Type"] = "multipart/x-mixed-replace; boundary=--frame";
             context.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
             context.Response.Headers["Connection"] = "close";
-
             int targetFps = Math.Clamp(fps ?? 15, 1, 30);
             int targetQual = Math.Clamp(quality ?? 50, 10, 90);
             long targetHwnd = windowId ?? 0L;
-
             _inputForwarder.PostToHelper(new { type = "START_SCREEN_STREAM", fps = targetFps, quality = targetQual, hwnd = targetHwnd });
-
             var stream = context.Response.Body;
             var frameChannel = System.Threading.Channels.Channel.CreateBounded<byte[]>(
                 new System.Threading.Channels.BoundedChannelOptions(2) { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest });
-
             Action<string> onFrame = b64 =>
             {
                 try
@@ -1932,9 +1681,7 @@ public class FileTransferServer : IHostedService
                 }
                 catch { }
             };
-
             _inputForwarder.OnDesktopFrameReceived += onFrame;
-
             try
             {
                 while (!context.RequestAborted.IsCancellationRequested)
@@ -1954,8 +1701,6 @@ public class FileTransferServer : IHostedService
                 _inputForwarder.PostToHelper(new { type = "STOP_SCREEN_STREAM" });
             }
         });
-
-        // Remote Desktop Screenshot Endpoint
         _app.MapGet("/api/desktop/screenshot", async (HttpContext context, long? windowId, int? quality) =>
         {
             string reqId = Guid.NewGuid().ToString("N");
@@ -1965,7 +1710,6 @@ public class FileTransferServer : IHostedService
                 reqId,
                 TimeSpan.FromSeconds(5),
                 context.RequestAborted);
-
             if (resJson != null)
             {
                 try
@@ -1982,8 +1726,6 @@ public class FileTransferServer : IHostedService
             }
             return Results.Problem("Screenshot capture failed or timed out.");
         });
-
-        // Active Windows List Endpoint
         _app.MapGet("/api/desktop/windows", async (HttpContext context) =>
         {
             string reqId = Guid.NewGuid().ToString("N");
@@ -1992,7 +1734,6 @@ public class FileTransferServer : IHostedService
                 reqId,
                 TimeSpan.FromSeconds(5),
                 context.RequestAborted);
-
             if (resJson != null)
             {
                 try
@@ -2007,8 +1748,6 @@ public class FileTransferServer : IHostedService
             }
             return Results.Ok(Array.Empty<object>());
         });
-
-        // Installed Applications Catalog Endpoint
         _app.MapGet("/api/apps/catalog", async (HttpContext context) =>
         {
             string reqId = Guid.NewGuid().ToString("N");
@@ -2017,7 +1756,6 @@ public class FileTransferServer : IHostedService
                 reqId,
                 TimeSpan.FromSeconds(5),
                 context.RequestAborted);
-
             if (resJson != null)
             {
                 try
@@ -2032,8 +1770,6 @@ public class FileTransferServer : IHostedService
             }
             return Results.Ok(Array.Empty<object>());
         });
-
-        // Advanced File Search
         _app.MapGet("/api/fs/search", (string? path, string? query, bool? recursive, int? maxResults) =>
         {
             try
@@ -2041,12 +1777,10 @@ public class FileTransferServer : IHostedService
                 string rootPath = string.IsNullOrWhiteSpace(path)
                     ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
                     : path;
-
                 if (!TryGetValidPath(rootPath, out var fullPath) || !Directory.Exists(fullPath))
                 {
                     return Results.NotFound(new { error = "Directory not found or access restricted" });
                 }
-
                 using var hDir = CreateFile(
                     fullPath,
                     FILE_LIST_DIRECTORY | GENERIC_READ,
@@ -2055,27 +1789,19 @@ public class FileTransferServer : IHostedService
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS,
                     IntPtr.Zero);
-
                 if (hDir.IsInvalid || !ValidateHandleSecurity(hDir, null, null, out var resolvedDirPath, out _, allowReparsePoint: false))
                 {
                     return Results.NotFound(new { error = "Directory not found or access restricted" });
                 }
-
                 string q = query?.Trim() ?? "";
                 int limit = Math.Clamp(maxResults ?? 100, 1, 500);
                 bool isRec = recursive ?? true;
                 var results = new List<object>();
-
                 var dirStack = new Stack<string>();
                 dirStack.Push(resolvedDirPath);
-
                 while (dirStack.Count > 0 && results.Count < limit)
                 {
                     string currentDirPath = dirStack.Pop();
-
-                    // Keep the directory identity stable while enumerating it. Without
-                    // FILE_SHARE_DELETE an attacker cannot rename/replace this path between
-                    // the physical-path check and pathname-based enumeration below.
                     using var hCurrentDir = CreateFile(
                         currentDirPath,
                         FILE_LIST_DIRECTORY | GENERIC_READ,
@@ -2084,7 +1810,6 @@ public class FileTransferServer : IHostedService
                         OPEN_EXISTING,
                         FILE_FLAG_BACKUP_SEMANTICS,
                         IntPtr.Zero);
-
                     if (hCurrentDir.IsInvalid ||
                         !ValidateHandleSecurity(
                             hCurrentDir,
@@ -2096,9 +1821,7 @@ public class FileTransferServer : IHostedService
                     {
                         continue;
                     }
-
                     DirectoryInfo currentDirInfo = new(validatedCurrentDirPath);
-
                     try
                     {
                         foreach (var file in currentDirInfo.EnumerateFiles())
@@ -2106,7 +1829,6 @@ public class FileTransferServer : IHostedService
                             if (results.Count >= limit) break;
                             if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || (file.Attributes & FileAttributes.Hidden) != 0) continue;
                             if (IsPathInBlockedPrefix(file.FullName) || IsCrossUserProfileAccess(file.FullName)) continue;
-
                             if (string.IsNullOrEmpty(q) || file.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
                             {
                                 results.Add(new
@@ -2119,7 +1841,6 @@ public class FileTransferServer : IHostedService
                                 });
                             }
                         }
-
                         if (isRec)
                         {
                             foreach (var subDir in currentDirInfo.EnumerateDirectories())
@@ -2132,10 +1853,8 @@ public class FileTransferServer : IHostedService
                     }
                     catch
                     {
-                        // Skip inaccessible subdirectories
                     }
                 }
-
                 return Results.Ok(results);
             }
             catch (Exception ex)
@@ -2144,8 +1863,6 @@ public class FileTransferServer : IHostedService
                 return Results.Problem("Search failed");
             }
         });
-
-        // File Rename
         _app.MapPost("/api/fs/rename", async (HttpContext context) =>
         {
             var (success, content, errorResult) = await ReadBoundedJsonBodyAsync(context);
@@ -2153,29 +1870,24 @@ public class FileTransferServer : IHostedService
             RenamePayload? req;
             try { req = JsonSerializer.Deserialize<RenamePayload>(content!); }
             catch { return Results.BadRequest(new { error = "Invalid JSON payload" }); }
-
             if (req == null || string.IsNullOrWhiteSpace(req.Path) || string.IsNullOrWhiteSpace(req.NewName))
             {
                 return Results.BadRequest(new { error = "Missing path or newName" });
             }
-
             if (req.NewName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
                 return Results.BadRequest(new { error = "Invalid new file name" });
             }
-
             if (!TryGetValidPath(req.Path, out var fullPath))
             {
                 return Results.BadRequest(new { error = "Invalid path or access restricted" });
             }
-
             string dir = Path.GetDirectoryName(fullPath) ?? "";
             string newPath = Path.Combine(dir, req.NewName);
             if (!TryGetValidPath(newPath, out var validNewPath, isUpload: true))
             {
                 return Results.BadRequest(new { error = "Invalid new path or access restricted" });
             }
-
             try
             {
                 using var hDstParent = CreateFile(
@@ -2186,12 +1898,10 @@ public class FileTransferServer : IHostedService
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS,
                     IntPtr.Zero);
-
                 if (hDstParent.IsInvalid || !ValidateHandleSecurity(hDstParent, null, null, out _, out uint dstVolumeSerial, allowReparsePoint: false))
                 {
                     return Results.BadRequest(new { error = "Destination directory failed security validation" });
                 }
-
                 if (File.Exists(fullPath))
                 {
                     using var hFile = CreateFile(
@@ -2202,22 +1912,18 @@ public class FileTransferServer : IHostedService
                         OPEN_EXISTING,
                         FILE_FLAG_BACKUP_SEMANTICS,
                         IntPtr.Zero);
-
                     if (hFile.IsInvalid)
                     {
                         return Results.Problem("Failed to open file for rename");
                     }
-
                     if (!ValidateHandleSecurity(hFile, null, null, out _, out uint srcVolumeSerial, allowReparsePoint: false))
                     {
                         return Results.BadRequest(new { error = "Target path failed final resolution or access restricted" });
                     }
-
                     if (srcVolumeSerial != dstVolumeSerial)
                     {
                         return Results.BadRequest(new { error = "Cross-volume moves are not supported for atomic handle operations" });
                     }
-
                     if (!PromoteFileHandle(hFile, validNewPath, replaceIfExists: true))
                     {
                         return Results.Problem("Atomic file rename failed");
@@ -2234,22 +1940,18 @@ public class FileTransferServer : IHostedService
                         OPEN_EXISTING,
                         FILE_FLAG_BACKUP_SEMANTICS,
                         IntPtr.Zero);
-
                     if (hDir.IsInvalid)
                     {
                         return Results.Problem("Failed to open directory for rename");
                     }
-
                     if (!ValidateHandleSecurity(hDir, null, null, out _, out uint srcVolumeSerial, allowReparsePoint: false))
                     {
                         return Results.BadRequest(new { error = "Target directory failed final resolution or access restricted" });
                     }
-
                     if (srcVolumeSerial != dstVolumeSerial)
                     {
                         return Results.BadRequest(new { error = "Cross-volume moves are not supported for atomic handle operations" });
                     }
-
                     if (!PromoteFileHandle(hDir, validNewPath, replaceIfExists: false))
                     {
                         return Results.Problem("Atomic directory rename failed");
@@ -2263,8 +1965,6 @@ public class FileTransferServer : IHostedService
                 return Results.Problem($"Rename failed: {ex.Message}");
             }
         });
-
-        // File Move
         _app.MapPost("/api/fs/move", async (HttpContext context) =>
         {
             var (success, content, errorResult) = await ReadBoundedJsonBodyAsync(context);
@@ -2272,12 +1972,10 @@ public class FileTransferServer : IHostedService
             MovePayload? req;
             try { req = JsonSerializer.Deserialize<MovePayload>(content!); }
             catch { return Results.BadRequest(new { error = "Invalid JSON payload" }); }
-
             if (req == null || !TryGetValidPath(req.SourcePath, out var srcPath) || !TryGetValidPath(req.DestinationPath, out var dstPath, isUpload: true))
             {
                 return Results.BadRequest(new { error = "Invalid source or destination path" });
             }
-
             try
             {
                 string finalDst = Directory.Exists(dstPath) ? Path.Combine(dstPath, Path.GetFileName(srcPath)) : dstPath;
@@ -2285,7 +1983,6 @@ public class FileTransferServer : IHostedService
                 {
                     return Results.BadRequest(new { error = "Invalid destination path" });
                 }
-
                 string dstParent = Path.GetDirectoryName(validFinalDst) ?? "";
                 using var hDstParent = CreateFile(
                     dstParent,
@@ -2295,12 +1992,10 @@ public class FileTransferServer : IHostedService
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS,
                     IntPtr.Zero);
-
                 if (hDstParent.IsInvalid || !ValidateHandleSecurity(hDstParent, null, null, out _, out uint dstVolumeSerial, allowReparsePoint: false))
                 {
                     return Results.BadRequest(new { error = "Destination directory failed security validation" });
                 }
-
                 if (File.Exists(srcPath))
                 {
                     using var hSrc = CreateFile(
@@ -2311,22 +2006,18 @@ public class FileTransferServer : IHostedService
                         OPEN_EXISTING,
                         FILE_FLAG_BACKUP_SEMANTICS,
                         IntPtr.Zero);
-
                     if (hSrc.IsInvalid)
                     {
                         return Results.Problem("Failed to open source file for move");
                     }
-
                     if (!ValidateHandleSecurity(hSrc, null, null, out _, out uint srcVolumeSerial, allowReparsePoint: false))
                     {
                         return Results.BadRequest(new { error = "Source path failed final resolution or access restricted" });
                     }
-
                     if (srcVolumeSerial != dstVolumeSerial)
                     {
                         return Results.BadRequest(new { error = "Cross-volume moves are not supported for atomic handle operations" });
                     }
-
                     if (!PromoteFileHandle(hSrc, validFinalDst, replaceIfExists: true))
                     {
                         return Results.Problem("Atomic file move failed");
@@ -2343,22 +2034,18 @@ public class FileTransferServer : IHostedService
                         OPEN_EXISTING,
                         FILE_FLAG_BACKUP_SEMANTICS,
                         IntPtr.Zero);
-
                     if (hDir.IsInvalid)
                     {
                         return Results.Problem("Failed to open source directory for move");
                     }
-
                     if (!ValidateHandleSecurity(hDir, null, null, out _, out uint srcVolumeSerial, allowReparsePoint: false))
                     {
                         return Results.BadRequest(new { error = "Source directory failed final resolution or access restricted" });
                     }
-
                     if (srcVolumeSerial != dstVolumeSerial)
                     {
                         return Results.BadRequest(new { error = "Cross-volume moves are not supported for atomic handle operations" });
                     }
-
                     if (!PromoteFileHandle(hDir, validFinalDst, replaceIfExists: false))
                     {
                         return Results.Problem("Atomic directory move failed");
@@ -2372,8 +2059,6 @@ public class FileTransferServer : IHostedService
                 return Results.Problem($"Move failed: {ex.Message}");
             }
         });
-
-        // File Delete (Recycle Bin / Permanent)
         _app.MapPost("/api/fs/delete", async (HttpContext context) =>
         {
             var (success, content, errorResult) = await ReadBoundedJsonBodyAsync(context);
@@ -2381,12 +2066,10 @@ public class FileTransferServer : IHostedService
             DeletePayload? req;
             try { req = JsonSerializer.Deserialize<DeletePayload>(content!); }
             catch { return Results.BadRequest(new { error = "Invalid JSON payload" }); }
-
             if (req == null || !TryGetValidPath(req.Path, out var fullPath))
             {
                 return Results.BadRequest(new { error = "Invalid path or access restricted" });
             }
-
             try
             {
                 if (req.Permanent)
@@ -2401,17 +2084,14 @@ public class FileTransferServer : IHostedService
                             OPEN_EXISTING,
                             FILE_FLAG_BACKUP_SEMANTICS,
                             IntPtr.Zero);
-
                         if (hFile.IsInvalid)
                         {
                             return Results.Problem("Failed to open file for deletion");
                         }
-
                         if (!ValidateHandleSecurity(hFile, null, null, out string resolved, out _, allowReparsePoint: false))
                         {
                             return Results.BadRequest(new { error = "Target path failed final resolution or access restricted" });
                         }
-
                         try
                         {
                             var attrs = File.GetAttributes(fullPath);
@@ -2421,7 +2101,6 @@ public class FileTransferServer : IHostedService
                             }
                         }
                         catch { }
-
                         if (!DeleteHandle(hFile))
                         {
                             return Results.Problem("Failed to delete file atomically via handle");
@@ -2437,19 +2116,15 @@ public class FileTransferServer : IHostedService
                             OPEN_EXISTING,
                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
                             IntPtr.Zero);
-
                         if (hDir.IsInvalid)
                         {
                             return Results.Problem("Failed to open directory for deletion");
                         }
-
                         if (!ValidateHandleSecurity(hDir, null, null, out string resolvedRoot, out uint rootVolumeSerial, allowReparsePoint: false))
                         {
                             return Results.BadRequest(new { error = "Target directory failed final resolution or access restricted" });
                         }
-
                         hDir.Dispose();
-
                         if (!DeleteDirectoryRecursiveSafe(resolvedRoot, resolvedRoot, rootVolumeSerial))
                         {
                             return Results.Problem("Failed to safely delete directory hierarchy");
@@ -2467,7 +2142,6 @@ public class FileTransferServer : IHostedService
                         OPEN_EXISTING,
                         FILE_FLAG_BACKUP_SEMANTICS,
                         IntPtr.Zero);
-
                     if (!hObj.IsInvalid)
                     {
                         if (!ValidateHandleSecurity(hObj, null, null, out _, out _, allowReparsePoint: false))
@@ -2475,7 +2149,6 @@ public class FileTransferServer : IHostedService
                             return Results.BadRequest(new { error = "Target path failed final resolution or access restricted" });
                         }
                     }
-
                     var shf = new SHFILEOPSTRUCT
                     {
                         wFunc = FO_DELETE,
@@ -2495,7 +2168,6 @@ public class FileTransferServer : IHostedService
                 return Results.Problem($"Delete failed: {ex.Message}");
             }
         });
-        // Directory Creation
         _app.MapPost("/api/fs/mkdir", async (HttpContext context) =>
         {
             var (success, content, errorResult) = await ReadBoundedJsonBodyAsync(context);
@@ -2503,22 +2175,18 @@ public class FileTransferServer : IHostedService
             MkdirPayload? req;
             try { req = JsonSerializer.Deserialize<MkdirPayload>(content!); }
             catch { return Results.BadRequest(new { error = "Invalid JSON payload" }); }
-
             if (req == null || string.IsNullOrWhiteSpace(req.Path) || string.IsNullOrWhiteSpace(req.Name))
             {
                 return Results.BadRequest(new { error = "Missing path or name" });
             }
-
             if (req.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
                 return Results.BadRequest(new { error = "Invalid directory name" });
             }
-
             if (!TryGetValidPath(req.Path, out var fullPath) || !Directory.Exists(fullPath))
             {
                 return Results.BadRequest(new { error = "Invalid parent path" });
             }
-
             using var hParent = CreateFile(
                 fullPath,
                 0,
@@ -2527,22 +2195,18 @@ public class FileTransferServer : IHostedService
                 OPEN_EXISTING,
                 FILE_FLAG_BACKUP_SEMANTICS,
                 IntPtr.Zero);
-
             if (hParent.IsInvalid || !ValidateHandleSecurity(hParent, null, null, out _, out _, allowReparsePoint: false))
             {
                 return Results.BadRequest(new { error = "Parent directory failed security validation" });
             }
-
             string newDir = Path.Combine(fullPath, req.Name);
             if (!TryGetValidPath(newDir, out var validNewDir, isUpload: true))
             {
                 return Results.BadRequest(new { error = "Invalid directory path or access restricted" });
             }
-
             try
             {
                 Directory.CreateDirectory(validNewDir);
-
                 using var hNew = CreateFile(
                     validNewDir,
                     0,
@@ -2551,13 +2215,11 @@ public class FileTransferServer : IHostedService
                     OPEN_EXISTING,
                     FILE_FLAG_BACKUP_SEMANTICS,
                     IntPtr.Zero);
-
                 if (hNew.IsInvalid || !ValidateHandleSecurity(hNew, fullPath, null, out _, out _, allowReparsePoint: false))
                 {
                     try { Directory.Delete(validNewDir); } catch { }
                     return Results.BadRequest(new { error = "Created directory failed security containment" });
                 }
-
                 return Results.Ok(new { success = true, path = validNewDir });
             }
             catch (Exception ex)
@@ -2565,8 +2227,6 @@ public class FileTransferServer : IHostedService
                 return Results.Problem($"Create directory failed: {ex.Message}");
             }
         });
-
-        // Recycle Bin Empty
         _app.MapPost("/api/fs/recycle-bin/empty", () =>
         {
             try
@@ -2579,27 +2239,22 @@ public class FileTransferServer : IHostedService
                 return Results.Problem($"Empty recycle bin failed: {ex.Message}");
             }
         });
-
-        // Resumable Chunked Upload
         _app.MapPost("/api/fs/upload-resumable", async (string path, long offset, long totalSize, string? hash, HttpContext context) =>
         {
             if (!await _transferThrottle.WaitAsync(TimeSpan.FromSeconds(5)))
             {
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             }
-
             try
             {
                 if (offset < 0 || totalSize <= 0 || totalSize > MaxUploadSizeBytes)
                 {
                     return Results.BadRequest("Invalid offset or totalSize exceeding limits");
                 }
-
                 if (!TryGetValidPath(path, out var fullPath, isUpload: true))
                 {
                     return Results.BadRequest("Destination path is invalid or restricted");
                 }
-
                 string? rootDir = Path.GetPathRoot(fullPath);
                 if (!string.IsNullOrEmpty(rootDir))
                 {
@@ -2613,16 +2268,13 @@ public class FileTransferServer : IHostedService
                     }
                     catch { }
                 }
-
                 string partPath = fullPath + ".tether_part";
                 if (!TryGetValidPath(partPath, out _, isUpload: true))
                 {
                     return Results.BadRequest("Part path is invalid or restricted");
                 }
-
                 var dir = Path.GetDirectoryName(fullPath);
                 if (dir != null && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-
                 if (File.Exists(partPath))
                 {
                     var partAttrs = File.GetAttributes(partPath);
@@ -2632,7 +2284,6 @@ public class FileTransferServer : IHostedService
                         return Results.BadRequest("Part file cannot be a reparse point");
                     }
                 }
-
                 using (var fs = new FileStream(partPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
                 {
                     if (offset > fs.Length)
@@ -2646,14 +2297,12 @@ public class FileTransferServer : IHostedService
                     fs.Seek(offset, SeekOrigin.Begin);
                     await context.Request.Body.CopyToAsync(fs, context.RequestAborted);
                 }
-
                 var fi = new FileInfo(partPath);
                 if (fi.Length > totalSize)
                 {
                     try { File.Delete(partPath); } catch { }
                     return Results.BadRequest("Uploaded data exceeded declared total size");
                 }
-
                 if (fi.Length == totalSize)
                 {
                     if (string.IsNullOrWhiteSpace(hash))
@@ -2661,19 +2310,16 @@ public class FileTransferServer : IHostedService
                         try { File.Delete(partPath); } catch { }
                         return Results.BadRequest("Hash required for upload completion");
                     }
-
                     if (!TryGetValidPath(fullPath, out _, isUpload: true))
                     {
                         try { File.Delete(partPath); } catch { }
                         return Results.BadRequest("Destination path failed revalidation");
                     }
-
                     if (HasReparsePointInHierarchy(fullPath))
                     {
                         try { File.Delete(partPath); } catch { }
                         return Results.BadRequest("Destination hierarchy contains reparse points");
                     }
-
                     if (File.Exists(fullPath))
                     {
                         var targetFi = new FileInfo(fullPath);
@@ -2683,8 +2329,6 @@ public class FileTransferServer : IHostedService
                             return Results.BadRequest("Destination file is read-only, hidden, or reparse point");
                         }
                     }
-
-                    // Hold exclusive locked file handle with DELETE access from verification through atomic promotion to defeat TOCTOU
                     var handle = CreateFile(
                         partPath,
                         GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE,
@@ -2693,7 +2337,6 @@ public class FileTransferServer : IHostedService
                         OPEN_EXISTING,
                         FILE_ATTRIBUTE_NORMAL,
                         IntPtr.Zero);
-
                     if (handle.IsInvalid)
                     {
                         int err = Marshal.GetLastWin32Error();
@@ -2701,11 +2344,9 @@ public class FileTransferServer : IHostedService
                         try { File.Delete(partPath); } catch { }
                         return Results.Problem("Failed to lock part file for promotion");
                     }
-
                     using (handle)
                     using (var fsVerify = new FileStream(handle, FileAccess.ReadWrite, 81920, false))
                     {
-                        // Reparse-point check directly on the open file handle
                         if (!GetFileInformationByHandle(handle, out var partInfo) ||
                             (partInfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
                         {
@@ -2713,8 +2354,6 @@ public class FileTransferServer : IHostedService
                             try { File.Delete(partPath); } catch { }
                             return Results.BadRequest("Part file became a reparse point");
                         }
-
-                        // Verify resolved physical path matches expected part path
                         string? resolvedPart = GetFinalResolvedPath(handle);
                         if (resolvedPart == null || !string.Equals(resolvedPart, Path.GetFullPath(partPath), StringComparison.OrdinalIgnoreCase))
                         {
@@ -2722,8 +2361,6 @@ public class FileTransferServer : IHostedService
                             try { File.Delete(partPath); } catch { }
                             return Results.BadRequest("Part file resolved path mismatch or symlink detected");
                         }
-
-                        // Compute SHA-512 directly from open locked handle
                         fsVerify.Seek(0, SeekOrigin.Begin);
                         using var sha512 = SHA512.Create();
                         byte[] hashBytes = sha512.ComputeHash(fsVerify);
@@ -2734,22 +2371,18 @@ public class FileTransferServer : IHostedService
                             try { File.Delete(partPath); } catch { }
                             return Results.BadRequest("Checksum mismatch for completed upload");
                         }
-
-                        // Target destination checks immediately prior to promotion while handle remains locked
                         if (!TryGetValidPath(fullPath, out _, isUpload: true))
                         {
                             fsVerify.Dispose();
                             try { File.Delete(partPath); } catch { }
                             return Results.BadRequest("Destination path failed revalidation");
                         }
-
                         if (HasReparsePointInHierarchy(fullPath))
                         {
                             fsVerify.Dispose();
                             try { File.Delete(partPath); } catch { }
                             return Results.BadRequest("Destination hierarchy contains reparse points");
                         }
-
                         if (File.Exists(fullPath))
                         {
                             var targetFi = new FileInfo(fullPath);
@@ -2760,8 +2393,6 @@ public class FileTransferServer : IHostedService
                                 return Results.BadRequest("Destination file is read-only, hidden, or reparse point");
                             }
                         }
-
-                        // Atomically promote the open handle to destination (strictly fail closed, zero copy fallback)
                         if (!PromoteFileHandle(handle, fullPath))
                         {
                             int err = Marshal.GetLastWin32Error();
@@ -2771,10 +2402,8 @@ public class FileTransferServer : IHostedService
                             return Results.Problem($"Atomic file promotion failed (Win32 error {err})");
                         }
                     }
-
                     return Results.Ok(new { completed = true, totalSize = fi.Length });
                 }
-
                 return Results.Ok(new { completed = false, currentOffset = fi.Length });
             }
             catch (Exception ex)
@@ -2786,18 +2415,15 @@ public class FileTransferServer : IHostedService
                 _transferThrottle.Release();
             }
         });
-
         await _app.StartAsync(cancellationToken);
         _logger.Info($"FileTransferServer started on port {NetworkConstants.FileTransferPort}.");
     }
-
     public static string ComputeSha512Hex(string filePath)
     {
         using var stream = File.OpenRead(filePath);
         byte[] hash = SHA512.HashData(stream);
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
-
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         if (_app != null)
@@ -2808,25 +2434,21 @@ public class FileTransferServer : IHostedService
         }
     }
 }
-
 public sealed class RenamePayload
 {
     public string Path { get; set; } = string.Empty;
     public string NewName { get; set; } = string.Empty;
 }
-
 public sealed class MovePayload
 {
     public string SourcePath { get; set; } = string.Empty;
     public string DestinationPath { get; set; } = string.Empty;
 }
-
 public sealed class DeletePayload
 {
     public string Path { get; set; } = string.Empty;
     public bool Permanent { get; set; }
 }
-
 public sealed class MkdirPayload
 {
     public string Path { get; set; } = string.Empty;

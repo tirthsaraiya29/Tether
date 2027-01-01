@@ -8,33 +8,25 @@ using System.Text.RegularExpressions;
 using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Security;
 using Tether.Shared.Logging;
-
 namespace Tether.LinuxDaemon.Capabilities;
-
 public static class LinuxHardwareExecutor
 {
     public static bool ExecuteCommand(string command, ITetherLogger logger, LinuxPamAuthServer pamServer, out int currentVol, string? deviceFingerprint = null, string? targetUser = null)
     {
         currentVol = -1;
         if (string.IsNullOrWhiteSpace(command)) return false;
-
         string cmdLower = command.Trim().ToLowerInvariant();
         logger.Info($"LinuxHardwareExecutor: Executing command '{command}'.");
-
         try
         {
             if (cmdLower == "lock" || cmdLower == "lock_workstation" || cmdLower == "lock_now")
             {
                 return LockSession(logger);
             }
-
             if (cmdLower == "unlock")
             {
                 var session = PlatformDetection.GetActiveSessionInfo();
                 string? pendingUser = pamServer.GetFirstPendingPromptUser();
-
-                // A client-supplied user is only honoured when it is the active session user or a
-                // user currently waiting at a greeter prompt. Never arm root.
                 if (!string.IsNullOrEmpty(targetUser) &&
                     !string.Equals(targetUser, session.UserName, StringComparison.Ordinal) &&
                     !string.Equals(targetUser, pendingUser, StringComparison.Ordinal))
@@ -42,7 +34,6 @@ public static class LinuxHardwareExecutor
                     logger.Warning($"LinuxHardwareExecutor: Refusing unlock grant for unverified target user '{targetUser}'.");
                     return false;
                 }
-
                 string user = !string.IsNullOrEmpty(targetUser) ? targetUser
                     : (!string.IsNullOrEmpty(pendingUser) ? pendingUser : session.UserName);
                 if (string.IsNullOrEmpty(user) || user == "root")
@@ -50,7 +41,6 @@ public static class LinuxHardwareExecutor
                     logger.Warning("LinuxHardwareExecutor: Refusing unlock grant without an active non-root session user.");
                     return false;
                 }
-
                 if (string.IsNullOrWhiteSpace(deviceFingerprint))
                 {
                     logger.Warning("LinuxHardwareExecutor: Refusing unlock grant without an authenticated device fingerprint.");
@@ -61,71 +51,55 @@ public static class LinuxHardwareExecutor
                 logger.Info($"LinuxHardwareExecutor: Workstation unlock grant armed for user '{user}' from phone '{fp}'.");
                 return true;
             }
-
             if (cmdLower == "sleep" || cmdLower == "suspend")
             {
                 return RunSystemctl("suspend", logger);
             }
-
             if (cmdLower == "hibernate")
             {
                 return RunSystemctl("hibernate", logger);
             }
-
             if (cmdLower == "reboot" || cmdLower == "restart")
             {
                 return RunSystemctl("reboot", logger);
             }
-
             if (cmdLower == "shutdown" || cmdLower == "poweroff" || cmdLower == "halt")
             {
                 return RunSystemctl("poweroff", logger);
             }
-
-            // State and telemetry queries
             if (cmdLower is "volume_get" or "get_volume")
             {
                 currentVol = GetSystemVolumeLevel(logger);
                 return currentVol >= 0;
             }
-
             if (cmdLower is "brightness_get" or "get_brightness")
             {
                 return GetBrightnessLevel(logger) >= 0;
             }
-
             if (cmdLower is "laptop_state_get" or "get_laptop_state")
             {
                 return LinuxLaptopStateCollector.GetLaptopState(logger) != null;
             }
-
-            // Volume controls
             if (cmdLower == "volume_mute" || cmdLower == "vol_mute" || cmdLower == "mute")
             {
                 return SetVolumeMuteToggle(logger, out currentVol);
             }
-
-            // Android's master mute toggle uses explicit on/off commands.
             if (cmdLower is "mute_on" or "set_mute_on" or "mute:true" or "mute:1")
             {
                 return SetVolumeMute(logger, true, out currentVol);
             }
-
             if (cmdLower is "mute_off" or "set_mute_off" or "mute:false" or "mute:0")
             {
                 return SetVolumeMute(logger, false, out currentVol);
             }
-
             if (cmdLower == "volume_up" || cmdLower == "vol_up")
             {
                 return AdjustVolume(logger, +5, out currentVol);
             }
-
             if (cmdLower == "volume_down" || cmdLower == "vol_down")
             {
                 return AdjustVolume(logger, -5, out currentVol);
             }
-
             if (cmdLower.StartsWith("set_volume:") || cmdLower.StartsWith("volume_set:") || cmdLower.StartsWith("vol_set:"))
             {
                 string valStr = command.Substring(command.IndexOf(':') + 1).Trim();
@@ -134,18 +108,14 @@ public static class LinuxHardwareExecutor
                     return SetAbsoluteVolume(logger, targetVol, out currentVol);
                 }
             }
-
-            // Brightness controls
             if (cmdLower == "brightness_up" || cmdLower == "bright_up")
             {
                 return AdjustBrightness(logger, +10);
             }
-
             if (cmdLower == "brightness_down" || cmdLower == "bright_down")
             {
                 return AdjustBrightness(logger, -10);
             }
-
             if (cmdLower.StartsWith("set_brightness:") || cmdLower.StartsWith("brightness_set:") || cmdLower.StartsWith("bright_set:"))
             {
                 string valStr = command.Substring(command.IndexOf(':') + 1).Trim();
@@ -154,15 +124,12 @@ public static class LinuxHardwareExecutor
                     return SetAbsoluteBrightness(logger, targetBri);
                 }
             }
-
-            // Panic emergency lock
             if (cmdLower == "panic" || cmdLower == "panic_lock")
             {
                 logger.Warning("LinuxHardwareExecutor: Panic lock triggered! Muting audio and locking session.");
                 SetVolumeMute(logger, true, out _);
                 return LockSession(logger);
             }
-
             logger.Warning($"LinuxHardwareExecutor: Unrecognized hardware command '{command}'.");
             return false;
         }
@@ -172,12 +139,9 @@ public static class LinuxHardwareExecutor
             return false;
         }
     }
-
     public static bool LockSession(ITetherLogger logger)
     {
         var session = PlatformDetection.GetActiveSessionInfo();
-
-        // 1. Try loginctl lock-session
         try
         {
             var psi = new ProcessStartInfo
@@ -198,8 +162,6 @@ public static class LinuxHardwareExecutor
             }
         }
         catch { }
-
-        // 2. Try lock-sessions global
         try
         {
             var psiAll = new ProcessStartInfo
@@ -219,15 +181,8 @@ public static class LinuxHardwareExecutor
             }
         }
         catch { }
-
         return false;
     }
-
-    /// <summary>
-    /// Audio tools talk to the user's PipeWire/PulseAudio daemon, which lives on the session bus
-    /// under /run/user/&lt;uid&gt;. The daemon runs as root, so running wpctl/pactl directly would
-    /// query root's (empty) session. Run them in the active graphical user's context instead.
-    /// </summary>
     private static ProcessStartInfo CreateAudioProcessInfo(string tool, IReadOnlyList<string> args)
     {
         var session = PlatformDetection.GetActiveSessionInfo();
@@ -239,8 +194,6 @@ public static class LinuxHardwareExecutor
         psi.Environment["PULSE_SERVER"] = $"unix:{runtimeDir}/pulse/native";
         return psi;
     }
-
-    /// <summary>Runs an audio tool in the user's session. Returns null when it could not run.</summary>
     private static string? RunAudioTool(string tool, IReadOnlyList<string> args, int timeoutMs, out int exitCode)
     {
         exitCode = -1;
@@ -248,20 +201,15 @@ public static class LinuxHardwareExecutor
         {
             using var p = Process.Start(CreateAudioProcessInfo(tool, args));
             if (p == null) return null;
-
             var stdoutTask = p.StandardOutput.ReadToEndAsync();
             var stderrTask = p.StandardError.ReadToEndAsync();
             if (!p.WaitForExit(timeoutMs))
             {
-                // Kill the complete process tree and wait for termination before trying a
-                // fallback backend. Otherwise a timed-out wpctl/pactl process can overlap
-                // the next mutation and leave the user with a stale or inverted volume state.
                 try { p.Kill(entireProcessTree: true); } catch { }
                 try { p.WaitForExit(); } catch { }
                 try { Task.WhenAll(stdoutTask, stderrTask).GetAwaiter().GetResult(); } catch { }
                 return null;
             }
-
             Task.WhenAll(stdoutTask, stderrTask).GetAwaiter().GetResult();
             exitCode = p.ExitCode;
             return stdoutTask.GetAwaiter().GetResult();
@@ -271,22 +219,17 @@ public static class LinuxHardwareExecutor
             return null;
         }
     }
-
     private static string RunProcessWithTimeout(string fileName, string arguments, int timeoutMs = 300)
     {
         var args = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return RunAudioTool(fileName, args, timeoutMs, out _) ?? string.Empty;
     }
-
     private static bool TryRunAudioMutation(string tool, params string[] args)
     {
         return RunAudioTool(tool, args, 1500, out int exitCode) != null && exitCode == 0;
     }
-
-    /// <summary>Returns 0..100, or -1 when no audio server/session can be queried.</summary>
     public static int GetSystemVolumeLevel(ITetherLogger logger)
     {
-        // 1. PipeWire (wpctl)
         string? wpOut = RunAudioTool("wpctl", new[] { "get-volume", "@DEFAULT_AUDIO_SINK@" }, 500, out int wpExit);
         if (wpOut != null && wpExit == 0)
         {
@@ -296,8 +239,6 @@ public static class LinuxHardwareExecutor
                 return (int)Math.Round(vol * 100);
             }
         }
-
-        // 2. PulseAudio (pactl)
         string? pactlOut = RunAudioTool("pactl", new[] { "get-sink-volume", "@DEFAULT_SINK@" }, 500, out int pactlExit);
         if (pactlOut != null && pactlExit == 0)
         {
@@ -307,8 +248,6 @@ public static class LinuxHardwareExecutor
                 return pct;
             }
         }
-
-        // 3. Direct ALSA (amixer)
         string? amOut = RunAudioTool("amixer", new[] { "get", "Master" }, 300, out int amExit);
         if (amOut != null && amExit == 0)
         {
@@ -318,12 +257,9 @@ public static class LinuxHardwareExecutor
                 return pct;
             }
         }
-
         logger.Warning("LinuxHardwareExecutor: Master volume unavailable (no reachable PipeWire/PulseAudio/ALSA session).");
         return -1;
     }
-
-    /// <summary>Returns the mute state, or null when it cannot be determined.</summary>
     public static bool? GetSystemMute(ITetherLogger logger)
     {
         string? wpOut = RunAudioTool("wpctl", new[] { "get-volume", "@DEFAULT_AUDIO_SINK@" }, 500, out int wpExit);
@@ -331,24 +267,20 @@ public static class LinuxHardwareExecutor
         {
             return wpOut.Contains("[MUTED]", StringComparison.OrdinalIgnoreCase);
         }
-
         string? pactlOut = RunAudioTool("pactl", new[] { "get-sink-mute", "@DEFAULT_SINK@" }, 500, out int pactlExit);
         if (pactlOut != null && pactlExit == 0)
         {
             var match = Regex.Match(pactlOut, @"Mute:\s*(yes|no)", RegexOptions.IgnoreCase);
             if (match.Success) return match.Groups[1].Value.Equals("yes", StringComparison.OrdinalIgnoreCase);
         }
-
         string? amOut = RunAudioTool("amixer", new[] { "get", "Master" }, 300, out int amExit);
         if (amOut != null && amExit == 0)
         {
             if (amOut.Contains("[off]", StringComparison.OrdinalIgnoreCase)) return true;
             if (amOut.Contains("[on]", StringComparison.OrdinalIgnoreCase)) return false;
         }
-
         return null;
     }
-
     public static bool SetVolumeMuteToggle(ITetherLogger logger, out int currentVol)
     {
         bool ok = TryRunAudioMutation("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
@@ -357,7 +289,6 @@ public static class LinuxHardwareExecutor
         currentVol = GetSystemVolumeLevel(logger);
         return ok;
     }
-
     public static bool SetVolumeMute(ITetherLogger logger, bool mute, out int currentVol)
     {
         string state = mute ? "1" : "0";
@@ -367,7 +298,6 @@ public static class LinuxHardwareExecutor
         currentVol = GetSystemVolumeLevel(logger);
         return ok;
     }
-
     public static bool AdjustVolume(ITetherLogger logger, int delta, out int currentVol)
     {
         int cur = GetSystemVolumeLevel(logger);
@@ -375,29 +305,22 @@ public static class LinuxHardwareExecutor
         {
             return SetAbsoluteVolume(logger, cur + delta, out currentVol);
         }
-
-        // Current level unknown: use the backends' relative steps instead of guessing a base.
         string step = delta >= 0 ? "5%+" : "5%-";
         bool ok = TryRunAudioMutation("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", step)
             || TryRunAudioMutation("pactl", "set-sink-volume", "@DEFAULT_SINK@", step);
         currentVol = GetSystemVolumeLevel(logger);
         return ok;
     }
-
     public static bool SetAbsoluteVolume(ITetherLogger logger, int targetVol, out int currentVol)
     {
         targetVol = Math.Clamp(targetVol, 0, 100);
         string wpctlVol = (targetVol / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-
         bool ok = TryRunAudioMutation("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", wpctlVol)
             || TryRunAudioMutation("pactl", "set-sink-volume", "@DEFAULT_SINK@", $"{targetVol}%")
             || TryRunAudioMutation("amixer", "set", "Master", $"{targetVol}%");
-
-        // Report the level the backend actually holds, never the requested one.
         currentVol = ok ? GetSystemVolumeLevel(logger) : -1;
         return ok;
     }
-
     public static int GetBrightnessLevel(ITetherLogger logger)
     {
         try
@@ -421,21 +344,17 @@ public static class LinuxHardwareExecutor
             }
         }
         catch { }
-
         return -1;
     }
-
     public static bool AdjustBrightness(ITetherLogger logger, int delta)
     {
         int cur = GetBrightnessLevel(logger);
         if (cur < 0) cur = 50;
         return SetAbsoluteBrightness(logger, Math.Clamp(cur + delta, 0, 100));
     }
-
     public static bool SetAbsoluteBrightness(ITetherLogger logger, int percent)
     {
         percent = Math.Clamp(percent, 1, 100);
-
         try
         {
             if (Directory.Exists("/sys/class/backlight"))
@@ -458,8 +377,6 @@ public static class LinuxHardwareExecutor
         {
             logger.Debug($"Direct backlight write error: {ex.Message}");
         }
-
-        // Try brightnessctl if installed
         try
         {
             var psi = new ProcessStartInfo
@@ -477,10 +394,8 @@ public static class LinuxHardwareExecutor
             return exited && p != null && p.ExitCode == 0;
         }
         catch { }
-
         return false;
     }
-
     private static bool RunSystemctl(string action, ITetherLogger logger)
     {
         if (action is not ("suspend" or "hibernate" or "reboot" or "poweroff"))
@@ -488,7 +403,6 @@ public static class LinuxHardwareExecutor
             logger.Warning($"LinuxHardwareExecutor: Disallowed systemctl action '{action}'.");
             return false;
         }
-
         try
         {
             var psi = new ProcessStartInfo
@@ -509,12 +423,9 @@ public static class LinuxHardwareExecutor
             return false;
         }
     }
-
     public static List<LinuxAudioDeviceInfo> GetAudioDevices(ITetherLogger logger)
     {
         var list = new List<LinuxAudioDeviceInfo>();
-
-        // 1. Try wpctl status
         string wpOut = RunProcessWithTimeout("wpctl", "status", 1000);
         if (!string.IsNullOrWhiteSpace(wpOut))
         {
@@ -561,7 +472,6 @@ public static class LinuxHardwareExecutor
                         inVideo = false;
                     continue;
                 }
-
                 if (inSinks || inSources)
                 {
                     var match = Regex.Match(line, @"(\*?)\s*(\d+)\.\s+([^\[\n\r]+?)(?:\s+\[.*\])?$");
@@ -584,10 +494,7 @@ public static class LinuxHardwareExecutor
                 }
             }
         }
-
         if (list.Count > 0) return list;
-
-        // 2. Fallback to pactl
         try
         {
             string defaultSink = RunProcessWithTimeout("pactl", "get-default-sink", 500).Trim();
@@ -611,7 +518,6 @@ public static class LinuxHardwareExecutor
                     }
                 }
             }
-
             string defaultSource = RunProcessWithTimeout("pactl", "get-default-source", 500).Trim();
             string sourcesOut = RunProcessWithTimeout("pactl", "list short sources", 500);
             if (!string.IsNullOrWhiteSpace(sourcesOut))
@@ -624,7 +530,6 @@ public static class LinuxHardwareExecutor
                         string id = parts[0].Trim();
                         string name = parts[1].Trim();
                         if (name.EndsWith(".monitor", StringComparison.OrdinalIgnoreCase)) continue;
-
                         list.Add(new LinuxAudioDeviceInfo
                         {
                             Id = id,
@@ -640,23 +545,16 @@ public static class LinuxHardwareExecutor
         {
             logger.Warning($"LinuxHardwareExecutor: Failed enumerating audio devices via pactl fallback: {ex.Message}");
         }
-
         return list;
     }
-
     private static readonly Regex SafeDeviceId = new(@"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$", RegexOptions.Compiled);
-
     public static bool SetDefaultAudioDevice(string deviceId, bool isInput, ITetherLogger logger)
     {
-        // The id is client-supplied; reject anything that could become an extra CLI argument.
         if (string.IsNullOrWhiteSpace(deviceId) || !SafeDeviceId.IsMatch(deviceId)) return false;
-
         string subCmd = isInput ? "set-default-source" : "set-default-sink";
         return TryRunAudioMutation("wpctl", "set-default", deviceId)
             || TryRunAudioMutation("pactl", subCmd, "--", deviceId);
     }
-
-    /// <summary>Returns gain 0..100 and mute state, or (-1, false) when unavailable.</summary>
     public static (int gain, bool isMuted) GetMicrophoneState(ITetherLogger logger)
     {
         string? wpOut = RunAudioTool("wpctl", new[] { "get-volume", "@DEFAULT_AUDIO_SOURCE@" }, 500, out int wpExit);
@@ -669,7 +567,6 @@ public static class LinuxHardwareExecutor
                 return ((int)Math.Round(vol * 100), isMuted);
             }
         }
-
         string? pactlOut = RunAudioTool("pactl", new[] { "get-source-volume", "@DEFAULT_SOURCE@" }, 500, out int pactlExit);
         if (pactlOut != null && pactlExit == 0)
         {
@@ -686,7 +583,6 @@ public static class LinuxHardwareExecutor
                 return (pct, isMuted);
             }
         }
-
         string? amOut = RunAudioTool("amixer", new[] { "get", "Capture" }, 300, out int amExit);
         if (amOut != null && amExit == 0)
         {
@@ -697,15 +593,12 @@ public static class LinuxHardwareExecutor
                 return (pct, isMuted);
             }
         }
-
         logger.Warning("LinuxHardwareExecutor: Microphone state unavailable (no reachable audio session).");
         return (-1, false);
     }
-
     public static bool SetMicrophoneState(int gain, bool? mute, ITetherLogger logger)
     {
         bool success = true;
-
         if (mute.HasValue)
         {
             string state = mute.Value ? "1" : "0";
@@ -713,7 +606,6 @@ public static class LinuxHardwareExecutor
                 || TryRunAudioMutation("pactl", "set-source-mute", "@DEFAULT_SOURCE@", state)
                 || TryRunAudioMutation("amixer", "set", "Capture", mute.Value ? "mute" : "unmute");
         }
-
         if (gain >= 0)
         {
             int clamped = Math.Clamp(gain, 0, 100);
@@ -723,10 +615,8 @@ public static class LinuxHardwareExecutor
                 || TryRunAudioMutation("amixer", "set", "Capture", $"{clamped}%");
             success = success && gainOk;
         }
-
         return success;
     }
-
     public static List<LinuxAppAudioSession> GetAppAudioSessions(ITetherLogger logger)
     {
         var sessions = new List<LinuxAppAudioSession>();
@@ -740,12 +630,10 @@ public static class LinuxHardwareExecutor
                 if (lines.Length == 0) continue;
                 string id = lines[0].Trim();
                 if (string.IsNullOrEmpty(id) || !char.IsDigit(id[0])) continue;
-
                 int pid = 0;
                 string appName = "Application";
                 int vol = 100;
                 bool isMuted = false;
-
                 foreach (var rawLine in lines)
                 {
                     string line = rawLine.Trim();
@@ -775,7 +663,6 @@ public static class LinuxHardwareExecutor
                         }
                     }
                 }
-
                 sessions.Add(new LinuxAppAudioSession
                 {
                     Id = id,
@@ -786,14 +673,9 @@ public static class LinuxHardwareExecutor
                 });
             }
         }
-
         if (sessions.Count > 0) return sessions;
-
-        // PipeWire-only/Flatpak hosts may not expose PulseAudio sink inputs to pactl.
-        // Fall back to wpctl's Audio Streams section and per-node volume state.
         string? wpStatus = RunAudioTool("wpctl", new[] { "status" }, 1200, out int wpExit);
         if (wpStatus == null || wpExit != 0) return sessions;
-
         bool inAudio = false;
         bool inStreams = false;
         foreach (string rawLine in wpStatus.Split('\n'))
@@ -825,14 +707,12 @@ public static class LinuxHardwareExecutor
                 continue;
             }
             if (!inStreams) continue;
-
             var nodeMatch = Regex.Match(trimmed, @"^(\d+)\.\s+(.+?)(?:\s+\[.*\])?$");
             if (!nodeMatch.Success) continue;
             string nodeId = nodeMatch.Groups[1].Value;
             string nodeName = nodeMatch.Groups[2].Value.Trim();
             if (string.IsNullOrEmpty(nodeId) || string.IsNullOrEmpty(nodeName)) continue;
             if (sessions.Any(s => s.Id == nodeId)) continue;
-
             int volumePercent = 100;
             bool muted = false;
             string? volumeOut = RunAudioTool("wpctl", new[] { "get-volume", nodeId }, 500, out int volExit);
@@ -844,7 +724,6 @@ public static class LinuxHardwareExecutor
                         System.Globalization.CultureInfo.InvariantCulture, out double parsedVol))
                     volumePercent = (int)Math.Round(parsedVol * 100);
             }
-
             int pid = 0;
             string? inspectOut = RunAudioTool("wpctl", new[] { "inspect", nodeId }, 500, out int inspectExit);
             if (inspectOut != null && inspectExit == 0)
@@ -852,7 +731,6 @@ public static class LinuxHardwareExecutor
                 var pMatch = Regex.Match(inspectOut, @"application\.process\.id\s*=\s*""?(\d+)""?");
                 if (pMatch.Success) int.TryParse(pMatch.Groups[1].Value, out pid);
             }
-
             sessions.Add(new LinuxAppAudioSession
             {
                 Id = nodeId,
@@ -862,21 +740,14 @@ public static class LinuxHardwareExecutor
                 IsMuted = muted
             });
         }
-
         return sessions;
     }
-
     private static readonly Regex SinkInputIndex = new(@"^[0-9]{1,10}$", RegexOptions.Compiled);
-
-    /// <summary>Maps an application process id to its pactl sink-input index.</summary>
     private static string? ResolveSinkInputForPid(string pidText)
     {
-        // PipeWire/Flatpak streams may report pid 0 (or map directly by node id).
         if (!int.TryParse(pidText, out int pid) || pid < 0) return null;
-
         string? pactlOut = RunAudioTool("pactl", new[] { "list", "sink-inputs" }, 1000, out int exitCode);
         if (pactlOut == null || exitCode != 0) return null;
-
         foreach (var block in pactlOut.Split("Sink Input #", StringSplitOptions.RemoveEmptyEntries))
         {
             string id = block.Split('\n')[0].Trim();
@@ -895,13 +766,11 @@ public static class LinuxHardwareExecutor
         }
         return null;
     }
-
     private static string? ResolveAppSinkInput(string idOrPid, bool isPid)
     {
         if (!isPid) return SinkInputIndex.IsMatch(idOrPid) ? idOrPid : null;
         return ResolveSinkInputForPid(idOrPid);
     }
-
     public static bool SetAppVolume(string idOrPid, int volumePercent, ITetherLogger logger, bool isPid = false)
     {
         string? sinkInput = ResolveAppSinkInput(idOrPid, isPid);
@@ -910,13 +779,11 @@ public static class LinuxHardwareExecutor
             logger.Warning($"SetAppVolume: no sink-input for {(isPid ? "pid" : "id")} '{idOrPid}'.");
             return false;
         }
-
         int vol = Math.Clamp(volumePercent, 0, 150);
         string wpctlVol = (vol / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
         return TryRunAudioMutation("pactl", "set-sink-input-volume", sinkInput, $"{vol}%") ||
                TryRunAudioMutation("wpctl", "set-volume", sinkInput, wpctlVol);
     }
-
     public static bool SetAppMute(string idOrPid, bool mute, ITetherLogger logger, bool isPid = false)
     {
         string? sinkInput = ResolveAppSinkInput(idOrPid, isPid);
@@ -925,12 +792,10 @@ public static class LinuxHardwareExecutor
             logger.Warning($"SetAppMute: no sink-input for {(isPid ? "pid" : "id")} '{idOrPid}'.");
             return false;
         }
-
         return TryRunAudioMutation("pactl", "set-sink-input-mute", sinkInput, mute ? "1" : "0") ||
                TryRunAudioMutation("wpctl", "set-mute", sinkInput, mute ? "1" : "0");
     }
 }
-
 public sealed class LinuxAudioDeviceInfo
 {
     public string Id { get; set; } = string.Empty;
@@ -938,7 +803,6 @@ public sealed class LinuxAudioDeviceInfo
     public bool IsDefault { get; set; }
     public bool IsInput { get; set; }
 }
-
 public sealed class LinuxAppAudioSession
 {
     public string Id { get; set; } = string.Empty;

@@ -5,13 +5,10 @@ using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-
 namespace Tether.LinuxDaemon.Transport;
-
 public static class FrameCodec
 {
-    public const int MaxFrameBytes = 1024 * 1024; // 1 MB limit
-
+    public const int MaxFrameBytes = 1024 * 1024; 
     public static async Task<byte[]?> ReadFrameAsync(Stream stream, CancellationToken ct)
     {
         byte[] lenBuf = ArrayPool<byte>.Shared.Rent(4);
@@ -25,14 +22,11 @@ public static class FrameCodec
         {
             ArrayPool<byte>.Shared.Return(lenBuf);
         }
-
         if (len <= 0 || len > MaxFrameBytes) return null;
-
         var body = new byte[len];
         if (!await ReadExactAsync(stream, body, 0, len, ct)) return null;
         return body;
     }
-
     public static async Task<JsonDocument?> ReadJsonFrameAsync(Stream stream, CancellationToken ct)
     {
         var bytes = await ReadFrameAsync(stream, ct);
@@ -40,12 +34,10 @@ public static class FrameCodec
         try { return JsonDocument.Parse(bytes); }
         catch (JsonException) { return null; }
     }
-
     public static async Task WriteFrameAsync(Stream stream, byte[] body, CancellationToken ct)
     {
         if (body.Length <= 0 || body.Length > MaxFrameBytes)
             throw new InvalidOperationException($"Frame size {body.Length} out of range.");
-
         byte[] lenBuf = ArrayPool<byte>.Shared.Rent(4);
         try
         {
@@ -59,19 +51,16 @@ public static class FrameCodec
             ArrayPool<byte>.Shared.Return(lenBuf);
         }
     }
-
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true
     };
-
     public static Task WriteJsonFrameAsync<T>(Stream stream, T payload, CancellationToken ct)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
         return WriteFrameAsync(stream, bytes, ct);
     }
-
     private static async Task<bool> ReadExactAsync(Stream s, byte[] buf, int off, int len, CancellationToken ct)
     {
         int read = 0;

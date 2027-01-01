@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,7 +28,6 @@ import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun FileTransferScreen(
@@ -42,32 +40,24 @@ fun FileTransferScreen(
     var files by remember { mutableStateOf<List<FileNode>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-
     var pendingDownloadFile by remember { mutableStateOf<FileNode?>(null) }
     var selectedItemForAction by remember { mutableStateOf<FileNode?>(null) }
     var showActionMenu by remember { mutableStateOf(false) }
-
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameInput by remember { mutableStateOf("") }
-
     var showMoveDialog by remember { mutableStateOf(false) }
     var moveDestInput by remember { mutableStateOf("") }
-
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deletePermanent by remember { mutableStateOf(false) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
-
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
-
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-
     var token by remember { mutableStateOf<String?>(null) }
     val service = com.tether.phone.TetherLanService.instance
     val hostIp = service?.connectedHostAddress
     val transferState by FileTransferNotificationManager.transferState.collectAsState()
-
     DisposableEffect(Unit) {
         service?.isHeavyTaskActive = true
         service?.currentActiveScreen = "FileTransfer"
@@ -77,13 +67,11 @@ fun FileTransferScreen(
             service?.triggerFullSyncIfNeeded()
         }
     }
-
     suspend fun getFreshToken(): String {
         val fresh = service?.requestFileTransferToken() ?: throw IllegalStateException("Not connected to a host")
         token = fresh
         return fresh
     }
-
     fun refreshFileList() {
         if (hostIp != null) {
             coroutineScope.launch {
@@ -155,7 +143,6 @@ fun FileTransferScreen(
             }
         }
     }
-
     val downloadLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
@@ -177,7 +164,6 @@ fun FileTransferScreen(
             }
         }
     }
-
     val uploadLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -198,18 +184,15 @@ fun FileTransferScreen(
             }
         }
     }
-
     LaunchedEffect(currentPath, token) {
         refreshFileList()
     }
-
     LaunchedEffect(searchQuery, isSearchActive) {
         if (isSearchActive && searchQuery.isNotBlank()) {
             delay(300)
             refreshFileList()
         }
     }
-
     LaunchedEffect(Unit) {
         if (service != null && hostIp != null) {
             try {
@@ -224,10 +207,8 @@ fun FileTransferScreen(
             errorMessage = "Not connected to a host"
         }
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
-
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -405,7 +386,6 @@ fun FileTransferScreen(
                         }
                     }
                 }
-
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -528,8 +508,6 @@ fun FileTransferScreen(
         }
     }
 }
-
-    // Context Action Dialog
     if (showActionMenu && selectedItemForAction != null) {
         val target = selectedItemForAction!!
         AlertDialog(
@@ -557,7 +535,6 @@ fun FileTransferScreen(
                         }
                         Divider(color = GlassBorder)
                     }
-
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -576,7 +553,6 @@ fun FileTransferScreen(
                         }
                     }
                     Divider(color = GlassBorder)
-
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -595,7 +571,6 @@ fun FileTransferScreen(
                         }
                     }
                     Divider(color = GlassBorder)
-
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -622,8 +597,6 @@ fun FileTransferScreen(
             containerColor = SurfaceElevated
         )
     }
-
-    // Rename Dialog
     if (showRenameDialog && selectedItemForAction != null) {
         val target = selectedItemForAction!!
         AlertDialog(
@@ -667,8 +640,6 @@ fun FileTransferScreen(
             containerColor = SurfaceElevated
         )
     }
-
-    // Move Dialog
     if (showMoveDialog && selectedItemForAction != null) {
         val target = selectedItemForAction!!
         AlertDialog(
@@ -715,7 +686,6 @@ fun FileTransferScreen(
             containerColor = SurfaceElevated
         )
     }
-
     if (showEmptyTrashConfirm) {
         AlertDialog(
             onDismissRequest = { showEmptyTrashConfirm = false },
@@ -751,8 +721,6 @@ fun FileTransferScreen(
             }
         )
     }
-
-    // Delete Dialog
     if (showDeleteDialog && selectedItemForAction != null) {
         val target = selectedItemForAction!!
         AlertDialog(
@@ -803,8 +771,6 @@ fun FileTransferScreen(
             containerColor = SurfaceElevated
         )
     }
-
-    // New Folder Dialog
     if (showNewFolderDialog) {
         AlertDialog(
             onDismissRequest = { showNewFolderDialog = false },

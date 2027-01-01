@@ -1,9 +1,7 @@
 using System.Net;
 using Tether.LinuxDaemon.FileTransfer;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public sealed class LinuxFileTransferAuthorizationTests
 {
     [Theory]
@@ -15,7 +13,6 @@ public sealed class LinuxFileTransferAuthorizationTests
     {
         Assert.Equal(expected, LinuxFileTransferServer.IsLoopbackLocalUiRequest(IPAddress.Parse(address)));
     }
-
     [Fact]
     public void LocalUiBypass_RejectsMissingRemoteAddress()
     {

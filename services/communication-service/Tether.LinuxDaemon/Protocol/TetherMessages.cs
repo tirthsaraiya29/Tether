@@ -1,9 +1,7 @@
 using Tether.LinuxDaemon.Pairing;
 using Tether.Shared.Security;
 using System.Text.Json.Serialization;
-
 namespace Tether.LinuxDaemon.Protocol;
-
 public static class HandshakeStatus
 {
     public const string Paired = "PAIRED";
@@ -12,7 +10,6 @@ public static class HandshakeStatus
     public const string PairingDenied = "PAIRING_DENIED";
     public const string Unpaired = "UNPAIRED";
 }
-
 public sealed record HandshakeInit
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "HANDSHAKE_INIT";
@@ -29,7 +26,6 @@ public sealed record HandshakeInit
     [JsonPropertyName("hybridX25519Pub")] public string HybridX25519Pub { get; init; } = "";
     [JsonPropertyName("hybridMlKem1024Pub")] public string HybridMlKem1024Pub { get; init; } = "";
 }
-
 public sealed record HandshakeResponse
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "HANDSHAKE_RESPONSE";
@@ -54,7 +50,6 @@ public sealed record HandshakeResponse
     [JsonPropertyName("buildProfile")] public string BuildProfile { get; init; } = Config.BuildProfile.Name;
     [JsonPropertyName("pakeRound1")] public PakeRound1Wire? PakeRound1 { get; init; }
 }
-
 public sealed record CommandExecute
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "COMMAND_EXECUTE";
@@ -62,7 +57,6 @@ public sealed record CommandExecute
     [JsonPropertyName("command")] public string Command { get; init; } = "";
     [JsonPropertyName("timestamp")] public long Timestamp { get; init; }
 }
-
 public sealed record ConfirmCommand
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "CONFIRM_COMMAND";
@@ -76,7 +70,6 @@ public sealed record ConfirmCommand
     [JsonPropertyName("isMuted")] public bool IsMuted { get; init; }
     [JsonPropertyName("brightnessLevel")] public int BrightnessLevel { get; init; } = -1;
 }
-
 public sealed record LaptopStateFrame
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "LAPTOP_STATE";

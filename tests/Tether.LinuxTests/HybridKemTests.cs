@@ -10,9 +10,7 @@ using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Security;
 using Tether.Shared.Security;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public sealed class HybridKemTests
 {
     [Fact]
@@ -24,63 +22,51 @@ public sealed class HybridKemTests
         var clientXPair = xGen.GenerateKeyPair();
         var clientXPriv = (X25519PrivateKeyParameters)clientXPair.Private;
         var clientXPub = (X25519PublicKeyParameters)clientXPair.Public;
-
         var kGen = new MLKemKeyPairGenerator();
         kGen.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_1024));
         var clientKPair = kGen.GenerateKeyPair();
         var clientKPriv = (MLKemPrivateKeyParameters)clientKPair.Private;
         var clientKPub = (MLKemPublicKeyParameters)clientKPair.Public;
-
         byte[] hostSpki = RandomNumberGenerator.GetBytes(91);
         byte[] phoneSpki = RandomNumberGenerator.GetBytes(91);
-
         var (serverXPubB64, mlKemCtB64, serverCipher) = HybridKemExchange.ServerEncapsulate(
             Convert.ToBase64String(clientXPub.GetEncoded()),
             Convert.ToBase64String(clientKPub.GetEncoded()),
             hostSpki,
             phoneSpki);
-
         byte[] xShared = new byte[32];
         var agreement = new X25519Agreement();
         agreement.Init(clientXPriv);
         agreement.CalculateAgreement(new X25519PublicKeyParameters(Convert.FromBase64String(serverXPubB64), 0), xShared, 0);
-
         var decap = new MLKemDecapsulator(MLKemParameters.ml_kem_1024);
         decap.Init(clientKPriv);
         byte[] ct = Convert.FromBase64String(mlKemCtB64);
         byte[] kShared = new byte[32];
         decap.Decapsulate(ct, 0, ct.Length, kShared, 0, kShared.Length);
-
         byte[] ikm = new byte[64];
         Buffer.BlockCopy(xShared, 0, ikm, 0, 32);
         Buffer.BlockCopy(kShared, 0, ikm, 32, 32);
-
         using var saltHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA512);
         AppendLengthPrefixed(saltHash, "Tether-Hybrid-X25519-MLKEM1024-SHA512-v2"u8.ToArray());
         AppendLengthPrefixed(saltHash, hostSpki);
         AppendLengthPrefixed(saltHash, phoneSpki);
         byte[] salt = saltHash.GetHashAndReset();
         byte[] okm = HKDF.DeriveKey(HashAlgorithmName.SHA512, ikm, 64, salt, "Tether-Hybrid-Session-Keys-SHA512-v3"u8.ToArray());
-
         using var clientCipher = new HybridSessionCipher(sendKey: okm[..32], recvKey: okm[32..64]);
         using (serverCipher)
         {
             byte[] msg1 = Encoding.UTF8.GetBytes("{\"type\":\"PING\"}");
             byte[] enc1 = clientCipher.EncryptFrame(msg1);
             Assert.Equal(msg1, serverCipher.DecryptFrame(enc1));
-
             byte[] msg2 = Encoding.UTF8.GetBytes("{\"type\":\"PONG\"}");
             byte[] enc2 = serverCipher.EncryptFrame(msg2);
             Assert.Equal(msg2, clientCipher.DecryptFrame(enc2));
         }
-
         CryptographicOperations.ZeroMemory(xShared);
         CryptographicOperations.ZeroMemory(kShared);
         CryptographicOperations.ZeroMemory(ikm);
         CryptographicOperations.ZeroMemory(okm);
     }
-
-
     [Fact]
     public void HybridKem_RejectsLowOrderAllZeroX25519PublicKey()
     {
@@ -89,14 +75,12 @@ public sealed class HybridKemTests
         kGen.Init(new MLKemKeyGenerationParameters(rng, MLKemParameters.ml_kem_1024));
         var clientKPair = kGen.GenerateKeyPair();
         var clientKPub = (MLKemPublicKeyParameters)clientKPair.Public;
-
         Assert.Throws<CryptographicException>(() => HybridKemExchange.ServerEncapsulate(
             Convert.ToBase64String(new byte[32]),
             Convert.ToBase64String(clientKPub.GetEncoded()),
             RandomNumberGenerator.GetBytes(91),
             RandomNumberGenerator.GetBytes(91)));
     }
-
     private static void AppendLengthPrefixed(IncrementalHash hash, byte[] value)
     {
         Span<byte> length = stackalloc byte[4];
@@ -104,7 +88,6 @@ public sealed class HybridKemTests
         hash.AppendData(length);
         hash.AppendData(value);
     }
-
     [Fact]
     public void Tpm2LinuxSealer_RoundTrip_PreservesSecret()
     {
@@ -132,7 +115,6 @@ public sealed class HybridKemTests
             try { Directory.Delete(testDir, true); } catch { }
         }
     }
-
     [Fact]
     public void Tpm2LinuxSealer_RejectsSoftwareSealedSecretsWithoutExplicitTestOptIn()
     {
@@ -155,27 +137,21 @@ public sealed class HybridKemTests
             try { Directory.Delete(testDir, true); } catch { }
         }
     }
-
     [Fact]
     public void HybridSessionCipher_InvalidAuthenticationDoesNotConsumeSequence()
     {
         byte[] sendKey = RandomNumberGenerator.GetBytes(32);
         byte[] recvKey = RandomNumberGenerator.GetBytes(32);
         byte[] message = Encoding.UTF8.GetBytes("authenticated frame");
-
         using var sender = new HybridSessionCipher(sendKey, recvKey);
         using var receiver = new HybridSessionCipher(recvKey, sendKey);
-
         byte[] validFrame = sender.EncryptFrame(message);
         byte[] tamperedFrame = (byte[])validFrame.Clone();
         tamperedFrame[^1] ^= 0x01;
-
         Assert.ThrowsAny<CryptographicException>(() => receiver.DecryptFrame(tamperedFrame));
         Assert.Equal(message, receiver.DecryptFrame(validFrame));
-
         byte[] nextFrame = sender.EncryptFrame(Encoding.UTF8.GetBytes("next"));
         Assert.Equal(Encoding.UTF8.GetBytes("next"), receiver.DecryptFrame(nextFrame));
-
         CryptographicOperations.ZeroMemory(sendKey);
         CryptographicOperations.ZeroMemory(recvKey);
     }
@@ -203,7 +179,6 @@ public sealed class HybridKemTests
             try { Directory.Delete(testDir, true); } catch { }
         }
     }
-
     [Fact]
     public void HybridSessionCipher_RefusesSequenceCounterWraparound()
     {
@@ -218,7 +193,6 @@ public sealed class HybridKemTests
         CryptographicOperations.ZeroMemory(key);
         CryptographicOperations.ZeroMemory(frame);
     }
-
     [Fact]
     public void Tpm2LinuxSealer_RejectsHostAndNullKeyedCredentialHeaders()
     {
@@ -245,7 +219,6 @@ public sealed class HybridKemTests
             }
         }
     }
-
     [Fact]
     public void Tpm2LinuxSealer_DoesNotCreateReplacementKeyWhenUnsealing()
     {
@@ -269,5 +242,4 @@ public sealed class HybridKemTests
             try { Directory.Delete(testDir, true); } catch { }
         }
     }
-
 }

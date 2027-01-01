@@ -1,11 +1,9 @@
 package com.tether.phone
-
 enum class TrustVerificationStep {
     NOT_IN_PANIC,
     DEVICE_CREDENTIAL,
     BIOMETRIC_FINGERPRINT
 }
-
 enum class TrustState {
     UNPAIRED,
     PAIRING_REQUESTED,
@@ -14,7 +12,6 @@ enum class TrustState {
     PAIRING_DENIED,
     KEY_MISMATCH
 }
-
 enum class AppScreen {
     FILE_TRANSFER,
     TELEMETRY_DASHBOARD,
@@ -30,7 +27,6 @@ enum class AppScreen {
     WINDOWS_ADMIN,
     APP_MANAGEMENT
 }
-
 data class IntegrityReport(
     val isBootloaderLocked: Boolean,
     val isNotRooted: Boolean,
@@ -41,8 +37,6 @@ data class IntegrityReport(
 ) {
     val allChecksPassed: Boolean
         get() = failedChecks.isEmpty()
-
-    /** Human-readable, stable diagnostics for every mandatory gate. */
     val failedChecks: List<String>
         get() = buildList {
             if (!isBootloaderLocked) add("Bootloader lock status")
@@ -53,7 +47,6 @@ data class IntegrityReport(
             if (!isSecureLockscreenEnabled) add("Secure device lock screen")
         }
 }
-
 data class DesktopWindow(
     val hwnd: Long = 0L,
     val title: String = "",
@@ -65,7 +58,6 @@ data class DesktopWindow(
     val isMinimized: Boolean = false,
     val isMaximized: Boolean = false
 )
-
 data class AppAudioSessionItem(
     val pid: Int = 0,
     val processName: String = "",
@@ -73,14 +65,12 @@ data class AppAudioSessionItem(
     val isMuted: Boolean = false,
     val id: String = ""
 )
-
 data class AudioDeviceItem(
     val id: String = "",
     val name: String = "",
     val isDefault: Boolean = false,
     val isInput: Boolean = false
 )
-
 data class MediaPlaybackState(
     val title: String = "",
     val artist: String = "",
@@ -90,13 +80,11 @@ data class MediaPlaybackState(
     val duration: Long = 0L,
     val thumbnail: String = ""
 )
-
 data class TerminalTab(
     val id: String = "",
     val shellType: String = "",
     val workingDir: String = ""
 )
-
 data class SyncedNotification(
     val id: Long = 0L,
     val app: String = "",
@@ -105,7 +93,6 @@ data class SyncedNotification(
     val timestamp: Long = 0L,
     val source: String = "WINDOWS"
 )
-
 data class DiskUsageItem(
     val name: String = "",
     val volumeLabel: String = "",
@@ -113,7 +100,6 @@ data class DiskUsageItem(
     val freeGb: Double = 0.0,
     val format: String = ""
 )
-
 data class NetworkAdapterItem(
     val name: String = "",
     val description: String = "",
@@ -122,7 +108,6 @@ data class NetworkAdapterItem(
     val bytesSent: Long = 0L,
     val speedMbps: Long = 0L
 )
-
 data class AdminTelemetry(
     val cpuUsage: Int = 0,
     val totalRamMb: Long = 0L,
@@ -135,7 +120,6 @@ data class AdminTelemetry(
     val cpuCores: Int = 0,
     val uptimeSeconds: Long = 0L
 )
-
 data class BatteryReportDetails(
     val success: Boolean = false,
     val batteryName: String = "",
@@ -149,7 +133,6 @@ data class BatteryReportDetails(
     val reportTimestamp: String = "",
     val errorMessage: String = ""
 )
-
 data class HardwareSpecs(
     val processorName: String = "",
     val coreCount: Int = 0,
@@ -162,52 +145,44 @@ data class HardwareSpecs(
     val osDescription: String = "",
     val uptimeSeconds: Long = 0L
 )
-
 data class BatteryHealthState(
     val designCapacityMwh: Double = 0.0,
     val fullChargeCapacityMwh: Double = 0.0,
     val wearLevelPct: Int = 0,
     val cycleCount: Int = 0
 )
-
 data class PowerPlanItem(
     val guid: String = "",
     val name: String = "",
     val isActive: Boolean = false
 )
-
 data class PrinterItem(
     val name: String = "",
     val port: String = "",
     val status: String = "",
     val jobsCount: Int = 0
 )
-
 data class UsbItem(
     val id: String = "",
     val name: String = "",
     val status: String = "OK"
 )
-
 data class WindowsServiceItem(
     val name: String = "",
     val displayName: String = "",
     val status: String = "",
     val canStop: Boolean = false
 )
-
 data class WindowsUpdateState(
     val pendingCount: Int = 0,
     val isAvailable: Boolean = false,
     val titles: List<String> = emptyList()
 )
-
 data class InstalledAppItem(
     val name: String = "",
     val path: String = "",
     val iconB64: String? = null
 )
-
 data class RunningWindowItem(
     val hwnd: Long = 0L,
     val title: String = "",

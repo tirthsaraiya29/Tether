@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
@@ -37,7 +36,6 @@ import javax.net.ssl.SSLEngine
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509ExtendedTrustManager
-
 data class FileNode(
     val name: String,
     val isDirectory: Boolean,
@@ -45,16 +43,13 @@ data class FileNode(
     val modifiedMs: Long,
     val path: String
 )
-
 @SuppressLint("CustomX509TrustManager")
 class TetherPinnedTrustManager(
     private val context: Context?,
     private val overridePinnedKey: ByteArray? = null
 ) : X509ExtendedTrustManager() {
-
     @Volatile
     private var lastVerifiedCert: X509Certificate? = null
-
     init {
         try {
             val service = TetherLanService.instance
@@ -64,45 +59,32 @@ class TetherPinnedTrustManager(
             }
         } catch (_: Exception) { }
     }
-
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
         throw CertificateException("Client certificates are not supported by this trust manager")
     }
-
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
         verifyPinning(chain)
     }
-
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {
         throw CertificateException("Client certificates are not supported by this trust manager")
     }
-
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {
         verifyPinning(chain)
     }
-
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {
         throw CertificateException("Client certificates are not supported by this trust manager")
     }
-
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {
         verifyPinning(chain)
     }
-
     override fun getAcceptedIssuers(): Array<X509Certificate> {
         val cert = lastVerifiedCert
         return if (cert != null) arrayOf(cert) else arrayOf()
     }
-
-    /**
-     * Platform-extension method invoked via reflection by Android's [android.net.http.X509TrustManagerExtensions]
-     * during OkHttp CertificateChainCleaner execution.
-     */
     fun checkServerTrusted(chain: Array<X509Certificate>, authType: String?, host: String?): List<X509Certificate> {
         verifyPinning(chain)
         return chain.toList()
     }
-
     fun verifyPinning(chain: Array<out X509Certificate>?) {
         if (chain.isNullOrEmpty()) {
             throw CertificateException("Server certificate chain is null or empty")
@@ -114,7 +96,6 @@ class TetherPinnedTrustManager(
                 throw CertificateException("Certificate in chain is invalid or expired: ${e.message}", e)
             }
         }
-
         val leaf = chain[0]
         val basicConstraints = leaf.basicConstraints
         val keyUsage = leaf.keyUsage
@@ -122,7 +103,6 @@ class TetherPinnedTrustManager(
         if (isCa) {
             throw CertificateException("Leaf certificate cannot be a CA certificate; end-entity identity certificate expected")
         }
-
         val pubKey = leaf.publicKey
             ?: throw CertificateException("Leaf certificate public key is null")
         val algorithm = pubKey.algorithm
@@ -133,25 +113,18 @@ class TetherPinnedTrustManager(
         if (presentedKeyBytes == null || presentedKeyBytes.isEmpty()) {
             throw CertificateException("Leaf certificate public key encoded bytes are null or empty")
         }
-
         val pinnedBytes = FileTransferClient.resolvePinnedKey(context, overridePinnedKey)
-
         if (pinnedBytes == null || pinnedBytes.isEmpty()) {
             throw CertificateException("No pinned host public key found. Refusing untrusted peer connection.")
         }
-
         if (!MessageDigest.isEqual(pinnedBytes, presentedKeyBytes)) {
             throw CertificateException("Certificate pinning failed: presented server public key does not match pinned identity.")
         }
-
         lastVerifiedCert = leaf
     }
 }
-
 object FileTransferClient {
-
     private val clientCache = ConcurrentHashMap<String, OkHttpClient>()
-
     fun clearCache() {
         val clients = clientCache.values.toList()
         clientCache.clear()
@@ -160,18 +133,15 @@ object FileTransferClient {
             try { client.dispatcher.executorService.shutdown() } catch (_: Exception) {}
         }
     }
-
     fun resolveContext(providedContext: Context?): Context? {
         return providedContext
             ?: TetherLanService.instance
             ?: try { TetherApplication.instance } catch (_: Exception) { null }
     }
-
     fun resolvePinnedKey(providedContext: Context?, customPinnedKey: ByteArray?): ByteArray? {
         if (customPinnedKey != null && customPinnedKey.isNotEmpty()) {
             return customPinnedKey
         }
-
         val targetContext = resolveContext(providedContext)
         if (targetContext != null) {
             val engine = ProductionSecurityEngine()
@@ -180,10 +150,9 @@ object FileTransferClient {
                 is PinnedKeyResult.Corrupted -> {
                     throw IllegalStateException("Cannot resolve pinned key: stored pin is corrupted or inaccessible")
                 }
-                is PinnedKeyResult.Unprovisioned -> { /* Fall through to active peer key if connected */ }
+                is PinnedKeyResult.Unprovisioned -> {  }
             }
         }
-
         val service = TetherLanService.instance
         if (service != null &&
             (service.currentState == TransportState.READY || service.currentState == TransportState.AUTHENTICATED)) {
@@ -193,10 +162,8 @@ object FileTransferClient {
                 null
             }
         }
-
         return null
     }
-
     private fun addAuthAndProofHeaders(
         builder: Request.Builder,
         token: String,
@@ -208,7 +175,6 @@ object FileTransferClient {
             ?: throw IllegalStateException("Android context is required for the PQ identity key.")
         val pinnedKey = resolvePinnedKey(resolvedContext, customPinnedKey)
             ?: throw IllegalStateException("Cannot execute file transfer request: Host public key is not pinned or resolved.")
-
         val unsignedRequest = builder.build()
         val requestTarget = unsignedRequest.url.encodedPath +
             (unsignedRequest.url.encodedQuery?.let { "?$it" } ?: "")
@@ -236,7 +202,6 @@ object FileTransferClient {
         if (contentSha512.length != 128 || contentSha512.any { it !in '0'..'9' && it !in 'a'..'f' }) {
             throw IllegalStateException("Cannot sign request with an invalid SHA-512 content digest.")
         }
-
         val winSpkiBase64 = android.util.Base64.encodeToString(pinnedKey, android.util.Base64.NO_WRAP)
         val proofData = buildRequestProofTranscript(
             token, timestampMs, winSpkiBase64, unsignedRequest.method, requestTarget, contentSha512
@@ -249,7 +214,6 @@ object FileTransferClient {
             proofData.fill(0)
         }
         val proofBase64 = android.util.Base64.encodeToString(signatureBytes, android.util.Base64.NO_WRAP)
-
         builder
             .header("Authorization", "Bearer $token")
             .header("X-Tether-Client-Proof", proofBase64)
@@ -257,12 +221,9 @@ object FileTransferClient {
             .header("X-Tether-Client-WinSpki", winSpkiBase64)
             .header("X-Tether-Content-SHA512", contentSha512)
     }
-
-
     private fun sha512Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-512").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-
     private fun buildRequestProofTranscript(
         token: String,
         timestampMs: String,
@@ -288,18 +249,14 @@ object FileTransferClient {
         }
         return output.toByteArray()
     }
-
     private fun matchesKeyType(keyType: String?): Boolean {
         if (keyType.isNullOrBlank()) return true
         val typeUpper = keyType.uppercase(Locale.US)
         return typeUpper.contains("EC") || typeUpper.contains("ECDSA")
     }
-
     fun getPinnedClient(context: Context?, customPinnedKey: ByteArray? = null, host: String? = null): OkHttpClient {
         val pinnedKey = resolvePinnedKey(context, customPinnedKey)
         val hostPart = host?.trim() ?: ""
-        // A 32-bit hash is not an identity: distinct host pins can collide and reuse a
-        // client configured with another host's trust manager. Use the complete pin encoding.
         val pinCacheKey = pinnedKey?.let {
             android.util.Base64.encodeToString(
                 it,
@@ -307,29 +264,23 @@ object FileTransferClient {
             )
         } ?: "UNPINNED"
         val cacheKey = "$pinCacheKey@$hostPart"
-
         return clientCache.getOrPut(cacheKey) {
             val trustManager = TetherPinnedTrustManager(context, customPinnedKey)
-
             val customKeyManager = object : X509ExtendedKeyManager() {
                 override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> {
                     return if (matchesKeyType(keyType)) arrayOf("TetherIdentity") else emptyArray()
                 }
-
                 override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String? {
                     val supportsEc = keyType == null || keyType.isEmpty() || keyType.any { matchesKeyType(it) }
                     return if (supportsEc) "TetherIdentity" else null
                 }
-
                 override fun chooseEngineClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, engine: SSLEngine?): String? {
                     val supportsEc = keyType == null || keyType.isEmpty() || keyType.any { matchesKeyType(it) }
                     return if (supportsEc) "TetherIdentity" else null
                 }
-
                 override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> = emptyArray()
                 override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? = null
                 override fun chooseEngineServerAlias(keyType: String?, issuers: Array<out Principal>?, engine: SSLEngine?): String? = null
-
                 override fun getCertificateChain(alias: String?): Array<X509Certificate>? {
                     return try {
                         val engine = ProductionSecurityEngine()
@@ -338,7 +289,6 @@ object FileTransferClient {
                         null
                     }
                 }
-
                 override fun getPrivateKey(alias: String?): PrivateKey? {
                     return try {
                         ProductionSecurityEngine().getIdentityPrivateKey()
@@ -347,11 +297,9 @@ object FileTransferClient {
                     }
                 }
             }
-
             val sslContext = SSLContext.getInstance("TLSv1.3").apply {
                 init(arrayOf<KeyManager>(customKeyManager), arrayOf<TrustManager>(trustManager), SecureRandom())
             }
-
             val hostnameVerifier = HostnameVerifier { _, session ->
                 try {
                     val certs = session.peerCertificates
@@ -364,7 +312,6 @@ object FileTransferClient {
                     false
                 }
             }
-
             val pinnerBuilder = CertificatePinner.Builder()
             if (pinnedKey != null && pinnedKey.isNotEmpty()) {
                 val sha256 = MessageDigest.getInstance("SHA-256").digest(pinnedKey)
@@ -377,7 +324,6 @@ object FileTransferClient {
                 pinnerBuilder.add("127.0.0.1", pin)
                 pinnerBuilder.add("*.local", pin)
             }
-
             OkHttpClient.Builder()
                 .sslSocketFactory(sslContext.socketFactory, trustManager)
                 .connectionSpecs(listOf(
@@ -393,7 +339,6 @@ object FileTransferClient {
                 .build()
         }
     }
-
     fun getStreamingClient(
         context: Context?,
         customPinnedKey: ByteArray? = null,
@@ -406,7 +351,6 @@ object FileTransferClient {
         val pinBase64 = android.util.Base64.encodeToString(sha256, android.util.Base64.NO_WRAP)
         val pin = "sha256/$pinBase64"
         val hostPart = host?.trim() ?: ""
-
         val pinnerBuilder = CertificatePinner.Builder()
         if (hostPart.isNotEmpty()) {
             pinnerBuilder.add(hostPart, pin)
@@ -414,13 +358,11 @@ object FileTransferClient {
         pinnerBuilder.add("localhost", pin)
         pinnerBuilder.add("127.0.0.1", pin)
         pinnerBuilder.add("*.local", pin)
-
         return base.newBuilder()
             .certificatePinner(pinnerBuilder.build())
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .build()
     }
-
     fun openDesktopStream(
         hostIp: String,
         token: String,
@@ -441,20 +383,15 @@ object FileTransferClient {
             .addPathSegment("stream")
             .addQueryParameter("fps", targetFps.toString())
             .addQueryParameter("quality", targetQuality.toString())
-
         if (windowId != null && windowId != 0L) {
             urlBuilder.addQueryParameter("windowId", windowId.toString())
         }
-
         val requestBuilder = Request.Builder().url(urlBuilder.build())
         addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
         val call = client.newCall(requestBuilder.build())
-        // Expose the call before execute() blocks so the screen can cancel the
-        // underlying socket when the viewer pauses or leaves composition.
         onCallCreated?.invoke(call)
         return call.execute()
     }
-
     fun openDesktopVideo(
         hostIp: String,
         token: String,
@@ -486,9 +423,7 @@ object FileTransferClient {
         onCallCreated?.invoke(call)
         return call.execute()
     }
-
     private class AuthTokenExpiredException : RuntimeException()
-
     private suspend fun <T> executeWithAuthRetry(
         client: OkHttpClient,
         token: String,
@@ -516,7 +451,6 @@ object FileTransferClient {
             }
         }
     }
-
     private inline fun <T> Call.executeWithDiagnostics(block: (Response) -> T): T {
         try {
             return execute().use(block)
@@ -532,7 +466,6 @@ object FileTransferClient {
             throw Exception("File transfer network I/O error: ${e.message}", e)
         }
     }
-
     suspend fun listDirectory(
         hostIp: String,
         path: String?,
@@ -542,7 +475,6 @@ object FileTransferClient {
         refreshToken: (suspend () -> String)? = null
     ): List<FileNode> = withContext(Dispatchers.IO) {
         val client = getPinnedClient(context, customPinnedKey, hostIp)
-
         fun buildUrl(): HttpUrl {
             val urlBuilder = HttpUrl.Builder()
                 .scheme("https")
@@ -551,13 +483,11 @@ object FileTransferClient {
                 .addPathSegment("api")
                 .addPathSegment("fs")
                 .addPathSegment("list")
-
             if (!path.isNullOrEmpty()) {
                 urlBuilder.addQueryParameter("path", path)
             }
             return urlBuilder.build()
         }
-
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(buildUrl()) }
@@ -583,7 +513,6 @@ object FileTransferClient {
             result.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
         }
     }
-
     private fun parseLastModified(obj: JSONObject): Long {
         if (obj.isNull("lastModified")) return 0L
         val raw = obj.opt("lastModified") ?: return 0L
@@ -599,7 +528,6 @@ object FileTransferClient {
             } catch (_: Exception) { 0L }
         }
     }
-
     fun queryDisplayName(context: Context, uri: Uri): String {
         if (uri.scheme == "content") {
             try {
@@ -616,7 +544,6 @@ object FileTransferClient {
         }
         return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "file_${System.currentTimeMillis()}"
     }
-
     suspend fun downloadFile(
         hostIp: String,
         path: String,
@@ -631,7 +558,6 @@ object FileTransferClient {
         val resolvedFileName = path.substringAfterLast('\\').substringAfterLast('/').ifBlank { "downloaded_file" }
         val transferId = UUID.randomUUID().hashCode() and Int.MAX_VALUE
         var stagingFile: java.io.File? = null
-
         val url = HttpUrl.Builder()
             .scheme("https")
             .host(hostIp)
@@ -641,7 +567,6 @@ object FileTransferClient {
             .addPathSegment("download")
             .addQueryParameter("path", path)
             .build()
-
         try {
             executeWithAuthRetry(
                 client, token, refreshToken, context, customPinnedKey,
@@ -653,7 +578,6 @@ object FileTransferClient {
                 }
                 val body = response.body ?: throw IOException("Empty response body")
                 val totalBytes = body.contentLength()
-
                 val expectedHashHex = response.header("X-Tether-File-SHA512")
                     ?.trim()
                     ?.lowercase(Locale.US)
@@ -661,7 +585,6 @@ object FileTransferClient {
                 if (expectedHashHex.length != 128 || expectedHashHex.any { it !in '0'..'9' && it !in 'a'..'f' }) {
                     throw IOException("Host supplied a malformed SHA-512 integrity header")
                 }
-
                 val digest = MessageDigest.getInstance("SHA-512")
                 val startTime = System.currentTimeMillis()
                 var lastProgressTime = 0L
@@ -671,9 +594,6 @@ object FileTransferClient {
                     throw IOException("Insufficient free storage to stage the download safely")
                 }
                 stagingFile = java.io.File.createTempFile("tether-download-", ".part", context.cacheDir)
-
-                // Never expose unverified network bytes at the user-selected destination.
-                // Stage privately, validate the exact length and digest, then commit.
                 FileOutputStream(stagingFile!!).use { outputStream ->
                     body.byteStream().use { inputStream ->
                         val buffer = ByteArray(128 * 1024)
@@ -685,7 +605,6 @@ object FileTransferClient {
                             }
                             outputStream.write(buffer, 0, bytesRead)
                             digest.update(buffer, 0, bytesRead)
-
                             val now = System.currentTimeMillis()
                             if (now - lastProgressTime >= 250 || (totalBytes > 0L && totalBytesRead >= totalBytes)) {
                                 lastProgressTime = now
@@ -702,11 +621,9 @@ object FileTransferClient {
                     }
                     outputStream.fd.sync()
                 }
-
                 if (totalBytes >= 0L && totalBytesRead != totalBytes) {
                     throw IOException("Downloaded file length mismatch: expected $totalBytes bytes, received $totalBytesRead")
                 }
-
                 val actualHashHex = digest.digest().joinToString("") { "%02x".format(it) }
                 if (!MessageDigest.isEqual(
                         expectedHashHex.toByteArray(Charsets.US_ASCII),
@@ -714,8 +631,6 @@ object FileTransferClient {
                     )) {
                     throw IOException("SHA-512 integrity verification failed; destination was not modified")
                 }
-
-                // Only touch the selected destination after the staged file passes all checks.
                 context.contentResolver.openOutputStream(destUri, "wt")?.use { outputStream ->
                     FileInputStream(stagingFile!!).use { inputStream ->
                         val buffer = ByteArray(128 * 1024)
@@ -726,7 +641,6 @@ object FileTransferClient {
                     }
                     outputStream.flush()
                 } ?: throw IOException("Could not open destination URI for writing")
-
                 val savedDisplayPath = destUri.path?.substringAfterLast(':') ?: destUri.lastPathSegment ?: resolvedFileName
                 FileTransferNotificationManager.showComplete(
                     context, transferId, resolvedFileName, false, destUri, savedDisplayPath
@@ -741,7 +655,6 @@ object FileTransferClient {
             try { stagingFile?.delete() } catch (_: Exception) { }
         }
     }
-
     suspend fun uploadFile(
         hostIp: String,
         sourceUri: Uri,
@@ -752,9 +665,6 @@ object FileTransferClient {
         onProgress: ((bytesTransferred: Long, totalBytes: Long, speedBps: Long, etaSec: Long) -> Unit)? = null,
         refreshToken: (suspend () -> String)? = null
     ) = withContext(Dispatchers.IO) {
-        // Snapshot the provider URI exactly once. Some document/cloud providers do not
-        // guarantee that two independently opened streams return identical bytes.
-        // Hashing one stream and uploading a second can otherwise produce HTTP 400.
         val client = getPinnedClient(context, customPinnedKey, hostIp)
             .newBuilder()
             .retryOnConnectionFailure(false)
@@ -763,8 +673,6 @@ object FileTransferClient {
             .build()
         val resolvedFileName = queryDisplayName(context, sourceUri)
         val transferId = UUID.randomUUID().hashCode() and Int.MAX_VALUE
-        // An empty destination means "use the host's default Downloads folder".
-        // Preserve the host path separator: POSIX hosts use '/', Windows hosts use '\'.
         val separator = if (destPath.endsWith("/")) "/" else "\\"
         val effectiveDestPath = when {
             destPath.isBlank() -> ""
@@ -772,7 +680,6 @@ object FileTransferClient {
                 destPath.trimEnd('\\', '/') + separator + resolvedFileName
             else -> destPath
         }
-
         val url = HttpUrl.Builder()
             .scheme("https")
             .host(hostIp)
@@ -782,13 +689,11 @@ object FileTransferClient {
             .addPathSegment("upload")
             .addQueryParameter("path", effectiveDestPath)
             .build()
-
         val contentResolver = context.contentResolver
         val mimeType = contentResolver.getType(sourceUri) ?: "application/octet-stream"
         val expectedSourceSize = try {
             contentResolver.openFileDescriptor(sourceUri, "r")?.use { it.statSize } ?: -1L
         } catch (_: Exception) { -1L }
-
         val stagedFile = java.io.File.createTempFile("tether-upload-", ".part", context.cacheDir)
         try {
             if (expectedSourceSize > 0 && context.cacheDir.usableSpace < expectedSourceSize + 16L * 1024L * 1024L) {
@@ -811,7 +716,6 @@ object FileTransferClient {
                     output.fd.sync()
                 }
             } ?: throw IOException("Could not open shared file URI for reading")
-
             if (expectedSourceSize >= 0L && stagedBytes != expectedSourceSize) {
                 throw IOException("Shared file changed or could not be read completely (expected $expectedSourceSize bytes, read $stagedBytes)")
             }
@@ -819,11 +723,9 @@ object FileTransferClient {
             val startTime = System.currentTimeMillis()
             var lastProgressTime = 0L
             var totalBytesSent = 0L
-
             val requestBody = object : RequestBody() {
                 override fun contentType(): MediaType? = mimeType.toMediaTypeOrNull()
                 override fun contentLength(): Long = stagedFile.length()
-
                 override fun writeTo(sink: BufferedSink) {
                     FileInputStream(stagedFile).use { input ->
                         val buffer = ByteArray(128 * 1024)
@@ -831,7 +733,6 @@ object FileTransferClient {
                         while (input.read(buffer).also { read = it } != -1) {
                             sink.write(buffer, 0, read)
                             totalBytesSent += read
-
                             val now = System.currentTimeMillis()
                             if (now - lastProgressTime >= 250 || totalBytesSent >= stagedBytes) {
                                 lastProgressTime = now
@@ -847,7 +748,6 @@ object FileTransferClient {
                     }
                 }
             }
-
             val headerFileName = resolvedFileName
                 .map { c -> if (c.code in 0x20..0x7E && c != '/' && c != '\\' && c != '"' && c != ';') c else '_' }
                 .joinToString("")
@@ -860,7 +760,6 @@ object FileTransferClient {
             } catch (_: Exception) {
                 headerFileName
             }
-
             try {
                 executeWithAuthRetry(
                     client, token, refreshToken, context, customPinnedKey,
@@ -891,7 +790,6 @@ object FileTransferClient {
             try { stagedFile.delete() } catch (_: Exception) { }
         }
     }
-
     suspend fun searchFiles(
         hostIp: String,
         path: String?,
@@ -913,13 +811,11 @@ object FileTransferClient {
                 .addPathSegment("search")
                 .addQueryParameter("query", query)
                 .addQueryParameter("recursive", recursive.toString())
-
             if (!path.isNullOrEmpty()) {
                 urlBuilder.addQueryParameter("path", path)
             }
             return urlBuilder.build()
         }
-
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(buildUrl()) }
@@ -945,7 +841,6 @@ object FileTransferClient {
             result
         }
     }
-
     suspend fun renameFile(
         hostIp: String,
         path: String,
@@ -964,19 +859,16 @@ object FileTransferClient {
             .addPathSegment("fs")
             .addPathSegment("rename")
             .build()
-
         val json = JSONObject().apply {
             put("path", path)
             put("newName", newName)
         }.toString()
-
         val body = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(url).post(body) }
         ) { response -> response.isSuccessful }
     }
-
     suspend fun moveFile(
         hostIp: String,
         sourcePath: String,
@@ -995,19 +887,16 @@ object FileTransferClient {
             .addPathSegment("fs")
             .addPathSegment("move")
             .build()
-
         val json = JSONObject().apply {
             put("sourcePath", sourcePath)
             put("destinationPath", destinationPath)
         }.toString()
-
         val body = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(url).post(body) }
         ) { response -> response.isSuccessful }
     }
-
     suspend fun deleteFile(
         hostIp: String,
         path: String,
@@ -1026,19 +915,16 @@ object FileTransferClient {
             .addPathSegment("fs")
             .addPathSegment("delete")
             .build()
-
         val json = JSONObject().apply {
             put("path", path)
             put("permanent", permanent)
         }.toString()
-
         val body = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(url).post(body) }
         ) { response -> response.isSuccessful }
     }
-
     suspend fun createDirectory(
         hostIp: String,
         path: String,
@@ -1057,19 +943,16 @@ object FileTransferClient {
             .addPathSegment("fs")
             .addPathSegment("mkdir")
             .build()
-
         val json = JSONObject().apply {
             put("path", path)
             put("name", name)
         }.toString()
-
         val body = json.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(url).post(body) }
         ) { response -> response.isSuccessful }
     }
-
     suspend fun emptyRecycleBin(
         hostIp: String,
         token: String,
@@ -1087,14 +970,12 @@ object FileTransferClient {
             .addPathSegment("recycle-bin")
             .addPathSegment("empty")
             .build()
-
         val body = ByteArray(0).toRequestBody(null)
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(url).post(body) }
         ) { response -> response.isSuccessful }
     }
-
     suspend fun fetchDesktopWindows(
         hostIp: String,
         token: String,
@@ -1111,7 +992,6 @@ object FileTransferClient {
             .addPathSegment("desktop")
             .addPathSegment("windows")
             .build()
-
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(url) }
@@ -1152,7 +1032,6 @@ object FileTransferClient {
             result
         }
     }
-
     suspend fun fetchInstalledApps(
         hostIp: String,
         token: String,
@@ -1169,7 +1048,6 @@ object FileTransferClient {
             .addPathSegment("apps")
             .addPathSegment("catalog")
             .build()
-
         executeWithAuthRetry(
             client, token, refreshToken, context, customPinnedKey,
             buildRequest = { Request.Builder().url(url) }
@@ -1198,7 +1076,6 @@ object FileTransferClient {
             result
         }
     }
-
     suspend fun fetchScreenshotBytes(
         hostIp: String,
         windowId: Long = 0L,
@@ -1218,10 +1095,8 @@ object FileTransferClient {
             .addQueryParameter("windowId", windowId.toString())
             .addQueryParameter("quality", quality.toString())
             .build()
-
         val requestBuilder = Request.Builder().url(url)
         addAuthAndProofHeaders(requestBuilder, token, context, customPinnedKey)
-
         client.newCall(requestBuilder.build()).executeWithDiagnostics { response ->
             if (!response.isSuccessful) null else response.body?.bytes()
         }

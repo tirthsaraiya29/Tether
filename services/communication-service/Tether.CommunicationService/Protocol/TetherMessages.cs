@@ -1,7 +1,5 @@
 ﻿using System.Text.Json.Serialization;
-
 namespace Tether.CommunicationService.Protocol;
-
 public static class HandshakeStatus
 {
     public const string Paired = "PAIRED";
@@ -10,7 +8,6 @@ public static class HandshakeStatus
     public const string PairingDenied = "PAIRING_DENIED";
     public const string Unpaired = "UNPAIRED";
 }
-
 public sealed record HandshakeInit
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "HANDSHAKE_INIT";
@@ -22,12 +19,10 @@ public sealed record HandshakeInit
     [JsonPropertyName("nonce")] public string Nonce { get; init; } = "";
     [JsonPropertyName("isPairingRequested")] public bool IsPairingRequested { get; init; }
     [JsonPropertyName("capabilities")] public string Capabilities { get; init; } = "";
-    /// <summary>PAKE version supported by the phone; empty means a legacy client.</summary>
     [JsonPropertyName("pake")] public string Pake { get; init; } = "";
     [JsonPropertyName("hybridX25519Pub")] public string HybridX25519Pub { get; init; } = "";
     [JsonPropertyName("hybridMlKem1024Pub")] public string HybridMlKem1024Pub { get; init; } = "";
 }
-
 public sealed record HandshakeResponse
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "HANDSHAKE_RESPONSE";
@@ -49,7 +44,6 @@ public sealed record HandshakeResponse
     [JsonPropertyName("reason")] public string Reason { get; init; } = "";
     [JsonPropertyName("pakeRound1")] public Pairing.PakeRound1Wire? PakeRound1 { get; init; }
 }
-
 public sealed record CommandExecute
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "COMMAND_EXECUTE";
@@ -60,13 +54,11 @@ public sealed record CommandExecute
     [JsonPropertyName("unlockProof")] public string UnlockProof { get; init; } = "";
     [JsonPropertyName("pqcUnlockProof")] public string PqcUnlockProof { get; init; } = "";
 }
-
 public sealed record ConfirmCommand
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "CONFIRM_COMMAND";
     [JsonPropertyName("confirmedCommand")] public string ConfirmedCommand { get; init; } = "";
 }
-
 public sealed record LaptopStateFrame
 {
     [JsonPropertyName("type")] public string Type { get; init; } = "LAPTOP_STATE";
@@ -81,4 +73,3 @@ public sealed record LaptopStateFrame
     [JsonPropertyName("brightnessLevel")] public int BrightnessLevel { get; init; } = -1;
     [JsonPropertyName("timestamp")] public long Timestamp { get; init; }
 }
-

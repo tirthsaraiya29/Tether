@@ -29,7 +29,6 @@ using Tether.Shared.IPC;
 using Tether.Shared.Network;
 using Tether.Shared.Security;
 using ValidationResult = Tether.Shared.Security.ValidationResult;
-
 namespace Tether.DesktopUI
 {
     [SupportedOSPlatform("windows")]
@@ -43,7 +42,6 @@ namespace Tether.DesktopUI
             : (Fingerprint ?? "");
         public DateTime? LastSeen { get; set; }
     }
-
     public partial class MainWindow : Window
     {
         private readonly UpdateWatcherService _updateWatcher = new UpdateWatcherService();
@@ -51,7 +49,6 @@ namespace Tether.DesktopUI
         private const int MaxTerminalEntries = 250;
         public ObservableCollection<PairedDeviceViewModel> PairedDevices { get; } = new();
         private static readonly object _persistentLogLock = new();
-
         private static void WritePersistentLog(string line)
         {
             try
@@ -60,7 +57,6 @@ namespace Tether.DesktopUI
                 string logDir = Path.Combine(localAppData, "Tether", "logs");
                 Directory.CreateDirectory(logDir);
                 string logPath = Path.Combine(logDir, "desktop-ui.log");
-
                 lock (_persistentLogLock)
                 {
                     var fi = new FileInfo(logPath);
@@ -74,13 +70,11 @@ namespace Tether.DesktopUI
             }
             catch { }
         }
-
         private static string GetPairedDevicesCacheFilePath()
         {
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             return Path.Combine(localAppData, "Tether", "paired_devices.json");
         }
-
         private static void SavePairedDevicesCache(IEnumerable<PairedDeviceViewModel> devices)
         {
             try
@@ -88,19 +82,16 @@ namespace Tether.DesktopUI
                 string path = GetPairedDevicesCacheFilePath();
                 string? dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
                 var list = devices.ToList();
                 string json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(path, json);
             }
             catch { }
         }
-
         private void LoadPairedDevicesFromCache()
         {
             try
             {
-                // 1. Check local user profile cache in %LocalAppData%\Tether\paired_devices.json
                 string localPath = GetPairedDevicesCacheFilePath();
                 if (File.Exists(localPath))
                 {
@@ -117,8 +108,6 @@ namespace Tether.DesktopUI
                         return;
                     }
                 }
-
-                // 2. Check service public paired device cache in %ProgramData%\Tether\paired_devices_cache.json
                 string commonAppData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
                 string serviceSummary = Path.Combine(commonAppData, "Tether", "paired_devices_cache.json");
                 if (File.Exists(serviceSummary))
@@ -137,8 +126,6 @@ namespace Tether.DesktopUI
                         return;
                     }
                 }
-
-                // 3. Fallback: scan %LocalAppData%\Tether\logs\desktop-ui.log for enrolled phone traces
                 string logPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tether", "logs", "desktop-ui.log");
                 if (File.Exists(logPath))
                 {
@@ -171,7 +158,6 @@ namespace Tether.DesktopUI
             }
             catch { }
         }
-
         private void UpdatePairedUi()
         {
             if (TxtPairedCount != null)
@@ -183,25 +169,21 @@ namespace Tether.DesktopUI
                 TxtNoPairedDevices.Visibility = PairedDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             }
         }
-
         private void BtnDismissPairing_Click(object sender, RoutedEventArgs e)
         {
             if (CardPairing != null) CardPairing.Visibility = Visibility.Collapsed;
         }
-
         private void BtnUnpairDevice_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.Tag is string fingerprint && !string.IsNullOrEmpty(fingerprint))
             {
                 var dev = PairedDevices.FirstOrDefault(d => string.Equals(d.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase));
                 string name = dev?.DisplayName ?? "device";
-
                 var result = MessageBox.Show(
                     $"Are you sure you want to unpair and revoke '{name}'?\n\nThis phone will no longer be able to unlock this PC or connect.",
                     "Tether — Revoke Paired Device",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);
-
                 if (result == MessageBoxResult.Yes)
                 {
                     var evt = new TetherEvent
@@ -211,7 +193,6 @@ namespace Tether.DesktopUI
                         PayloadJson = JsonSerializer.Serialize(new { fingerprint })
                     };
                     DispatchServiceBusPipe(evt);
-
                     if (dev != null)
                     {
                         PairedDevices.Remove(dev);
@@ -222,7 +203,6 @@ namespace Tether.DesktopUI
                 }
             }
         }
-
         private void BtnCopyFingerprint_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.Tag is string fingerprint && !string.IsNullOrEmpty(fingerprint))
@@ -235,7 +215,6 @@ namespace Tether.DesktopUI
                 catch { }
             }
         }
-
         private void MainWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key == System.Windows.Input.Key.F5)
@@ -261,11 +240,9 @@ namespace Tether.DesktopUI
                 }
             }
         }
-
         private readonly ObservableCollection<string> _terminalLogs = new();
         private readonly ObservableCollection<DesktopNotification> _activeNotifications = new();
         private PipeSecurity? _cachedPipeSecurity;
-
         private readonly CancellationTokenSource _closingCts = new();
         private CancellationTokenSource? _loadRemoteFilesCts;
         private bool _isListening = true;
@@ -277,23 +254,19 @@ namespace Tether.DesktopUI
         private bool _isClosingAnimated = false;
         private uint _cachedBrightness = 50;
         private bool _supportsPowerSchemeBrightness = true;
-
         [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
         internal class MMDeviceEnumerator { }
-
         [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         internal interface IMMDeviceEnumerator
         {
             [PreserveSig] int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IntPtr ppDevices);
             [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
         }
-
         [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         internal interface IMMDevice
         {
             [PreserveSig] int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
         }
-
         [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         internal interface IAudioEndpointVolume
         {
@@ -305,19 +278,14 @@ namespace Tether.DesktopUI
             [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
             [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
         }
-
         [DllImport("dwmapi.dll", PreserveSig = true)]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-
         [DllImport("dwmapi.dll", PreserveSig = true)]
         private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
-
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool LockWorkStation();
-
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
-
         [StructLayout(LayoutKind.Sequential)]
         private struct MARGINS
         {
@@ -326,50 +294,36 @@ namespace Tether.DesktopUI
             public int cyTopHeight;
             public int cyBottomHeight;
         }
-
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
         private const int DWMWCP_ROUND = 2;
         private const int DWMSBT_MAINWINDOW = 2;
         private const int DWMSBT_TRANSIENTWINDOW = 3;
-
         [DllImport("powrprof.dll", SetLastError = true)]
         private static extern uint PowerGetActiveScheme(IntPtr UserRootPowerKey, out IntPtr ActivePolicyGuid);
-
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr LocalFree(IntPtr hMem);
-
         [DllImport("powrprof.dll", SetLastError = true)]
         private static extern uint PowerSetActiveScheme(IntPtr UserRootPowerKey, ref Guid SchemeGuid);
-
         [DllImport("powrprof.dll", SetLastError = true)]
         private static extern uint PowerWriteACValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupOfPowerSettingsGuid, ref Guid PowerSettingGuid, uint AcValueIndex);
-
         [DllImport("powrprof.dll", SetLastError = true)]
         private static extern uint PowerWriteDCValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupOfPowerSettingsGuid, ref Guid PowerSettingGuid, uint DcValueIndex);
-
         [DllImport("powrprof.dll", SetLastError = true)]
         private static extern uint PowerReadACValueIndex(IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupOfPowerSettingsGuid, ref Guid PowerSettingGuid, out uint AcValueIndex);
-
         private static readonly Guid GUID_VIDEO_SUBGROUP = new Guid("7516b95f-f776-4464-8c53-06167f40cc99");
         private static readonly Guid GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS = new Guid("aded5e82-b909-4619-9949-f5d71dac0bcb");
-
         [DllImport("user32.dll")]
         private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
-
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr hMonitor, uint dwPhysicalMonitorArraySize, [Out] PHYSICAL_MONITOR[] pPhysicalMonitorArray);
-
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool DestroyPhysicalMonitor(IntPtr hMonitor);
-
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool GetMonitorBrightness(IntPtr hMonitor, out uint pdwMinimumBrightness, out uint pdwCurrentBrightness, out uint pdwMaximumBrightness);
-
         [DllImport("dxva2.dll", SetLastError = true)]
         private static extern bool SetMonitorBrightness(IntPtr hMonitor, uint dwBrightness);
-
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         private struct PHYSICAL_MONITOR
         {
@@ -377,16 +331,12 @@ namespace Tether.DesktopUI
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
             public string szPhysicalMonitorDescription;
         }
-
         [DllImport("gdi32.dll")]
         private static extern bool SetDeviceGammaRamp(IntPtr hDC, ref RAMP lpRamp);
-
         [DllImport("user32.dll")]
         private static extern IntPtr GetDC(IntPtr hWnd);
-
         [DllImport("user32.dll")]
         private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
         private struct RAMP
         {
@@ -397,41 +347,31 @@ namespace Tether.DesktopUI
             [MarshalAs(UnmanagedType.ByValArray, SizeConst = 256)]
             public ushort[] Blue;
         }
-
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
-
         [DllImport("kernel32.dll")]
         private static extern uint SetThreadExecutionState(uint esFlags);
-
         [StructLayout(LayoutKind.Sequential)]
         private struct INPUT
         {
             public uint type;
             public MOUSEINPUT mi;
         }
-
         [StructLayout(LayoutKind.Sequential)]
         private struct MOUSEINPUT
         {
             public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo;
         }
-
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
-
         [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern bool CryptProtectData(ref DATA_BLOB pDataIn, string? szDataDescr, ref DATA_BLOB pOptionalEntropy, IntPtr pvReserved, IntPtr pPromptStruct, uint dwFlags, ref DATA_BLOB pDataOut);
-
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool LogonUser(string? lpszUsername, string? lpszDomain, string? lpszPassword, int dwLogonType, int dwLogonProvider, out IntPtr phToken);
-
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr hObject);
-
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         private struct DATA_BLOB { public int cbData; public IntPtr pbData; }
-
         public static bool IsElevated
         {
             get
@@ -440,8 +380,6 @@ namespace Tether.DesktopUI
                 return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
             }
         }
-
-        /// <summary>Relaunches DesktopUI elevated only for a narrowly scoped administrative action.</summary>
         private bool RunElevatedSelf(string arguments)
         {
             try
@@ -452,7 +390,6 @@ namespace Tether.DesktopUI
                     LogTerminal("Cannot request elevation: executable path could not be resolved.");
                     return false;
                 }
-
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = executablePath,
@@ -460,19 +397,16 @@ namespace Tether.DesktopUI
                     Verb = "runas",
                     WorkingDirectory = AppContext.BaseDirectory
                 };
-
-                // ArgumentList handles quoting safely and avoids constructing a shell command.
                 if (!string.IsNullOrWhiteSpace(arguments))
                 {
                     foreach (string argument in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                         startInfo.ArgumentList.Add(argument);
                 }
-
                 return Process.Start(startInfo) is not null;
             }
             catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
-                return false; // User declined the UAC prompt.
+                return false; 
             }
             catch (Exception ex)
             {
@@ -480,12 +414,10 @@ namespace Tether.DesktopUI
                 return false;
             }
         }
-
         private const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
         private const uint WM_SYSCOMMAND = 0x0112;
         private const uint SC_MONITORPOWER = 0xF170;
         private static readonly IntPtr HWND_BROADCAST = (IntPtr)0xffff;
-
         public MainWindow()
         {
             InitializeComponent();
@@ -495,17 +427,12 @@ namespace Tether.DesktopUI
             if (PairedDevicesList != null) PairedDevicesList.ItemsSource = PairedDevices;
             LoadPairedDevicesFromCache();
             UpdatePairedUi();
-
             ResolveUserContext();
             LogTerminal("Tether is ready.");
             EnsureVaultDaclArchitecture();
-
             StateChanged += MainWindow_StateChanged;
-
             _ = RunTelemetryListenerAsync();
             InitializeHardwarePolling();
-
-            // Ask the running service for current phone state with background retry
             _ = Task.Run(async () =>
             {
                 for (int i = 0; i < 3; i++)
@@ -519,7 +446,6 @@ namespace Tether.DesktopUI
                     if (PairedDevices.Count > 0) break;
                 }
             });
-
             _updateWatcher.UpdateDetected += result =>
             {
                 Dispatcher.Invoke(() =>
@@ -531,7 +457,6 @@ namespace Tether.DesktopUI
             AppUpdateBanner.RequestShutdownForUpdate += () => Close();
             _updateWatcher.Start();
         }
-
         private void MainWindow_StateChanged(object? sender, EventArgs e)
         {
             if (WindowState == WindowState.Minimized)
@@ -545,7 +470,6 @@ namespace Tether.DesktopUI
                 _syncTimer?.Start();
             }
         }
-
         private static void TrimProcessWorkingSet()
         {
             try
@@ -555,7 +479,6 @@ namespace Tether.DesktopUI
             }
             catch { }
         }
-
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
@@ -563,12 +486,10 @@ namespace Tether.DesktopUI
             var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             source?.AddHook(WndProc);
         }
-
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             const int WM_QUERYENDSESSION = 0x0011;
             const int WM_ENDSESSION = 0x0016;
-
             if (msg == WM_QUERYENDSESSION || msg == WM_ENDSESSION)
             {
                 bool isLogoff = (lParam.ToInt64() & 0x80000000) != 0;
@@ -582,33 +503,26 @@ namespace Tether.DesktopUI
             }
             return IntPtr.Zero;
         }
-
         private void ApplyDwmGlassBackdrop()
         {
             try
             {
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
                 if (hwnd == IntPtr.Zero) return;
-
                 var hwndSource = HwndSource.FromHwnd(hwnd);
                 if (hwndSource?.CompositionTarget != null)
                 {
                     hwndSource.CompositionTarget.BackgroundColor = Colors.Transparent;
                 }
-
                 MARGINS margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
                 DwmExtendFrameIntoClientArea(hwnd, ref margins);
-
                 int darkMode = 1;
                 DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
-
                 int cornerPreference = DWMWCP_ROUND;
                 DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPreference, sizeof(int));
-
                 int backdropType = Environment.OSVersion.Version.Build >= 22621
                     ? DWMSBT_TRANSIENTWINDOW
                     : DWMSBT_MAINWINDOW;
-
                 int hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropType, sizeof(int));
                 if (hr != 0)
                 {
@@ -621,7 +535,6 @@ namespace Tether.DesktopUI
                 Debug.WriteLine($"ApplyDwmGlassBackdrop warning: {ex.Message}");
             }
         }
-
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
             PollAndSynchronizeHardwareStates();
@@ -629,14 +542,11 @@ namespace Tether.DesktopUI
             opacityAnim.Completed += (_, _) => BeginAnimation(OpacityProperty, null);
             BeginAnimation(OpacityProperty, opacityAnim);
         }
-
         private void NavRailList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (CardPipeline == null || CardHardware == null || CardVault == null || FilesContainer == null || LeftScrollViewer == null || RightColumnGrid == null) return;
-
             var selected = (ListBoxItem)NavRailList.SelectedItem;
             string tag = selected?.Tag as string ?? "";
-
             if (tag == "Files")
             {
                 if (TxtWorkspaceTitle != null) TxtWorkspaceTitle.Text = "File Transfer";
@@ -655,21 +565,16 @@ namespace Tether.DesktopUI
                 LeftScrollViewer?.ScrollToTop();
             }
         }
-
         private void BtnMinimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-
         private void BtnMaximize_Click(object sender, RoutedEventArgs e) =>
             WindowState = (WindowState == WindowState.Maximized) ? WindowState.Normal : WindowState.Maximized;
-
         private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
-
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
             if (!_isClosingAnimated)
             {
                 e.Cancel = true;
                 _isClosingAnimated = true;
-
                 var fadeOut = new DoubleAnimation(1.0, 0.0, new Duration(TimeSpan.FromMilliseconds(120)));
                 fadeOut.Completed += (s, ev) => Close();
                 BeginAnimation(OpacityProperty, fadeOut);
@@ -686,7 +591,6 @@ namespace Tether.DesktopUI
                 base.OnClosing(e);
             }
         }
-
         private Brush GetFluentBrush(string key, Color fallbackColor)
         {
             if (Application.Current?.TryFindResource(key) is Brush resolvedBrush)
@@ -697,11 +601,9 @@ namespace Tether.DesktopUI
             brush.Freeze();
             return brush;
         }
-
         private PipeSecurity GetOrCreatePipeSecurity()
         {
             if (_cachedPipeSecurity != null) return _cachedPipeSecurity;
-
             var uiPipeSecurity = new PipeSecurity();
             uiPipeSecurity.AddAccessRule(new PipeAccessRule(
                 new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
@@ -719,15 +621,12 @@ namespace Tether.DesktopUI
                 new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
                 PipeAccessRights.ReadWrite,
                 AccessControlType.Allow));
-
             _cachedPipeSecurity = uiPipeSecurity;
             return _cachedPipeSecurity;
         }
-
         private async Task RunTelemetryListenerAsync()
         {
             var pipeSecurity = GetOrCreatePipeSecurity();
-
             while (_isListening && !_closingCts.IsCancellationRequested)
             {
                 try
@@ -741,9 +640,7 @@ namespace Tether.DesktopUI
                         0,
                         0,
                         pipeSecurity);
-
                     await server.WaitForConnectionAsync(_closingCts.Token);
-
                     using var ms = new MemoryStream();
                     byte[] rented = ArrayPool<byte>.Shared.Rent(4096);
                     try
@@ -758,7 +655,6 @@ namespace Tether.DesktopUI
                     {
                         ArrayPool<byte>.Shared.Return(rented);
                     }
-
                     if (ms.Length > 0)
                     {
                         ms.Position = 0;
@@ -782,7 +678,6 @@ namespace Tether.DesktopUI
                 }
             }
         }
-
         private void ParseRelayedSignal(TetherEvent evt)
         {
             switch (evt.EventType)
@@ -800,7 +695,6 @@ namespace Tether.DesktopUI
                     IndicatorNode.Fill = healthyBrush;
                     IndicatorHalo.Fill = GetFluentBrush("HealthyHaloBrush", Color.FromArgb(90, 16, 185, 129));
                     LogTerminal("Phone connected.");
-
                     if (!string.IsNullOrEmpty(evt.PayloadJson))
                     {
                         try
@@ -810,7 +704,6 @@ namespace Tether.DesktopUI
                             string devName = root.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
                             string fp = root.TryGetProperty("fingerprint", out var f) ? f.GetString() ?? "" : "";
                             string did = root.TryGetProperty("deviceId", out var d) ? d.GetString() ?? "" : "";
-
                             if (!string.IsNullOrEmpty(fp) && !PairedDevices.Any(p => string.Equals(p.Fingerprint, fp, StringComparison.OrdinalIgnoreCase)))
                             {
                                 PairedDevices.Add(new PairedDeviceViewModel
@@ -826,7 +719,6 @@ namespace Tether.DesktopUI
                         }
                         catch { }
                     }
-
                     if (PairedDevices.Count == 0)
                     {
                         DispatchServiceBusPipe(new TetherEvent
@@ -835,10 +727,8 @@ namespace Tether.DesktopUI
                             Source = "DesktopUI"
                         });
                     }
-
                     ForceTelemetrySyncToPhone();
                     break;
-
                 case TetherEventType.PHONE_DISCONNECTED:
                     var criticalBrush = GetFluentBrush("StatusCriticalBrush", Color.FromRgb(244, 63, 94));
                     TxtStatus.Text = "NOT CONNECTED";
@@ -853,13 +743,11 @@ namespace Tether.DesktopUI
                     IndicatorHalo.Fill = GetFluentBrush("CriticalHaloBrush", Color.FromArgb(90, 244, 63, 94));
                     LogTerminal("Phone disconnected.");
                     break;
-
                 case TetherEventType.PHONE_UNLOCKED:
                     _phoneUnlockConfirmed = true;
                     UpdateForgotPhoneUi(true);
                     LogTerminal("Phone unlock command confirmed.");
                     break;
-
                 case TetherEventType.PAIRING_REQUESTED:
                     if (!string.IsNullOrEmpty(evt.PayloadJson))
                     {
@@ -891,13 +779,11 @@ namespace Tether.DesktopUI
                         catch { }
                     }
                     break;
-
                 case TetherEventType.PAIRING_DECISION:
                 case TetherEventType.PAIRING_INVALIDATED:
                     if (CardPairing != null) CardPairing.Visibility = Visibility.Collapsed;
                     ForceTelemetrySyncToPhone();
                     break;
-
                 case TetherEventType.PROVISION_PHONE:
                     if (!string.IsNullOrEmpty(evt.PayloadJson))
                     {
@@ -918,7 +804,6 @@ namespace Tether.DesktopUI
                         catch { }
                     }
                     break;
-
                 case TetherEventType.HARDWARE_SYNC_REQUESTED:
                     if (!string.IsNullOrEmpty(evt.PayloadJson))
                     {
@@ -952,11 +837,9 @@ namespace Tether.DesktopUI
                         catch { }
                     }
                     break;
-
                 case TetherEventType.TRUST_DEGRADED:
                     LogTerminal("Warning: Device trust state degraded.");
                     break;
-
                 case TetherEventType.OVERLAY_DISABLED:
                     if (evt.PayloadJson?.Contains("wake_") == true)
                     {
@@ -964,7 +847,6 @@ namespace Tether.DesktopUI
                         LogTerminal("Screen woken.");
                     }
                     break;
-
                 case TetherEventType.FILE_TRANSFER_PROGRESS:
                     if (!string.IsNullOrEmpty(evt.PayloadJson))
                     {
@@ -979,7 +861,6 @@ namespace Tether.DesktopUI
                         catch { }
                     }
                     break;
-
                 case TetherEventType.FILE_TRANSFER_COMPLETED:
                     if (!string.IsNullOrEmpty(evt.PayloadJson))
                     {
@@ -994,7 +875,6 @@ namespace Tether.DesktopUI
                         catch { }
                     }
                     break;
-
                 case TetherEventType.FILE_TRANSFER_FAILED:
                     if (!string.IsNullOrEmpty(evt.PayloadJson))
                     {
@@ -1011,7 +891,6 @@ namespace Tether.DesktopUI
                     break;
             }
         }
-
         private void InitializeHardwarePolling()
         {
             _syncTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -1021,38 +900,30 @@ namespace Tether.DesktopUI
             _syncTimer.Tick += (s, e) => PollAndSynchronizeHardwareStates();
             _syncTimer.Start();
         }
-
         private void PollAndSynchronizeHardwareStates()
         {
             if (WindowState == WindowState.Minimized) return;
             if (SliderVolume.IsMouseCaptureWithin || SliderBrightness.IsMouseCaptureWithin) return;
-
             _isInternalSliderChange = true;
-
             int currentVol = (int)Math.Round(GetSystemMasterVolume() * 100);
             if ((int)SliderVolume.Value != currentVol)
             {
                 SliderVolume.Value = currentVol;
                 TxtVolumeValue.Text = $"{currentVol}%";
             }
-
             int currentBri = (int)GetMonitorBrightnessLevel();
             if ((int)SliderBrightness.Value != currentBri)
             {
                 SliderBrightness.Value = currentBri;
                 TxtBrightnessValue.Text = $"{currentBri}%";
             }
-
             _isInternalSliderChange = false;
         }
-
         private void ExecuteHardwareAction(string? action)
         {
             if (string.IsNullOrEmpty(action)) return;
-
             float vol = GetSystemMasterVolume();
             uint bri = GetMonitorBrightnessLevel();
-
             string actionLower = action.ToLowerInvariant();
             if (actionLower.StartsWith("brightness_set:") || actionLower.StartsWith("set_brightness:") || actionLower.StartsWith("bright_set:"))
             {
@@ -1083,18 +954,15 @@ namespace Tether.DesktopUI
             PollAndSynchronizeHardwareStates();
             DebounceTelemetrySync();
         }
-
         private void WakeSystemDisplayAndInput()
         {
             SetThreadExecutionState(0x00000002 | 0x00000001 | 0x80000000);
             SendMessage(HWND_BROADCAST, WM_SYSCOMMAND, (IntPtr)SC_MONITORPOWER, (IntPtr)(-1));
-
             INPUT[] inputs = new INPUT[1];
             inputs[0].type = 0;
             inputs[0].mi.dx = 1; inputs[0].mi.dy = 1; inputs[0].mi.dwFlags = 0x0001;
             SendInput(1, inputs, Marshal.SizeOf<INPUT>());
         }
-
         private float GetSystemMasterVolume()
         {
             var volume = GetAudioEndpointVolumeInterface();
@@ -1109,7 +977,6 @@ namespace Tether.DesktopUI
                 Marshal.ReleaseComObject(volume);
             }
         }
-
         private void SetSystemMasterVolume(float level)
         {
             var volume = GetAudioEndpointVolumeInterface();
@@ -1124,7 +991,6 @@ namespace Tether.DesktopUI
                 Marshal.ReleaseComObject(volume);
             }
         }
-
         private IAudioEndpointVolume? GetAudioEndpointVolumeInterface()
         {
             IMMDeviceEnumerator? enumerator = null;
@@ -1134,7 +1000,6 @@ namespace Tether.DesktopUI
                 enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
                 int hr = enumerator.GetDefaultAudioEndpoint(0, 0, out device);
                 if (hr != 0 || device == null) return null;
-
                 Guid iid = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
                 device.Activate(ref iid, 23, IntPtr.Zero, out object comInterface);
                 return (IAudioEndpointVolume)comInterface;
@@ -1149,7 +1014,6 @@ namespace Tether.DesktopUI
                 if (enumerator != null) Marshal.ReleaseComObject(enumerator);
             }
         }
-
         private uint GetMonitorBrightnessLevel()
         {
             IntPtr activeGuidPtr = IntPtr.Zero;
@@ -1160,7 +1024,6 @@ namespace Tether.DesktopUI
                     Guid activeScheme = Marshal.PtrToStructure<Guid>(activeGuidPtr);
                     Guid subgroup = GUID_VIDEO_SUBGROUP;
                     Guid setting = GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS;
-
                     if (PowerReadACValueIndex(IntPtr.Zero, ref activeScheme, ref subgroup, ref setting, out uint val) == 0 && val <= 100)
                     {
                         _cachedBrightness = val;
@@ -1174,9 +1037,7 @@ namespace Tether.DesktopUI
             {
                 if (activeGuidPtr != IntPtr.Zero) LocalFree(activeGuidPtr);
             }
-
             if (!_supportsPowerSchemeBrightness) return _cachedBrightness;
-
             try
             {
                 IntPtr hMonitor = MonitorFromWindow(IntPtr.Zero, MONITOR_DEFAULTTOPRIMARY);
@@ -1197,16 +1058,13 @@ namespace Tether.DesktopUI
             {
                 _supportsPowerSchemeBrightness = false;
             }
-
             return _cachedBrightness;
         }
-
         private void SetMonitorBrightnessLevel(uint level)
         {
             level = Math.Clamp(level, 0, 100);
             _cachedBrightness = level;
             bool hardwareControlled = false;
-
             IntPtr activeGuidPtr = IntPtr.Zero;
             try
             {
@@ -1215,10 +1073,8 @@ namespace Tether.DesktopUI
                     Guid activeScheme = Marshal.PtrToStructure<Guid>(activeGuidPtr);
                     Guid subgroup = GUID_VIDEO_SUBGROUP;
                     Guid setting = GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS;
-
                     uint resAc = PowerWriteACValueIndex(IntPtr.Zero, ref activeScheme, ref subgroup, ref setting, level);
                     uint resDc = PowerWriteDCValueIndex(IntPtr.Zero, ref activeScheme, ref subgroup, ref setting, level);
-
                     if (resAc == 0 || resDc == 0)
                     {
                         PowerSetActiveScheme(IntPtr.Zero, ref activeScheme);
@@ -1231,7 +1087,6 @@ namespace Tether.DesktopUI
             {
                 if (activeGuidPtr != IntPtr.Zero) LocalFree(activeGuidPtr);
             }
-
             if (!hardwareControlled)
             {
                 try
@@ -1249,29 +1104,24 @@ namespace Tether.DesktopUI
                 }
                 catch { }
             }
-
             if (!hardwareControlled)
             {
                 ApplyHardwareGammaRamp(level);
             }
         }
-
         private void ApplyHardwareGammaRamp(uint level)
         {
             try
             {
                 IntPtr hDC = GetDC(IntPtr.Zero);
                 if (hDC == IntPtr.Zero) return;
-
                 RAMP ramp = new RAMP
                 {
                     Red = new ushort[256],
                     Green = new ushort[256],
                     Blue = new ushort[256]
                 };
-
                 double factor = Math.Max(0.10, level / 100.0);
-
                 for (int i = 0; i < 256; i++)
                 {
                     ushort clampedValue = (ushort)Math.Clamp((int)(i * 256.0 * factor), 0, 65535);
@@ -1279,13 +1129,11 @@ namespace Tether.DesktopUI
                     ramp.Green[i] = clampedValue;
                     ramp.Blue[i] = clampedValue;
                 }
-
                 SetDeviceGammaRamp(hDC, ref ramp);
                 ReleaseDC(IntPtr.Zero, hDC);
             }
             catch { }
         }
-
         private void SliderVolume_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (_isInternalSliderChange || TxtVolumeValue == null) return;
@@ -1293,7 +1141,6 @@ namespace Tether.DesktopUI
             TxtVolumeValue.Text = $"{(int)SliderVolume.Value}%";
             DebounceTelemetrySync();
         }
-
         private void SliderBrightness_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (_isInternalSliderChange || TxtBrightnessValue == null) return;
@@ -1301,7 +1148,6 @@ namespace Tether.DesktopUI
             TxtBrightnessValue.Text = $"{(int)SliderBrightness.Value}%";
             DebounceTelemetrySync();
         }
-
         private void DebounceTelemetrySync()
         {
             if (_telemetryDebounceTimer == null)
@@ -1316,12 +1162,10 @@ namespace Tether.DesktopUI
             _telemetryDebounceTimer.Stop();
             _telemetryDebounceTimer.Start();
         }
-
         private void ForceTelemetrySyncToPhone()
         {
             int vol = (int)SliderVolume.Value;
             int bri = (int)SliderBrightness.Value;
-
             var syncEvent = new TetherEvent
             {
                 EventType = TetherEventType.HARDWARE_SYNC_REQUESTED,
@@ -1330,7 +1174,6 @@ namespace Tether.DesktopUI
             };
             DispatchServiceBusPipe(syncEvent);
         }
-
         private void ShowNotification(string title, string message, NotificationType type = NotificationType.Info)
         {
             Dispatcher.Invoke(() =>
@@ -1344,7 +1187,6 @@ namespace Tether.DesktopUI
                 UpdateNotificationVisibility();
             });
         }
-
         private void UpdateNotificationVisibility()
         {
             if (PnlNoNotifications != null)
@@ -1352,7 +1194,6 @@ namespace Tether.DesktopUI
                 PnlNoNotifications.Visibility = _activeNotifications.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             }
         }
-
         private void LogTerminal(string message)
         {
             string entry = $"[{DateTime.Now:HH:mm:ss}] {message}";
@@ -1362,13 +1203,10 @@ namespace Tether.DesktopUI
             {
                 _terminalLogs.RemoveAt(0);
             }
-
             if (TxtLogCount != null)
             {
                 TxtLogCount.Text = $"{_terminalLogs.Count} / {MaxTerminalEntries}";
             }
-
-            // Derive semantic styling and category matching Android verification styling
             NotificationType type = NotificationType.Info;
             string title = "Session";
             if (message.Contains("error", StringComparison.OrdinalIgnoreCase) ||
@@ -1398,10 +1236,8 @@ namespace Tether.DesktopUI
                 type = NotificationType.Success;
                 title = "Verification Success";
             }
-
             ShowNotification(title, message, type);
         }
-
         private void BtnClearLogs_Click(object sender, RoutedEventArgs e)
         {
             _terminalLogs.Clear();
@@ -1409,29 +1245,19 @@ namespace Tether.DesktopUI
             UpdateNotificationVisibility();
             ShowNotification("Notice", "Activity log cleared.", NotificationType.Info);
         }
-
         private void BtnCopyLogs_Click(object sender, RoutedEventArgs e)
         {
             if (_terminalLogs.Count == 0) return;
             Clipboard.SetText(string.Join(Environment.NewLine, _terminalLogs));
             ShowNotification("Success", "Activity log copied to clipboard.", NotificationType.Success);
         }
-
-        /// <summary>
-        /// Verifies the process that owns the connected pipe, not merely a process with a matching
-        /// name. The PID comes from the pipe handle, the image path comes from that PID's process
-        /// handle (so PID reuse is detected), the session must be the service session, the image
-        /// must be the registered service ImagePath, and its publisher must be trusted.
-        /// </summary>
         private static bool IsTrustedServicePipe(NamedPipeClientStream client)
         {
             try
             {
                 if (client == null || !client.IsConnected) return false;
-
                 string? expectedPath = GetExpectedServiceImagePath();
                 if (expectedPath == null) return false;
-
                 string? currentSid = WindowsIdentity.GetCurrent().User?.Value;
                 return ProcessImageTrust.IsConnectedPipeServerTrusted(
                            client.SafePipeHandle.DangerousGetHandle(),
@@ -1444,26 +1270,20 @@ namespace Tether.DesktopUI
                 return false;
             }
         }
-
         internal static string? GetExpectedServiceImagePath()
         {
             string? registered = ProcessImageTrust.GetRegisteredServiceImagePath("TetherCommService");
             if (registered != null) return registered;
-
-            // Portable/development runs may point the UI at the service binary explicitly.
             string? overridePath = ProcessImageTrust.ResolveExecutablePath(
                 Environment.GetEnvironmentVariable("TETHER_SERVICE_IMAGE_PATH"));
             if (overridePath != null) return overridePath;
-
             string local = Path.Combine(AppContext.BaseDirectory, "Tether.CommunicationService.exe");
             return File.Exists(local) ? Path.GetFullPath(local) : null;
         }
-
         private async Task<bool> DispatchServiceBusPipeAsync(TetherEvent evt, bool expectVaultAck = false)
         {
             const int maxAttempts = 3;
             const int retryDelayMs = 300;
-
             for (int attempt = 0; attempt < maxAttempts; attempt++)
             {
                 try
@@ -1532,12 +1352,10 @@ namespace Tether.DesktopUI
             }
             return false;
         }
-
         private void DispatchServiceBusPipe(TetherEvent evt)
         {
             _ = DispatchServiceBusPipeAsync(evt);
         }
-
         private void BtnLockdownOverride_Click(object sender, RoutedEventArgs e)
         {
             LockWorkStation();
@@ -1549,7 +1367,6 @@ namespace Tether.DesktopUI
             DispatchServiceBusPipe(evt);
             LogTerminal("PC locked.");
         }
-
         private void BtnRestartService_Click(object sender, RoutedEventArgs e)
         {
             BtnRestartService.IsEnabled = false;
@@ -1559,7 +1376,6 @@ namespace Tether.DesktopUI
                 int result = ServiceControl.Restart(LogTerminal);
                 if (result == 1)
                 {
-                    // Non-admin: relaunch self elevated (UAC) to perform the restart.
                     if (RunElevatedSelf("--restart-service"))
                         LogTerminal("Administrator approval requested to restart the service.");
                     else
@@ -1584,7 +1400,6 @@ namespace Tether.DesktopUI
                 });
             }
         }
-
         private void EnsureVaultDaclArchitecture()
         {
             if (!IsElevated) return;
@@ -1593,19 +1408,16 @@ namespace Tether.DesktopUI
                 using var rootKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true)
                     ?? Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
                 if (rootKey == null) throw new IOException("Could not open the Tether credential-provider registry root.");
-
                 object? marker = rootKey.GetValue("VaultDaclVersion");
                 int currentVersion = marker is int v ? v : 0;
                 if (currentVersion < 2)
                     LogTerminal("Upgrading credential storage protections. Existing credentials must be re-saved.");
-
                 var security = new RegistrySecurity();
                 security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
                 var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
                 var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
                 security.AddAccessRule(new RegistryAccessRule(systemSid, RegistryRights.FullControl, AccessControlType.Allow));
                 security.AddAccessRule(new RegistryAccessRule(adminsSid, RegistryRights.FullControl, AccessControlType.Allow));
-
                 using var secretsKey = rootKey.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, security)
                     ?? throw new IOException("Could not create the protected Tether Secrets registry key.");
                 secretsKey.SetAccessControl(security);
@@ -1617,7 +1429,6 @@ namespace Tether.DesktopUI
                 throw;
             }
         }
-
         private void BtnCommitVault_Click(object sender, RoutedEventArgs e)
         {
             if (!IsElevated)
@@ -1626,7 +1437,6 @@ namespace Tether.DesktopUI
                 LogTerminal("Run Tether Desktop UI as administrator to save the TPM-backed Windows account password. No credential was saved.");
                 return;
             }
-
             IntPtr unmanagedPasswordPtr = IntPtr.Zero;
             try
             {
@@ -1634,8 +1444,6 @@ namespace Tether.DesktopUI
                 if (securePassword.Length == 0) return;
                 int byteLength = securePassword.Length * 2;
                 unmanagedPasswordPtr = Marshal.SecureStringToGlobalAllocUnicode(securePassword);
-
-                // Validate directly from a temporary unmanaged SecureString buffer; never materialize the password as a managed string.
                 if (!WindowsAccountDetector.ValidateCredentials(securePassword, _currentAccountInfo, out string validationError))
                 {
                     if (TxtVaultBadge != null) TxtVaultBadge.Text = "INCORRECT PASSWORD";
@@ -1647,12 +1455,10 @@ namespace Tether.DesktopUI
                     LogTerminal(validationError);
                     return;
                 }
-
                 if (TxtVaultValidationMsg != null)
                 {
                     TxtVaultValidationMsg.Visibility = Visibility.Collapsed;
                 }
-
                 byte[] plaintextBytes = new byte[byteLength];
                 Marshal.Copy(unmanagedPasswordPtr, plaintextBytes, 0, byteLength);
                 byte[] protectedPayload = Array.Empty<byte>();
@@ -1683,7 +1489,6 @@ namespace Tether.DesktopUI
                 }
             }
         }
-
         private void WriteVaultToRegistry(byte[] protectedPayload)
         {
             EnsureVaultDaclArchitecture();
@@ -1702,7 +1507,6 @@ namespace Tether.DesktopUI
                 rootKey?.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
             }
         }
-
         private void TxtPassword_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key == System.Windows.Input.Key.Enter)
@@ -1711,15 +1515,12 @@ namespace Tether.DesktopUI
                 BtnCommitVault_Click(sender, e);
             }
         }
-
         private void LoadFallbackAuthConfig()
         {
             try
             {
                 int authType = 0;
                 bool machineVaultInitialized = false;
-
-                // 1. Check system-wide root config key (accessible by all users)
                 try
                 {
                     using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
@@ -1733,8 +1534,6 @@ namespace Tether.DesktopUI
                     }
                 }
                 catch { }
-
-                // 2. Consult legacy per-user metadata only before the protected machine vault is initialized.
                 if (authType == 0 && !machineVaultInitialized)
                 {
                     try
@@ -1748,8 +1547,6 @@ namespace Tether.DesktopUI
                     }
                     catch { }
                 }
-
-                // 3. Consult protected-vault metadata only before the initialized machine state is authoritative.
                 if (authType == 0 && !machineVaultInitialized)
                 {
                     try
@@ -1764,7 +1561,6 @@ namespace Tether.DesktopUI
                     }
                     catch { }
                 }
-
                 if (authType == (int)FallbackAuthType.Pin || authType == (int)FallbackAuthType.Password)
                 {
                     string modeStr = authType == (int)FallbackAuthType.Pin ? "PIN" : "PASSWORD";
@@ -1781,23 +1577,17 @@ namespace Tether.DesktopUI
                     if (PnlFallbackConfig != null) PnlFallbackConfig.Visibility = Visibility.Collapsed;
                     if (PnlForgotPasswordRecovery != null) PnlForgotPasswordRecovery.Visibility = Visibility.Collapsed;
                     if (BtnCancelFallbackReset != null) BtnCancelFallbackReset.Visibility = Visibility.Visible;
-
                     if (TxtFallbackActiveTitle != null)
                         TxtFallbackActiveTitle.Text = authType == (int)FallbackAuthType.Pin ? "Fallback PIN Protected" : "Fallback Password Protected";
-
                     if (TxtFallbackActiveDesc != null)
                         TxtFallbackActiveDesc.Text = authType == (int)FallbackAuthType.Pin
                             ? "Local PIN fallback unlock is enabled. You can unlock this PC with your PIN if your phone is away or offline."
                             : "Local Password fallback unlock is enabled. You can unlock this PC with your password if your phone is away or offline.";
-
                     if (TxtForgotFallbackCredLabel != null)
                         TxtForgotFallbackCredLabel.Text = "Forgot Password";
-
                     if (CmbFallbackAuthMethod != null) CmbFallbackAuthMethod.SelectedIndex = authType;
                     return;
                 }
-
-                // Disabled / Not configured
                 if (TxtFallbackAuthBadge != null)
                 {
                     TxtFallbackAuthBadge.Text = "DISABLED";
@@ -1819,30 +1609,24 @@ namespace Tether.DesktopUI
                 if (CmbFallbackAuthMethod != null) CmbFallbackAuthMethod.SelectedIndex = 0;
             }
         }
-
         private void BtnCancelFallbackReset_Click(object sender, RoutedEventArgs e)
         {
             TxtFallbackPassword?.Clear();
             TxtFallbackPasswordConfirm?.Clear();
             LoadFallbackAuthConfig();
         }
-
         private void BtnForgotFallbackCred_Click(object sender, RoutedEventArgs e)
         {
             if (PnlFallbackActiveSummary != null) PnlFallbackActiveSummary.Visibility = Visibility.Collapsed;
             if (PnlFallbackConfig != null) PnlFallbackConfig.Visibility = Visibility.Collapsed;
             if (PnlForgotPasswordRecovery != null) PnlForgotPasswordRecovery.Visibility = Visibility.Visible;
-
             _phoneUnlockConfirmed = false;
             CheckPhoneUnlockSignal();
-
             TxtForgotWindowsPassword?.Clear();
             if (TxtForgotWindowsError != null) TxtForgotWindowsError.Visibility = Visibility.Collapsed;
             TxtForgotWindowsPassword?.Focus();
-
             StartPhoneUnlockPoll();
         }
-
         private void BtnCancelForgotRecovery_Click(object sender, RoutedEventArgs e)
         {
             StopPhoneUnlockPoll();
@@ -1850,7 +1634,6 @@ namespace Tether.DesktopUI
             if (TxtForgotWindowsError != null) TxtForgotWindowsError.Visibility = Visibility.Collapsed;
             LoadFallbackAuthConfig();
         }
-
         private void StartPhoneUnlockPoll()
         {
             StopPhoneUnlockPoll();
@@ -1866,7 +1649,6 @@ namespace Tether.DesktopUI
             };
             _phoneUnlockPollTimer.Start();
         }
-
         private void StopPhoneUnlockPoll()
         {
             if (_phoneUnlockPollTimer != null)
@@ -1875,7 +1657,6 @@ namespace Tether.DesktopUI
                 _phoneUnlockPollTimer = null;
             }
         }
-
         private bool CheckPhoneUnlockSignal()
         {
             if (_phoneUnlockConfirmed)
@@ -1883,7 +1664,6 @@ namespace Tether.DesktopUI
                 UpdateForgotPhoneUi(true);
                 return true;
             }
-
             try
             {
                 if (EventWaitHandleAcl.TryOpenExisting(@"Global\TetherPhoneAppUnlocked", EventWaitHandleRights.Synchronize, out var evt))
@@ -1900,11 +1680,9 @@ namespace Tether.DesktopUI
                 }
             }
             catch { }
-
             UpdateForgotPhoneUi(false);
             return false;
         }
-
         private void UpdateForgotPhoneUi(bool confirmed)
         {
             if (TxtForgotPhoneStatus == null) return;
@@ -1923,7 +1701,6 @@ namespace Tether.DesktopUI
                     PillForgotPhoneStatus.BorderBrush = (Brush)FindResource("StatusDegradedBrush");
             }
         }
-
         private void TxtForgotWindowsPassword_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key == System.Windows.Input.Key.Enter)
@@ -1932,12 +1709,9 @@ namespace Tether.DesktopUI
                 BtnVerifyForgotRecovery_Click(sender, e);
             }
         }
-
         private void BtnVerifyForgotRecovery_Click(object sender, RoutedEventArgs e)
         {
             if (TxtForgotWindowsError != null) TxtForgotWindowsError.Visibility = Visibility.Collapsed;
-
-            // 1. Verification Requirement 1: Phone must send unlock command
             if (!CheckPhoneUnlockSignal())
             {
                 if (TxtForgotWindowsError != null)
@@ -1948,8 +1722,6 @@ namespace Tether.DesktopUI
                 ShowNotification("Phone Confirmation Required", "Please open the Tether app on your phone and tap 'Unlock PC' to verify device authorization.", NotificationType.Warning);
                 return;
             }
-
-            // 2. Verification Requirement 2: Registered Windows password
             if (TxtForgotWindowsPassword == null || TxtForgotWindowsPassword.SecurePassword.Length == 0)
             {
                 if (TxtForgotWindowsError != null)
@@ -1959,7 +1731,6 @@ namespace Tether.DesktopUI
                 }
                 return;
             }
-
             bool winPwdOk = false;
             string recoveryError = string.Empty;
             try
@@ -1971,7 +1742,6 @@ namespace Tether.DesktopUI
             {
                 Debug.WriteLine($"Credential verification failed during recovery: {ex.GetType().Name}");
             }
-
             if (!winPwdOk)
             {
                 if (TxtForgotWindowsError != null)
@@ -1984,55 +1754,46 @@ namespace Tether.DesktopUI
                 ShowNotification("Verification Failed", "Incorrect password.", NotificationType.Error);
                 return;
             }
-
-            // Both requirements successfully met!
             StopPhoneUnlockPoll();
             TxtForgotWindowsPassword?.Clear();
             if (TxtForgotWindowsError != null) TxtForgotWindowsError.Visibility = Visibility.Collapsed;
-
             if (PnlForgotPasswordRecovery != null) PnlForgotPasswordRecovery.Visibility = Visibility.Collapsed;
             if (PnlFallbackConfig != null) PnlFallbackConfig.Visibility = Visibility.Visible;
             if (PnlFallbackCredentialInputs != null) PnlFallbackCredentialInputs.Visibility = Visibility.Visible;
             if (BtnCancelFallbackReset != null) BtnCancelFallbackReset.Visibility = Visibility.Visible;
-
             TxtFallbackPassword?.Clear();
             TxtFallbackPasswordConfirm?.Clear();
             TxtFallbackPassword?.Focus();
-
             ShowNotification("Identity Verified", "Phone command and Windows password confirmed. You may now enter a new Fallback Password.", NotificationType.Success);
             LogTerminal("Fallback password recovery unlocked via phone and Windows password verification.");
         }
-
         private void CmbFallbackAuthMethod_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (PnlFallbackCredentialInputs == null) return;
-
             int selected = CmbFallbackAuthMethod.SelectedIndex;
-            if (selected == 1) // PIN
+            if (selected == 1) 
             {
                 PnlFallbackCredentialInputs.Visibility = Visibility.Visible;
                 if (LblFallbackCred != null) LblFallbackCred.Text = "New Fallback PIN (min 8 digits)";
                 if (TxtSaveFallbackAuthLabel != null) TxtSaveFallbackAuthLabel.Text = "Save Fallback PIN";
                 TxtFallbackPassword_PasswordChanged(this, new RoutedEventArgs());
             }
-            else if (selected == 2) // Password
+            else if (selected == 2) 
             {
                 PnlFallbackCredentialInputs.Visibility = Visibility.Visible;
                 if (LblFallbackCred != null) LblFallbackCred.Text = "New Fallback Password (min 8 chars)";
                 if (TxtSaveFallbackAuthLabel != null) TxtSaveFallbackAuthLabel.Text = "Save Fallback Password";
                 TxtFallbackPassword_PasswordChanged(this, new RoutedEventArgs());
             }
-            else // Disabled
+            else 
             {
                 PnlFallbackCredentialInputs.Visibility = Visibility.Collapsed;
                 if (TxtSaveFallbackAuthLabel != null) TxtSaveFallbackAuthLabel.Text = "Disable Fallback Auth";
             }
         }
-
         private void TxtFallbackPassword_PasswordChanged(object sender, RoutedEventArgs e)
         {
             if (TxtFallbackStrengthBadge == null || TxtFallbackStrengthFeedback == null || PillFallbackStrength == null || TxtFallbackPassword == null) return;
-
             string password = TxtFallbackPassword.Password;
             if (string.IsNullOrEmpty(password))
             {
@@ -2041,12 +1802,10 @@ namespace Tether.DesktopUI
                 TxtFallbackStrengthFeedback.Text = "Requires minimum 8 characters with non-predictable patterns.";
                 return;
             }
-
             int mode = CmbFallbackAuthMethod != null ? CmbFallbackAuthMethod.SelectedIndex : 0;
             ValidationResult res = mode == 1
                 ? FallbackCredentialValidator.ValidatePin(password)
                 : FallbackCredentialValidator.ValidatePassword(password);
-
             switch (res.Strength)
             {
                 case CredentialStrength.Strong:
@@ -2066,14 +1825,12 @@ namespace Tether.DesktopUI
                     TxtFallbackStrengthBadge.Foreground = (Brush)FindResource("StatusCriticalBrush");
                     break;
             }
-
             TxtFallbackStrengthFeedback.Text = res.FeedbackMessage;
         }
-
         private async void BtnSaveFallbackAuth_Click(object sender, RoutedEventArgs e)
         {
             int mode = CmbFallbackAuthMethod != null ? CmbFallbackAuthMethod.SelectedIndex : 0;
-            if (mode == 0) // Disable
+            if (mode == 0) 
             {
                 bool disabled = false;
                 if (IsElevated)
@@ -2107,35 +1864,28 @@ namespace Tether.DesktopUI
                 ShowNotification("Security", "Fallback authentication disabled.", NotificationType.Info);
                 return;
             }
-
             if (TxtFallbackPassword == null || TxtFallbackPasswordConfirm == null) return;
-
             string credential = TxtFallbackPassword.Password;
             string confirm = TxtFallbackPasswordConfirm.Password;
-
             if (string.IsNullOrEmpty(credential))
             {
                 ShowNotification("Input Required", "Please enter a credential.", NotificationType.Warning);
                 return;
             }
-
             FallbackAuthType type = mode == 1 ? FallbackAuthType.Pin : FallbackAuthType.Password;
             ValidationResult valResult = type == FallbackAuthType.Pin
                 ? FallbackCredentialValidator.ValidatePin(credential)
                 : FallbackCredentialValidator.ValidatePassword(credential);
-
             if (!valResult.IsValid)
             {
                 ShowNotification("Security Validation", valResult.FeedbackMessage, NotificationType.Error);
                 return;
             }
-
             if (!string.Equals(credential, confirm, StringComparison.Ordinal))
             {
                 ShowNotification("Validation Error", "The credential confirmation does not match.", NotificationType.Error);
                 return;
             }
-
             try
             {
                 bool savedFallback = false;
@@ -2154,9 +1904,6 @@ namespace Tether.DesktopUI
                 }
                 else
                 {
-                    // The active-console-user named pipe is authenticated and ACL-restricted.
-                    // The SYSTEM service creates the TPM-wrapped verifier; the desktop process
-                    // never needs access to the TPM private wrapping key.
                     var fallbackEvent = new TetherEvent
                     {
                         EventType = TetherEventType.VAULT_UPDATE,
@@ -2181,7 +1928,6 @@ namespace Tether.DesktopUI
                     hkcu?.SetValue("MasterAuthType", (int)type, RegistryValueKind.DWord);
                 }
                 catch { }
-
                 TxtFallbackPassword.Clear();
                 TxtFallbackPasswordConfirm.Clear();
                 LoadFallbackAuthConfig();
@@ -2192,38 +1938,26 @@ namespace Tether.DesktopUI
                 ShowNotification("Error", $"Could not save fallback authentication: {ex.Message}", NotificationType.Error);
             }
         }
-
-        // ==========================================
-        // FILE TRANSFER LOGIC
-        // ==========================================
-
         private static readonly System.Net.Http.HttpClient _httpClient = CreateSecureLocalHttpClient();
-
         public static bool ValidateWindowsServiceCertificate(System.Security.Cryptography.X509Certificates.X509Certificate2? cert)
         {
             if (cert == null) return false;
-
             var now = DateTime.UtcNow;
             if (cert.NotBefore.ToUniversalTime() > now || cert.NotAfter.ToUniversalTime() < now) return false;
-
             if (!string.Equals(cert.Subject, "CN=Tether Windows Identity", StringComparison.OrdinalIgnoreCase) &&
                 !cert.Subject.Contains("CN=Tether Windows Identity"))
             {
                 return false;
             }
-
             try
             {
                 byte[] presentedSpki = ExportSpkiFromCert(cert);
                 if (presentedSpki == null || presentedSpki.Length == 0) return false;
-
                 byte[]? expectedSpki = GetExpectedWindowsIdentitySpki();
                 if (expectedSpki != null && expectedSpki.Length > 0)
                 {
                     return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expectedSpki, presentedSpki);
                 }
-
-                // If local store query is restricted by user account ACL, validate subject and valid SPKI
                 return true;
             }
             catch
@@ -2231,26 +1965,22 @@ namespace Tether.DesktopUI
                 return false;
             }
         }
-
         private static byte[]? GetExpectedWindowsIdentitySpki()
         {
             const string subjectDn = "CN=Tether Windows Identity";
             const string friendlyName = "Tether Windows Identity";
-
             foreach (var storeLocation in new[] { System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine, System.Security.Cryptography.X509Certificates.StoreLocation.CurrentUser })
             {
                 try
                 {
                     using var store = new System.Security.Cryptography.X509Certificates.X509Store("My", storeLocation);
                     store.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadOnly);
-
                     var found = store.Certificates
                         .Find(System.Security.Cryptography.X509Certificates.X509FindType.FindBySubjectDistinguishedName, subjectDn, validOnly: false)
                         .OfType<System.Security.Cryptography.X509Certificates.X509Certificate2>()
                         .FirstOrDefault(c => string.Equals(c.FriendlyName, friendlyName, StringComparison.Ordinal) ||
                                              string.Equals(c.Subject, subjectDn, StringComparison.OrdinalIgnoreCase) ||
                                              c.Subject.Contains(subjectDn, StringComparison.OrdinalIgnoreCase));
-
                     if (found != null)
                     {
                         return ExportSpkiFromCert(found);
@@ -2260,18 +1990,14 @@ namespace Tether.DesktopUI
             }
             return null;
         }
-
         private static byte[] ExportSpkiFromCert(System.Security.Cryptography.X509Certificates.X509Certificate2 cert)
         {
             using var ec = cert.GetECDsaPublicKey();
             if (ec != null) return ec.ExportSubjectPublicKeyInfo();
-
             using var rsa = cert.GetRSAPublicKey();
             if (rsa != null) return rsa.ExportSubjectPublicKeyInfo();
-
             return Array.Empty<byte>();
         }
-
         private static System.Net.Http.HttpClient CreateSecureLocalHttpClient()
         {
             var handler = new System.Net.Http.HttpClientHandler
@@ -2281,18 +2007,14 @@ namespace Tether.DesktopUI
                     return ValidateWindowsServiceCertificate(cert);
                 }
             };
-
             var client = new System.Net.Http.HttpClient(handler)
             {
                 BaseAddress = new Uri($"https://127.0.0.1:{NetworkConstants.FileTransferPort}")
             };
-
             EnsureLocalAuthHeader(client);
             return client;
         }
-
         private static string? _cachedLocalUiToken;
-
         private static string? RequestLocalUiTokenOverPipe()
         {
             try
@@ -2308,7 +2030,6 @@ namespace Tether.DesktopUI
                 {
                     return null;
                 }
-
                 byte[] req = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new TetherEvent
                 {
                     EventType = TetherEventType.GET_LOCAL_UI_TOKEN,
@@ -2316,7 +2037,6 @@ namespace Tether.DesktopUI
                 }));
                 client.Write(req, 0, req.Length);
                 client.Flush();
-
                 using var ms = new MemoryStream();
                 byte[] buf = new byte[512];
                 bool complete = false;
@@ -2329,7 +2049,6 @@ namespace Tether.DesktopUI
                     complete = nl >= 0;
                 }
                 if (!complete) return null;
-
                 using var doc = JsonDocument.Parse(ms.ToArray());
                 var root = doc.RootElement;
                 if (root.TryGetProperty("type", out var tProp) &&
@@ -2346,7 +2065,6 @@ namespace Tether.DesktopUI
             catch { }
             return null;
         }
-
         private static void EnsureLocalAuthHeader(System.Net.Http.HttpClient client)
         {
             try
@@ -2360,7 +2078,6 @@ namespace Tether.DesktopUI
                         _cachedLocalUiToken = token;
                     }
                 }
-
                 if (!string.IsNullOrWhiteSpace(token))
                 {
                     client.DefaultRequestHeaders.Authorization =
@@ -2369,34 +2086,25 @@ namespace Tether.DesktopUI
             }
             catch { }
         }
-
         public class FileItem
         {
             [System.Text.Json.Serialization.JsonPropertyName("name")]
             public string Name { get; set; } = "";
-
             [System.Text.Json.Serialization.JsonPropertyName("isDirectory")]
             public bool IsDirectory { get; set; }
-
             [System.Text.Json.Serialization.JsonPropertyName("path")]
             public string Path { get; set; } = "";
-
             [System.Text.Json.Serialization.JsonIgnore]
             public string FullPath => Path;
-
             [System.Text.Json.Serialization.JsonPropertyName("size")]
             public long RawSize { get; set; }
-
             [System.Text.Json.Serialization.JsonIgnore]
             public string Size => IsDirectory ? "Directory" : FormatByteSize(RawSize);
-
             [System.Text.Json.Serialization.JsonIgnore]
             public string Type => IsDirectory ? "Folder" : "File";
-
             [System.Text.Json.Serialization.JsonIgnore]
             public string Icon => IsDirectory ? "\uE8B7" : "\uE8A5";
         }
-
         private static string FormatByteSize(long bytes)
         {
             if (bytes < 0) return "0 B";
@@ -2406,7 +2114,6 @@ namespace Tether.DesktopUI
             if (bytes < 1024L * 1024 * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
             return $"{bytes / (1024.0 * 1024.0 * 1024.0 * 1024.0):F2} TB";
         }
-
         private void LoadLocalFiles(string path)
         {
             try
@@ -2415,15 +2122,12 @@ namespace Tether.DesktopUI
                 {
                     path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 }
-
                 var dir = new DirectoryInfo(path);
                 if (!dir.Exists) return;
-
                 TxtLocalPath.Text = dir.FullName;
                 TxtLocalPath.CaretIndex = TxtLocalPath.Text.Length;
                 TxtLocalPath.ScrollToEnd();
                 TxtLocalPath.ToolTip = dir.FullName;
-
                 var items = new List<FileItem>();
                 foreach (var d in dir.GetDirectories())
                 {
@@ -2433,7 +2137,6 @@ namespace Tether.DesktopUI
                 {
                     items.Add(new FileItem { Name = f.Name, Path = f.FullName, RawSize = f.Length, IsDirectory = false });
                 }
-
                 ListLocalFiles.ItemsSource = items;
             }
             catch (Exception ex)
@@ -2441,7 +2144,6 @@ namespace Tether.DesktopUI
                 LogTerminal($"Local file error: {ex.Message}");
             }
         }
-
         private void BtnLocalUp_Click(object sender, RoutedEventArgs e)
         {
             var dir = new DirectoryInfo(TxtLocalPath.Text);
@@ -2450,12 +2152,10 @@ namespace Tether.DesktopUI
                 LoadLocalFiles(dir.Parent.FullName);
             }
         }
-
         private void TxtLocalPath_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key == System.Windows.Input.Key.Enter) LoadLocalFiles(TxtLocalPath.Text);
         }
-
         private void ListLocalFiles_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             if (ListLocalFiles.SelectedItem is FileItem item && item.IsDirectory)
@@ -2463,7 +2163,6 @@ namespace Tether.DesktopUI
                 LoadLocalFiles(item.FullPath);
             }
         }
-
         private async void LoadRemoteFiles(string path)
         {
             _loadRemoteFilesCts?.Cancel();
@@ -2471,20 +2170,16 @@ namespace Tether.DesktopUI
             var cts = new CancellationTokenSource();
             _loadRemoteFilesCts = cts;
             var ct = cts.Token;
-
             try
             {
                 EnsureLocalAuthHeader(_httpClient);
                 if (path == null) path = "";
-
                 TxtRemotePath.Text = path;
                 TxtRemotePath.CaretIndex = TxtRemotePath.Text.Length;
                 TxtRemotePath.ScrollToEnd();
                 TxtRemotePath.ToolTip = string.IsNullOrEmpty(path) ? "Storage Roots" : path;
-
                 var payload = new { path = path };
                 var content = new System.Net.Http.StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-
                 var response = await _httpClient.PostAsync("/api/fs/remote/list", content, ct);
                 ct.ThrowIfCancellationRequested();
                 if (response.IsSuccessStatusCode)
@@ -2508,14 +2203,12 @@ namespace Tether.DesktopUI
             }
             catch (OperationCanceledException)
             {
-                // Silently drop superseded navigation requests
             }
             catch (Exception ex)
             {
                 LogTerminal($"Phone storage error: {ex.Message}");
             }
         }
-
         private void BtnRemoteUp_Click(object sender, RoutedEventArgs e)
         {
             string p = TxtRemotePath.Text.TrimEnd('/');
@@ -2529,17 +2222,14 @@ namespace Tether.DesktopUI
                 LoadRemoteFiles("");
             }
         }
-
         private void TxtRemotePath_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key == System.Windows.Input.Key.Enter) LoadRemoteFiles(TxtRemotePath.Text);
         }
-
         private void BtnRemoteRefresh_Click(object sender, RoutedEventArgs e)
         {
             LoadRemoteFiles(TxtRemotePath.Text);
         }
-
         private void ListRemoteFiles_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             if (ListRemoteFiles.SelectedItem is FileItem item && item.IsDirectory)
@@ -2557,22 +2247,17 @@ namespace Tether.DesktopUI
                 }
             }
         }
-
         private string? _lastSavedFilePath;
-
         private void UpdateTransferProgressUi(FileTransferProgressPayload progress)
         {
             if (CardFileTransferProgress == null) return;
-
             CardFileTransferProgress.Visibility = Visibility.Visible;
             if (IconTransferDirection != null) IconTransferDirection.Text = progress.IsUpload ? "\uE898" : "\uE896";
             if (TxtTransferFileName != null) TxtTransferFileName.Text = progress.IsUpload ? $"Sending {progress.FileName} to phone" : $"Receiving {progress.FileName} from phone";
-
             int percent = progress.TotalBytes > 0 ? (int)((progress.BytesTransferred * 100) / progress.TotalBytes) : 0;
             string speedStr = FormatSpeed(progress.SpeedBps);
             string etaStr = FormatEta(progress.EtaSec);
             string sizeStr = progress.TotalBytes > 0 ? $"{FormatBytes(progress.BytesTransferred)} / {FormatBytes(progress.TotalBytes)}" : FormatBytes(progress.BytesTransferred);
-
             if (TxtTransferMetrics != null) TxtTransferMetrics.Text = $"{percent}% ({sizeStr}) • {speedStr} • {etaStr}";
             if (ProgressFileTransfer != null)
             {
@@ -2582,11 +2267,9 @@ namespace Tether.DesktopUI
             if (BtnOpenSavedLocation != null) BtnOpenSavedLocation.Visibility = Visibility.Collapsed;
             if (BtnDismissTransferProgress != null) BtnDismissTransferProgress.Visibility = Visibility.Collapsed;
         }
-
         private void UpdateTransferCompletedUi(FileTransferProgressPayload progress)
         {
             if (CardFileTransferProgress == null) return;
-
             _lastSavedFilePath = progress.SavedPath;
             CardFileTransferProgress.Visibility = Visibility.Visible;
             if (IconTransferDirection != null) IconTransferDirection.Text = "\uE73E";
@@ -2595,7 +2278,6 @@ namespace Tether.DesktopUI
                 ProgressFileTransfer.IsIndeterminate = false;
                 ProgressFileTransfer.Value = 100;
             }
-
             if (progress.IsUpload)
             {
                 if (TxtTransferFileName != null) TxtTransferFileName.Text = $"Sent {progress.FileName} to phone";
@@ -2612,11 +2294,9 @@ namespace Tether.DesktopUI
             }
             if (BtnDismissTransferProgress != null) BtnDismissTransferProgress.Visibility = Visibility.Visible;
         }
-
         private void UpdateTransferFailedUi(FileTransferProgressPayload progress)
         {
             if (CardFileTransferProgress == null) return;
-
             CardFileTransferProgress.Visibility = Visibility.Visible;
             if (IconTransferDirection != null) IconTransferDirection.Text = "\uE783";
             if (ProgressFileTransfer != null)
@@ -2630,7 +2310,6 @@ namespace Tether.DesktopUI
             if (BtnDismissTransferProgress != null) BtnDismissTransferProgress.Visibility = Visibility.Visible;
             LogTerminal($"Transfer error: {progress.Error ?? "Transfer failed"}");
         }
-
         private void BtnOpenSavedLocation_Click(object sender, RoutedEventArgs e)
         {
             if (!string.IsNullOrEmpty(_lastSavedFilePath))
@@ -2652,7 +2331,6 @@ namespace Tether.DesktopUI
                 }
             }
         }
-
         private void BtnDismissTransferProgress_Click(object sender, RoutedEventArgs e)
         {
             if (CardFileTransferProgress != null)
@@ -2660,14 +2338,12 @@ namespace Tether.DesktopUI
                 CardFileTransferProgress.Visibility = Visibility.Collapsed;
             }
         }
-
         private static string FormatSpeed(long bps)
         {
             if (bps <= 0) return "0 KB/s";
             if (bps < 1024 * 1024) return $"{bps / 1024} KB/s";
             return $"{(bps / (1024.0 * 1024.0)):F1} MB/s";
         }
-
         private static string FormatEta(long sec)
         {
             if (sec <= 0) return "ETA: 0s";
@@ -2675,7 +2351,6 @@ namespace Tether.DesktopUI
             if (sec < 3600) return $"ETA: {sec / 60}m {sec % 60}s";
             return $"ETA: {sec / 3600}h {(sec % 3600) / 60}m";
         }
-
         private static string FormatBytes(long bytes)
         {
             if (bytes < 0) return "0 B";
@@ -2684,7 +2359,6 @@ namespace Tether.DesktopUI
             if (bytes < 1024 * 1024 * 1024) return $"{(bytes / (1024.0 * 1024.0)):F1} MB";
             return $"{(bytes / (1024.0 * 1024.0 * 1024.0)):F2} GB";
         }
-
         private async void BtnUpload_Click(object sender, RoutedEventArgs e)
         {
             if (ListLocalFiles.SelectedItem is FileItem item && !item.IsDirectory)
@@ -2723,7 +2397,6 @@ namespace Tether.DesktopUI
                 }
             }
         }
-
         private async void BtnDownload_Click(object sender, RoutedEventArgs e)
         {
             if (ListRemoteFiles.SelectedItem is FileItem item && !item.IsDirectory)
@@ -2764,14 +2437,11 @@ namespace Tether.DesktopUI
                 }
             }
         }
-
         private void ResolveUserContext()
         {
             try
             {
                 _currentAccountInfo = WindowsAccountDetector.DetectCurrentAccount();
-
-                // 1. Update Sidebar Account Badge & Identity
                 if (TxtUserType != null)
                 {
                     TxtUserType.Text = _currentAccountInfo.DisplayIdentity;
@@ -2779,12 +2449,10 @@ namespace Tether.DesktopUI
                         ? $"Microsoft Account: {_currentAccountInfo.InternetPrincipalName}\nLocal SAM Profile: {_currentAccountInfo.LocalQualifiedName}"
                         : $"Local Windows Profile: {_currentAccountInfo.LocalQualifiedName}";
                 }
-
                 if (TxtAccountTypeBadge != null)
                 {
                     TxtAccountTypeBadge.Text = _currentAccountInfo.IsMicrosoftAccount ? "MICROSOFT" : "LOCAL";
                 }
-
                 if (PillAccountType != null)
                 {
                     if (_currentAccountInfo.IsMicrosoftAccount)
@@ -2806,7 +2474,6 @@ namespace Tether.DesktopUI
                         }
                     }
                 }
-
                 if (TxtLocalAlias != null)
                 {
                     if (_currentAccountInfo.IsMicrosoftAccount)
@@ -2819,8 +2486,6 @@ namespace Tether.DesktopUI
                         TxtLocalAlias.Visibility = Visibility.Collapsed;
                     }
                 }
-
-                // 2. Update Auto-Unlock Setup Card (CardVault)
                 if (_currentAccountInfo.IsMicrosoftAccount)
                 {
                     if (TxtVaultEyebrow != null) TxtVaultEyebrow.Text = "AUTO-UNLOCK SETUP · MICROSOFT ACCOUNT";
@@ -2871,8 +2536,6 @@ namespace Tether.DesktopUI
                         TxtVaultSecurityNote.Text = "Saving requires an elevated Desktop UI. Credentials are encrypted on-device with the TPM 2.0-backed Windows credential vault and never transmitted over the network.";
                     }
                 }
-
-                // 3. Update Forgot Recovery Card (if active)
                 if (TxtForgotRequirementTitle != null)
                 {
                     TxtForgotRequirementTitle.Text = _currentAccountInfo.IsMicrosoftAccount
@@ -2891,7 +2554,6 @@ namespace Tether.DesktopUI
                 Debug.WriteLine($"ResolveUserContext error: {ex.Message}");
             }
         }
-
         private void TxtPassword_PasswordChanged(object sender, RoutedEventArgs e)
         {
             if (TxtPasswordPlaceholder != null)
@@ -2903,7 +2565,6 @@ namespace Tether.DesktopUI
                 TxtVaultValidationMsg.Visibility = Visibility.Collapsed;
             }
         }
-
         private void Hyperlink_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
         {
             try

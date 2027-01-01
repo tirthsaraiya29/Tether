@@ -14,14 +14,11 @@ using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public sealed class LinuxForensicRemediationTests : IDisposable
 {
     private readonly string _tempDir;
     private readonly NullLogger _logger = new();
-
     private sealed class NullLogger : ITetherLogger
     {
         public void Debug(string message) { }
@@ -30,18 +27,15 @@ public sealed class LinuxForensicRemediationTests : IDisposable
         public void Error(string message) { }
         public void Error(string message, Exception? ex) { }
     }
-
     public LinuxForensicRemediationTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), "tether_forensic_test_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
     }
-
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, true); } catch { }
     }
-
     [Theory]
     [InlineData("/api/fs/list", "FILES")]
     [InlineData("/api/fs/upload", "FILES")]
@@ -53,13 +47,11 @@ public sealed class LinuxForensicRemediationTests : IDisposable
     {
         Assert.Equal(expected, LinuxFileTransferServer.RequiredCapabilityForPath(path));
     }
-
     [Fact]
     public void RequiredCapabilityForPath_UnknownApiFailsClosed()
     {
         Assert.Null(LinuxFileTransferServer.RequiredCapabilityForPath("/api/unknown/route"));
     }
-
     [Fact]
     public async Task TokenStore_MaxUsesOne_IsEnforcedAtomicallyUnderConcurrency()
     {
@@ -74,7 +66,6 @@ public sealed class LinuxForensicRemediationTests : IDisposable
         await Task.WhenAll(tasks);
         Assert.Equal(1, successes);
     }
-
     [Fact]
     public void ValidateFsTarget_RejectsHiddenDotPathSegments()
     {
@@ -83,14 +74,12 @@ public sealed class LinuxForensicRemediationTests : IDisposable
         string normalFile = Path.Combine(normal, "report.txt");
         File.WriteAllText(normalFile, "ok");
         Assert.True(LinuxFileTransferServer.ValidateFsTarget(normalFile, _tempDir));
-
         string dotDir = Path.Combine(_tempDir, ".ssh");
         Directory.CreateDirectory(dotDir);
         string secretFile = Path.Combine(dotDir, "id_rsa");
         File.WriteAllText(secretFile, "secret");
         Assert.False(LinuxFileTransferServer.ValidateFsTarget(secretFile, _tempDir));
     }
-
     [Fact]
     public void IsPathSafe_RejectsDanglingSymlinkAndSymlinkLoop()
     {
@@ -100,14 +89,12 @@ public sealed class LinuxForensicRemediationTests : IDisposable
         string dangling = Path.Combine(safeDir, "dangling");
         File.CreateSymbolicLink(dangling, Path.Combine(_tempDir, "outside-missing"));
         Assert.False(LinuxFileTransferServer.IsPathSafe(dangling, _tempDir));
-
         string loopA = Path.Combine(safeDir, "loopA");
         string loopB = Path.Combine(safeDir, "loopB");
         File.CreateSymbolicLink(loopA, loopB);
         File.CreateSymbolicLink(loopB, loopA);
         Assert.False(LinuxFileTransferServer.IsPathSafe(Path.Combine(loopA, "child"), _tempDir));
     }
-
     [Fact]
     public void PairingParticipantId_IsHostNeutralAcrossPlatforms()
     {
@@ -115,7 +102,6 @@ public sealed class LinuxForensicRemediationTests : IDisposable
         Assert.Equal("TETHER-HOST:AA:BB:CC", id);
         Assert.DoesNotContain("WINDOWS", id, StringComparison.OrdinalIgnoreCase);
     }
-
     [Fact]
     public void ZeroByteTrustStore_FailsClosedInsteadOfLoadingEmpty()
     {
@@ -131,7 +117,6 @@ public sealed class LinuxForensicRemediationTests : IDisposable
         Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(
             () => new LinuxTrustStore(_logger, config));
     }
-
     [Fact]
     public void TlsClientCertificateBinding_UsesUtcValidityWindow()
     {
@@ -145,14 +130,12 @@ public sealed class LinuxForensicRemediationTests : IDisposable
         Assert.True(TlsClientCertificateBinding.IsValid(valid, spki));
         Assert.False(TlsClientCertificateBinding.IsValid(expired, spki));
     }
-
     [Fact]
     public void FallbackCredentials_RejectUnicodeDigitsAndOversizedPasswords()
     {
         Assert.False(FallbackCredentialValidator.ValidatePin("١٢٣٤٥٦٧٨").IsValid);
         Assert.False(FallbackCredentialValidator.ValidatePassword(new string('A', 257) + "a1!").IsValid);
     }
-
     [Fact]
     public void DiscoveryRejectsWireGuardFalsePositiveInterfaceTokens()
     {

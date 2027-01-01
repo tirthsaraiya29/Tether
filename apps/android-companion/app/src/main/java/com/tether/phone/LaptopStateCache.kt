@@ -1,12 +1,10 @@
 package com.tether.phone
-
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
-
 object LaptopStateCache {
     private const val PREFS_NAME = "tether_laptop_cache"
     private const val KEY_LAPTOP_TELEMETRY = "cache_laptop_telemetry"
@@ -26,11 +24,9 @@ object LaptopStateCache {
     private const val KEY_VOLUME = "cache_volume"
     private const val KEY_BRIGHTNESS = "cache_brightness"
     private const val KEY_LAST_SYNC_MS = "cache_last_sync_ms"
-
     private fun prefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
-
     fun saveMetrics(context: Context, volume: Int, brightness: Int) {
         prefs(context).edit {
             if (volume >= 0) putInt(KEY_VOLUME, volume)
@@ -38,7 +34,6 @@ object LaptopStateCache {
             putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
         }
     }
-
     fun getMetrics(context: Context): Pair<Int, Int>? {
         val p = prefs(context)
         val vol = p.getInt(KEY_VOLUME, -1)
@@ -46,7 +41,6 @@ object LaptopStateCache {
         if (vol < 0 && bright < 0) return null
         return Pair(vol.coerceAtLeast(0), bright.coerceAtLeast(0))
     }
-
     fun saveLaptopTelemetry(context: Context, t: LaptopTelemetry) {
         val json = JSONObject().apply {
             put("powerState", t.powerState.name)
@@ -60,7 +54,6 @@ object LaptopStateCache {
             putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
         }
     }
-
     fun getLaptopTelemetry(context: Context): LaptopTelemetry? {
         val raw = prefs(context).getString(KEY_LAPTOP_TELEMETRY, null) ?: return null
         return try {
@@ -81,7 +74,6 @@ object LaptopStateCache {
             null
         }
     }
-
     fun saveAdminTelemetry(context: Context, t: AdminTelemetry) {
         val json = JSONObject().apply {
             put("cpuUsage", t.cpuUsage)
@@ -92,7 +84,6 @@ object LaptopStateCache {
             put("gpuVramMb", t.gpuVramMb)
             put("cpuCores", t.cpuCores)
             put("uptimeSeconds", t.uptimeSeconds)
-
             val dArr = JSONArray()
             t.disks.forEach { d ->
                 dArr.put(JSONObject().apply {
@@ -104,7 +95,6 @@ object LaptopStateCache {
                 })
             }
             put("disks", dArr)
-
             val nArr = JSONArray()
             t.networks.forEach { n ->
                 nArr.put(JSONObject().apply {
@@ -123,7 +113,6 @@ object LaptopStateCache {
             putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
         }
     }
-
     fun getAdminTelemetry(context: Context): AdminTelemetry? {
         val raw = prefs(context).getString(KEY_ADMIN_TELEMETRY, null) ?: return null
         return try {
@@ -142,7 +131,6 @@ object LaptopStateCache {
                     ))
                 }
             }
-
             val nList = mutableListOf<NetworkAdapterItem>()
             val nArr = j.optJSONArray("networks")
             if (nArr != null) {
@@ -158,7 +146,6 @@ object LaptopStateCache {
                     ))
                 }
             }
-
             AdminTelemetry(
                 cpuUsage = j.optInt("cpuUsage", 0),
                 totalRamMb = j.optLong("totalRamMb", 0L),
@@ -175,7 +162,6 @@ object LaptopStateCache {
             null
         }
     }
-
     fun saveBatteryHealth(context: Context, h: BatteryHealthState) {
         val json = JSONObject().apply {
             put("designCapacityMwh", h.designCapacityMwh)
@@ -185,7 +171,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_BATTERY_HEALTH, json.toString()) }
     }
-
     fun getBatteryHealth(context: Context): BatteryHealthState? {
         val raw = prefs(context).getString(KEY_BATTERY_HEALTH, null) ?: return null
         return try {
@@ -200,7 +185,6 @@ object LaptopStateCache {
             null
         }
     }
-
     fun saveBatteryReport(context: Context, r: BatteryReportDetails) {
         val json = JSONObject().apply {
             put("success", r.success)
@@ -217,7 +201,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_BATTERY_REPORT, json.toString()) }
     }
-
     fun getBatteryReport(context: Context): BatteryReportDetails? {
         val raw = prefs(context).getString(KEY_BATTERY_REPORT, null) ?: return null
         return try {
@@ -239,7 +222,6 @@ object LaptopStateCache {
             null
         }
     }
-
     fun saveHardwareSpecs(context: Context, s: HardwareSpecs) {
         val json = JSONObject().apply {
             put("processorName", s.processorName)
@@ -255,7 +237,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_HARDWARE_SPECS, json.toString()) }
     }
-
     fun getHardwareSpecs(context: Context): HardwareSpecs? {
         val raw = prefs(context).getString(KEY_HARDWARE_SPECS, null) ?: return null
         return try {
@@ -276,7 +257,6 @@ object LaptopStateCache {
             null
         }
     }
-
     fun savePowerPlans(context: Context, plans: List<PowerPlanItem>) {
         val arr = JSONArray()
         plans.forEach { p ->
@@ -288,7 +268,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_POWER_PLANS, arr.toString()) }
     }
-
     fun getPowerPlans(context: Context): List<PowerPlanItem> {
         val raw = prefs(context).getString(KEY_POWER_PLANS, null) ?: return emptyList()
         return try {
@@ -307,7 +286,6 @@ object LaptopStateCache {
             emptyList()
         }
     }
-
     fun saveServices(context: Context, services: List<WindowsServiceItem>) {
         val arr = JSONArray()
         services.take(300).forEach { s ->
@@ -320,7 +298,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_SERVICES, arr.toString()) }
     }
-
     fun getServices(context: Context): List<WindowsServiceItem> {
         val raw = prefs(context).getString(KEY_SERVICES, null) ?: return emptyList()
         return try {
@@ -340,7 +317,6 @@ object LaptopStateCache {
             emptyList()
         }
     }
-
     fun savePrinters(context: Context, rawJson: String) {
         try {
             val arr = JSONArray(rawJson)
@@ -357,7 +333,6 @@ object LaptopStateCache {
             savePrinters(context, list)
         } catch (_: Exception) {}
     }
-
     fun savePrinters(context: Context, printers: List<PrinterItem>) {
         val arr = JSONArray()
         printers.forEach { p ->
@@ -370,7 +345,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_PRINTERS, arr.toString()) }
     }
-
     fun getPrinters(context: Context): List<PrinterItem> {
         val raw = prefs(context).getString(KEY_PRINTERS, null) ?: return emptyList()
         return try {
@@ -388,7 +362,6 @@ object LaptopStateCache {
             list
         } catch (_: Exception) { emptyList() }
     }
-
     fun saveUsbDevices(context: Context, rawJson: String) {
         try {
             val arr = JSONArray(rawJson)
@@ -404,7 +377,6 @@ object LaptopStateCache {
             saveUsbDevices(context, list)
         } catch (_: Exception) {}
     }
-
     fun saveUsbDevices(context: Context, devices: List<UsbItem>) {
         val arr = JSONArray()
         devices.forEach { u ->
@@ -416,7 +388,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_USB_DEVICES, arr.toString()) }
     }
-
     fun getUsbDevices(context: Context): List<UsbItem> {
         val raw = prefs(context).getString(KEY_USB_DEVICES, null) ?: return emptyList()
         return try {
@@ -433,7 +404,6 @@ object LaptopStateCache {
             list
         } catch (_: Exception) { emptyList() }
     }
-
     fun saveUpdates(context: Context, u: WindowsUpdateState) {
         val json = JSONObject().apply {
             put("pendingCount", u.pendingCount)
@@ -444,7 +414,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_UPDATES, json.toString()) }
     }
-
     fun getUpdates(context: Context): WindowsUpdateState? {
         val raw = prefs(context).getString(KEY_UPDATES, null) ?: return null
         return try {
@@ -465,7 +434,6 @@ object LaptopStateCache {
             null
         }
     }
-
     fun saveAudioDevices(context: Context, devices: List<AudioDeviceItem>) {
         val arr = JSONArray()
         devices.forEach { d ->
@@ -478,7 +446,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_AUDIO_DEVICES, arr.toString()) }
     }
-
     fun getAudioDevices(context: Context): List<AudioDeviceItem> {
         val raw = prefs(context).getString(KEY_AUDIO_DEVICES, null) ?: return emptyList()
         return try {
@@ -498,7 +465,6 @@ object LaptopStateCache {
             emptyList()
         }
     }
-
     fun saveAudioSessions(context: Context, sessions: List<AppAudioSessionItem>) {
         val arr = JSONArray()
         sessions.forEach { s ->
@@ -512,7 +478,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_AUDIO_SESSIONS, arr.toString()) }
     }
-
     fun getAudioSessions(context: Context): List<AppAudioSessionItem> {
         val raw = prefs(context).getString(KEY_AUDIO_SESSIONS, null) ?: return emptyList()
         return try {
@@ -533,13 +498,11 @@ object LaptopStateCache {
             emptyList()
         }
     }
-
     private fun iconCacheDir(context: Context): java.io.File {
         val dir = java.io.File(context.cacheDir, "icons")
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
-
     private fun storeIcon(context: Context, iconB64: String?, keyHint: String): String {
         if (iconB64.isNullOrBlank()) return ""
         return try {
@@ -554,7 +517,6 @@ object LaptopStateCache {
             name
         } catch (_: Exception) { "" }
     }
-
     private fun loadIcon(context: Context, ref: String): String? {
         if (ref.isBlank()) return null
         return try {
@@ -563,7 +525,6 @@ object LaptopStateCache {
             else android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
         } catch (_: Exception) { null }
     }
-
     fun saveWindows(context: Context, windows: List<DesktopWindow>) {
         val arr = JSONArray()
         windows.forEach { w ->
@@ -582,7 +543,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_WINDOWS, arr.toString()) }
     }
-
     fun getWindows(context: Context): List<DesktopWindow> {
         val raw = prefs(context).getString(KEY_WINDOWS, null) ?: return emptyList()
         return try {
@@ -608,7 +568,6 @@ object LaptopStateCache {
             emptyList()
         }
     }
-
     fun saveInstalledApps(context: Context, apps: List<InstalledAppItem>) {
         val arr = JSONArray()
         apps.take(300).forEach { a ->
@@ -620,7 +579,6 @@ object LaptopStateCache {
         }
         prefs(context).edit { putString(KEY_APPS, arr.toString()) }
     }
-
     fun getInstalledApps(context: Context): List<InstalledAppItem> {
         val raw = prefs(context).getString(KEY_APPS, null) ?: return emptyList()
         return try {
@@ -640,7 +598,6 @@ object LaptopStateCache {
             emptyList()
         }
     }
-
     fun saveAdminTelemetry(context: Context, rawJson: String) {
         try {
             val j = JSONObject(rawJson)
@@ -688,7 +645,6 @@ object LaptopStateCache {
             ))
         } catch (_: Exception) {}
     }
-
     fun saveBatteryHealth(context: Context, rawJson: String) {
         try {
             val j = JSONObject(rawJson)
@@ -701,7 +657,6 @@ object LaptopStateCache {
             ))
         } catch (_: Exception) {}
     }
-
     fun savePowerPlans(context: Context, rawJson: String) {
         try {
             val arr = JSONArray(rawJson)
@@ -717,7 +672,6 @@ object LaptopStateCache {
             savePowerPlans(context, list)
         } catch (_: Exception) {}
     }
-
     fun saveServices(context: Context, rawJson: String) {
         try {
             val arr = JSONArray(rawJson)
@@ -736,7 +690,6 @@ object LaptopStateCache {
             saveServices(context, list)
         } catch (_: Exception) {}
     }
-
     fun saveUpdates(context: Context, rawJson: String) {
         try {
             val j = JSONObject(rawJson)
@@ -755,7 +708,6 @@ object LaptopStateCache {
             ))
         } catch (_: Exception) {}
     }
-
     fun saveRunningWindows(context: Context, rawJson: String) {
         try {
             val arr = JSONArray(rawJson)
@@ -779,7 +731,6 @@ object LaptopStateCache {
             saveWindows(context, list)
         } catch (_: Exception) {}
     }
-
     fun saveInstalledApps(context: Context, rawJson: String) {
         try {
             val arr = JSONArray(rawJson)
@@ -795,7 +746,6 @@ object LaptopStateCache {
             saveInstalledApps(context, list)
         } catch (_: Exception) {}
     }
-
     fun saveHardwareMetrics(context: Context, rawJson: String) {
         try {
             val j = JSONObject(rawJson)
@@ -804,17 +754,8 @@ object LaptopStateCache {
             saveMetrics(context, vol, bright)
         } catch (_: Exception) {}
     }
-
     private const val KEY_OWNER_FINGERPRINT = "cache_owner_fingerprint"
-
     private val ownerLock = Any()
-
-    /**
-     * Cache is single-slot; before serving a session, drop everything written by a different
-     * authenticated host so a stale Windows PC can never populate a newly connected Linux PC's UI.
-     * Fails closed: an unowned cache (e.g. written before ownership tagging existed) or an
-     * unidentified peer clears rather than reuses the previous host's data.
-     */
     fun claimOwner(context: Context, peerFingerprint: String?) {
         synchronized(ownerLock) {
             val p = prefs(context)
@@ -827,7 +768,6 @@ object LaptopStateCache {
             }
         }
     }
-
     fun clearAll(context: Context): Boolean {
         try { iconCacheDir(context).deleteRecursively() } catch (_: Exception) {}
         return prefs(context).edit().clear().commit()

@@ -12,18 +12,14 @@ using System.Threading.Tasks;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
 using Tether.Shared.Security;
-
 namespace Tether.LinuxDaemon.Discovery;
-
 public sealed class LinuxUdpDiscovery : IDisposable
 {
     public const int UdpPort = NetworkConstants.DiscoveryPort;
     public const int TcpPort = NetworkConstants.ControlPort;
     public const int MaxPayloadBytes = 1024;
     public const int MinPayloadBytes = 10;
-
     private static readonly Regex DeviceIdRegex = new(@"^[a-zA-Z0-9_\-\.:]{1,128}$", RegexOptions.Compiled);
-
     private readonly ITetherLogger _logger;
     private readonly IHostIdentity _identity;
     private readonly DiscoveryRateLimiter _rateLimiter = new();
@@ -35,9 +31,7 @@ public sealed class LinuxUdpDiscovery : IDisposable
     private readonly NetworkAddressChangedEventHandler _addressChangedHandler;
     private readonly NetworkAvailabilityChangedEventHandler _availabilityChangedHandler;
     private Action? _triggerBurst;
-
     public string? LastDiscoveryIp { get; private set; }
-
     public LinuxUdpDiscovery(ITetherLogger logger, IHostIdentity identity)
     {
         _logger = logger;
@@ -45,29 +39,20 @@ public sealed class LinuxUdpDiscovery : IDisposable
         _addressChangedHandler = (_, _) => _triggerBurst?.Invoke();
         _availabilityChangedHandler = (_, _) => _triggerBurst?.Invoke();
     }
-
     public static bool IsValidDeviceId(string? id)
     {
         return !string.IsNullOrWhiteSpace(id) && id.Length <= 128 && DeviceIdRegex.IsMatch(id);
     }
-
     public static bool IsPrivateIpv4(IPAddress addr)
     {
         if (addr.AddressFamily != AddressFamily.InterNetwork) return false;
         byte[] b = addr.GetAddressBytes();
-
-        // 10.0.0.0/8
         if (b[0] == 10) return true;
-        // 172.16.0.0/12
         if (b[0] == 172 && (b[1] >= 16 && b[1] <= 31)) return true;
-        // 192.168.0.0/16
         if (b[0] == 192 && b[1] == 168) return true;
-        // Link-local 169.254.0.0/16
         if (b[0] == 169 && b[1] == 254) return true;
-
         return false;
     }
-
     public static bool IsPrivateOrLinkLocalAddress(IPAddress addr)
     {
         if (addr.IsIPv4MappedToIPv6) addr = addr.MapToIPv4();
@@ -76,14 +61,11 @@ public sealed class LinuxUdpDiscovery : IDisposable
         {
             if (IPAddress.IsLoopback(addr)) return false;
             byte[] b = addr.GetAddressBytes();
-            // fe80::/10 link-local
             if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true;
-            // fc00::/7 unique local
             if ((b[0] & 0xfe) == 0xfc) return true;
         }
         return false;
     }
-
     public static bool IsAllowedInterface(string name, string description, NetworkInterfaceType type, OperationalStatus status)
     {
         if (status != OperationalStatus.Up) return false;
@@ -94,7 +76,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
         {
             return false;
         }
-
         string desc = (description + " " + name).ToLowerInvariant();
         if (desc.Contains("virtual") || desc.Contains("docker") || desc.Contains("virbr") ||
             desc.Contains("vbox") || desc.Contains("tap") || desc.Contains("tun") ||
@@ -104,40 +85,32 @@ public sealed class LinuxUdpDiscovery : IDisposable
         {
             return false;
         }
-
         return true;
     }
-
     public static bool IsAllowedInterface(NetworkInterface ni)
     {
         return IsAllowedInterface(ni.Name, ni.Description, ni.NetworkInterfaceType, ni.OperationalStatus);
     }
-
     public bool ValidateInboundProbe(byte[] buffer, IPEndPoint remoteEndPoint, out string? probeDeviceId)
     {
         probeDeviceId = null;
         if (buffer.Length < MinPayloadBytes || buffer.Length > MaxPayloadBytes)
             return false;
-
         var remoteIp = remoteEndPoint.Address;
         if (remoteIp.IsIPv4MappedToIPv6) remoteIp = remoteIp.MapToIPv4();
         if (!IsPrivateOrLinkLocalAddress(remoteIp))
             return false;
-
         if (!_rateLimiter.CheckAllowed(remoteIp.ToString()))
             return false;
-
         try
         {
             string jsonStr = Encoding.UTF8.GetString(buffer);
             using var doc = JsonDocument.Parse(jsonStr);
             if (!doc.RootElement.TryGetProperty("type", out var typeProp))
                 return false;
-
             string type = typeProp.GetString() ?? "";
             if (type != "TETHER_DISCOVERY_PROBE")
                 return false;
-
             if (doc.RootElement.TryGetProperty("deviceId", out var devIdProp))
             {
                 string devId = devIdProp.GetString() ?? "";
@@ -147,13 +120,11 @@ public sealed class LinuxUdpDiscovery : IDisposable
                     probeDeviceId = devId;
                 }
             }
-
             if (doc.RootElement.TryGetProperty("tcpPort", out var portProp))
             {
                 if (!portProp.TryGetInt32(out int port) || port != TcpPort)
                     return false;
             }
-
             return true;
         }
         catch
@@ -161,7 +132,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
             return false;
         }
     }
-
     public void Start()
     {
         Stop();
@@ -175,7 +145,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
         _workerTask = Task.Run(() => RunDiscoveryLoopAsync(_cts.Token));
         _logger.Info($"Linux UDP Discovery active on port {UdpPort}.");
     }
-
     public void Stop()
     {
         try
@@ -200,9 +169,7 @@ public sealed class LinuxUdpDiscovery : IDisposable
         _udpClient = null;
         _rateLimiter.Reset();
     }
-
     public void Dispose() => Stop();
-
     public static List<IPEndPoint> GetDiscoveryTargetEndPoints(int port)
     {
         var targets = new List<IPEndPoint>();
@@ -213,7 +180,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
                 if (!IsAllowedInterface(ni)) continue;
                 var ipProps = ni.GetIPProperties();
                 var subnets = new List<(byte[] netBytes, byte[] maskBytes)>();
-
                 foreach (var unicast in ipProps.UnicastAddresses)
                 {
                     if (!IsPrivateIpv4(unicast.Address)) continue;
@@ -229,7 +195,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
                             bcastBytes[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
                         }
                         subnets.Add((netBytes, maskBytes));
-
                         var subnetBcast = new IPAddress(bcastBytes);
                         if (!targets.Any(t => t.Address.Equals(subnetBcast)))
                         {
@@ -237,8 +202,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
                         }
                     }
                 }
-
-                // Default Gateways (for mobile hotspot networks where phone is gateway)
                 foreach (var gw in ipProps.GatewayAddresses)
                 {
                     if (IsPrivateIpv4(gw.Address))
@@ -258,7 +221,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
                             }
                             if (match) { inSubnet = true; break; }
                         }
-
                         if (inSubnet && !targets.Any(t => t.Address.Equals(gw.Address)))
                         {
                             targets.Add(new IPEndPoint(gw.Address, port));
@@ -268,10 +230,8 @@ public sealed class LinuxUdpDiscovery : IDisposable
             }
         }
         catch { }
-
         return targets;
     }
-
     private void TrackSendTask(Task task)
     {
         lock (_sendTasksLock)
@@ -280,7 +240,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
             _sendTasks.Add(task);
         }
     }
-
     private async Task RunDiscoveryLoopAsync(CancellationToken ct)
     {
         try
@@ -306,7 +265,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
             _logger.Warning($"Could not bind Linux UDP discovery socket on port {UdpPort}: {ex.Message}");
             return;
         }
-
         var responsePayload = JsonSerializer.SerializeToUtf8Bytes(new
         {
             type = "TETHER_DISCOVERY_RESPONSE",
@@ -319,7 +277,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
             capabilities = Tether.Shared.Security.TetherCapabilities.FormatLinuxSupported(),
             capabilityVersion = Tether.Shared.Security.TetherCapabilities.ModelVersion
         });
-
         async Task SendDiscoveryToTargetsAsync()
         {
             if (_udpClient == null) return;
@@ -333,7 +290,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
                 catch { }
             }
         }
-
         _triggerBurst = () =>
         {
             TrackSendTask(Task.Run(async () =>
@@ -345,8 +301,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
                 }
             }, ct));
         };
-
-        // Periodic background broadcast loop across subnet broadcasts and default gateways
         TrackSendTask(Task.Run(async () =>
         {
             while (!ct.IsCancellationRequested)
@@ -355,10 +309,7 @@ public sealed class LinuxUdpDiscovery : IDisposable
                 try { await Task.Delay(2500, ct); } catch { break; }
             }
         }, ct));
-
-        // Immediate burst on startup to announce to local network
         _triggerBurst();
-
         while (!ct.IsCancellationRequested)
         {
             try
@@ -367,8 +318,6 @@ public sealed class LinuxUdpDiscovery : IDisposable
                 if (ValidateInboundProbe(result.Buffer, result.RemoteEndPoint, out _))
                 {
                     LastDiscoveryIp = result.RemoteEndPoint.Address.ToString();
-                    // Reply strictly once to the sender's source endpoint. Never send an extra
-                    // unsolicited datagram to port 37124 (prevents reflection/amplification).
                     await _udpClient.SendAsync(responsePayload, responsePayload.Length, result.RemoteEndPoint);
                 }
             }

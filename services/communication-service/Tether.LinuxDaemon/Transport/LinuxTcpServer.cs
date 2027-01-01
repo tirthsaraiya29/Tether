@@ -16,9 +16,7 @@ using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
 using Tether.Shared.Security;
-
 namespace Tether.LinuxDaemon.Transport;
-
 public sealed class LinuxTcpServer : IDisposable
 {
     public const int DefaultListenPort = NetworkConstants.ControlPort;
@@ -26,11 +24,9 @@ public sealed class LinuxTcpServer : IDisposable
     private const int MaxSessionsPerIp = 5;
     private const int MaxConnectionsPerMinutePerIp = 60;
     private const int MaxTrackedIps = 1024;
-
     private readonly ConcurrentDictionary<IPAddress, int> _activePerIp = new();
     private readonly ConcurrentDictionary<IPAddress, Queue<DateTime>> _ratePerIp = new();
     private readonly object _rateLock = new();
-
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private readonly IHostIdentity _identity;
@@ -40,17 +36,13 @@ public sealed class LinuxTcpServer : IDisposable
     private readonly LinuxPairingManager _pairingManager;
     private readonly LinuxTrustStore _trustStore;
     private readonly Func<ReadOnlyMemory<byte>, LinuxSession, CancellationToken, Task> _rawFrameRouter;
-
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
     private int _activeSessionCount = 0;
     private readonly TaskCompletionSource<bool> _startedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
     public int BoundPort => (_listener?.LocalEndpoint as IPEndPoint)?.Port ?? _config.ControlPort;
-
     public Task WaitForStartAsync(CancellationToken ct = default) => _startedTcs.Task.WaitAsync(ct);
-
     public LinuxTcpServer(
         IEventBus eventBus,
         ITetherLogger logger,
@@ -72,7 +64,6 @@ public sealed class LinuxTcpServer : IDisposable
         _trustStore = trustStore;
         _rawFrameRouter = rawFrameRouter;
     }
-
     public LinuxTcpServer(
         IEventBus eventBus,
         ITetherLogger logger,
@@ -99,14 +90,12 @@ public sealed class LinuxTcpServer : IDisposable
             })
     {
     }
-
     public void Start()
     {
         _cts = new CancellationTokenSource();
         _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
         _logger.Info($"Linux TCP server starting on DualMode [::]:{_config.ControlPort} (TLS 1.3).");
     }
-
     public void Stop()
     {
         try { _cts?.Cancel(); } catch { }
@@ -117,9 +106,7 @@ public sealed class LinuxTcpServer : IDisposable
         _cts = null;
         _logger.Info("Linux TCP server stopped.");
     }
-
     public void Dispose() => Stop();
-
     private async Task AcceptLoopAsync(CancellationToken ct)
     {
         try
@@ -135,7 +122,6 @@ public sealed class LinuxTcpServer : IDisposable
             _logger.Error($"Failed to bind Linux TCP {_config.ControlPort}: {ex.Message}");
             return;
         }
-
         while (!ct.IsCancellationRequested)
         {
             TcpClient? client = null;
@@ -148,14 +134,11 @@ public sealed class LinuxTcpServer : IDisposable
                 try { await Task.Delay(250, ct); } catch { break; }
                 continue;
             }
-
             ConfigureSocketOptions(client.Client);
-
             var remoteEp = client.Client.RemoteEndPoint as IPEndPoint;
             var remoteIp = remoteEp?.Address;
             if (remoteIp != null && remoteIp.IsIPv4MappedToIPv6)
                 remoteIp = remoteIp.MapToIPv4();
-
             if (remoteIp != null)
             {
                 lock (_rateLock)
@@ -171,7 +154,6 @@ public sealed class LinuxTcpServer : IDisposable
                             if (kvp.Value.Count == 0) stale.Add(kvp.Key);
                         }
                         foreach (var k in stale) _ratePerIp.TryRemove(k, out _);
-
                         if (_ratePerIp.Count >= MaxTrackedIps)
                         {
                             int removeCount = Math.Max(1, _ratePerIp.Count / 2);
@@ -185,11 +167,9 @@ public sealed class LinuxTcpServer : IDisposable
                             }
                         }
                     }
-
                     var timestamps = _ratePerIp.GetOrAdd(remoteIp, _ => new Queue<DateTime>());
                     while (timestamps.Count > 0 && (now - timestamps.Peek()).TotalSeconds > 60)
                         timestamps.Dequeue();
-
                     if (!IPAddress.IsLoopback(remoteIp) && timestamps.Count >= MaxConnectionsPerMinutePerIp)
                     {
                         _logger.Warning($"LinuxTcpServer: Rate limit exceeded for {remoteIp}. Dropping.");
@@ -198,7 +178,6 @@ public sealed class LinuxTcpServer : IDisposable
                     }
                     timestamps.Enqueue(now);
                 }
-
                 int ipActive = _activePerIp.AddOrUpdate(remoteIp, 1, (_, curr) => curr + 1);
                 if (ipActive > MaxSessionsPerIp)
                 {
@@ -208,7 +187,6 @@ public sealed class LinuxTcpServer : IDisposable
                     continue;
                 }
             }
-
             if (Interlocked.Increment(ref _activeSessionCount) > MaxConcurrentSessions)
             {
                 Interlocked.Decrement(ref _activeSessionCount);
@@ -217,11 +195,9 @@ public sealed class LinuxTcpServer : IDisposable
                 try { client.Close(); } catch { }
                 continue;
             }
-
             _ = RunSessionAsync(client, remoteIp, ct);
         }
     }
-
     private async Task RunSessionAsync(TcpClient client, IPAddress? remoteIp, CancellationToken ct)
     {
         try
@@ -236,7 +212,6 @@ public sealed class LinuxTcpServer : IDisposable
                 _trustStore,
                 _rawFrameRouter,
                 remoteAddress: remoteIp?.ToString());
-
             await session.RunAsync(client, ct);
         }
         catch (Exception ex)
@@ -250,7 +225,6 @@ public sealed class LinuxTcpServer : IDisposable
             try { client.Close(); } catch { }
         }
     }
-
     private void DecrementActivePerIp(IPAddress ip)
     {
         _activePerIp.AddOrUpdate(ip, 0, (_, curr) => Math.Max(0, curr - 1));
@@ -259,7 +233,6 @@ public sealed class LinuxTcpServer : IDisposable
             _activePerIp.TryRemove(new KeyValuePair<IPAddress, int>(ip, 0));
         }
     }
-
     private static void ConfigureSocketOptions(Socket socket)
     {
         try

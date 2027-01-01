@@ -3,14 +3,12 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-
 namespace Tether.DesktopUI
 {
     [SupportedOSPlatform("windows")]
     internal static class ServiceControl
     {
         private const string CommServiceName = "TetherCommService";
-
         private const uint SC_MANAGER_CONNECT = 0x0001;
         private const uint SERVICE_QUERY_STATUS = 0x0004;
         private const uint SERVICE_START = 0x0010;
@@ -18,7 +16,6 @@ namespace Tether.DesktopUI
         private const uint SERVICE_CONTROL_STOP = 0x00000001;
         private const uint SERVICE_STOPPED = 0x00000001;
         private const int ERROR_SERVICE_ALREADY_RUNNING = 1056;
-
         [StructLayout(LayoutKind.Sequential)]
         private struct SERVICE_STATUS
         {
@@ -30,25 +27,18 @@ namespace Tether.DesktopUI
             public uint dwCheckPoint;
             public uint dwWaitHint;
         }
-
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern IntPtr OpenSCManager(string? lpMachineName, string? lpDatabaseName, uint dwDesiredAccess);
-
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern IntPtr OpenService(IntPtr hSCManager, string lpServiceName, uint dwDesiredAccess);
-
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool QueryServiceStatus(IntPtr hService, out SERVICE_STATUS lpServiceStatus);
-
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool ControlService(IntPtr hService, uint dwControl, ref SERVICE_STATUS lpServiceStatus);
-
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool StartService(IntPtr hService, int dwNumServiceArgs, string[]? lpServiceArgVectors);
-
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool CloseServiceHandle(IntPtr hSCObject);
-
         public static bool IsRunning()
         {
             IntPtr scm = OpenSCManager(null, null, SC_MANAGER_CONNECT);
@@ -65,8 +55,6 @@ namespace Tether.DesktopUI
             }
             finally { CloseServiceHandle(scm); }
         }
-
-        /// <returns>0 = restarted, 1 = access denied (elevation required), 2 = other failure</returns>
         public static int Restart(Action<string> log)
         {
             IntPtr scmHandle = OpenSCManager(null, null, SC_MANAGER_CONNECT);
@@ -74,7 +62,6 @@ namespace Tether.DesktopUI
             {
                 return TryStartStandaloneCommService(log) ? 0 : 2;
             }
-
             IntPtr serviceHandle = IntPtr.Zero;
             try
             {
@@ -83,13 +70,11 @@ namespace Tether.DesktopUI
                 {
                     return Marshal.GetLastWin32Error() == 5 ? 1 : (TryStartStandaloneCommService(log) ? 0 : 2);
                 }
-
                 if (!QueryServiceStatus(serviceHandle, out SERVICE_STATUS status))
                 {
                     log("Could not read the Tether service status.");
                     return 2;
                 }
-
                 if (status.dwCurrentState != SERVICE_STOPPED)
                 {
                     SERVICE_STATUS stopStatus = default;
@@ -99,9 +84,7 @@ namespace Tether.DesktopUI
                         log("Could not stop the Tether service.");
                         return 2;
                     }
-
                     log("Stopping the Tether service…");
-
                     var sw = System.Diagnostics.Stopwatch.StartNew();
                     while (sw.ElapsedMilliseconds < 15000)
                     {
@@ -109,14 +92,12 @@ namespace Tether.DesktopUI
                         if (!QueryServiceStatus(serviceHandle, out status)) break;
                         if (status.dwCurrentState == SERVICE_STOPPED) break;
                     }
-
                     if (status.dwCurrentState != SERVICE_STOPPED)
                     {
                         log("The Tether service did not stop in time.");
                         return 2;
                     }
                 }
-
                 if (!StartService(serviceHandle, 0, null))
                 {
                     int err = Marshal.GetLastWin32Error();
@@ -127,7 +108,6 @@ namespace Tether.DesktopUI
                         return 2;
                     }
                 }
-
                 log("Tether service restarted.");
                 return 0;
             }
@@ -137,7 +117,6 @@ namespace Tether.DesktopUI
                 CloseServiceHandle(scmHandle);
             }
         }
-
         private static bool TryStartStandaloneCommService(Action<string> log)
         {
             try
@@ -145,7 +124,6 @@ namespace Tether.DesktopUI
                 log("Starting the Tether service directly…");
                 string appDir = AppDomain.CurrentDomain.BaseDirectory;
                 string serviceExePath = Path.Combine(appDir, "Tether.CommunicationService.exe");
-
                 if (!File.Exists(serviceExePath))
                 {
                     string solutionDir = Path.GetFullPath(Path.Combine(appDir, "..", "..", "..", "..", ".."));
@@ -156,7 +134,6 @@ namespace Tether.DesktopUI
                         if (matches.Length > 0) serviceExePath = matches[0];
                     }
                 }
-
                 if (File.Exists(serviceExePath))
                 {
                     Process.Start(new ProcessStartInfo
@@ -168,7 +145,6 @@ namespace Tether.DesktopUI
                     log("Tether service started.");
                     return true;
                 }
-
                 log("Could not find the Tether service program.");
                 return false;
             }

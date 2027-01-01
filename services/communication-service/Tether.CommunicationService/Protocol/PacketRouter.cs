@@ -16,9 +16,7 @@ using Tether.Shared.Logging;
 using Tether.PanicEngine;
 using Tether.CommunicationService.Security;
 using Tether.Shared.Security;
-
 namespace Tether.CommunicationService.Protocol;
-
 public sealed class PacketRouter
 {
     private readonly ITetherLogger _logger;
@@ -35,23 +33,18 @@ public sealed class PacketRouter
     private readonly AttestationChallengeStore _attestationChallenges = new();
     private readonly ConcurrentDictionary<string, ReplayGuard> _deviceReplayGuards = new(StringComparer.OrdinalIgnoreCase);
     private const int MaxDeviceReplayGuards = 512;
-
     public bool RequireRemoteAttestation { get; set; } = true;
     private AndroidAttestationPolicy? _attestationPolicyOverride;
     public AndroidAttestationPolicy AttestationPolicy
     {
-        // Refresh the cached Google status list when its HTTP cache window expires.
-        // Tests and managed deployments may still inject an explicit policy override.
         get => _attestationPolicyOverride ?? AndroidAttestationPolicy.LoadFromEnvironment();
         set => _attestationPolicyOverride = value ?? throw new ArgumentNullException(nameof(value));
     }
-
     private bool IsAttestationSatisfiedForSensitiveOp(TetherSession session)
     {
         if (session.Attestation.HasFailed) return false;
         return !RequireRemoteAttestation || session.Attestation.IsCurrentlyValid();
     }
-
     public PacketRouter(
         ITetherLogger logger,
         CapabilityManager capabilityManager,
@@ -76,8 +69,6 @@ public sealed class PacketRouter
         _sessionManager = sessionManager;
         _panicManager = panicManager ?? new PanicManager(eventBus, logger);
         _unlockAuthorization = unlockAuthorization ?? new UnlockAuthorizationService();
-
-        // Relay events from SessionHelper (Windows desktop) to connected phone sessions
         _inputForwarder.OnHelperEventReceived += rawJson =>
         {
             try
@@ -97,7 +88,6 @@ public sealed class PacketRouter
                     }
                     return;
                 }
-
                 _sessionManager.BroadcastRawFrame(rawJson);
             }
             catch (Exception ex)
@@ -108,18 +98,15 @@ public sealed class PacketRouter
                     Console.WriteLine($"[Security Alert] Rejected unparseable terminal frame: {ex.Message}");
                     return;
                 }
-
                 Console.WriteLine($"[PacketRouter] Error processing helper event: {ex.Message}");
             }
         };
     }
-
     public async Task RouteFrameAsync(JsonDocument doc, TetherSession session, TetherDevice device, Stream stream, CancellationToken ct)
     {
         string type;
         try { type = doc.RootElement.GetProperty("type").GetString() ?? ""; }
         catch { return; }
-
         string reqId = doc.RootElement.TryGetProperty("requestId", out var rProp) ? (rProp.GetString() ?? "") : "";
         string originalReqId = reqId;
         long frameTimestamp = doc.RootElement.TryGetProperty("timestamp", out var tsProp) &&
@@ -131,9 +118,6 @@ public sealed class PacketRouter
         {
             reqId = Guid.NewGuid().ToString("N")[..8];
         }
-
-        // COMMAND_EXECUTE is validated inside HandleCommandAsync where its timestamp is available.
-        // Every other state-changing frame must carry a unique, non-replayed requestId.
         if (type != "COMMAND_EXECUTE" && IsProtectedFrame(type))
         {
             bool requireTimestamp = type == "FILE_TRANSFER_TOKEN_REQUEST";
@@ -150,17 +134,12 @@ public sealed class PacketRouter
                 return;
             }
         }
-
         switch (type)
         {
             case "UNLOCK_KEY_ENROLL_REQUEST":
             {
-                // The phone's biometric-gated unlock key is enrolled only over an authenticated
-                // paired session and only with a fresh identity-key signature binding the exact
-                // key to this device and request.
                 string enrollReason = "Unlock key enrollment requires a paired device";
                 bool enrolled = false;
-
                 if (!IsAttestationSatisfiedForSensitiveOp(session))
                 {
                     enrollReason = "Remote hardware attestation is required before enrolling biometric unlock";
@@ -188,7 +167,6 @@ public sealed class PacketRouter
                                     etProp.TryGetInt64(out long parsedEnrollTs)
                         ? parsedEnrollTs
                         : 0;
-
                     bool enrollTimestampFresh = false;
                     try
                     {
@@ -200,7 +178,6 @@ public sealed class PacketRouter
                         }
                     }
                     catch (ArgumentOutOfRangeException) { }
-
                     if (!UnlockAuthorizationService.IsValidUnlockPublicKey(unlockSpki, device.PublicKeySpkiBase64))
                     {
                         enrollReason = "Unlock key must be a distinct, well-formed P-256 public key";
@@ -213,7 +190,6 @@ public sealed class PacketRouter
                     {
                         byte[] transcript = System.Text.Encoding.UTF8.GetBytes(
                             $"{UnlockAuthorizationService.EnrollTranscriptDomain}:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{enrollTs}");
-
                         bool signatureValid = false;
                         bool pqcSignatureValid = false;
                         try
@@ -230,7 +206,6 @@ public sealed class PacketRouter
                             }
                         }
                         catch (FormatException) { }
-
                         if (!signatureValid)
                         {
                             enrollReason = "Unlock key enrollment signature verification failed";
@@ -250,12 +225,10 @@ public sealed class PacketRouter
                         }
                     }
                 }
-
                 if (!enrolled)
                 {
                     _logger.Warning($"PacketRouter: Unlock key enrollment denied for '{device.DisplayName}': {enrollReason}.");
                 }
-
                 await session.WriteJsonFrameSafeAsync(new
                 {
                     type = "UNLOCK_KEY_ENROLL_RESPONSE",
@@ -265,7 +238,6 @@ public sealed class PacketRouter
                 }, ct);
                 break;
             }
-
             case "UNLOCK_CHALLENGE_REQUEST":
             {
                 if (device.TrustState != DeviceTrustState.Paired ||
@@ -281,7 +253,6 @@ public sealed class PacketRouter
                     }, ct);
                     break;
                 }
-
                 string? challenge = _unlockAuthorization.IssueChallenge(session.SessionId, device.Fingerprint, originalReqId);
                 await session.WriteJsonFrameSafeAsync(new
                 {
@@ -294,30 +265,24 @@ public sealed class PacketRouter
                 }, ct);
                 break;
             }
-
             case "PING":
                 _logger.Debug($"PacketRouter: Received PING from '{device.DisplayName}'. Responding with PONG.");
                 await session.WriteJsonFrameSafeAsync(new { type = "PONG", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, ct);
                 break;
-
             case "PONG":
                 _logger.Debug($"PacketRouter: Received PONG from '{device.DisplayName}'.");
                 session.RecordPongReceived();
                 break;
-
             case "HANDSHAKE_PROOF":
                 _logger.Debug($"PacketRouter: Received HANDSHAKE_PROOF from '{device.DisplayName}'. Responding with HANDSHAKE_VERIFIED.");
                 await session.WriteJsonFrameSafeAsync(new { type = "HANDSHAKE_VERIFIED", status = "OK" }, ct);
                 break;
-
             case "HANDSHAKE_VERIFIED":
                 _logger.Debug($"PacketRouter: Received HANDSHAKE_VERIFIED from '{device.DisplayName}'.");
                 break;
-
             case "COMMAND_EXECUTE":
                 await HandleCommandAsync(doc, session, device, stream, ct);
                 break;
-
             case "FILE_TRANSFER_TOKEN_REQUEST":
                 _logger.Info($"PacketRouter: Received FILE_TRANSFER_TOKEN_REQUEST from '{device.DisplayName}'. Generating token for fingerprint '{device.Fingerprint}'.");
                 if (!IsAttestationSatisfiedForSensitiveOp(session))
@@ -335,7 +300,6 @@ public sealed class PacketRouter
                 var token = _tokenStore.GenerateToken(TimeSpan.FromMinutes(60), device.Fingerprint, device.Capabilities);
                 await session.WriteJsonFrameSafeAsync(new { type = "FILE_TRANSFER_TOKEN_RESPONSE", requestId = reqId, success = true, token = token, validForMinutes = 60 }, ct);
                 break;
-
             case "ATTESTATION_CHALLENGE_REQUEST":
             {
                 if (device.TrustState != DeviceTrustState.Paired && !session.HasPendingPairingCommit)
@@ -352,7 +316,6 @@ public sealed class PacketRouter
                 await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = true, challenge = Convert.ToBase64String(challenge) }, ct);
                 break;
             }
-
             case "ATTESTATION_RESPONSE":
             {
                 var result = VerifyRemoteAttestation(doc.RootElement, device.Fingerprint, device.PublicKeySpkiBase64);
@@ -372,12 +335,8 @@ public sealed class PacketRouter
                     reason = result.Reason,
                     securityLevel = result.AttestationSecurityLevel.ToString()
                 }, ct);
-
-                // Android persists both host identity keys and then acknowledges the
-                // pairing commit. Do not send unsolicited frames before that acknowledgement.
                 break;
             }
-
             case "PAIRING_COMMIT_ACK":
             {
                 bool committed = session.HasPendingPairingCommit &&
@@ -396,15 +355,12 @@ public sealed class PacketRouter
                     session.CancelPendingPairing();
                 break;
             }
-
             case "FS_LIST_RESULT":
             case "FS_DOWNLOAD_RESULT":
             case "FS_UPLOAD_RESULT":
             case "FS_TRANSFER_STATUS":
                 FileTransferServer.HandleRemoteResponse(type, doc.RootElement.GetRawText(), session.Device?.Fingerprint, session.SessionId);
                 break;
-
-            // Terminal Frames
             case "TERMINAL_START":
             case "TERMINAL_INPUT":
             case "TERMINAL_CLOSE":
@@ -419,10 +375,8 @@ public sealed class PacketRouter
                     await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Terminal capability required" }, ct);
                     return;
                 }
-
                 var termPayload = JsonSerializer.Deserialize<Dictionary<string, object>>(doc.RootElement.GetRawText()) ?? new();
                 termPayload["deviceId"] = device.DeviceId;
-
                 if (type == "TERMINAL_START" || type == "TERMINAL_LIST")
                 {
                     string? tRes = await _inputForwarder.RequestAsync(termPayload, reqId, TimeSpan.FromSeconds(5), ct);
@@ -436,9 +390,7 @@ public sealed class PacketRouter
                     _inputForwarder.PostToHelper(termPayload);
                 }
                 break;
-
-            // Notification Frames
-            case "NOTIFICATION_EVENT": // Mirrored from phone to PC
+            case "NOTIFICATION_EVENT": 
                 if (!_capabilityManager.HasCapability(device, "NOTIFICATIONS"))
                 {
                     await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Notifications capability required" }, ct);
@@ -449,7 +401,6 @@ public sealed class PacketRouter
                 string nApp = doc.RootElement.TryGetProperty("app", out var naProp) ? (naProp.GetString() ?? "") : "Phone";
                 _inputForwarder.PostToHelper(new { type = "NOTIFICATION_SHOW_DESKTOP", title = nTitle, body = nBody, app = nApp });
                 break;
-
             case "NOTIFICATION_DISMISS":
                 if (!_capabilityManager.HasCapability(device, "NOTIFICATIONS"))
                 {
@@ -458,8 +409,6 @@ public sealed class PacketRouter
                 }
                 _inputForwarder.PostToHelper(JsonSerializer.Deserialize<object>(doc.RootElement.GetRawText())!);
                 break;
-
-            // Fast-path Media & Audio Setters (Instant Fire-and-Forget, zero socket latency)
             case "MEDIA_CONTROL":
             case "AUDIO_APP_VOLUME_SET":
             case "SET_APP_VOLUME":
@@ -477,8 +426,6 @@ public sealed class PacketRouter
                 }
                 _inputForwarder.PostToHelper(JsonSerializer.Deserialize<object>(doc.RootElement.GetRawText())!);
                 break;
-
-            // Media & Audio Queries (Asynchronous, Non-Blocking)
             case "MEDIA_GET_METADATA":
             case "AUDIO_SESSIONS_GET":
             case "AUDIO_DEVICES_GET":
@@ -508,8 +455,6 @@ public sealed class PacketRouter
                     }, ct);
                 }
                 break;
-
-            // Fast-path Window Setters (Instant Fire-and-Forget)
             case "APP_LAUNCH":
             case "APP_SWITCH_WINDOW":
             case "WINDOW_FOCUS":
@@ -525,8 +470,6 @@ public sealed class PacketRouter
                 }
                 _inputForwarder.PostToHelper(JsonSerializer.Deserialize<object>(doc.RootElement.GetRawText())!);
                 break;
-
-            // App Management Queries (Asynchronous, Non-Blocking)
             case "APP_GET_INSTALLED":
             case "APP_GET_WINDOWS":
             case "GET_RUNNING_WINDOWS":
@@ -555,8 +498,6 @@ public sealed class PacketRouter
                     }, ct);
                 }
                 break;
-
-            // Windows Administration Frames
             case "ADMIN_TELEMETRY_GET":
             case "GET_ADMIN_TELEMETRY":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -567,7 +508,6 @@ public sealed class PacketRouter
                 var telemetry = _adminManager.GetSystemTelemetry();
                 await session.WriteJsonFrameSafeAsync(new { type = "ADMIN_TELEMETRY_RESPONSE", requestId = reqId, telemetry }, ct);
                 break;
-
             case "HARDWARE_SPECS_GET":
             case "GET_HARDWARE_SPECS":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -578,7 +518,6 @@ public sealed class PacketRouter
                 var specs = _adminManager.GetHardwareSpecs();
                 await session.WriteJsonFrameSafeAsync(new { type = "HARDWARE_SPECS_RESPONSE", requestId = reqId, specs }, ct);
                 break;
-
             case "BATTERY_HEALTH_GET":
             case "GET_BATTERY_HEALTH":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -589,7 +528,6 @@ public sealed class PacketRouter
                 var bHealth = _adminManager.GetBatteryHealth();
                 await session.WriteJsonFrameSafeAsync(new { type = "BATTERY_HEALTH_RESPONSE", requestId = reqId, batteryHealth = bHealth }, ct);
                 break;
-
             case "BATTERY_REPORT_GENERATE":
             case "GENERATE_BATTERY_REPORT":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -610,7 +548,6 @@ public sealed class PacketRouter
                     }
                 }, ct);
                 break;
-
             case "POWER_PLANS_GET":
             case "GET_POWER_PLANS":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -621,7 +558,6 @@ public sealed class PacketRouter
                 var plans = _adminManager.GetPowerPlans();
                 await session.WriteJsonFrameSafeAsync(new { type = "POWER_PLANS_RESPONSE", requestId = reqId, powerPlans = plans, plans }, ct);
                 break;
-
             case "POWER_PLAN_SET":
             case "SET_POWER_PLAN":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -633,7 +569,6 @@ public sealed class PacketRouter
                 bool pOk = _adminManager.SetActivePowerPlan(pGuid);
                 await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = pOk }, ct);
                 break;
-
             case "PRINTERS_GET":
             case "GET_PRINTERS":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -644,7 +579,6 @@ public sealed class PacketRouter
                 var printers = _adminManager.GetPrinters();
                 await session.WriteJsonFrameSafeAsync(new { type = "PRINTERS_RESPONSE", requestId = reqId, printers }, ct);
                 break;
-
             case "USB_DEVICES_GET":
             case "GET_USB_DEVICES":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -655,7 +589,6 @@ public sealed class PacketRouter
                 var usbList = _adminManager.GetUsbDevices();
                 await session.WriteJsonFrameSafeAsync(new { type = "USB_DEVICES_RESPONSE", requestId = reqId, usbDevices = usbList, devices = usbList }, ct);
                 break;
-
             case "SERVICES_GET":
             case "GET_SERVICES":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -677,7 +610,6 @@ public sealed class PacketRouter
                     }
                 }, ct);
                 break;
-
             case "SERVICE_CONTROL":
             case "CONTROL_SERVICE":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -690,7 +622,6 @@ public sealed class PacketRouter
                 bool sOk = _adminManager.ControlService(sName, sAction);
                 await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = sOk }, ct);
                 break;
-
             case "UPDATES_CHECK":
             case "CHECK_UPDATES":
                 if (!_capabilityManager.HasCapability(device, "WINDOWS_ADMIN"))
@@ -711,7 +642,6 @@ public sealed class PacketRouter
                     }
                 }, ct);
                 break;
-
             case "WORKFLOW_LIST":
             case "GET_WORKFLOWS":
             case "WORKFLOW_SAVE":
@@ -723,30 +653,20 @@ public sealed class PacketRouter
                 _logger.Warning($"PacketRouter: Workflow protocol '{type}' rejected — workflow feature removed.");
                 await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Workflow feature not supported" }, ct);
                 break;
-
             default:
                 _logger.Debug($"PacketRouter: Unhandled frame type '{type}' from '{device.DisplayName}'.");
                 break;
         }
     }
-
     private static bool IsProtectedFrame(string type) =>
-        // Multi-frame challenge protocols correlate their response with the original requestId.
-        // Their one-time challenge stores provide replay protection for the response itself.
         type is not ("PING" or "PONG" or "HANDSHAKE_PROOF" or "HANDSHAKE_VERIFIED" or
                      "UNLOCK_CHALLENGE_REQUEST" or "ATTESTATION_RESPONSE");
-
     private async Task HandleCommandAsync(JsonDocument doc, TetherSession session, TetherDevice device, Stream stream, CancellationToken ct)
     {
         CommandExecute? cmd;
         try { cmd = JsonSerializer.Deserialize<CommandExecute>(doc.RootElement.GetRawText()); }
         catch { return; }
-
         if (cmd == null || string.IsNullOrEmpty(cmd.Command)) return;
-
-        // Device-scoped replay protection survives reconnects, so a captured command cannot be
-        // replayed from a fresh session within the freshness window. The number of device guards
-        // is itself bounded so an authenticated device flood cannot grow state without limit.
         if (!_deviceReplayGuards.TryGetValue(device.Fingerprint, out var deviceReplayGuard))
         {
             if (_deviceReplayGuards.Count >= MaxDeviceReplayGuards)
@@ -764,7 +684,6 @@ public sealed class PacketRouter
             }
             deviceReplayGuard = _deviceReplayGuards.GetOrAdd(device.Fingerprint, _ => new ReplayGuard());
         }
-
         if (!deviceReplayGuard.TryAccept(cmd.RequestId, cmd.Timestamp, requireTimestamp: true, out string replayReason))
         {
             _logger.Warning($"PacketRouter: Command replay protection rejected '{cmd.Command}' from '{device.DisplayName}': {replayReason}.");
@@ -778,7 +697,6 @@ public sealed class PacketRouter
             }, ct);
             return;
         }
-
         if (!_capabilityManager.CanDeviceExecuteCommand(device, cmd.Command))
         {
             _logger.Warning($"PacketRouter: Capability check failed for command '{cmd.Command}' from '{device.DisplayName}'.");
@@ -791,7 +709,6 @@ public sealed class PacketRouter
             }, ct);
             return;
         }
-
         string? requiredCap = CapabilityManager.MapCommandToCapability(cmd.Command);
         if (requiredCap is not (null or "MEDIA" or "NOTIFICATIONS") && !IsAttestationSatisfiedForSensitiveOp(session))
         {
@@ -806,9 +723,7 @@ public sealed class PacketRouter
             }, ct);
             return;
         }
-
         _logger.Info($"PacketRouter: Command accepted for '{device.DisplayName}': {cmd.Command} (requestId={cmd.RequestId}).");
-
         string cmdLower = cmd.Command.Trim().ToLowerInvariant();
         if (cmdLower is "clipboard_copy" || cmdLower is "clipboard_paste")
         {
@@ -821,11 +736,9 @@ public sealed class PacketRouter
             await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_COMMAND", confirmedCommand = cmd.Command, success = true, reason = "OK" }, ct);
             return;
         }
-
         if (cmdLower is "laptop_state_get" or "get_laptop_state" or "laptop_state")
         {
             _logger.Info($"PacketRouter: Building LAPTOP_STATE snapshot for '{device.DisplayName}'.");
-
             LaptopSnapshot snap;
             try
             {
@@ -843,7 +756,6 @@ public sealed class PacketRouter
                 }, ct);
                 return;
             }
-
             await session.WriteJsonFrameSafeAsync(new
             {
                 type = "LAPTOP_STATE",
@@ -855,7 +767,6 @@ public sealed class PacketRouter
                 wallpaperHash = snap.WallpaperHash,
                 timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
             }, ct);
-
             await session.WriteJsonFrameSafeAsync(new
             {
                 type = "CONFIRM_COMMAND",
@@ -863,15 +774,12 @@ public sealed class PacketRouter
                 success = true,
                 reason = "OK"
             }, ct);
-
             return;
         }
-
         if (cmdLower == "unlock")
         {
             string unlockReason;
             bool unlockAuthorized;
-
             if (device.TrustState != DeviceTrustState.Paired)
             {
                 unlockReason = "Device is not paired";
@@ -897,7 +805,6 @@ public sealed class PacketRouter
                     out unlockReason,
                     identityPublicKeySpkiBase64: device.PublicKeySpkiBase64);
             }
-
             if (!unlockAuthorized)
             {
                 _logger.Warning($"PacketRouter: Unlock denied for '{device.DisplayName}': {unlockReason}.");
@@ -913,10 +820,8 @@ public sealed class PacketRouter
                 return;
             }
         }
-
         bool executed = HardwareExecutor.ExecuteCommand(cmd.Command, _logger, out int currentVol);
         int currentBri = -1;
-
         _eventBus.Publish(new TetherEvent
         {
             EventType = TetherEventType.HARDWARE_SYNC_REQUESTED,
@@ -928,12 +833,10 @@ public sealed class PacketRouter
                 Success = executed
             })
         });
-
         if (cmdLower == "unlock" && !executed)
         {
             _audit?.UnlockDenied(device.Fingerprint, "unlock_execution_failed");
         }
-
         if (cmdLower == "panic")
         {
             long.TryParse(cmd.RequestId, out long seq);
@@ -948,7 +851,6 @@ public sealed class PacketRouter
                 Source = "PacketRouter",
                 PayloadJson = JsonSerializer.Serialize(new { command = "unlock" })
             });
-
             if (_panicManager.ActivePanicSessionId != null)
             {
                 long.TryParse(cmd.RequestId, out long seq);
@@ -965,7 +867,6 @@ public sealed class PacketRouter
                 _logger.Warning($"PacketRouter: Recorded independent denial for provider {provGuid}");
             }
         }
-
         if (cmdLower.StartsWith("volume_") || cmdLower.StartsWith("set_volume:") || cmdLower.StartsWith("vol_") ||
             cmdLower.StartsWith("brightness_") || cmdLower.StartsWith("set_brightness:") || cmdLower.StartsWith("bright_") ||
             cmd.Command.Equals("volume_get", StringComparison.OrdinalIgnoreCase) ||
@@ -980,7 +881,6 @@ public sealed class PacketRouter
             if (currentVol < 0) currentVol = HardwareExecutor.GetSystemVolumeLevel(_logger);
             currentBri = HardwareExecutor.GetSystemBrightnessLevelInUserSession(_logger);
             bool isMuted = HardwareExecutor.GetSystemMuteInUserSession(_logger);
-
             var snap = LaptopStateCollector.GetLaptopSnapshot(_logger);
             await session.WriteJsonFrameSafeAsync(new
             {
@@ -995,7 +895,6 @@ public sealed class PacketRouter
                 wallpaperB64 = snap.WallpaperB64
             }, ct);
         }
-
         await session.WriteJsonFrameSafeAsync(new
         {
             type = "CONFIRM_COMMAND",
@@ -1008,7 +907,6 @@ public sealed class PacketRouter
             brightnessLevel = currentBri
         }, ct);
     }
-
     private AndroidAttestationResult VerifyRemoteAttestation(JsonElement root, string deviceFingerprint, string deviceSpkiBase64)
     {
         try
@@ -1020,13 +918,11 @@ public sealed class PacketRouter
             {
                 return new AndroidAttestationResult(false, "Missing attestation payload fields", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
             }
-
             byte[] challenge = Convert.FromBase64String(challengeB64);
             if (!_attestationChallenges.TryConsumeChallenge(deviceFingerprint, challenge))
             {
                 return new AndroidAttestationResult(false, "Invalid, expired, or replayed attestation challenge", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
             }
-
             var chain = new System.Collections.Generic.List<byte[]>();
             foreach (var elem in chainProp.EnumerateArray())
             {

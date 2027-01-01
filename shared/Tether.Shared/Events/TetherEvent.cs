@@ -40,7 +40,6 @@ namespace Tether.Shared.Events
         POWER_EVENT_DETECTED,
         GET_LOCAL_UI_TOKEN
     }
-
     public class TetherEvent
     {
         public TetherEventType EventType { get; set; }

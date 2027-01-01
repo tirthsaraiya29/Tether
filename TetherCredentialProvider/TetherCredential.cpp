@@ -17,22 +17,15 @@
 #include "TetherProvider.h"
 #include "guid.h"
 #include "TetherCredentialGlobals.h"
-
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "ncrypt.lib")
 #pragma comment(lib, "crypt32.lib")
-
-// Named event consumed by the communication service, which relays an
-// UNLOCK_PROMPT frame to the paired phone over the TLS control channel.
 static const wchar_t c_wszUnlockPromptEventName[] = L"Global\\TetherUnlockPromptRequested";
 static const int c_promptCooldownSeconds = 3;
-
 void WriteDebugLog(const wchar_t* format, ...);
-
 static bool IsHardenedVaultRegistryKey(HKEY key)
 {
     if (key == nullptr) return false;
-
     PACL dacl = nullptr;
     PSECURITY_DESCRIPTOR securityDescriptor = nullptr;
     DWORD status = GetSecurityInfo(
@@ -44,13 +37,11 @@ static bool IsHardenedVaultRegistryKey(HKEY key)
         &dacl,
         nullptr,
         &securityDescriptor);
-
     if (status != ERROR_SUCCESS || securityDescriptor == nullptr || dacl == nullptr)
     {
         if (securityDescriptor != nullptr) LocalFree(securityDescriptor);
         return false;
     }
-
     SECURITY_DESCRIPTOR_CONTROL control = 0;
     DWORD revision = 0;
     BOOL daclPresent = FALSE;
@@ -59,18 +50,15 @@ static bool IsHardenedVaultRegistryKey(HKEY key)
         (control & SE_DACL_PROTECTED) != 0 &&
         GetSecurityDescriptorDacl(securityDescriptor, &daclPresent, &dacl, &daclDefaulted) &&
         daclPresent && dacl != nullptr;
-
     BYTE systemSidBuffer[SECURITY_MAX_SID_SIZE] = {};
     BYTE adminsSidBuffer[SECURITY_MAX_SID_SIZE] = {};
     DWORD systemSidSize = sizeof(systemSidBuffer);
     DWORD adminsSidSize = sizeof(adminsSidBuffer);
     PSID systemSid = systemSidBuffer;
     PSID adminsSid = adminsSidBuffer;
-
     valid = valid &&
         CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid, &systemSidSize) &&
         CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminsSid, &adminsSidSize);
-
     bool systemFullControl = false;
     bool adminsFullControl = false;
     if (valid)
@@ -83,14 +71,12 @@ static bool IsHardenedVaultRegistryKey(HKEY key)
                 valid = false;
                 break;
             }
-
             auto* header = static_cast<ACE_HEADER*>(rawAce);
             if ((header->AceFlags & INHERITED_ACE) != 0)
             {
                 valid = false;
                 break;
             }
-
             if (header->AceType == ACCESS_ALLOWED_ACE_TYPE)
             {
                 auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(rawAce);
@@ -105,7 +91,6 @@ static bool IsHardenedVaultRegistryKey(HKEY key)
                 }
                 else
                 {
-                    // No other principal may have an allow ACE on the machine vault.
                     valid = false;
                     break;
                 }
@@ -117,13 +102,9 @@ static bool IsHardenedVaultRegistryKey(HKEY key)
             }
         }
     }
-
     LocalFree(securityDescriptor);
     return valid && systemFullControl && adminsFullControl;
 }
-
-
-
 static bool UnwrapTpmBlob(const BYTE* blob, DWORD blobSize, const wchar_t* wrappingKeyName,
     bool requireUtf16, std::vector<BYTE>& plaintext)
 {
@@ -184,17 +165,14 @@ cleanup:
     if (!success && !plaintext.empty()) { SecureZeroMemory(plaintext.data(), plaintext.size()); plaintext.clear(); }
     return success;
 }
-
 static bool UnwrapTpmCredential(const BYTE* blob, DWORD blobSize, std::vector<BYTE>& plaintext)
 {
     return UnwrapTpmBlob(blob, blobSize, L"TetherCredentialVaultWrappingKey_TPM", true, plaintext);
 }
-
 static bool UnwrapTpmFallbackAuth(const BYTE* blob, DWORD blobSize, std::vector<BYTE>& plaintext)
 {
     return UnwrapTpmBlob(blob, blobSize, L"TetherFallbackAuthWrappingKey_TPM", false, plaintext);
 }
-
 static bool IsTrustedKernelObjectOwner(HANDLE hObject)
 {
     if (!hObject) return false;
@@ -215,7 +193,6 @@ static bool IsTrustedKernelObjectOwner(HANDLE hObject)
     }
     return isTrusted;
 }
-
 static HBITMAP CreateFallbackLogoBitmap(int cx, int cy)
 {
     BITMAPINFO bmi = {};
@@ -225,36 +202,29 @@ static HBITMAP CreateFallbackLogoBitmap(int cx, int cy)
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
-
     void* bits = nullptr;
     HBITMAP hbmp = CreateDIBSection(nullptr, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
     if (!hbmp) return nullptr;
-
     HDC dc = CreateCompatibleDC(nullptr);
     HGDIOBJ old = SelectObject(dc, hbmp);
-
     RECT rc = { 0, 0, cx, cy };
     HBRUSH bg = CreateSolidBrush(RGB(0x00, 0x78, 0xD4));
     FillRect(dc, &rc, bg);
     DeleteObject(bg);
-
     int pw = cx / 3;
     int ph = cy / 2;
     RECT prc = { (cx - pw) / 2, (cy - ph) / 2, (cx + pw) / 2, (cy + ph) / 2 };
     HBRUSH wb = CreateSolidBrush(RGB(255, 255, 255));
     FillRect(dc, &prc, wb);
     DeleteObject(wb);
-
     HBRUSH bb = CreateSolidBrush(RGB(0x00, 0x78, 0xD4));
     RECT slot = { prc.left + pw / 3, prc.top + ph / 10, prc.right - pw / 3, prc.top + ph / 6 };
     FillRect(dc, &slot, bb);
     DeleteObject(bb);
-
     SelectObject(dc, old);
     DeleteDC(dc);
     return hbmp;
 }
-
 CTetherCredential::CTetherCredential() :
     _cRef(1),
     _pCredProvCredentialEvents(nullptr),
@@ -278,11 +248,9 @@ CTetherCredential::CTetherCredential() :
     ZeroMemory(_rgFieldStatePairs, sizeof(_rgFieldStatePairs));
     ZeroMemory(_rgFieldStrings, sizeof(_rgFieldStrings));
 }
-
 CTetherCredential::~CTetherCredential()
 {
     _isValid.store(false);
-
     if (_pStatusTimer)
     {
         SetThreadpoolTimer(_pStatusTimer, nullptr, 0, 0);
@@ -290,7 +258,6 @@ CTetherCredential::~CTetherCredential()
         CloseThreadpoolTimer(_pStatusTimer);
         _pStatusTimer = nullptr;
     }
-
     if (_pCooldownTimer)
     {
         SetThreadpoolTimer(_pCooldownTimer, nullptr, 0, 0);
@@ -298,19 +265,16 @@ CTetherCredential::~CTetherCredential()
         CloseThreadpoolTimer(_pCooldownTimer);
         _pCooldownTimer = nullptr;
     }
-
     if (_hWaitApp)
     {
         UnregisterWaitEx(_hWaitApp, NULL);
         _hWaitApp = nullptr;
     }
-
     if (_hAppEvent)
     {
         CloseHandle(_hAppEvent);
         _hAppEvent = nullptr;
     }
-
     EnterCriticalSection(&_csCredentialEvents);
     if (_pCredProvCredentialEvents)
     {
@@ -319,7 +283,6 @@ CTetherCredential::~CTetherCredential()
     }
     LeaveCriticalSection(&_csCredentialEvents);
     DeleteCriticalSection(&_csCredentialEvents);
-
     if (_rgFieldStrings[SFI_PASSWORD])
     {
         size_t len = wcslen(_rgFieldStrings[SFI_PASSWORD]);
@@ -334,7 +297,6 @@ CTetherCredential::~CTetherCredential()
     CoTaskMemFree(_pszQualifiedUserName);
     DllRelease();
 }
-
 ICredentialProviderCredentialEvents* CTetherCredential::_GetCredentialEventsSafe()
 {
     ICredentialProviderCredentialEvents* pEvents = nullptr;
@@ -347,7 +309,6 @@ ICredentialProviderCredentialEvents* CTetherCredential::_GetCredentialEventsSafe
     LeaveCriticalSection(&_csCredentialEvents);
     return pEvents;
 }
-
 HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR* rgcpfd,
     const FIELD_STATE_PAIR* rgfsp,
@@ -356,31 +317,23 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     try
     {
         if (!pcpUser || !rgcpfd || !rgfsp) return E_INVALIDARG;
-
         HRESULT hr = S_OK;
         _cpus = cpus;
-
         GUID guidProvider;
         pcpUser->GetProviderID(&guidProvider);
         _fIsLocalUser = (guidProvider == Identity_LocalUserProvider);
-
         g_dwSelectedMethod.store(0);
-
         for (DWORD i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(_rgCredProvFieldDescriptors); i++)
         {
             _rgFieldStatePairs[i] = rgfsp[i];
             hr = FieldDescriptorCopy(rgcpfd[i], &_rgCredProvFieldDescriptors[i]);
         }
-
         _LoadFallbackAuthConfiguration();
-
     _rgFieldStatePairs[SFI_METHOD_LABEL].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     _rgFieldStatePairs[SFI_SUBMIT_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     _rgFieldStatePairs[SFI_LOGONSTATUS_TEXT].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_HIDDEN;
     _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
-
-    // Determine initial service and phone connection status synchronously
     bool isServiceRunning = false;
     SC_HANDLE hSCM = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (hSCM)
@@ -400,7 +353,6 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     }
     _fServiceRunning.store(isServiceRunning);
     _prevServiceRunning.store(isServiceRunning);
-
     bool isPhoneConnected = false;
     if (isServiceRunning)
     {
@@ -416,10 +368,8 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     }
     _fPhoneConnected.store(isPhoneConnected);
     _prevPhoneConnected.store(isPhoneConnected);
-
     PCWSTR pszInitialStatus = !isServiceRunning ? L"Tether service is not running" :
                               (isPhoneConnected ? L"Phone: Connected" : L"Phone: Disconnected");
-
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Tether", &_rgFieldStrings[SFI_LABEL]);
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Sign in using Tether", &_rgFieldStrings[SFI_LARGE_TEXT]);
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Open the Tether app on your phone and tap 'Unlock PC'", &_rgFieldStrings[SFI_METHOD_LABEL]);
@@ -429,18 +379,14 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     if (SUCCEEDED(hr)) hr = SHStrDupW(pszInitialStatus, &_rgFieldStrings[SFI_LOGONSTATUS_TEXT]);
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Send unlock prompt to phone", &_rgFieldStrings[SFI_UNLOCK_PROMPT_BUTTON]);
     if (SUCCEEDED(hr)) hr = SHStrDupW(L"Start Tether Service", &_rgFieldStrings[SFI_SERVICE_ACTION_BUTTON]);
-
     if (!isServiceRunning)
     {
         _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     }
-
     if (isPhoneConnected)
     {
         _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
     }
-
-    // Retrieve user SID and qualified name robustly
     pcpUser->GetSid(&_pszUserSid);
     if (!_pszUserSid)
     {
@@ -450,22 +396,18 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
             _pszUserSid = pszPrimarySid;
         }
     }
-
     if (FAILED(pcpUser->GetStringValue(PKEY_Identity_QualifiedUserName, &_pszQualifiedUserName)) || !_pszQualifiedUserName)
     {
         pcpUser->GetStringValue(PKEY_Identity_UserName, &_pszQualifiedUserName);
     }
-
     _StartBackgroundIPCListeners();
-
     _pStatusTimer = CreateThreadpoolTimer(CTetherCredential::_OnStatusTimerFired, this, nullptr);
     if (_pStatusTimer)
     {
-        LONG64 due100ns = -15000000LL; // 1500ms
+        LONG64 due100ns = -15000000LL; 
         FILETIME ftDue = *reinterpret_cast<FILETIME*>(&due100ns);
         SetThreadpoolTimer(_pStatusTimer, &ftDue, 1500, 0);
     }
-
     return hr;
     }
     catch (...)
@@ -473,7 +415,6 @@ HRESULT CTetherCredential::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::Advise(ICredentialProviderCredentialEvents* pcpce)
 {
     try
@@ -497,7 +438,6 @@ HRESULT CTetherCredential::Advise(ICredentialProviderCredentialEvents* pcpce)
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::UnAdvise()
 {
     try
@@ -517,7 +457,6 @@ HRESULT CTetherCredential::UnAdvise()
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::SetSelected(BOOL* pbAutoLogon)
 {
     try
@@ -531,12 +470,10 @@ HRESULT CTetherCredential::SetSelected(BOOL* pbAutoLogon)
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::SetDeselected()
 {
     return S_OK;
 }
-
 HRESULT CTetherCredential::GetFieldState(DWORD dwFieldID,
     CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs,
     CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis)
@@ -557,7 +494,6 @@ HRESULT CTetherCredential::GetFieldState(DWORD dwFieldID,
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
 {
     try
@@ -573,7 +509,6 @@ HRESULT CTetherCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp)
 {
     try
@@ -582,14 +517,11 @@ HRESULT CTetherCredential::GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp)
         *phbmp = nullptr;
         if (dwFieldID != SFI_TILEIMAGE)
             return E_INVALIDARG;
-
         HBITMAP hbmp = LoadBitmap(HINST_THISDLL, MAKEINTRESOURCE(IDB_TILE_IMAGE));
         if (!hbmp)
             hbmp = CreateFallbackLogoBitmap(128, 128);
-
         if (!hbmp)
             return HRESULT_FROM_WIN32(GetLastError());
-
         *phbmp = hbmp;
         return S_OK;
     }
@@ -598,7 +530,6 @@ HRESULT CTetherCredential::GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp)
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::GetSubmitButtonValue(DWORD dwFieldID, DWORD* pdwAdjacentTo)
 {
     try
@@ -616,7 +547,6 @@ HRESULT CTetherCredential::GetSubmitButtonValue(DWORD dwFieldID, DWORD* pdwAdjac
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::SetStringValue(DWORD dwFieldID, PCWSTR pwz)
 {
     try
@@ -643,10 +573,8 @@ HRESULT CTetherCredential::SetStringValue(DWORD dwFieldID, PCWSTR pwz)
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::GetCheckboxValue(DWORD, BOOL*, PWSTR*) { return E_INVALIDARG; }
 HRESULT CTetherCredential::SetCheckboxValue(DWORD, BOOL) { return E_INVALIDARG; }
-
 HRESULT CTetherCredential::GetComboBoxValueCount(DWORD dwFieldID, DWORD* pcItems, DWORD* pdwSelectedItem)
 {
     try
@@ -665,7 +593,6 @@ HRESULT CTetherCredential::GetComboBoxValueCount(DWORD dwFieldID, DWORD* pcItems
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, PWSTR* ppwszItem)
 {
     try
@@ -688,7 +615,6 @@ HRESULT CTetherCredential::GetComboBoxValueAt(DWORD dwFieldID, DWORD dwItem, PWS
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSelectedItem)
 {
     try
@@ -699,23 +625,18 @@ HRESULT CTetherCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSel
             {
                 return E_INVALIDARG;
             }
-
             _dwSelectedMethodIndex = dwSelectedItem;
             DWORD method = _availableMethods[dwSelectedItem];
             g_dwSelectedMethod.store(method);
-
             ICredentialProviderCredentialEvents* pEvents = _GetCredentialEventsSafe();
-
             if (method == TAM_PHONE_APP)
             {
                 _rgFieldStatePairs[SFI_PASSWORD].cpfs = CPFS_HIDDEN;
                 _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = _fPhoneConnected.load() ? CPFS_DISPLAY_IN_SELECTED_TILE : CPFS_HIDDEN;
                 _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
-
                 CoTaskMemFree(_rgFieldStrings[SFI_METHOD_LABEL]);
                 _rgFieldStrings[SFI_METHOD_LABEL] = nullptr;
                 SHStrDupW(L"Open the Tether app on your phone and tap 'Unlock PC'", &_rgFieldStrings[SFI_METHOD_LABEL]);
-
                 if (pEvents)
                 {
                     pEvents->SetFieldState(this, SFI_PASSWORD, CPFS_HIDDEN);
@@ -730,7 +651,6 @@ HRESULT CTetherCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSel
                 _rgFieldStatePairs[SFI_PASSWORD].cpfs = CPFS_DISPLAY_IN_SELECTED_TILE;
                 _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_HIDDEN;
                 _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
-
                 CoTaskMemFree(_rgFieldStrings[SFI_METHOD_LABEL]);
                 _rgFieldStrings[SFI_METHOD_LABEL] = nullptr;
                 if (method == TAM_FALLBACK_PIN)
@@ -741,7 +661,6 @@ HRESULT CTetherCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSel
                 {
                     SHStrDupW(L"Enter Fallback Password to unlock PC", &_rgFieldStrings[SFI_METHOD_LABEL]);
                 }
-
                 if (pEvents)
                 {
                     pEvents->SetFieldState(this, SFI_PASSWORD, CPFS_DISPLAY_IN_SELECTED_TILE);
@@ -752,12 +671,10 @@ HRESULT CTetherCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSel
                     pEvents->SetFieldComboBoxSelectedItem(this, SFI_METHOD_COMBOBOX, dwSelectedItem);
                 }
             }
-
             if (pEvents)
             {
                 pEvents->Release();
             }
-
             return S_OK;
         }
         return E_INVALIDARG;
@@ -767,7 +684,6 @@ HRESULT CTetherCredential::SetComboBoxSelectedValue(DWORD dwFieldID, DWORD dwSel
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::_PackActualPasswordCredential(
     CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
     CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
@@ -778,13 +694,11 @@ HRESULT CTetherCredential::_PackActualPasswordCredential(
         if (!pcpgsr || !pcpcs) return E_POINTER;
         HRESULT hr = E_FAIL;
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-
         PWSTR pszDomain = nullptr;
         PWSTR pszUsername = nullptr;
         PWSTR pwzProtectedPassword = nullptr;
         KERB_INTERACTIVE_UNLOCK_LOGON kiul;
         ZeroMemory(&kiul, sizeof(kiul));
-
         try
         {
             if (_pszQualifiedUserName)
@@ -831,7 +745,6 @@ HRESULT CTetherCredential::_PackActualPasswordCredential(
                             DWORD size = ARRAYSIZE(computerName);
                             if (!GetComputerNameW(computerName, &size))
                                 wcscpy_s(computerName, L".");
-
                             hr = SHStrDupW(computerName, &pszDomain);
                             if (SUCCEEDED(hr))
                             {
@@ -841,7 +754,6 @@ HRESULT CTetherCredential::_PackActualPasswordCredential(
                     }
                 }
             }
-
             if (SUCCEEDED(hr) && pszUsername)
             {
                 hr = ProtectIfNecessaryAndCopyPassword(pszPassword, _cpus, &pwzProtectedPassword);
@@ -871,7 +783,6 @@ HRESULT CTetherCredential::_PackActualPasswordCredential(
         {
             hr = E_UNEXPECTED;
         }
-
         if (pwzProtectedPassword)
         {
             SecureZeroMemory(pwzProtectedPassword, wcslen(pwzProtectedPassword) * sizeof(WCHAR));
@@ -881,7 +792,6 @@ HRESULT CTetherCredential::_PackActualPasswordCredential(
         SecureZeroMemory(&kiul, sizeof(kiul));
         if (pszDomain) { CoTaskMemFree(pszDomain); pszDomain = nullptr; }
         if (pszUsername) { CoTaskMemFree(pszUsername); pszUsername = nullptr; }
-
         if (FAILED(hr))
         {
             if (pcpcs->rgbSerialization)
@@ -893,7 +803,6 @@ HRESULT CTetherCredential::_PackActualPasswordCredential(
             }
             *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
         }
-
         return hr;
     }
     catch (...)
@@ -901,7 +810,6 @@ HRESULT CTetherCredential::_PackActualPasswordCredential(
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
     CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs)
 {
@@ -909,8 +817,6 @@ HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SER
     {
         if (!pcpgsr || !pcpcs) return E_POINTER;
         HRESULT hr = E_FAIL;
-
-        // Verify VaultDaclVersion == 2 before accessing Secrets
         HKEY hRoot = nullptr;
         DWORD dwVaultDaclVer = 0;
         DWORD dwVerSize = sizeof(dwVaultDaclVer);
@@ -932,7 +838,6 @@ HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SER
             WriteDebugLog(L"CTetherCredential::_GetStoredPasswordAndPack: Rejected insecure or legacy vault (VaultDaclVersion < 2).");
             return E_ACCESSDENIED;
         }
-
         HKEY hKey = nullptr;
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider\\Secrets", 0, KEY_READ | READ_CONTROL | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
         {
@@ -945,7 +850,6 @@ HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SER
             WriteDebugLog(L"CTetherCredential::_GetStoredPasswordAndPack: Vault Secrets DACL is not protected for SYSTEM/Administrators.");
             return E_ACCESSDENIED;
         }
-
         if (hKey != nullptr)
         {
             BYTE encryptedData[2048];
@@ -988,7 +892,6 @@ HRESULT CTetherCredential::_GetStoredPasswordAndPack(CREDENTIAL_PROVIDER_GET_SER
         return E_UNEXPECTED;
     }
 }
-
 bool CTetherCredential::_IsEncryptedPasswordBlobPresent()
 {
     HKEY hRoot = nullptr;
@@ -1009,7 +912,6 @@ bool CTetherCredential::_IsEncryptedPasswordBlobPresent()
     {
         return false;
     }
-
     HKEY hKey = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider\\Secrets", 0, KEY_READ | READ_CONTROL | KEY_WOW64_64KEY, &hKey) != ERROR_SUCCESS)
     {
@@ -1020,21 +922,17 @@ bool CTetherCredential::_IsEncryptedPasswordBlobPresent()
         RegCloseKey(hKey);
         return false;
     }
-
     DWORD dwType = 0;
     LONG res = RegQueryValueExW(hKey, L"EncryptedPassword", nullptr, &dwType, nullptr, nullptr);
     RegCloseKey(hKey);
-
     return (res == ERROR_SUCCESS && dwType == REG_BINARY);
 }
-
 void CTetherCredential::_LoadFallbackAuthConfiguration()
 {
     _availableMethods.clear();
     _availableMethods.push_back(TAM_PHONE_APP);
     _dwSelectedMethodIndex = 0;
     _dwFallbackAuthType = TAM_PHONE_APP;
-
     HKEY hRoot = nullptr;
     DWORD dwVaultDaclVer = 0;
     DWORD dwVerSize = sizeof(dwVaultDaclVer);
@@ -1048,29 +946,24 @@ void CTetherCredential::_LoadFallbackAuthConfiguration()
         WriteDebugLog(L"_LoadFallbackAuthConfiguration: Insecure vault DACL version (%u), skipping fallback auth.", dwVaultDaclVer);
         return;
     }
-
     HKEY hKey = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider\\Secrets", 0, KEY_READ | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS)
     {
         DWORD dwType = 0;
         DWORD dwTypeSize = sizeof(dwType);
-        // Check FallbackAuthType first, fallback to MasterAuthType
         if (RegQueryValueExW(hKey, L"FallbackAuthType", nullptr, nullptr, reinterpret_cast<LPBYTE>(&dwType), &dwTypeSize) != ERROR_SUCCESS ||
             (dwType != TAM_FALLBACK_PIN && dwType != TAM_FALLBACK_PASSWORD))
         {
             dwTypeSize = sizeof(dwType);
             RegQueryValueExW(hKey, L"MasterAuthType", nullptr, nullptr, reinterpret_cast<LPBYTE>(&dwType), &dwTypeSize);
         }
-
         if (dwType == TAM_FALLBACK_PIN || dwType == TAM_FALLBACK_PASSWORD)
         {
             DWORD dwPayloadSize = 0;
-            // Check FallbackAuthPayload first, fallback to MasterAuthPayload
             if (RegQueryValueExW(hKey, L"FallbackAuthPayload", nullptr, nullptr, nullptr, &dwPayloadSize) != ERROR_SUCCESS || dwPayloadSize < 59)
             {
                 RegQueryValueExW(hKey, L"MasterAuthPayload", nullptr, nullptr, nullptr, &dwPayloadSize);
             }
-
             if (dwPayloadSize >= 59)
             {
                 _dwFallbackAuthType = dwType;
@@ -1081,7 +974,6 @@ void CTetherCredential::_LoadFallbackAuthConfiguration()
         RegCloseKey(hKey);
     }
 }
-
 HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
     CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
     PWSTR* ppwszOptionalStatusText,
@@ -1091,12 +983,10 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
     {
         if (!pcpgsr || !pcpcs || !ppwszOptionalStatusText || !pcpsiOptionalStatusIcon)
             return E_INVALIDARG;
-
     *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
     *ppwszOptionalStatusText = nullptr;
     *pcpsiOptionalStatusIcon = CPSI_NONE;
     ZeroMemory(pcpcs, sizeof(*pcpcs));
-
     PWSTR pszCurrentTileSid = nullptr;
     if (FAILED(GetUserSid(&pszCurrentTileSid)) || !pszCurrentTileSid)
     {
@@ -1105,8 +995,6 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
         CoTaskMemFree(pszCurrentTileSid);
         return S_FALSE;
     }
-
-    // Check target user SID if configured in registry secrets to prevent cross-tile starvation
     HKEY hKeyVault = nullptr;
     WCHAR szTargetSid[128] = { 0 };
     DWORD dwTargetSidLen = sizeof(szTargetSid);
@@ -1116,19 +1004,16 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
         RegQueryValueExW(hKeyVault, L"TargetUserSid", nullptr, nullptr, (LPBYTE)szTargetSid, &dwTargetSidLen);
         RegCloseKey(hKeyVault);
     }
-
     if (szTargetSid[0] != L'\0' && _wcsicmp(szTargetSid, pszCurrentTileSid) != 0)
     {
         WriteDebugLog(L"GetSerialization: tile SID (%ls) does not match target SID (%ls). Skipping tile.", pszCurrentTileSid, szTargetSid);
         CoTaskMemFree(pszCurrentTileSid);
-        return S_FALSE; // Not for this user; preserve trigger flag for targeted user tile
+        return S_FALSE; 
     }
     CoTaskMemFree(pszCurrentTileSid);
-
     DWORD selectedMethod = g_dwSelectedMethod.load();
     if (selectedMethod == TAM_FALLBACK_PIN || selectedMethod == TAM_FALLBACK_PASSWORD)
     {
-        // 1. Rate limiting check
         HKEY hKeyParams = nullptr;
         DWORD failedAttempts = 0;
         ULONGLONG lockoutUntil = 0;
@@ -1148,11 +1033,9 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
                 RegQueryValueExW(hKeyParams, L"MasterAuthLockoutUntil", nullptr, nullptr, reinterpret_cast<LPBYTE>(&lockoutUntil), &dwSize);
             }
         }
-
         FILETIME ftNow;
         GetSystemTimeAsFileTime(&ftNow);
         ULONGLONG now = (((ULONGLONG)ftNow.dwHighDateTime) << 32) | ftNow.dwLowDateTime;
-
         if (now < lockoutUntil)
         {
             DWORD secRemaining = static_cast<DWORD>((lockoutUntil - now + 9999999ULL) / 10000000ULL);
@@ -1163,8 +1046,6 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
             if (hKeyParams) RegCloseKey(hKeyParams);
             return S_FALSE;
         }
-
-        // 2. Validate user input
         PCWSTR pszEntered = _rgFieldStrings[SFI_PASSWORD];
         if (!pszEntered || pszEntered[0] == L'\0')
         {
@@ -1173,8 +1054,6 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
             if (hKeyParams) RegCloseKey(hKeyParams);
             return S_FALSE;
         }
-
-        // 3. Read and unprotect FallbackAuthPayload from Secrets
         bool verified = false;
         HKEY hKeySecrets = nullptr;
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Tether\\CredentialProvider\\Secrets", 0, KEY_READ | KEY_WOW64_64KEY, &hKeySecrets) == ERROR_SUCCESS)
@@ -1182,13 +1061,11 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
             BYTE encryptedPayload[4096];
             DWORD dwEncSize = sizeof(encryptedPayload);
             DWORD dwType = 0;
-            // Try FallbackAuthPayload first, then MasterAuthPayload
             if (RegQueryValueExW(hKeySecrets, L"FallbackAuthPayload", nullptr, &dwType, encryptedPayload, &dwEncSize) != ERROR_SUCCESS)
             {
                 dwEncSize = sizeof(encryptedPayload);
                 RegQueryValueExW(hKeySecrets, L"MasterAuthPayload", nullptr, &dwType, encryptedPayload, &dwEncSize);
             }
-
             if (dwEncSize > 0 && dwEncSize <= sizeof(encryptedPayload))
             {
                 std::vector<BYTE> verifier;
@@ -1200,8 +1077,6 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
             }
             RegCloseKey(hKeySecrets);
         }
-
-        // Wipe entered credential string in-place
         if (_rgFieldStrings[SFI_PASSWORD])
         {
             SecureZeroMemory(_rgFieldStrings[SFI_PASSWORD], wcslen(_rgFieldStrings[SFI_PASSWORD]) * sizeof(WCHAR));
@@ -1209,13 +1084,11 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
             _rgFieldStrings[SFI_PASSWORD] = nullptr;
             SHStrDupW(L"", &_rgFieldStrings[SFI_PASSWORD]);
         }
-
         if (!verified)
         {
             failedAttempts++;
             DWORD delaySeconds = (failedAttempts >= 5) ? 30 : ((failedAttempts == 4) ? 15 : ((failedAttempts == 3) ? 5 : ((failedAttempts == 2) ? 3 : 1)));
             lockoutUntil = now + (static_cast<ULONGLONG>(delaySeconds) * 10000000ULL);
-
             if (hKeyParams)
             {
                 RegSetValueExW(hKeyParams, L"FallbackAuthFailedAttempts", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&failedAttempts), sizeof(failedAttempts));
@@ -1224,14 +1097,11 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
                 RegSetValueExW(hKeyParams, L"MasterAuthLockoutUntil", 0, REG_QWORD, reinterpret_cast<const BYTE*>(&lockoutUntil), sizeof(lockoutUntil));
                 RegCloseKey(hKeyParams);
             }
-
             WriteDebugLog(L"GetSerialization: Fallback credential verification failed (attempt #%u, lockout %u s).", failedAttempts, delaySeconds);
             SHStrDupW(selectedMethod == TAM_FALLBACK_PIN ? L"Incorrect Fallback PIN." : L"Incorrect Fallback Password.", ppwszOptionalStatusText);
             *pcpsiOptionalStatusIcon = CPSI_ERROR;
             return S_FALSE;
         }
-
-        // Reset rate-limiting state on success
         failedAttempts = 0;
         lockoutUntil = 0;
         if (hKeyParams)
@@ -1242,7 +1112,6 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
             RegSetValueExW(hKeyParams, L"MasterAuthLockoutUntil", 0, REG_QWORD, reinterpret_cast<const BYTE*>(&lockoutUntil), sizeof(lockoutUntil));
             RegCloseKey(hKeyParams);
         }
-
         WriteDebugLog(L"GetSerialization: Fallback credential successfully verified. Unlocking session...");
         HRESULT hr = _GetStoredPasswordAndPack(pcpgsr, pcpcs);
         if (SUCCEEDED(hr) && *pcpgsr == CPGSR_RETURN_CREDENTIAL_FINISHED)
@@ -1250,13 +1119,11 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
             WriteDebugLog(L"GetSerialization: Successfully packaged stored credentials via fallback auth.");
             return S_OK;
         }
-
         WriteDebugLog(L"GetSerialization: Failed to unpack stored credentials (hr=0x%08X).", hr);
         SHStrDupW(L"Failed to unlock: Stored Windows logon credentials missing or corrupted.", ppwszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_ERROR;
         return S_FALSE;
     }
-
     bool isTriggered = _fInstancePhoneAppTriggered.exchange(false) || g_fPhoneAppTriggered.load();
     if (!isTriggered)
     {
@@ -1264,18 +1131,15 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
         *pcpsiOptionalStatusIcon = CPSI_WARNING;
         return S_FALSE;
     }
-
     HRESULT hr = _GetStoredPasswordAndPack(pcpgsr, pcpcs);
     g_fPhoneAppTriggered.store(false);
     g_fAutoLogonReady.store(false);
     _fInstanceAutoLogonReady.store(false);
-
     if (SUCCEEDED(hr) && *pcpgsr == CPGSR_RETURN_CREDENTIAL_FINISHED)
     {
         WriteDebugLog(L"GetSerialization: Successfully packaged credentials for logon.");
         return S_OK;
     }
-
     WriteDebugLog(L"GetSerialization: _GetStoredPasswordAndPack failed (hr=0x%08X).", hr);
     SHStrDupW(L"Tether App error: Local authentication credentials missing or corrupted.", ppwszOptionalStatusText);
     *pcpsiOptionalStatusIcon = CPSI_ERROR;
@@ -1286,7 +1150,6 @@ HRESULT CTetherCredential::GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATIO
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::ReportResult(NTSTATUS ntsStatus, NTSTATUS ntsSubstatus,
     PWSTR* ppwszOptionalStatusText,
     CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
@@ -1295,10 +1158,8 @@ HRESULT CTetherCredential::ReportResult(NTSTATUS ntsStatus, NTSTATUS ntsSubstatu
     {
         if (!ppwszOptionalStatusText || !pcpsiOptionalStatusIcon)
             return E_POINTER;
-
         *ppwszOptionalStatusText = nullptr;
         *pcpsiOptionalStatusIcon = CPSI_NONE;
-
         if (ntsStatus == STATUS_LOGON_FAILURE)
         {
             SHStrDupW(L"Tether login failed.", ppwszOptionalStatusText);
@@ -1316,24 +1177,19 @@ HRESULT CTetherCredential::ReportResult(NTSTATUS ntsStatus, NTSTATUS ntsSubstatu
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherCredential::GetUserSid(PWSTR* ppszSid)
 {
     if (!ppszSid) return E_POINTER;
     *ppszSid = nullptr;
-
     if (_pszUserSid && _pszUserSid[0] != L'\0')
     {
         return SHStrDupW(_pszUserSid, ppszSid);
     }
-
     return E_FAIL;
 }
-
 void CTetherCredential::_CheckStatusAndRefreshUi()
 {
     if (!_isValid.load() || _fServiceActionInProgress.load()) return;
-
     bool isServiceRunning = false;
     SC_HANDLE hSCM = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (hSCM)
@@ -1352,7 +1208,6 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
         CloseServiceHandle(hSCM);
     }
     _fServiceRunning.store(isServiceRunning);
-
     bool isPhoneConnected = false;
     if (isServiceRunning)
     {
@@ -1371,16 +1226,12 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
         }
     }
     _fPhoneConnected.store(isPhoneConnected);
-
     bool prevRunning = _prevServiceRunning.exchange(isServiceRunning);
     bool prevConnected = _prevPhoneConnected.exchange(isPhoneConnected);
     bool statusChanged = (prevRunning != isServiceRunning) || (prevConnected != isPhoneConnected);
-
     ICredentialProviderCredentialEvents* pEvents = _GetCredentialEventsSafe();
     if (!pEvents) return;
-
     DWORD currentMethod = g_dwSelectedMethod.load();
-
     if (statusChanged)
     {
         if (!isServiceRunning)
@@ -1394,7 +1245,6 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
             {
                 pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_DISPLAY_IN_SELECTED_TILE);
             }
-
             _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_HIDDEN;
             pEvents->SetFieldState(this, SFI_UNLOCK_PROMPT_BUTTON, CPFS_HIDDEN);
         }
@@ -1403,7 +1253,6 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
             _SetStatusText(L"Phone: Disconnected");
             _rgFieldStatePairs[SFI_SERVICE_ACTION_BUTTON].cpfs = CPFS_HIDDEN;
             pEvents->SetFieldState(this, SFI_SERVICE_ACTION_BUTTON, CPFS_HIDDEN);
-
             _rgFieldStatePairs[SFI_UNLOCK_PROMPT_BUTTON].cpfs = CPFS_HIDDEN;
             pEvents->SetFieldState(this, SFI_UNLOCK_PROMPT_BUTTON, CPFS_HIDDEN);
         }
@@ -1419,7 +1268,6 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
             }
         }
     }
-
     if (currentMethod == TAM_PHONE_APP && isServiceRunning && isPhoneConnected)
     {
         long long nowMs = GetTickCount64();
@@ -1433,22 +1281,17 @@ void CTetherCredential::_CheckStatusAndRefreshUi()
             pEvents->SetFieldInteractiveState(this, SFI_UNLOCK_PROMPT_BUTTON, CPFIS_DISABLED);
         }
     }
-
     pEvents->Release();
 }
-
 void CTetherCredential::_PerformServiceActionAsync()
 {
     struct ActionContext
     {
         CTetherCredential* pThis;
     };
-
     auto* ctx = new (std::nothrow) ActionContext{ this };
     if (!ctx) return;
-
     this->AddRef();
-
     BOOL queued = QueueUserWorkItem([](PVOID param) -> DWORD
     {
         auto* c = reinterpret_cast<ActionContext*>(param);
@@ -1462,8 +1305,6 @@ void CTetherCredential::_PerformServiceActionAsync()
                     SC_HANDLE hSCM = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
                     if (hSCM)
                     {
-                        // Never stop or restart a running SYSTEM service from the unauthenticated logon desktop.
-                        // Only allow starting TetherCommService if it is currently stopped.
                         SC_HANDLE hSvc = OpenServiceW(hSCM, L"TetherCommService", SERVICE_QUERY_STATUS | SERVICE_START);
                         if (hSvc)
                         {
@@ -1484,12 +1325,10 @@ void CTetherCredential::_PerformServiceActionAsync()
                                     }
                                 }
                             }
-
                             CloseServiceHandle(hSvc);
                         }
                         CloseServiceHandle(hSCM);
                     }
-
                     if (pThis->_isValid.load())
                     {
                         pThis->_fServiceActionInProgress.store(false);
@@ -1500,7 +1339,6 @@ void CTetherCredential::_PerformServiceActionAsync()
             catch (...)
             {
             }
-
             if (pThis)
             {
                 pThis->Release();
@@ -1509,7 +1347,6 @@ void CTetherCredential::_PerformServiceActionAsync()
         }
         return 0;
     }, ctx, WT_EXECUTEDEFAULT);
-
     if (!queued)
     {
         _fServiceActionInProgress.store(false);
@@ -1517,14 +1354,12 @@ void CTetherCredential::_PerformServiceActionAsync()
         delete ctx;
     }
 }
-
 void CALLBACK CTetherCredential::_OnStatusTimerFired(PTP_CALLBACK_INSTANCE, PVOID lpParameter, PTP_TIMER)
 {
     CTetherCredential* pThis = reinterpret_cast<CTetherCredential*>(lpParameter);
     if (!pThis || !pThis->_isValid.load()) return;
     pThis->_CheckStatusAndRefreshUi();
 }
-
 HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
 {
     try
@@ -1535,7 +1370,6 @@ HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
                 return S_OK;
             if (_fServiceActionInProgress.exchange(true))
                 return S_OK;
-
             _SetStatusText(L"Starting Tether service...");
             if (_pCredProvCredentialEvents)
             {
@@ -1544,15 +1378,10 @@ HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
             _PerformServiceActionAsync();
             return S_OK;
         }
-
         if (dwFieldID != SFI_UNLOCK_PROMPT_BUTTON)
             return E_INVALIDARG;
-
         if (!_fPhoneConnected.load())
             return S_OK;
-
-    // 5s cooldown gate: a press inside the window is ignored, the countdown
-    // just restarts the displayed seconds via the still-running timer.
     long long nowMs = GetTickCount64();
     long long endMs = _promptCooldownEndMs.load(std::memory_order_acquire);
     if (nowMs < endMs)
@@ -1560,8 +1389,6 @@ HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
         WriteDebugLog(L"CommandLinkClicked: prompt button pressed during %lld ms cooldown; ignored.", endMs - nowMs);
         return S_OK;
     }
-
-    // Ask the service to relay an unlock prompt to the phone.
     HANDLE hEvt = nullptr;
     PSECURITY_DESCRIPTOR pSD = nullptr;
     if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -1587,7 +1414,6 @@ HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
     }
     if (hEvt)
     {
-        // Leave signaled; the service consumes (resets) it in its wait callback.
         SetEvent(hEvt);
         CloseHandle(hEvt);
         WriteDebugLog(L"CommandLinkClicked: signaled unlock prompt request event.");
@@ -1596,7 +1422,6 @@ HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
     {
         WriteDebugLog(L"CommandLinkClicked: could not open/create prompt event (%u).", GetLastError());
     }
-
     _BeginUnlockPromptCooldown();
     return S_OK;
     }
@@ -1605,20 +1430,16 @@ HRESULT CTetherCredential::CommandLinkClicked(DWORD dwFieldID)
         return E_UNEXPECTED;
     }
 }
-
 void CTetherCredential::_SetStatusText(PCWSTR pszStatus)
 {
     if (!pszStatus) return;
-
     if (_rgFieldStrings[SFI_LOGONSTATUS_TEXT] && wcscmp(_rgFieldStrings[SFI_LOGONSTATUS_TEXT], pszStatus) == 0)
     {
-        return; // Text hasn't changed; avoid redundant redraw
+        return; 
     }
-
     CoTaskMemFree(_rgFieldStrings[SFI_LOGONSTATUS_TEXT]);
     _rgFieldStrings[SFI_LOGONSTATUS_TEXT] = nullptr;
     SHStrDupW(pszStatus, &_rgFieldStrings[SFI_LOGONSTATUS_TEXT]);
-
     ICredentialProviderCredentialEvents* pEvents = _GetCredentialEventsSafe();
     if (pEvents)
     {
@@ -1626,11 +1447,9 @@ void CTetherCredential::_SetStatusText(PCWSTR pszStatus)
         pEvents->Release();
     }
 }
-
 void CTetherCredential::_BeginUnlockPromptCooldown()
 {
     _promptCooldownEndMs.store(GetTickCount64() + c_promptCooldownSeconds * 1000LL, std::memory_order_release);
-
     ICredentialProviderCredentialEvents* pEvents = _GetCredentialEventsSafe();
     if (pEvents)
     {
@@ -1640,7 +1459,6 @@ void CTetherCredential::_BeginUnlockPromptCooldown()
     wchar_t statusText[64];
     swprintf_s(statusText, L"Unlock prompt sent - resend available in %d s", c_promptCooldownSeconds);
     _SetStatusText(statusText);
-
     if (!_pCooldownTimer)
         _pCooldownTimer = CreateThreadpoolTimer(CTetherCredential::_OnCooldownTimerFired, this, nullptr);
     if (_pCooldownTimer)
@@ -1650,24 +1468,21 @@ void CTetherCredential::_BeginUnlockPromptCooldown()
         SetThreadpoolTimer(_pCooldownTimer, &ftDue, 1000, 0);
     }
 }
-
 void CALLBACK CTetherCredential::_OnCooldownTimerFired(PTP_CALLBACK_INSTANCE, PVOID lpParameter, PTP_TIMER)
 {
     CTetherCredential* pThis = reinterpret_cast<CTetherCredential*>(lpParameter);
     if (!pThis || !pThis->_isValid.load()) return;
     pThis->_OnCooldownTick();
 }
-
 void CTetherCredential::_OnCooldownTick()
 {
     long long nowMs = GetTickCount64();
     long long endMs = _promptCooldownEndMs.load(std::memory_order_acquire);
-
     if (nowMs >= endMs)
     {
         if (_pCooldownTimer)
         {
-            SetThreadpoolTimer(_pCooldownTimer, nullptr, 0, 0); // stop firing
+            SetThreadpoolTimer(_pCooldownTimer, nullptr, 0, 0); 
             CloseThreadpoolTimer(_pCooldownTimer);
             _pCooldownTimer = nullptr;
         }
@@ -1680,12 +1495,10 @@ void CTetherCredential::_OnCooldownTick()
         _SetStatusText(_fPhoneConnected.load() ? L"Phone: Connected" : L"Phone: Disconnected");
         return;
     }
-
     wchar_t statusText[64];
     swprintf_s(statusText, L"Unlock prompt sent - resend available in %d s", (int)((endMs - nowMs + 999) / 1000));
     _SetStatusText(statusText);
 }
-
 HRESULT CTetherCredential::GetFieldOptions(DWORD dwFieldID, CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS* pcpcfo)
 {
     try
@@ -1699,25 +1512,21 @@ HRESULT CTetherCredential::GetFieldOptions(DWORD dwFieldID, CREDENTIAL_PROVIDER_
         return E_UNEXPECTED;
     }
 }
-
 void CALLBACK CTetherCredential::_OnAppEventSignaled(PVOID lpParameter, BOOLEAN)
 {
     CTetherCredential* pThis = reinterpret_cast<CTetherCredential*>(lpParameter);
     if (!pThis || !pThis->_isValid.load()) return;
-
     WriteDebugLog(L"CTetherCredential::_OnAppEventSignaled for instance %p", pThis);
     pThis->_fInstancePhoneAppTriggered.store(true);
     pThis->_fInstanceAutoLogonReady.store(true);
     g_fPhoneAppTriggered.store(true);
     g_fAutoLogonReady.store(true);
-
     if (pThis->_hAppEvent) ResetEvent(pThis->_hAppEvent);
     if (pThis->_pProvider)
     {
         pThis->_pProvider->SignalCredentialsChanged();
     }
 }
-
 void CTetherCredential::_StartBackgroundIPCListeners()
 {
     PSECURITY_DESCRIPTOR pSD = nullptr;
@@ -1753,7 +1562,6 @@ void CTetherCredential::_StartBackgroundIPCListeners()
         }
         LocalFree(pSD);
     }
-
     if (_hAppEvent)
     {
         RegisterWaitForSingleObject(&_hWaitApp, _hAppEvent,

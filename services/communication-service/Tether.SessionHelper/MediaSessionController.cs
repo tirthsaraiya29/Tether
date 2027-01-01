@@ -4,9 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
-
 namespace Tether.SessionHelper;
-
 internal sealed class MediaSessionController
 {
     private const byte VK_MEDIA_NEXT_TRACK = 0xB0;
@@ -14,18 +12,14 @@ internal sealed class MediaSessionController
     private const byte VK_MEDIA_STOP = 0xB2;
     private const byte VK_MEDIA_PLAY_PAUSE = 0xB3;
     private const uint KEYEVENTF_KEYUP = 0x0002;
-
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
     private static GlobalSystemMediaTransportControlsSessionManager? _sessionManager;
     private static Action<MediaMetadata>? _metadataChangedHandler;
     private static GlobalSystemMediaTransportControlsSession? _subscribedSession;
-
     private static string _cachedTitle = string.Empty;
     private static string _cachedAlbum = string.Empty;
     private static string _cachedThumbnailB64 = string.Empty;
-
     public static async Task InitializeAsync(Action<MediaMetadata> onMetadataChanged)
     {
         _metadataChangedHandler = onMetadataChanged;
@@ -44,7 +38,6 @@ internal sealed class MediaSessionController
         }
         catch { }
     }
-
     private static void HookCurrentSessionEvents()
     {
         try
@@ -60,7 +53,6 @@ internal sealed class MediaSessionController
         }
         catch { }
     }
-
     public static async Task<MediaMetadata> GetCurrentMetadataAsync()
     {
         var meta = new MediaMetadata();
@@ -70,17 +62,14 @@ internal sealed class MediaSessionController
             {
                 _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
             }
-
             var session = _sessionManager?.GetCurrentSession();
             if (session == null) return meta;
-
             var props = await session.TryGetMediaPropertiesAsync();
             if (props != null)
             {
                 meta.Title = props.Title ?? "";
                 meta.Artist = props.Artist ?? "";
                 meta.Album = props.AlbumTitle ?? "";
-
                 if (props.Title == _cachedTitle && props.AlbumTitle == _cachedAlbum && !string.IsNullOrEmpty(_cachedThumbnailB64))
                 {
                     meta.ThumbnailBase64 = _cachedThumbnailB64;
@@ -105,13 +94,11 @@ internal sealed class MediaSessionController
                     catch { }
                 }
             }
-
             var playback = session.GetPlaybackInfo();
             if (playback != null)
             {
                 meta.IsPlaying = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
             }
-
             var timeline = session.GetTimelineProperties();
             if (timeline != null)
             {
@@ -120,16 +107,13 @@ internal sealed class MediaSessionController
             }
         }
         catch { }
-
         return meta;
     }
-
     public static async Task NotifyCurrentMetadataAsync()
     {
         var meta = await GetCurrentMetadataAsync();
         _metadataChangedHandler?.Invoke(meta);
     }
-
     public static async Task<bool> ExecuteMediaControlAsync(string action, long? seekSeconds = null)
     {
         string act = action.Trim().ToLowerInvariant();
@@ -138,7 +122,6 @@ internal sealed class MediaSessionController
             await NotifyCurrentMetadataAsync();
             return true;
         }
-
         bool handled = false;
         try
         {
@@ -146,7 +129,6 @@ internal sealed class MediaSessionController
             {
                 _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
             }
-
             var session = _sessionManager?.GetCurrentSession();
             if (session != null)
             {
@@ -179,22 +161,17 @@ internal sealed class MediaSessionController
             }
         }
         catch { }
-
         if (!handled)
         {
-            // Only send virtual media key if it is a standard transport action
             if (act is "play" or "pause" or "toggle" or "play_pause" or "next" or "prev" or "previous" or "stop")
             {
                 SendVirtualMediaKey(act);
                 handled = true;
             }
         }
-
-        // Notify updated metadata shortly after command execution
         _ = Task.Delay(120).ContinueWith(async _ => await NotifyCurrentMetadataAsync());
         return handled;
     }
-
     private static void SendVirtualMediaKey(string action)
     {
         byte vk = action.ToLowerInvariant() switch
@@ -204,12 +181,10 @@ internal sealed class MediaSessionController
             "stop" => VK_MEDIA_STOP,
             _ => VK_MEDIA_PLAY_PAUSE
         };
-
         keybd_event(vk, 0, 0, UIntPtr.Zero);
         keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
     }
 }
-
 public sealed class MediaMetadata
 {
     public string Title { get; set; } = string.Empty;

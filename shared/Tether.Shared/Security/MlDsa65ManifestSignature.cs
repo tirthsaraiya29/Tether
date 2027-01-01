@@ -3,31 +3,20 @@ using System.Security.Cryptography;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Security;
-
 namespace Tether.Shared.Security;
-
-/// <summary>
-/// FIPS 204 ML-DSA-65 detached-signature primitives for release-manifest authentication.
-/// Public keys and signatures use the raw FIPS 204 encodings, not SubjectPublicKeyInfo.
-/// Private seeds must be supplied by an external protected signing service and must never
-/// be persisted in the repository or ordinary application configuration.
-/// </summary>
 public static class MlDsa65ManifestSignature
 {
     public const string Algorithm = "ML-DSA-65";
     public const int SeedSizeBytes = 32;
     public const int PublicKeySizeBytes = 1952;
     public const int SignatureSizeBytes = 3309;
-
     private static readonly MLDsaParameters Parameters = MLDsaParameters.ml_dsa_65;
-
     public static byte[] GenerateSeed()
     {
         byte[] seed = new byte[SeedSizeBytes];
         RandomNumberGenerator.Fill(seed);
         return seed;
     }
-
     public static byte[] GetPublicKey(byte[] privateSeed)
     {
         ValidateSeed(privateSeed);
@@ -40,7 +29,6 @@ public static class MlDsa65ManifestSignature
         }
         return publicKey;
     }
-
     public static byte[] Sign(byte[] privateSeed, byte[] message)
     {
         ValidateSeed(privateSeed);
@@ -57,7 +45,6 @@ public static class MlDsa65ManifestSignature
         }
         return signature;
     }
-
     public static bool IsValidPublicKey(byte[]? publicKey)
     {
         if (publicKey == null || publicKey.Length != PublicKeySizeBytes) return false;
@@ -68,7 +55,6 @@ public static class MlDsa65ManifestSignature
         }
         catch { return false; }
     }
-
     public static bool Verify(byte[]? publicKey, byte[]? message, byte[]? signature)
     {
         if (!IsValidPublicKey(publicKey) || message == null ||
@@ -84,7 +70,6 @@ public static class MlDsa65ManifestSignature
         }
         catch { return false; }
     }
-
     private static void ValidateSeed(byte[]? seed)
     {
         ArgumentNullException.ThrowIfNull(seed);

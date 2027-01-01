@@ -22,19 +22,12 @@ using Tether.EventBus;
 using Tether.Shared.Logging;
 using Tether.TrustEngine;
 using Tether.PanicEngine;
-
-// Purge legacy pairing identities and saved credentials before any trust/identity
-// singletons are constructed. A failed purge prevents the service from starting.
 FreshPairingMigration.Apply();
-
 var builder = Host.CreateDefaultBuilder(args);
-
 bool runningAsService = WindowsServiceHelpers.IsWindowsService();
-
 if (runningAsService)
 {
     builder.UseContentRoot(AppContext.BaseDirectory);
-
     builder.ConfigureLogging(logging =>
     {
         logging.AddEventLog(settings =>
@@ -45,7 +38,6 @@ if (runningAsService)
         logging.AddFilter<EventLogLoggerProvider>("Tether.CommunicationService.Security.TetherSecurityAudit", LogLevel.Information);
     });
 }
-
 var host = builder
     .ConfigureServices((ctx, services) =>
     {
@@ -53,7 +45,6 @@ var host = builder
         services.AddSingleton<TetherSecurityAudit>();
         services.AddSingleton<IEventBus>(sp =>
             new InMemoryEventBus(sp.GetRequiredService<ITetherLogger>()));
-
         services.AddSingleton<WindowsIdentity>();
         services.AddSingleton<TrustStore>();
         services.AddSingleton<DeviceManager>();
@@ -70,24 +61,18 @@ var host = builder
         services.AddSingleton<WindowsAdminManager>();
         services.AddSingleton<TokenStore>();
         services.AddHostedService<FileTransferServer>();
-
         services.AddSingleton<ITrustStoreProvider, TrustStoreProviderBridge>();
-
         services.AddSingleton<InputForwarder>();
         services.AddHostedService(sp => sp.GetRequiredService<InputForwarder>());
-
         services.AddHostedService<SessionHelperDaemon>();
-
         services.AddSingleton<TrustStateManager>();
         services.AddSingleton<SafeCredentialFilterManager>();
         services.AddSingleton<PanicManager>();
-
         services.AddSingleton<PipeServer>();
         services.AddSingleton<IpcEventRelay>();
         services.AddHostedService<Worker>();
     })
     .Build();
-
 if (runningAsService)
 {
     ServiceBase.Run(new TetherWindowsService(host));

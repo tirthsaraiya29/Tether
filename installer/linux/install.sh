@@ -1,23 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-# Tether Linux Production Installer
-# Supported: glibc + systemd + PAM on linux-x64 and linux-arm64 (Fedora, RHEL, Ubuntu, Debian, Arch).
-
 echo "=== Tether Linux Installer (glibc/systemd, x64/arm64) ==="
-
 if [[ $EUID -ne 0 ]]; then
    echo "[ERROR] This installer must be run as root. Use: sudo ./install.sh"
    exit 1
 fi
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-# shellcheck source=lib_tether_linux.sh
 source "${SCRIPT_DIR}/lib_tether_linux.sh"
-
 RUNTIME_ID="$(tether_detect_runtime_id)" || { echo "[ERROR] Unsupported Linux architecture: $(uname -m)"; exit 1; }
-
 echo "[1/7] Checking installation inputs..."
 PREBUILT_DIR="${TETHER_PREBUILT_DIR:-}"
 if [[ -z "${PREBUILT_DIR}" && -x "${SCRIPT_DIR}/daemon/Tether.LinuxDaemon" && -s "${SCRIPT_DIR}/SHA256SUMS" ]]; then
@@ -49,12 +40,7 @@ else
     [[ -f /usr/include/security/pam_modules.h ]] || { echo "[ERROR] PAM development headers are missing (install libpam0g-dev, pam-devel, or the distro equivalent)."; exit 1; }
 fi
 command -v systemctl >/dev/null 2>&1 || { echo "[ERROR] systemd is required for this installer."; exit 1; }
-
-# Automatically detect and install missing Remote Desktop dependencies (GStreamer, PipeWire,
-# FFmpeg, PyGObject, and uinput kernel module) across supported Linux distributions.
 tether_ensure_remote_desktop_deps
-
-# Build everything in a private staging directory before touching the running service.
 BUILD_DIR="$(mktemp -d /tmp/tether-release.XXXXXX)"
 chmod 0700 "${BUILD_DIR}"
 DEPLOYMENT_STARTED=0
@@ -65,14 +51,12 @@ PREVIOUS_DAEMON="${OPT_DIR:-/opt/tether}/daemon.previous"
 PREVIOUS_CLI="${OPT_DIR:-/opt/tether}/cli.previous"
 PAM_STACK_BACKUP="${BUILD_DIR}/pam-stack-backup"
 mkdir -p "${PAM_STACK_BACKUP}"
-
 rollback_install() {
     local exit_code=$?
     trap - EXIT
     if [[ "${DEPLOYMENT_STARTED}" -eq 1 && "${INSTALL_SUCCEEDED}" -eq 0 ]]; then
         echo "[ROLLBACK] Installation did not complete; restoring the previous Tether installation."
         systemctl stop tether.service >/dev/null 2>&1 || true
-
         if [[ -f "${BUILD_DIR}/opt-tether.had" && -d "${BUILD_DIR}/opt-tether.previous" ]]; then
             rm -rf -- "${OPT_DIR}"
             cp -a "${BUILD_DIR}/opt-tether.previous" "${OPT_DIR}"
@@ -92,25 +76,21 @@ rollback_install() {
                 rm -f -- "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether"
             fi
         fi
-
         if [[ -f "${BUILD_DIR}/pam_tether.previous.so" ]]; then
             install -o root -g root -m 0755 "${BUILD_DIR}/pam_tether.previous.so" "${PAM_DIR}/pam_tether.so"
         elif [[ -f "${BUILD_DIR}/pam_tether.was-absent" ]]; then
             rm -f -- "${PAM_DIR}/pam_tether.so"
         fi
-
         if [[ -f "${BUILD_DIR}/tether.service.previous" ]]; then
             cp -a "${BUILD_DIR}/tether.service.previous" /etc/systemd/system/tether.service
         elif [[ -f "${BUILD_DIR}/tether.service.was-absent" ]]; then
             rm -f -- /etc/systemd/system/tether.service
         fi
-
         if [[ -f "${BUILD_DIR}/udev.previous" ]]; then
             cp -a "${BUILD_DIR}/udev.previous" /etc/udev/rules.d/99-tether-uinput.rules
         elif [[ -f "${BUILD_DIR}/udev.was-absent" ]]; then
             rm -f -- /etc/udev/rules.d/99-tether-uinput.rules
         fi
-
         for pam_name in gdm-password sddm lightdm; do
             if [[ -f "${PAM_STACK_BACKUP}/${pam_name}" ]]; then
                 cp -a "${PAM_STACK_BACKUP}/${pam_name}" "/etc/pam.d/${pam_name}"
@@ -118,7 +98,6 @@ rollback_install() {
                 rm -f -- "/etc/pam.d/${pam_name}"
             fi
         done
-
         systemctl daemon-reload >/dev/null 2>&1 || true
         udevadm control --reload-rules >/dev/null 2>&1 || true
         if [[ "${SERVICE_WAS_ENABLED}" -eq 1 ]]; then
@@ -134,8 +113,6 @@ rollback_install() {
     exit "${exit_code}"
 }
 trap rollback_install EXIT
-
-# Target directories
 OPT_DIR="/opt/tether"
 BIN_DIR="/usr/local/bin"
 PAM_DIR="$(tether_detect_pam_dir || true)"
@@ -143,22 +120,17 @@ if [[ -z "${PAM_DIR}" ]]; then
     echo "[ERROR] Could not locate the system PAM module directory. Install the PAM runtime/development package first."
     exit 1
 fi
-
 DATA_DIR="/var/lib/tether"
 RUN_DIR="/run/tether"
 LOG_DIR="/var/log/tether"
-
 echo "[2/7] Preparing directory structure and service group..."
 getent group tether >/dev/null 2>&1 || groupadd -r tether
 mkdir -p "${OPT_DIR}"
 mkdir -p "${DATA_DIR}" "${RUN_DIR}" "${LOG_DIR}"
 chmod 0700 "${DATA_DIR}" "${LOG_DIR}"
 chmod 0755 "${RUN_DIR}"
-
 echo "[3/7] Preparing Tether Linux Daemon, CLI, and PAM module..."
 if [[ -n "${PREBUILT_DIR}" ]]; then
-    # Release installs consume self-contained, CI-produced artifacts and do not require
-    # the .NET SDK or a native compiler on the target machine.
     cp -a "${PREBUILT_DIR}/daemon" "${BUILD_DIR}/daemon"
     cp -a "${PREBUILT_DIR}/cli" "${BUILD_DIR}/cli"
     echo "[4/7] Staging native PAM module..."
@@ -174,19 +146,15 @@ else
         -c Release -r "${RUNTIME_ID}" --self-contained true --artifacts-path "${BUILD_DIR}/artifacts" -o "${BUILD_DIR}/daemon" --nologo -v q
     dotnet publish "${REPO_ROOT}/tools/tetherctl/Tether.Cli.csproj" \
         -c Release -r "${RUNTIME_ID}" --self-contained true --artifacts-path "${BUILD_DIR}/artifacts" -o "${BUILD_DIR}/cli" --nologo -v q
-
     echo "[4/7] Compiling native PAM module..."
     make -C "${REPO_ROOT}/services/pam-tether" clean >/dev/null
     make -C "${REPO_ROOT}/services/pam-tether" pam_tether.so >/dev/null
     [[ -s "${REPO_ROOT}/services/pam-tether/pam_tether.so" ]] || { echo "[ERROR] Native PAM module build did not produce pam_tether.so."; exit 1; }
     install -m 0644 "${REPO_ROOT}/services/pam-tether/pam_tether.so" "${BUILD_DIR}/pam_tether.so"
 fi
-
-# Verify the release apphosts before stopping or replacing the installed service.
 [[ -x "${BUILD_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Daemon publish did not produce an executable apphost."; exit 1; }
 [[ -x "${BUILD_DIR}/cli/tetherctl" ]] || { echo "[ERROR] CLI publish did not produce an executable apphost."; exit 1; }
 [[ -s "${BUILD_DIR}/pam_tether.so" ]] || { echo "[ERROR] PAM module is missing from the build output."; exit 1; }
-# Ensure source builds also stage service, policy, and greeter assets.
 [[ -f "${BUILD_DIR}/tether.service" ]] || cp -f "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/systemd/tether.service" "${BUILD_DIR}/tether.service"
 if [[ ! -d "${BUILD_DIR}/selinux" && -d "${REPO_ROOT}/installer/linux/selinux" ]]; then
     mkdir -p "${BUILD_DIR}/selinux"
@@ -197,8 +165,6 @@ chmod +x "${BUILD_DIR}/tether-greeter"
 if [[ "$("${BUILD_DIR}/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo unknown)" != "production" ]]; then
     echo "[ERROR] Refusing to install a non-production daemon via the production installer."; exit 1
 fi
-
-# Snapshot all mutable state BEFORE any destructive cleanup/transition.
 if [[ -d "${OPT_DIR}" ]]; then
     cp -a "${OPT_DIR}" "${BUILD_DIR}/opt-tether.previous"
     touch "${BUILD_DIR}/opt-tether.had"
@@ -231,7 +197,6 @@ fi
 if systemctl is-active --quiet tether.service; then
     SERVICE_WAS_ACTIVE=1
 fi
-
 INSTALLED_PROFILE="$(tether_get_installed_profile)"
 if [[ "${INSTALLED_PROFILE}" == "development" ]]; then
     echo "[INFO] Detected existing 'development' installation — performing clean transition to production..."
@@ -240,31 +205,23 @@ if [[ "${INSTALLED_PROFILE}" == "development" ]]; then
     chmod 0700 "${DATA_DIR}" "${LOG_DIR}"
     chmod 0755 "${RUN_DIR}"
 fi
-
-# Prepare complete replacement directories on the target filesystem before stopping
-# the service. Replacing directories instead of overlay-copying prevents stale vulnerable DLLs.
 rm -rf -- "${OPT_DIR}/daemon.next" "${OPT_DIR}/cli.next" "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
 cp -a "${BUILD_DIR}/daemon" "${OPT_DIR}/daemon.next"
 cp -a "${BUILD_DIR}/cli" "${OPT_DIR}/cli.next"
 chown -R root:root "${OPT_DIR}/daemon.next" "${OPT_DIR}/cli.next"
 chmod -R go-w "${OPT_DIR}/daemon.next" "${OPT_DIR}/cli.next"
-
-# Stop only after every build and snapshot has succeeded.
 if systemctl is-active --quiet tether.service; then
     systemctl --no-ask-password stop tether.service
 fi
-
 DEPLOYMENT_STARTED=1
 if [[ -d "${OPT_DIR}/daemon" ]]; then mv "${OPT_DIR}/daemon" "${PREVIOUS_DAEMON}"; fi
 if [[ -d "${OPT_DIR}/cli" ]]; then mv "${OPT_DIR}/cli" "${PREVIOUS_CLI}"; fi
 mv "${OPT_DIR}/daemon.next" "${OPT_DIR}/daemon"
 mv "${OPT_DIR}/cli.next" "${OPT_DIR}/cli"
-
 ln -sf "${OPT_DIR}/daemon/Tether.LinuxDaemon" "${BIN_DIR}/tether-daemon"
 ln -sf "${OPT_DIR}/cli/tetherctl" "${BIN_DIR}/tetherctl"
 ln -sf "${OPT_DIR}/cli/tetherctl" "${BIN_DIR}/tether"
 printf 'production\n' > "${OPT_DIR}/BUILD_PROFILE"
-
 mkdir -p /etc/tether
 chmod 0755 /etc/tether
 if [[ ! -f /etc/tether/tether.conf ]]; then
@@ -282,16 +239,11 @@ if [[ ! -f /etc/tether/tether.conf ]]; then
 EOF
 fi
 chmod 0644 /etc/tether/tether.conf
-
 mkdir -p "${PAM_DIR}"
 install -o root -g root -m 0755 "${BUILD_DIR}/pam_tether.so" "${PAM_DIR}/pam_tether.so"
-
-# Configure known display managers (GDM, SDDM, LightDM) using shared PAM-safe helper
 tether_configure_pam_service "gdm-password"
 tether_configure_pam_service "sddm"
 tether_configure_pam_service "lightdm"
-
-# Configure SELinux policy if SELinux is active
 if command -v semodule >/dev/null 2>&1 && command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
     echo "  Configuring SELinux policy for PAM unlock..."
     command -v checkmodule >/dev/null 2>&1 && command -v semodule_package >/dev/null 2>&1 || {
@@ -313,24 +265,16 @@ if command -v semodule >/dev/null 2>&1 && command -v selinuxenabled >/dev/null 2
         restorecon -RF "${OPT_DIR}" "${BIN_DIR}/tether-daemon" "${BIN_DIR}/tetherctl" "${BIN_DIR}/tether" "${PAM_DIR}/pam_tether.so" "${DATA_DIR}" "${RUN_DIR}" "${LOG_DIR}" || { echo "[ERROR] restorecon failed." >&2; exit 1; }
     }
 fi
-
 echo "[5/7] Configuring dedicated udev rules for synthetic input..."
 cat << 'EOF' > /etc/udev/rules.d/99-tether-uinput.rules
 KERNEL=="uinput", MODE="0660", GROUP="tether"
 EOF
 udevadm control --reload-rules >/dev/null 2>&1 || true
 udevadm trigger --name-match=uinput >/dev/null 2>&1 || true
-
-
 echo "[6/7] Installing systemd service..."
 cp -f "${BUILD_DIR}/tether.service" /etc/systemd/system/tether.service
-
 systemctl --no-ask-password daemon-reload
 systemctl --no-ask-password enable --now tether.service
-
-# Do not report success merely because systemd accepted the start job. Require the
-# daemon to remain active through a short stabilization window; the EXIT trap restores
-# the previous installation if it fails to reach a running state.
 for attempt in {1..10}; do
     if systemctl is-active --quiet tether.service; then
         break
@@ -343,8 +287,6 @@ systemctl is-active --quiet tether.service || {
     journalctl -u tether.service -n 25 --no-pager >&2 || true
     exit 1
 }
-
-# Install tether-greeter visual login helper
 if [[ -f "${BUILD_DIR}/tether-greeter" ]]; then
     install -o root -g root -m 0755 "${BUILD_DIR}/tether-greeter" "${BIN_DIR}/tether-greeter"
     mkdir -p /usr/share/applications
@@ -361,15 +303,10 @@ EOF
     chmod 0644 /usr/share/applications/tether-greeter.desktop
     echo "  Installed tether-greeter helper and desktop launcher."
 fi
-
-
 echo "[7/7] Configuring firewall..."
 tether_configure_firewall add
-
-# Commit the installation only after all required post-start configuration is complete.
 INSTALL_SUCCEEDED=1
 rm -rf -- "${PREVIOUS_DAEMON}" "${PREVIOUS_CLI}"
-
 echo ""
 echo "=== Tether Linux Successfully Installed and Started! ==="
 echo "Check daemon status:   tether status"

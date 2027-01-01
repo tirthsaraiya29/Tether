@@ -24,24 +24,17 @@ using Tether.Shared.Security;
 using Tether.Shared.Network;
 using Tether.TrustEngine;
 using Tether.PanicEngine;
-
 namespace Tether.CommunicationService;
-
 public sealed class Worker : BackgroundService
 {
     internal const string AdvertisedCaps = "NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED,WINDOWS_ADMIN,APP_MANAGEMENT";
-
-    // Legacy rules to purge
     private const string RuleLegacyExe = "Tether Service Exe";
     private static readonly string RuleLegacyTcp = $"Tether TCP {NetworkConstants.ControlPort}";
     private static readonly string RuleLegacyUdp = $"Tether UDP {NetworkConstants.DiscoveryPort}";
-
-    // Active port rules
     private static readonly string RuleControlTcp = $"Tether Control (TCP-In {NetworkConstants.ControlPort})";
     private static readonly string RuleDiscoveryUdp = $"Tether Discovery (UDP-In {NetworkConstants.DiscoveryPort})";
     private static readonly string RuleMdnsUdp = $"Tether mDNS (UDP-In {NetworkConstants.MdnsPort})";
     private static readonly string RuleFileTransferTcp = $"Tether File Transfer (TCP-In {NetworkConstants.FileTransferPort})";
-
     private readonly ILogger<Worker> _logger;
     private readonly ITetherLogger _tetherLogger;
     private readonly PipeServer _pipeServer;
@@ -55,7 +48,6 @@ public sealed class Worker : BackgroundService
     private readonly PowerEventNotifier _powerNotifier;
     private readonly TrustStore _trustStore;
     private readonly FileTransfer.TokenStore? _tokenStore;
-
     public Worker(
         ILogger<Worker> logger,
         ITetherLogger tetherLogger,
@@ -89,7 +81,6 @@ public sealed class Worker : BackgroundService
         _trustStore = trustStore;
         _tokenStore = tokenStore;
         _ = trustStateManager; _ = ipcEventRelay; _ = panicManager;
-
         eventBus.Subscribe(evt =>
         {
             if (evt.EventType == TetherEventType.TELEMETRY_SYNC_REQUESTED)
@@ -123,7 +114,6 @@ public sealed class Worker : BackgroundService
                     var root = doc.RootElement;
                     int vol = root.TryGetProperty("vol", out var vProp) ? vProp.GetInt32() : -1;
                     int bri = root.TryGetProperty("bri", out var bProp) ? bProp.GetInt32() : -1;
-
                     if (vol >= 0)
                     {
                         HardwareExecutor.ExecuteCommand($"volume_set:{vol}", _tetherLogger, out _);
@@ -180,7 +170,6 @@ public sealed class Worker : BackgroundService
             }
         });
     }
-
     private void PublishPairedDevicesList(IEventBus eventBus)
     {
         try
@@ -192,7 +181,6 @@ public sealed class Worker : BackgroundService
                 fingerprint = p.Fingerprint,
                 lastSeen = p.LastSeenUtc
             }).ToList();
-
             eventBus.Publish(new TetherEvent
             {
                 EventType = TetherEventType.PROVISION_PHONE,
@@ -205,22 +193,17 @@ public sealed class Worker : BackgroundService
             _tetherLogger.Warning($"Failed publishing paired devices list: {ex.Message}");
         }
     }
-
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _tetherLogger.Info("Tether Communication Service starting (mDNS + UDP Broadcast + TLS 1.3 transport).");
         _logger.LogInformation("Tether Communication Service running at {Time}", DateTimeOffset.Now);
-
         PowerEventHub.Watcher = _powerWatcher;
-
         RunStartupStage("firewall-rule synchronization", EnsureFirewallRulesExist);
         RunStartupStage("TPM vault registry initialization", EnsureVaultStructure);
         RunStartupStage("fallback-authentication registry synchronization", SyncFallbackAuthRegistry);
-
         RunStartupStage("named-pipe listener initialization", _pipeServer.Start);
         RunStartupStage("TLS control listener initialization", _tcpServer.Start);
         RunStartupStage("UDP discovery initialization", _udpDiscovery.Start);
-
         RunStartupStage("mDNS advertisement initialization", () => _mdns.Start(
             port: TetherTcpServer.ListenPort,
             id: _identity.DeviceId,
@@ -228,9 +211,7 @@ public sealed class Worker : BackgroundService
             caps: AdvertisedCaps,
             pqc: true,
             ftPort: NetworkConstants.FileTransferPort));
-
         _tetherLogger.Info($"Transport up. DeviceId={_identity.DeviceId}");
-
         RunStartupStage("power-event watcher initialization", _powerWatcher.Start);
         _powerWatcher.PowerEventOccurred += evt =>
         {
@@ -254,23 +235,18 @@ public sealed class Worker : BackgroundService
             }
         };
         _tetherLogger.Info("PowerEventWatcher: started (WMI + SystemEvents corroborators).");
-
         RunStartupStage("laptop-state collector initialization", () => LaptopStateCollector.Initialize(_sessionManager, _tetherLogger));
-
         RunStartupStage("interactive-session event initialization", InitializeUnlockEvents);
-
         _ = Task.Run(async () =>
         {
             var lastIsCharging = false;
             var lastBattery = -1;
             var lastLock = "";
-
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
                     await Task.Delay(3000, stoppingToken);
-
                     if (_sessionManager.ActiveSessionCount > 0)
                     {
                         var snap = LaptopStateCollector.GetLaptopSnapshot(_tetherLogger);
@@ -281,7 +257,6 @@ public sealed class Worker : BackgroundService
                             lastLock = snap.LockState;
                             _sessionManager.BroadcastLaptopState(snap);
                         }
-
                         if (_powerWatcher.HasPending)
                         {
                             try
@@ -300,20 +275,12 @@ public sealed class Worker : BackgroundService
                 catch { }
             }
         }, stoppingToken);
-
         return Task.Delay(Timeout.Infinite, stoppingToken).ContinueWith(_ => { }, TaskScheduler.Default);
     }
-
     private EventWaitHandle? _unlockPromptEvent;
     private RegisteredWaitHandle? _unlockPromptWait;
     private EventWaitHandle? _appUnlockedEvent;
     private EventWaitHandle? _phoneConnectedEvent;
-
-    /// <summary>
-    /// Relays unlock-prompt requests from the credential provider (LogonUI secure desktop)
-    /// to the paired phone as UNLOCK_PROMPT frames over the TLS control channel.
-    /// The CP signals Global\TetherUnlockPromptRequested; we broadcast once per signal.
-    /// </summary>
     private void InitializeUnlockEvents()
     {
         try
@@ -344,7 +311,6 @@ public sealed class Worker : BackgroundService
         {
             _tetherLogger.Error($"Worker: could not create Global\\TetherPhoneAppUnlocked: {ex.Message}");
         }
-
         try
         {
             if (EventWaitHandleAcl.TryOpenExisting(@"Global\TetherPhoneConnected", EventWaitHandleRights.Modify | EventWaitHandleRights.ReadPermissions, out var existingConnected))
@@ -368,11 +334,9 @@ public sealed class Worker : BackgroundService
                 _phoneConnectedEvent = EventWaitHandleAcl.Create(
                     false, EventResetMode.ManualReset, @"Global\TetherPhoneConnected", out _, sec);
             }
-
             if (_phoneConnectedEvent != null)
             {
                 _phoneConnectedEvent.Reset();
-
                 _sessionManager.ActiveSessionCountChanged += count =>
                 {
                     if (count > 0)
@@ -390,7 +354,6 @@ public sealed class Worker : BackgroundService
         {
             _tetherLogger.Error($"Worker: could not create Global\\TetherPhoneConnected: {ex.Message}");
         }
-
         StartUnlockPromptRelay();
     }
     private void StartUnlockPromptRelay()
@@ -422,7 +385,6 @@ public sealed class Worker : BackgroundService
             _tetherLogger.Error($"UnlockPromptRelay: could not create request event: {ex.Message}");
             return;
         }
-
         _unlockPromptWait = ThreadPool.RegisterWaitForSingleObject(
             _unlockPromptEvent,
             (state, timedOut) =>
@@ -430,10 +392,7 @@ public sealed class Worker : BackgroundService
                 if (timedOut) return;
                 try
                 {
-                    // Consume the signal first so a rapid re-request isn't lost
-                    // behind this callback's own broadcast work.
                     _unlockPromptEvent?.Reset();
-
                     if (_sessionManager.ActiveSessionCount == 0)
                     {
                         _tetherLogger.Info("UnlockPromptRelay: phone not connected; prompt request dropped.");
@@ -455,7 +414,6 @@ public sealed class Worker : BackgroundService
             Timeout.Infinite,
             executeOnlyOnce: false);
     }
-
     private void RunStartupStage(string stage, Action action)
     {
         try
@@ -473,7 +431,6 @@ public sealed class Worker : BackgroundService
                 ex);
         }
     }
-
     private void EnsureFirewallRulesExist()
     {
         try
@@ -484,25 +441,13 @@ public sealed class Worker : BackgroundService
                 _tetherLogger.Warning("Firewall: Service executable path could not be resolved. Skipping firewall rule configuration.");
                 return;
             }
-
-            // 1. Purge legacy wide-open rules
             DeleteFirewallRule(RuleLegacyExe);
             DeleteFirewallRule(RuleLegacyTcp);
             DeleteFirewallRule(RuleLegacyUdp);
-
-            // 2. Add port-specific rules scoped to executable and Private/Domain profiles
-            // Primary TLS Control Channel
             AddPortRule(RuleControlTcp, "TCP", NetworkConstants.ControlPort, exePath);
-
-            // Local Broadcast Discovery
             AddPortRule(RuleDiscoveryUdp, "UDP", NetworkConstants.DiscoveryPort, exePath);
-
-            // Multicast DNS (mDNS for Android NsdManager)
             AddPortRule(RuleMdnsUdp, "UDP", NetworkConstants.MdnsPort, exePath);
-
-            // HTTPS File Transfer API
             AddPortRule(RuleFileTransferTcp, "TCP", NetworkConstants.FileTransferPort, exePath);
-
             _tetherLogger.Info($"Firewall rules synchronized: Scoped strictly to TCP {NetworkConstants.ControlPort}, UDP {NetworkConstants.DiscoveryPort}, UDP {NetworkConstants.MdnsPort}, TCP {NetworkConstants.FileTransferPort} on LocalSubnet across all profiles.");
         }
         catch (Exception ex)
@@ -510,27 +455,21 @@ public sealed class Worker : BackgroundService
             _tetherLogger.Error($"Firewall configuration error: {ex.Message}", ex);
         }
     }
-
     internal static string BuildFirewallRuleArguments(string ruleName, string protocol, int port, string exePath)
     {
-        // Public profile required: Android hotspot networks are categorized Public by Windows.
-        // remoteip=localsubnet remains the security boundary, so Public inbound is still subnet-scoped.
         return $"advfirewall firewall add rule name=\"{ruleName}\" dir=in action=allow protocol={protocol} localport={port} program=\"{exePath}\" profile=private,domain,public remoteip=localsubnet enable=yes";
     }
-
     private void AddPortRule(string ruleName, string protocol, int port, string exePath)
     {
         DeleteFirewallRule(ruleName);
         string arguments = BuildFirewallRuleArguments(ruleName, protocol, port, exePath);
         RunNetshCommand(arguments, isDelete: false);
     }
-
     private void DeleteFirewallRule(string ruleName)
     {
         string arguments = $"advfirewall firewall delete rule name=\"{ruleName}\"";
         RunNetshCommand(arguments, isDelete: true);
     }
-
     private void RunNetshCommand(string arguments, bool isDelete)
     {
         try
@@ -544,12 +483,9 @@ public sealed class Worker : BackgroundService
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
-
             using var process = Process.Start(psi);
             if (process == null) return;
-
             process.WaitForExit(3000);
-
             if (process.ExitCode != 0 && !isDelete)
             {
                 string error = process.StandardError.ReadToEnd().Trim();
@@ -561,14 +497,11 @@ public sealed class Worker : BackgroundService
             _tetherLogger.Warning($"Failed executing netsh command '{arguments}': {ex.Message}");
         }
     }
-
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         _tetherLogger.Info("Tether Communication Service is stopping.");
-
         try { _powerWatcher.Dispose(); } catch { }
         PowerEventHub.Watcher = null;
-
         try
         {
             _phoneConnectedEvent?.Reset();
@@ -578,14 +511,12 @@ public sealed class Worker : BackgroundService
             _appUnlockedEvent?.Dispose();
         }
         catch { }
-
         _mdns.Stop();
         _udpDiscovery.Stop();
         _tcpServer.Stop();
         _pipeServer.Dispose();
         await base.StopAsync(cancellationToken);
     }
-
     private void EnsureVaultStructure()
     {
         using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
@@ -596,14 +527,12 @@ public sealed class Worker : BackgroundService
             _tetherLogger.Warning("Purged legacy machine-scope DPAPI credential blobs from HKLM\\\\SOFTWARE\\\\Tether\\\\Secrets. Treat any password stored there as potentially exposed; rotate the affected Windows account password, then re-save credentials in Tether Vault Settings.");
         }
     }
-
     private void SyncFallbackAuthRegistry()
     {
         using var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
             Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
         if (FallbackCredentialStore.MigrateLegacyFallbackPayloads(baseKey))
             _tetherLogger.Warning("Migrated legacy DPAPI fallback verifier into the TPM 2.0 protected vault.");
-
         var (type, payload) = FallbackCredentialStore.LoadFallbackAuth(baseKey);
         if (type is FallbackAuthType.Pin or FallbackAuthType.Password)
         {
@@ -614,7 +543,6 @@ public sealed class Worker : BackgroundService
         {
             type = FallbackAuthType.None;
         }
-
         using var rootKey = baseKey.OpenSubKey(@"SOFTWARE\Tether\CredentialProvider", true)
             ?? throw new IOException("Credential-provider registry root is unavailable.");
         rootKey.SetValue("FallbackAuthType", (int)type, Microsoft.Win32.RegistryValueKind.DWord);

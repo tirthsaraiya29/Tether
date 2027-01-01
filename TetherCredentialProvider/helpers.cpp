@@ -2,16 +2,10 @@
 #include <intsafe.h>
 #include <vector>
 #include <bcrypt.h>
-
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "secur32.lib")
 #pragma comment(lib, "credui.lib")
 #pragma comment(lib, "bcrypt.lib")
-
-//
-// Copies the field descriptor pointed to by rcpfd into a buffer allocated
-// using CoTaskMemAlloc. Returns that buffer in ppcpfd.
-//
 HRESULT FieldDescriptorCoAllocCopy(
     _In_ const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR &rcpfd,
     _Outptr_result_nullonfailure_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR **ppcpfd
@@ -20,14 +14,12 @@ HRESULT FieldDescriptorCoAllocCopy(
     HRESULT hr;
     *ppcpfd = nullptr;
     DWORD cbStruct = sizeof(**ppcpfd);
-
     CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR *pcpfd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(cbStruct);
     if (pcpfd)
     {
         pcpfd->dwFieldID = rcpfd.dwFieldID;
         pcpfd->cpft = rcpfd.cpft;
         pcpfd->guidFieldType = rcpfd.guidFieldType;
-
         if (rcpfd.pszLabel)
         {
             hr = SHStrDupW(rcpfd.pszLabel, &pcpfd->pszLabel);
@@ -42,7 +34,6 @@ HRESULT FieldDescriptorCoAllocCopy(
     {
         hr = E_OUTOFMEMORY;
     }
-
     if (SUCCEEDED(hr))
     {
         *ppcpfd = pcpfd;
@@ -51,15 +42,8 @@ HRESULT FieldDescriptorCoAllocCopy(
     {
         CoTaskMemFree(pcpfd);   
     }
-
     return hr;
 }
-
-//
-// Coppies rcpfd into the buffer pointed to by pcpfd. The caller is responsible for
-// allocating pcpfd. This function uses CoTaskMemAlloc to allocate memory for
-// pcpfd->pszLabel.
-//
 HRESULT FieldDescriptorCopy(
     _In_ const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR &rcpfd,
     _Out_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR *pcpfd
@@ -67,11 +51,9 @@ HRESULT FieldDescriptorCopy(
 {
     HRESULT hr;
     CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR cpfd;
-
     cpfd.dwFieldID = rcpfd.dwFieldID;
     cpfd.cpft = rcpfd.cpft;
     cpfd.guidFieldType = rcpfd.guidFieldType;
-
     if (rcpfd.pszLabel)
     {
         hr = SHStrDupW(rcpfd.pszLabel, &cpfd.pszLabel);
@@ -81,22 +63,12 @@ HRESULT FieldDescriptorCopy(
         cpfd.pszLabel = nullptr;
         hr = S_OK;
     }
-
     if (SUCCEEDED(hr))
     {
         *pcpfd = cpfd;
     }
-
     return hr;
 }
-
-//
-// This function copies the length of pwz and the pointer pwz into the UNICODE_STRING structure
-// This function is intended for serializing a credential in GetSerialization only.
-// Note that this function just makes a copy of the string pointer. It DOES NOT ALLOCATE storage!
-// Be very, very sure that this is what you want, because it probably isn't outside of the
-// exact GetSerialization call where Tether uses it.
-//
 HRESULT UnicodeStringInitWithString(
     _In_ PWSTR pwz,
     _Out_ UNICODE_STRING *pus
@@ -114,7 +86,7 @@ HRESULT UnicodeStringInitWithString(
             hr = SizeTToUShort(sizeof(wchar_t), &usSize);
             if (SUCCEEDED(hr))
             {
-                hr = UShortMult(usCharCount, usSize, &(pus->Length)); // Explicitly NOT including NULL terminator
+                hr = UShortMult(usCharCount, usSize, &(pus->Length)); 
                 if (SUCCEEDED(hr))
                 {
                     pus->MaximumLength = pus->Length;
@@ -134,14 +106,6 @@ HRESULT UnicodeStringInitWithString(
     }
     return hr;
 }
-
-//
-// The following function is intended to be used ONLY with the Kerb*Pack functions.  It does
-// no bounds-checking because its callers have precise requirements and are written to respect
-// its limitations.
-// You can read more about the UNICODE_STRING type at:
-// http://msdn.microsoft.com/library/default.asp?url=/library/en-us/secauthn/security/unicode_string.asp
-//
 static void _UnicodeStringPackedUnicodeStringCopy(
     __in const UNICODE_STRING& rus,
     __in PWSTR pwzBuffer,
@@ -151,19 +115,8 @@ static void _UnicodeStringPackedUnicodeStringCopy(
     pus->Length = rus.Length;
     pus->MaximumLength = rus.Length;
     pus->Buffer = pwzBuffer;
-
     CopyMemory(pus->Buffer, rus.Buffer, pus->Length);
 }
-
-//
-// Initialize the members of a KERB_INTERACTIVE_UNLOCK_LOGON with weak references to the
-// passed-in strings.  This is useful if you will later use KerbInteractiveUnlockLogonPack
-// to serialize the structure.
-//
-// The password is stored in encrypted form for CPUS_LOGON and CPUS_UNLOCK_WORKSTATION
-// because the system can accept encrypted credentials.  It is not encrypted in CPUS_CREDUI
-// because we cannot know whether our caller can accept encrypted credentials.
-//
 HRESULT KerbInteractiveUnlockLogonInit(
     _In_ PWSTR pwzDomain,
     _In_ PWSTR pwzUsername,
@@ -174,22 +127,7 @@ HRESULT KerbInteractiveUnlockLogonInit(
 {
     KERB_INTERACTIVE_UNLOCK_LOGON kiul;
     ZeroMemory(&kiul, sizeof(kiul));
-
     KERB_INTERACTIVE_LOGON *pkil = &kiul.Logon;
-
-    // Note: this method uses custom logic to pack a KERB_INTERACTIVE_UNLOCK_LOGON with a
-    // serialized credential.  We could replace the calls to UnicodeStringInitWithString
-    // and KerbInteractiveUnlockLogonPack with a single cal to CredPackAuthenticationBuffer,
-    // but that API has a drawback: it returns a KERB_INTERACTIVE_UNLOCK_LOGON whose
-    // MessageType is always KerbInteractiveLogon.
-    //
-    // If we only handled CPUS_LOGON, this drawback would not be a problem.  For
-    // CPUS_UNLOCK_WORKSTATION, we could cast the output buffer of CredPackAuthenticationBuffer
-    // to KERB_INTERACTIVE_UNLOCK_LOGON and modify the MessageType to KerbWorkstationUnlockLogon,
-    // but such a cast would be unsupported -- the output format of CredPackAuthenticationBuffer
-    // is not officially documented.
-
-    // Initialize the UNICODE_STRINGS to share our username and password strings.
     HRESULT hr = UnicodeStringInitWithString(pwzDomain, &pkil->LogonDomainName);
     if (SUCCEEDED(hr))
     {
@@ -199,60 +137,33 @@ HRESULT KerbInteractiveUnlockLogonInit(
             hr = UnicodeStringInitWithString(pwzPassword, &pkil->Password);
             if (SUCCEEDED(hr))
             {
-                // Set a MessageType based on the usage scenario.
                 switch (cpus)
                 {
                 case CPUS_UNLOCK_WORKSTATION:
                     pkil->MessageType = KerbWorkstationUnlockLogon;
                     hr = S_OK;
                     break;
-
                 case CPUS_LOGON:
                     pkil->MessageType = KerbInteractiveLogon;
                     hr = S_OK;
                     break;
-
                 case CPUS_CREDUI:
-                    pkil->MessageType = (KERB_LOGON_SUBMIT_TYPE)0; // MessageType does not apply to CredUI
+                    pkil->MessageType = (KERB_LOGON_SUBMIT_TYPE)0; 
                     hr = S_OK;
                     break;
-
                 default:
                     hr = E_FAIL;
                     break;
                 }
-
                 if (SUCCEEDED(hr))
                 {
-                    // KERB_INTERACTIVE_UNLOCK_LOGON is just a series of structures.  A
-                    // flat copy will properly initialize the output parameter.
                     CopyMemory(pkiul, &kiul, sizeof(*pkiul));
                 }
             }
         }
     }
-
     return hr;
 }
-
-//
-// WinLogon and LSA consume "packed" KERB_INTERACTIVE_UNLOCK_LOGONs.  In these, the PWSTR members of each
-// UNICODE_STRING are not actually pointers but byte offsets into the overall buffer represented
-// by the packed KERB_INTERACTIVE_UNLOCK_LOGON.  For example:
-//
-// rkiulIn.Logon.LogonDomainName.Length = 14                                    -> Length is in bytes, not characters
-// rkiulIn.Logon.LogonDomainName.Buffer = sizeof(KERB_INTERACTIVE_UNLOCK_LOGON) -> LogonDomainName begins immediately
-//                                                                              after the KERB_... struct in the buffer
-// rkiulIn.Logon.UserName.Length = 10
-// rkiulIn.Logon.UserName.Buffer = sizeof(KERB_INTERACTIVE_UNLOCK_LOGON) + 14   -> UNICODE_STRINGS are NOT null-terminated
-//
-// rkiulIn.Logon.Password.Length = 16
-// rkiulIn.Logon.Password.Buffer = sizeof(KERB_INTERACTIVE_UNLOCK_LOGON) + 14 + 10
-//
-// THere's more information on this at:
-// http://msdn.microsoft.com/msdnmag/issues/05/06/SecurityBriefs/#void
-//
-
 HRESULT KerbInteractiveUnlockLogonPack(
     _In_ const KERB_INTERACTIVE_UNLOCK_LOGON &rkiulIn,
     _Outptr_result_bytebuffer_(*pcb) BYTE **prgb,
@@ -260,65 +171,36 @@ HRESULT KerbInteractiveUnlockLogonPack(
     )
 {
     HRESULT hr;
-
     const KERB_INTERACTIVE_LOGON *pkilIn = &rkiulIn.Logon;
-
-    // alloc space for struct plus extra for the three strings
     DWORD cb = sizeof(rkiulIn) +
         pkilIn->LogonDomainName.Length +
         pkilIn->UserName.Length +
         pkilIn->Password.Length;
-
     KERB_INTERACTIVE_UNLOCK_LOGON *pkiulOut = (KERB_INTERACTIVE_UNLOCK_LOGON*)CoTaskMemAlloc(cb);
     if (pkiulOut)
     {
         ZeroMemory(&pkiulOut->LogonId, sizeof(pkiulOut->LogonId));
-
-        //
-        // point pbBuffer at the beginning of the extra space
-        //
         BYTE *pbBuffer = (BYTE*)pkiulOut + sizeof(*pkiulOut);
-
-        //
-        // set up the Logon structure within the KERB_INTERACTIVE_UNLOCK_LOGON
-        //
         KERB_INTERACTIVE_LOGON *pkilOut = &pkiulOut->Logon;
-
         pkilOut->MessageType = pkilIn->MessageType;
-
-        //
-        // copy each string,
-        // fix up appropriate buffer pointer to be offset,
-        // advance buffer pointer over copied characters in extra space
-        //
         _UnicodeStringPackedUnicodeStringCopy(pkilIn->LogonDomainName, (PWSTR)pbBuffer, &pkilOut->LogonDomainName);
         pkilOut->LogonDomainName.Buffer = (PWSTR)(pbBuffer - (BYTE*)pkiulOut);
         pbBuffer += pkilOut->LogonDomainName.Length;
-
         _UnicodeStringPackedUnicodeStringCopy(pkilIn->UserName, (PWSTR)pbBuffer, &pkilOut->UserName);
         pkilOut->UserName.Buffer = (PWSTR)(pbBuffer - (BYTE*)pkiulOut);
         pbBuffer += pkilOut->UserName.Length;
-
         _UnicodeStringPackedUnicodeStringCopy(pkilIn->Password, (PWSTR)pbBuffer, &pkilOut->Password);
         pkilOut->Password.Buffer = (PWSTR)(pbBuffer - (BYTE*)pkiulOut);
-
         *prgb = (BYTE*)pkiulOut;
         *pcb = cb;
-
         hr = S_OK;
     }
     else
     {
         hr = E_OUTOFMEMORY;
     }
-
     return hr;
 }
-
-//
-// This function packs the string pszSourceString in pszDestinationString
-// for use with LSA functions including LsaLookupAuthenticationPackage.
-//
 static HRESULT _LsaInitString(
     __out PSTRING pszDestinationString,
     __in PCSTR pszSourceString
@@ -336,24 +218,16 @@ static HRESULT _LsaInitString(
     }
     return hr;
 }
-
-//
-// Retrieves the 'negotiate' AuthPackage from the LSA. In this case, Kerberos
-// For more information on auth packages see this msdn page:
-// http://msdn.microsoft.com/library/default.asp?url=/library/en-us/secauthn/security/msv1_0_lm20_logon.asp
-//
 HRESULT RetrieveNegotiateAuthPackage(_Out_ ULONG *pulAuthPackage)
 {
     HRESULT hr;
     HANDLE hLsa;
-
     NTSTATUS status = LsaConnectUntrusted(&hLsa);
     if (SUCCEEDED(HRESULT_FROM_NT(status)))
     {
         ULONG ulAuthPackage;
         LSA_STRING lsaszKerberosName;
         _LsaInitString(&lsaszKerberosName, NEGOSSP_NAME_A);
-
         status = LsaLookupAuthenticationPackage(hLsa, &lsaszKerberosName, &ulAuthPackage);
         if (SUCCEEDED(HRESULT_FROM_NT(status)))
         {
@@ -370,45 +244,27 @@ HRESULT RetrieveNegotiateAuthPackage(_Out_ ULONG *pulAuthPackage)
     {
         hr = HRESULT_FROM_NT(status);
     }
-
     return hr;
 }
-
-//
-// Return a copy of pwzToProtect encrypted with the CredProtect API.
-//
-// pwzToProtect must not be NULL or the empty string.
-//
 static HRESULT _ProtectAndCopyString(
     _In_ PCWSTR pwzToProtect,
     _Outptr_result_nullonfailure_ PWSTR *ppwzProtected
     )
 {
     *ppwzProtected = nullptr;
-
-    // pwzToProtect is const, but CredProtect takes a non-const string.
-    // So, make a copy that we know isn't const.
     PWSTR pwzToProtectCopy;
     HRESULT hr = SHStrDupW(pwzToProtect, &pwzToProtectCopy);
     if (SUCCEEDED(hr))
     {
-        // The first call to CredProtect determines the length of the encrypted string.
-        // Because we pass a NULL output buffer, we expect the call to fail.
-        //
-        // Note that the third parameter to CredProtect, the number of characters of pwzToProtectCopy
-        // to encrypt, must include the NULL terminator!
         DWORD cchProtected = 0;
         if (!CredProtectW(FALSE, pwzToProtectCopy, (DWORD)wcslen(pwzToProtectCopy)+1, nullptr, &cchProtected, nullptr))
         {
             DWORD dwErr = GetLastError();
-
             if ((ERROR_INSUFFICIENT_BUFFER == dwErr) && (0 < cchProtected))
             {
-                // Allocate a buffer long enough for the encrypted string.
                 PWSTR pwzProtected = (PWSTR)CoTaskMemAlloc(cchProtected * sizeof(wchar_t));
                 if (pwzProtected)
                 {
-                    // The second call to CredProtect actually encrypts the string.
                     if (CredProtectW(FALSE, pwzToProtectCopy, (DWORD)wcslen(pwzToProtectCopy)+1, pwzProtected, &cchProtected, nullptr))
                     {
                         *ppwzProtected = pwzProtected;
@@ -418,7 +274,6 @@ static HRESULT _ProtectAndCopyString(
                     {
                         SecureZeroMemory(pwzProtected, cchProtected * sizeof(wchar_t));
                         CoTaskMemFree(pwzProtected);
-
                         dwErr = GetLastError();
                         hr = HRESULT_FROM_WIN32(dwErr);
                     }
@@ -437,22 +292,14 @@ static HRESULT _ProtectAndCopyString(
         {
             hr = E_UNEXPECTED;
         }
-
         if (pwzToProtectCopy)
         {
             SecureZeroMemory(pwzToProtectCopy, wcslen(pwzToProtectCopy) * sizeof(wchar_t));
             CoTaskMemFree(pwzToProtectCopy);
         }
     }
-
     return hr;
 }
-
-//
-// If pwzPassword should be encrypted, return a copy encrypted with CredProtect.
-//
-// If not, just return a copy.
-//
 HRESULT ProtectIfNecessaryAndCopyPassword(
     _In_ PCWSTR pwzPassword,
     _In_ CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
@@ -460,25 +307,15 @@ HRESULT ProtectIfNecessaryAndCopyPassword(
     )
 {
     *ppwzProtectedPassword = nullptr;
-
     HRESULT hr;
-
-    // ProtectAndCopyString is intended for non-empty strings only.  Empty passwords
-    // do not need to be encrypted.
     if (pwzPassword && *pwzPassword)
     {
-        // pwzPassword is const, but CredIsProtected takes a non-const string.
-        // So, ake a copy that we know isn't const.
         PWSTR pwzPasswordCopy;
         hr = SHStrDupW(pwzPassword, &pwzPasswordCopy);
         if (SUCCEEDED(hr))
         {
             bool bCredAlreadyEncrypted = false;
             CRED_PROTECTION_TYPE protectionType;
-
-            // If the password is already encrypted, we should not encrypt it again.
-            // An encrypted password may be received through SetSerialization in the
-            // CPUS_LOGON scenario during a Terminal Services connection, for instance.
             if (CredIsProtectedW(pwzPasswordCopy, &protectionType))
             {
                 if (CredUnprotected != protectionType)
@@ -486,9 +323,6 @@ HRESULT ProtectIfNecessaryAndCopyPassword(
                     bCredAlreadyEncrypted = true;
                 }
             }
-
-            // Passwords should not be encrypted in the CPUS_CREDUI scenario.  We
-            // cannot know if our caller expects or can handle an encryped password.
             if (CPUS_CREDUI == cpus || bCredAlreadyEncrypted)
             {
                 hr = SHStrDupW(pwzPasswordCopy, ppwzProtectedPassword);
@@ -497,7 +331,6 @@ HRESULT ProtectIfNecessaryAndCopyPassword(
             {
                 hr = _ProtectAndCopyString(pwzPasswordCopy, ppwzProtectedPassword);
             }
-
             if (pwzPasswordCopy)
             {
                 SecureZeroMemory(pwzPasswordCopy, wcslen(pwzPasswordCopy) * sizeof(wchar_t));
@@ -509,15 +342,8 @@ HRESULT ProtectIfNecessaryAndCopyPassword(
     {
         hr = SHStrDupW(L"", ppwzProtectedPassword);
     }
-
     return hr;
 }
-
-//
-// Unpack a KERB_INTERACTIVE_UNLOCK_LOGON *in place*.  That is, reset the Buffers from being offsets to
-// being real pointers.  This means, of course, that passing the resultant struct across any sort of
-// memory space boundary is not going to work -- repack it if necessary!
-//
 void KerbInteractiveUnlockLogonUnpackInPlace(
     _Inout_updates_bytes_(cb) KERB_INTERACTIVE_UNLOCK_LOGON *pkiul,
     DWORD cb
@@ -526,9 +352,6 @@ void KerbInteractiveUnlockLogonUnpackInPlace(
     if (sizeof(*pkiul) <= cb)
     {
         KERB_INTERACTIVE_LOGON *pkil = &pkiul->Logon;
-
-        // Sanity check: if the range described by each (Buffer + MaximumSize) falls within the total bytecount,
-        // we can be pretty confident that the Buffers are actually offsets and that this is a packed credential.
         if (((ULONG_PTR)pkil->LogonDomainName.Buffer + pkil->LogonDomainName.MaximumLength <= cb) &&
             ((ULONG_PTR)pkil->UserName.Buffer + pkil->UserName.MaximumLength <= cb) &&
             ((ULONG_PTR)pkil->Password.Buffer + pkil->Password.MaximumLength <= cb))
@@ -536,22 +359,15 @@ void KerbInteractiveUnlockLogonUnpackInPlace(
             pkil->LogonDomainName.Buffer = pkil->LogonDomainName.Buffer
                 ? (PWSTR)((BYTE*)pkiul + (ULONG_PTR)pkil->LogonDomainName.Buffer)
                 : nullptr;
-
             pkil->UserName.Buffer = pkil->UserName.Buffer
                 ? (PWSTR)((BYTE*)pkiul + (ULONG_PTR)pkil->UserName.Buffer)
                 : nullptr;
-
             pkil->Password.Buffer = pkil->Password.Buffer
                 ? (PWSTR)((BYTE*)pkiul + (ULONG_PTR)pkil->Password.Buffer)
                 : nullptr;
         }
     }
 }
-
-//
-// Use the CredPackAuthenticationBuffer and CredUnpackAuthenticationBuffer to convert a 32 bit WOW
-// cred blob into a 64 bit native blob by unpacking it and immediately repacking it.
-//
 HRESULT KerbInteractiveUnlockLogonRepackNative(
     _In_reads_bytes_(cbWow) BYTE *rgbWow,
     _In_ DWORD cbWow,
@@ -564,11 +380,8 @@ HRESULT KerbInteractiveUnlockLogonRepackNative(
     DWORD cchDomainUsername = 0;
     PWSTR pszPassword = nullptr;
     DWORD cchPassword = 0;
-
     *prgbNative = nullptr;
     *pcbNative = 0;
-
-    // Unpack the 32 bit KERB structure
     CredUnPackAuthenticationBufferW(CRED_PACK_WOW_BUFFER, rgbWow, cbWow, pszDomainUsername, &cchDomainUsername, nullptr, nullptr, pszPassword, &cchPassword);
     if (ERROR_INSUFFICIENT_BUFFER == GetLastError())
     {
@@ -589,8 +402,6 @@ HRESULT KerbInteractiveUnlockLogonRepackNative(
             }
         }
     }
-
-    // Repack native
     if (SUCCEEDED(hr))
     {
         hr = E_OUTOFMEMORY;
@@ -611,7 +422,6 @@ HRESULT KerbInteractiveUnlockLogonRepackNative(
             }
         }
     }
-
     LocalFree(pszDomainUsername);
     if (pszPassword)
     {
@@ -620,8 +430,6 @@ HRESULT KerbInteractiveUnlockLogonRepackNative(
     }
     return hr;
 }
-
-// Concatonates pwszDomain and pwszUsername and places the result in *ppwszDomainUsername.
 HRESULT DomainUsernameStringAlloc(
     _In_ PCWSTR pwszDomain,
     _In_ PCWSTR pwszUsername,
@@ -632,7 +440,6 @@ HRESULT DomainUsernameStringAlloc(
     *ppwszDomainUsername = nullptr;
     size_t cchDomain = wcslen(pwszDomain);
     size_t cchUsername = wcslen(pwszUsername);
-    // Length of domain, 1 character for '\', length of Username, plus null terminator.
     size_t cbLen = sizeof(wchar_t) * (cchDomain + 1 + cchUsername +1);
     PWSTR pwszDest = (PWSTR)HeapAlloc(GetProcessHeap(), 0, cbLen);
     if (pwszDest)
@@ -651,20 +458,15 @@ HRESULT DomainUsernameStringAlloc(
     {
         hr = E_OUTOFMEMORY;
     }
-
     return hr;
 }
-
 HRESULT SplitDomainAndUsername(PCWSTR pszQualifiedUserName,
     PWSTR* ppszDomain, PWSTR* ppszUsername)
 {
     if (!pszQualifiedUserName || !ppszDomain || !ppszUsername)
         return E_INVALIDARG;
-
     *ppszDomain = nullptr;
     *ppszUsername = nullptr;
-
-    // 1) UPN format: user@domain
     const wchar_t* pchAt = wcschr(pszQualifiedUserName, L'@');
     if (pchAt)
     {
@@ -672,17 +474,13 @@ HRESULT SplitDomainAndUsername(PCWSTR pszQualifiedUserName,
         PWSTR user = (PWSTR)CoTaskMemAlloc((lenUser + 1) * sizeof(WCHAR));
         if (!user) return E_OUTOFMEMORY;
         wcsncpy_s(user, lenUser + 1, pszQualifiedUserName, lenUser);
-
         PWSTR domain = (PWSTR)CoTaskMemAlloc((wcslen(pchAt + 1) + 1) * sizeof(WCHAR));
         if (!domain) { CoTaskMemFree(user); return E_OUTOFMEMORY; }
         wcscpy_s(domain, wcslen(pchAt + 1) + 1, pchAt + 1);
-
         *ppszDomain = domain;
         *ppszUsername = user;
         return S_OK;
     }
-
-    // 2) domain\user format
     const wchar_t* pchWhack = wcschr(pszQualifiedUserName, L'\\');
     if (pchWhack)
     {
@@ -690,17 +488,13 @@ HRESULT SplitDomainAndUsername(PCWSTR pszQualifiedUserName,
         PWSTR domain = (PWSTR)CoTaskMemAlloc((lenDomain + 1) * sizeof(WCHAR));
         if (!domain) return E_OUTOFMEMORY;
         wcsncpy_s(domain, lenDomain + 1, pszQualifiedUserName, lenDomain);
-
         PWSTR user = (PWSTR)CoTaskMemAlloc((wcslen(pchWhack + 1) + 1) * sizeof(WCHAR));
         if (!user) { CoTaskMemFree(domain); return E_OUTOFMEMORY; }
         wcscpy_s(user, wcslen(pchWhack + 1) + 1, pchWhack + 1);
-
         *ppszDomain = domain;
         *ppszUsername = user;
         return S_OK;
     }
-
-    // 3) local user only – use computer name as domain
     WCHAR computerName[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD size = ARRAYSIZE(computerName);
     if (!GetComputerNameW(computerName, &size))
@@ -710,7 +504,6 @@ HRESULT SplitDomainAndUsername(PCWSTR pszQualifiedUserName,
         hr = SHStrDupW(pszQualifiedUserName, ppszUsername);
     return hr;
 }
-
 void WriteDebugLog(const wchar_t* format, ...)
 {
     wchar_t buf[1024];
@@ -720,7 +513,6 @@ void WriteDebugLog(const wchar_t* format, ...)
     va_end(args);
     OutputDebugStringW(buf);
     OutputDebugStringW(L"\n");
-
     WCHAR szPath[MAX_PATH];
     DWORD dwEnvLen = GetEnvironmentVariableW(L"ProgramData", szPath, MAX_PATH);
     if (dwEnvLen > 0 && dwEnvLen < MAX_PATH)
@@ -730,7 +522,6 @@ void WriteDebugLog(const wchar_t* format, ...)
         PathAppendW(szPath, L"logs");
         CreateDirectoryW(szPath, NULL);
         PathAppendW(szPath, L"credential-provider.log");
-
         HANDLE hFile = CreateFileW(szPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (hFile != INVALID_HANDLE_VALUE)
@@ -741,7 +532,6 @@ void WriteDebugLog(const wchar_t* format, ...)
                 CloseHandle(hFile);
                 hFile = CreateFileW(szPath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
             }
-
             if (hFile != INVALID_HANDLE_VALUE)
             {
                 SYSTEMTIME st;
@@ -759,48 +549,39 @@ void WriteDebugLog(const wchar_t* format, ...)
         }
     }
 }
-
 bool VerifyFallbackCredentialPBKDF2(_In_ PCWSTR pszEnteredCredential, _In_reads_bytes_(cbPayload) const BYTE* pbPayload, _In_ DWORD cbPayload, _In_ DWORD dwExpectedType)
 {
     if (pszEnteredCredential == nullptr || pbPayload == nullptr || cbPayload < 59)
         return false;
-
     const bool legacySha256 = pbPayload[0] == 'T' && pbPayload[1] == 'M' &&
         pbPayload[2] == 'A' && pbPayload[3] == 'P';
     const bool currentSha512 = pbPayload[0] == 'T' && pbPayload[1] == 'M' &&
         pbPayload[2] == 'A' && pbPayload[3] == '2';
     if (!legacySha256 && !currentSha512)
         return false;
-
     const BYTE expectedHashLength = legacySha256 ? 32 : 64;
     const DWORD expectedPayloadLength = legacySha256 ? 59 : 91;
     if (cbPayload != expectedPayloadLength)
         return false;
-
     BYTE bType = pbPayload[4];
     if (dwExpectedType != 0 && bType != static_cast<BYTE>(dwExpectedType))
         return false;
-
     BYTE bSaltLen = pbPayload[5];
     if (bSaltLen != 16)
         return false;
-
     const BYTE* pbSalt = pbPayload + 6;
     DWORD dwIterations = 0;
     memcpy(&dwIterations, pbPayload + 6 + bSaltLen, sizeof(dwIterations));
     const DWORD minimumIterations = legacySha256 ? 100000 : 600000;
     if (dwIterations < minimumIterations || dwIterations > 2000000)
         return false;
-
     BYTE bHashLen = pbPayload[6 + bSaltLen + 4];
     if (bHashLen != expectedHashLength)
         return false;
-
     const BYTE* pbStoredHash = pbPayload + 6 + bSaltLen + 4 + 1;
     int cbUtf8 = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, pszEnteredCredential, -1, nullptr, 0, nullptr, nullptr);
     if (cbUtf8 <= 1)
         return false;
-
     std::vector<char> utf8Buffer(static_cast<size_t>(cbUtf8), 0);
     if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, pszEnteredCredential, -1,
         utf8Buffer.data(), cbUtf8, nullptr, nullptr) == 0)
@@ -809,7 +590,6 @@ bool VerifyFallbackCredentialPBKDF2(_In_ PCWSTR pszEnteredCredential, _In_reads_
         return false;
     }
     DWORD dwPasswordLen = static_cast<DWORD>(cbUtf8 - 1);
-
     BCRYPT_ALG_HANDLE hAlg = nullptr;
     const LPCWSTR algorithm = legacySha256 ? BCRYPT_SHA256_ALGORITHM : BCRYPT_SHA512_ALGORITHM;
     NTSTATUS status = BCryptOpenAlgorithmProvider(&hAlg, algorithm, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG);
@@ -818,7 +598,6 @@ bool VerifyFallbackCredentialPBKDF2(_In_ PCWSTR pszEnteredCredential, _In_reads_
         SecureZeroMemory(utf8Buffer.data(), utf8Buffer.size());
         return false;
     }
-
     BYTE derivedKey[64] = { 0 };
     status = BCryptDeriveKeyPBKDF2(
         hAlg,
@@ -831,20 +610,16 @@ bool VerifyFallbackCredentialPBKDF2(_In_ PCWSTR pszEnteredCredential, _In_reads_
         expectedHashLength,
         0
     );
-
     BCryptCloseAlgorithmProvider(hAlg, 0);
     SecureZeroMemory(utf8Buffer.data(), utf8Buffer.size());
-
     if (!BCRYPT_SUCCESS(status))
     {
         SecureZeroMemory(derivedKey, sizeof(derivedKey));
         return false;
     }
-
     BYTE difference = 0;
     for (DWORD i = 0; i < expectedHashLength; ++i)
         difference |= static_cast<BYTE>(derivedKey[i] ^ pbStoredHash[i]);
-
     SecureZeroMemory(derivedKey, sizeof(derivedKey));
     return difference == 0;
 }

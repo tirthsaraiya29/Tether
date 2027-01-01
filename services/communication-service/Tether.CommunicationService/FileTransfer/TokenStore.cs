@@ -11,19 +11,13 @@ using System.Security.Principal;
 using System.Text.Json;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
-
 namespace Tether.CommunicationService.FileTransfer;
-
 public class TokenStore
 {
     private sealed record TokenMetaData(DateTimeOffset Expiry, string? DeviceFingerprint, IReadOnlySet<string> Capabilities);
-
     private static readonly TimeSpan LocalUiTokenLifetime = TimeSpan.FromDays(7);
-
-    // LOCAL_UI is a first-party local identity. It gets explicit grants only; no wildcard.
     private static readonly string[] LocalUiCapabilities =
         { "FILES", "INPUT", "APP_MANAGEMENT", "NOTIFICATIONS", "MEDIA" };
-
     private readonly ConcurrentDictionary<string, TokenMetaData> _tokens = new(StringComparer.Ordinal);
     private string? _localUiToken;
     private readonly object _lock = new();
@@ -32,27 +26,21 @@ public class TokenStore
     private readonly ITetherLogger? _logger;
     private readonly Func<byte[], byte[]> _protectLocalUiToken;
     private readonly Func<byte[], byte[]> _unprotectLocalUiToken;
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WTSGetActiveConsoleSessionId();
-
     [DllImport("wtsapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr phToken);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
-
     public TokenStore() : this(null, null)
     {
     }
-
     public TokenStore(string? customDataDir, ITetherLogger? logger = null)
         : this(customDataDir, logger, LocalUiTokenFile.Protect, LocalUiTokenFile.Unprotect)
     {
     }
-
     internal TokenStore(
         string? customDataDir,
         ITetherLogger? logger,
@@ -68,32 +56,25 @@ public class TokenStore
             ? LocalUiTokenFile.DefaultPath
             : Path.Combine(_dataDir, "local_ui_token.dat");
     }
-
     private void Warn(string message)
     {
         _logger?.Warning(message);
         Debug.WriteLine(message);
         if (_logger == null) Console.Error.WriteLine(message);
     }
-
     public string GenerateToken(TimeSpan validFor, string? deviceFingerprint = null, IEnumerable<string>? capabilities = null)
     {
         byte[] bytes = new byte[32];
         RandomNumberGenerator.Fill(bytes);
         var token = Convert.ToHexString(bytes).ToLowerInvariant();
-
         var capSet = capabilities != null
             ? new HashSet<string>(capabilities.Where(c => !string.IsNullOrWhiteSpace(c)), StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // Never issue a wildcard grant, even if a caller passes one.
         capSet.Remove("*");
-
         _tokens[token] = new TokenMetaData(DateTimeOffset.UtcNow.Add(validFor), deviceFingerprint, capSet);
         Cleanup();
         return token;
     }
-
     public string GetOrCreateLocalUiToken()
     {
         lock (_lock)
@@ -102,15 +83,10 @@ public class TokenStore
             {
                 return _localUiToken;
             }
-
             Directory.CreateDirectory(_dataDir);
-
-            // LOCAL_UI is a bearer credential. Do not create an ephemeral or weakly persisted
-            // substitute: both the directory ACL and TPM-backed envelope are mandatory.
             EnsureDirectoryAclOrThrow(_dataDir);
             if (!VerifyDirectoryAcl(_dataDir))
                 throw new IOException("Token directory security descriptor failed read-back verification.");
-
             if (TryLoadPersistedLocalToken(out var persisted))
             {
                 _localUiToken = persisted.Token;
@@ -120,13 +96,10 @@ public class TokenStore
                     new HashSet<string>(LocalUiCapabilities, StringComparer.OrdinalIgnoreCase));
                 return _localUiToken;
             }
-
             byte[] bytes = RandomNumberGenerator.GetBytes(32);
             string token = Convert.ToHexString(bytes).ToLowerInvariant();
             CryptographicOperations.ZeroMemory(bytes);
             var expiry = DateTimeOffset.UtcNow.Add(LocalUiTokenLifetime);
-
-            // A TPM/key ACL failure is fatal. No DPAPI or process-only fallback is permitted.
             PersistLocalToken(token, expiry);
             _localUiToken = token;
             _tokens[_localUiToken] = new TokenMetaData(
@@ -136,8 +109,6 @@ public class TokenStore
             return _localUiToken;
         }
     }
-
-    /// <summary>Explicitly rotates the LOCAL_UI token and atomically replaces the persisted copy.</summary>
     public string RotateLocalUiToken()
     {
         lock (_lock)
@@ -146,9 +117,7 @@ public class TokenStore
             RandomNumberGenerator.Fill(bytes);
             string rotated = Convert.ToHexString(bytes).ToLowerInvariant();
             var expiry = DateTimeOffset.UtcNow.Add(LocalUiTokenLifetime);
-
             PersistLocalToken(rotated, expiry);
-
             if (!string.IsNullOrEmpty(_localUiToken))
             {
                 _tokens.TryRemove(_localUiToken, out _);
@@ -161,8 +130,6 @@ public class TokenStore
             return rotated;
         }
     }
-
-    /// <summary>Revokes the LOCAL_UI token in memory and removes the persisted copy.</summary>
     public void RevokeLocalUiToken()
     {
         lock (_lock)
@@ -172,7 +139,6 @@ public class TokenStore
                 _tokens.TryRemove(_localUiToken, out _);
                 _localUiToken = null;
             }
-
             if (File.Exists(_localTokenFile))
             {
                 try
@@ -181,7 +147,6 @@ public class TokenStore
                 }
                 catch (Exception ex)
                 {
-                    // A file that cannot be removed must not remain loadable after restart.
                     try { File.WriteAllBytes(_localTokenFile, Array.Empty<byte>()); }
                     catch { }
                     Warn($"TokenStore: Could not delete revoked LOCAL_UI token file. {ex.Message}");
@@ -189,12 +154,10 @@ public class TokenStore
             }
         }
     }
-
     private bool TryLoadPersistedLocalToken(out LocalUiTokenRecord persisted)
     {
         persisted = null!;
         if (!File.Exists(_localTokenFile)) return false;
-
         try
         {
             if (!EnsureFileAcl(_localTokenFile))
@@ -202,12 +165,10 @@ public class TokenStore
                 Warn("TokenStore: Persisted LOCAL_UI token file has an invalid security descriptor. Refusing to load it.");
                 return false;
             }
-
             if (!LocalUiTokenFile.TryReadTokenForTesting(_localTokenFile, out var record, _unprotectLocalUiToken) || record == null)
             {
                 return false;
             }
-
             persisted = record;
             return true;
         }
@@ -216,7 +177,6 @@ public class TokenStore
             return false;
         }
     }
-
     private void PersistLocalToken(string token, DateTimeOffset expiry)
     {
         byte[]? plain = null;
@@ -224,17 +184,12 @@ public class TokenStore
         string? tempFile = null;
         try
         {
-            // The directory must already be restricted before the secret exists.
             EnsureDirectoryAclOrThrow(_dataDir);
-
             plain = JsonSerializer.SerializeToUtf8Bytes(new LocalUiTokenRecord(token, expiry));
             protectedBytes = _protectLocalUiToken(plain);
-
             tempFile = Path.Combine(
                 _dataDir,
                 "." + Path.GetFileName(_localTokenFile) + "." + Guid.NewGuid().ToString("N") + ".tmp");
-
-            // Create the temporary file with the final restrictive descriptor already applied.
             var tempInfo = new FileInfo(tempFile);
             using (var stream = tempInfo.Create(
                 FileMode.CreateNew,
@@ -247,21 +202,16 @@ public class TokenStore
                 stream.Write(protectedBytes, 0, protectedBytes.Length);
                 stream.Flush(flushToDisk: true);
             }
-
             if (!VerifyFileAcl(tempFile))
             {
                 throw new IOException("Temporary token file did not retain its restrictive security descriptor.");
             }
-
             if (File.Exists(_localTokenFile))
             {
                 File.SetAttributes(_localTokenFile, FileAttributes.Normal);
             }
-
-            // Atomic same-volume replacement. The replacement inherits the temp file's descriptor.
             File.Move(tempFile, _localTokenFile, overwrite: true);
             tempFile = null;
-
             if (!VerifyFileAcl(_localTokenFile))
             {
                 try { File.Delete(_localTokenFile); } catch { }
@@ -278,17 +228,14 @@ public class TokenStore
             }
         }
     }
-
     public static bool RefreshLocalUiTokenAcl()
     {
         string file = LocalUiTokenFile.DefaultPath;
         return File.Exists(file) && EnsureFileAcl(file);
     }
-
     public bool ValidateToken(string token, string? expectedDeviceFingerprint = null)
     {
         if (string.IsNullOrWhiteSpace(token)) return false;
-
         if (_tokens.TryGetValue(token, out var metadata))
         {
             if (DateTimeOffset.UtcNow <= metadata.Expiry)
@@ -318,7 +265,6 @@ public class TokenStore
         }
         return false;
     }
-
     public bool ValidateToken(string token, string? expectedDeviceFingerprint, string requiredCapability)
     {
         if (!ValidateToken(token, expectedDeviceFingerprint)) return false;
@@ -332,7 +278,6 @@ public class TokenStore
         }
         return true;
     }
-
     public bool TryGetTokenMetadata(string token, out (DateTimeOffset Expiry, string? DeviceFingerprint, IReadOnlySet<string> Capabilities) metadata)
     {
         metadata = default;
@@ -344,7 +289,6 @@ public class TokenStore
         }
         return false;
     }
-
     public bool TryGetTokenMetadata(string token, out DateTimeOffset expiry, out string? deviceFingerprint, out IReadOnlySet<string> capabilities)
     {
         expiry = default;
@@ -360,13 +304,11 @@ public class TokenStore
         }
         return false;
     }
-
     public bool RevokeToken(string token)
     {
         if (string.IsNullOrWhiteSpace(token)) return false;
         return _tokens.TryRemove(token, out _);
     }
-
     public int RevokeTokensForDevice(string deviceFingerprint)
     {
         if (string.IsNullOrWhiteSpace(deviceFingerprint)) return 0;
@@ -381,7 +323,6 @@ public class TokenStore
         }
         return removed;
     }
-
     private void Cleanup()
     {
         var now = DateTimeOffset.UtcNow;
@@ -393,10 +334,8 @@ public class TokenStore
             }
         }
     }
-
     public static SecurityIdentifier? GetActiveConsoleUserSid()
     {
-        // 1. Try active console session first
         try
         {
             uint consoleSessionId = WTSGetActiveConsoleSessionId();
@@ -406,8 +345,6 @@ public class TokenStore
             }
         }
         catch { }
-
-        // 2. Fallback: Search common interactive user session IDs (e.g., Session 1 to 10)
         for (uint s = 1; s <= 10; s++)
         {
             try
@@ -419,10 +356,8 @@ public class TokenStore
             }
             catch { }
         }
-
         return null;
     }
-
     private static bool TryGetSidFromSession(uint sessionId, out SecurityIdentifier? userSid)
     {
         userSid = null;
@@ -445,19 +380,12 @@ public class TokenStore
         }
         return false;
     }
-
-    /// <summary>
-    /// Applies the restrictive LOCAL_UI token file descriptor. Returns false if the descriptor
-    /// could not be applied or the result does not meet the required policy; callers must treat
-    /// that as a failure (never read or persist the secret).
-    /// </summary>
     public static bool EnsureFileAcl(string filePath)
     {
         try
         {
             var fi = new FileInfo(filePath);
             if (!fi.Exists) return false;
-
             fi.Attributes = FileAttributes.Normal;
             fi.SetAccessControl(CreateLocalTokenFileSecurity());
             return VerifyFileAcl(filePath);
@@ -467,19 +395,14 @@ public class TokenStore
             return false;
         }
     }
-
     internal static FileSecurity CreateLocalTokenFileSecurity()
     {
         var sec = new FileSecurity();
         sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
         sec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
         sec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, AccessControlType.Allow));
-
-        // A non-SYSTEM service account (development/standalone runs) needs to write its own file.
         var currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User;
         if (currentSid != null &&
             !currentSid.IsWellKnown(WellKnownSidType.LocalSystemSid) &&
@@ -487,36 +410,29 @@ public class TokenStore
         {
             sec.AddAccessRule(new FileSystemAccessRule(currentSid, FileSystemRights.FullControl, AccessControlType.Allow));
         }
-
         return sec;
     }
-
     internal static void EnsureDirectoryAclOrThrow(string dir)
     {
         var di = new DirectoryInfo(dir);
         if (!di.Exists) throw new DirectoryNotFoundException(dir);
         if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Token directory must not be a reparse point.");
-
         var sec = new DirectorySecurity();
         sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var adminSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
         var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-
         sec.AddAccessRule(new FileSystemAccessRule(
             systemSid, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
         sec.AddAccessRule(new FileSystemAccessRule(
             adminSid, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
-
         var consoleUserSid = GetActiveConsoleUserSid();
         if (consoleUserSid != null)
         {
             sec.AddAccessRule(new FileSystemAccessRule(
                 consoleUserSid, FileSystemRights.Read, inherit, PropagationFlags.None, AccessControlType.Allow));
         }
-
         var currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User;
         if (currentSid != null &&
             !currentSid.IsWellKnown(WellKnownSidType.LocalSystemSid) &&
@@ -525,28 +441,20 @@ public class TokenStore
             sec.AddAccessRule(new FileSystemAccessRule(
                 currentSid, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
         }
-
         di.SetAccessControl(sec);
         if (!VerifyDirectoryAcl(dir))
         {
             throw new IOException("Token directory did not retain its restrictive security descriptor.");
         }
     }
-
-    /// <summary>
-    /// Verifies the directory that contains LOCAL_UI token material. Inheritance and broad
-    /// writable principals are forbidden; SYSTEM and Administrators must retain full control.
-    /// </summary>
     internal static bool VerifyDirectoryAcl(string dir)
     {
         try
         {
             var di = new DirectoryInfo(dir);
             if (!di.Exists || (di.Attributes & FileAttributes.ReparsePoint) != 0) return false;
-
             var sec = di.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
             if (!sec.AreAccessRulesProtected) return false;
-
             var owner = sec.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
             if (owner == null ||
                 !(owner.IsWellKnown(WellKnownSidType.LocalSystemSid) ||
@@ -555,26 +463,21 @@ public class TokenStore
             {
                 return false;
             }
-
             bool systemFullControl = false;
             bool administratorsFullControl = false;
             foreach (FileSystemAccessRule rule in sec.GetAccessRules(true, true, typeof(SecurityIdentifier)))
             {
                 if (rule.AccessControlType != AccessControlType.Allow || rule.FileSystemRights == 0) continue;
-
                 if (HasWriteRights(rule.FileSystemRights) && IsBroadPrincipal(rule.IdentityReference))
                 {
                     return false;
                 }
-
                 if (rule.IdentityReference is not SecurityIdentifier sid) continue;
                 bool fullControl = (rule.FileSystemRights & FileSystemRights.FullControl) == FileSystemRights.FullControl;
                 if (!fullControl) continue;
-
                 if (sid.IsWellKnown(WellKnownSidType.LocalSystemSid)) systemFullControl = true;
                 if (sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)) administratorsFullControl = true;
             }
-
             return systemFullControl && administratorsFullControl;
         }
         catch
@@ -582,26 +485,21 @@ public class TokenStore
             return false;
         }
     }
-
     internal static bool VerifyFileAcl(string filePath)
     {
         try
         {
             var fi = new FileInfo(filePath);
             if (!fi.Exists) return false;
-
             var sec = fi.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
             if (!sec.AreAccessRulesProtected) return false;
-
             var owner = sec.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
             if (owner == null) return false;
-
             bool ownerTrusted =
                 owner.IsWellKnown(WellKnownSidType.LocalSystemSid) ||
                 owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) ||
                 IsCurrentProcessUser(owner);
             if (!ownerTrusted) return false;
-
             foreach (FileSystemAccessRule rule in sec.GetAccessRules(true, true, typeof(SecurityIdentifier)))
             {
                 if (rule.AccessControlType != AccessControlType.Allow) continue;
@@ -609,7 +507,6 @@ public class TokenStore
                 if (!HasWriteRights(rule.FileSystemRights)) continue;
                 if (IsBroadPrincipal(rule.IdentityReference)) return false;
             }
-
             return true;
         }
         catch
@@ -617,7 +514,6 @@ public class TokenStore
             return false;
         }
     }
-
     private static bool IsCurrentProcessUser(SecurityIdentifier sid)
     {
         try
@@ -630,7 +526,6 @@ public class TokenStore
             return false;
         }
     }
-
     private static bool IsBroadPrincipal(IdentityReference identity)
     {
         if (identity is not SecurityIdentifier sid) return false;
@@ -641,7 +536,6 @@ public class TokenStore
                sid.IsWellKnown(WellKnownSidType.NetworkSid) ||
                sid.IsWellKnown(WellKnownSidType.AnonymousSid);
     }
-
     private static bool HasWriteRights(FileSystemRights rights)
     {
         const FileSystemRights writeMask =
@@ -653,7 +547,6 @@ public class TokenStore
             FileSystemRights.DeleteSubdirectoriesAndFiles |
             FileSystemRights.ChangePermissions |
             FileSystemRights.TakeOwnership;
-
         return (rights & writeMask) != 0;
     }
 }

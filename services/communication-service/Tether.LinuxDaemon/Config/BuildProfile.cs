@@ -1,9 +1,4 @@
 namespace Tether.LinuxDaemon.Config;
-
-/// <summary>
-/// Compile-time security and storage profile separation between development and production builds.
-/// Production builds never define TETHER_DEV_BUILD and cannot enable development bypasses at runtime.
-/// </summary>
 public static class BuildProfile
 {
 #if TETHER_DEV_BUILD

@@ -4,10 +4,7 @@ using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.AccessControl;
 using System.Security.Principal;
-
 namespace Tether.Shared.Security;
-
-/// <summary> AES-256-GCM secrets wrapped by a non-exportable RSA-2048 TPM 2.0 CNG machine key. </summary>
 [SupportedOSPlatform("windows")]
 public static class WindowsTpmCng
 {
@@ -16,13 +13,9 @@ public static class WindowsTpmCng
     private const string PqcIdentityWrappingKeyName = "TetherPqcIdentityWrappingKey_TPM";
     private const string FallbackAuthWrappingKeyName = "TetherFallbackAuthWrappingKey_TPM";
     private const string PanicIntegrityWrappingKeyName = "TetherPanicIntegrityWrappingKey_TPM";
-    // v2 intentionally isolates keys created by earlier builds that may have been left with
-    // provider-default ACLs after a failed post-creation ACL update. The old key is never
-    // reused for new token material; the persisted token is transparently re-enveloped.
     private const string LocalUiTokenWrappingKeyName = "TetherLocalUiTokenWrappingKey_TPM_v2";
     private static readonly byte[] Magic = "T2WN"u8.ToArray();
     private static readonly object KeyGate = new();
-
     public static byte[] WrapSecret(byte[] plaintext, bool machineKey = true) => WrapSecretWithKey(plaintext, machineKey, TrustWrappingKeyName);
     public static byte[] UnwrapSecret(byte[] blob, bool machineKey = true) => UnwrapSecretWithKey(blob, machineKey, TrustWrappingKeyName);
     public static byte[] WrapCredential(byte[] plaintext) => WrapSecretWithKey(plaintext, true, CredentialWrappingKeyName);
@@ -36,7 +29,6 @@ public static class WindowsTpmCng
     public static byte[] WrapLocalUiToken(byte[] token) => WrapSecretWithKey(token, true, LocalUiTokenWrappingKeyName, allowInteractiveUse: true);
     public static byte[] UnwrapLocalUiToken(byte[] blob) => UnwrapSecretWithKey(blob, true, LocalUiTokenWrappingKeyName);
     public static bool IsTpmWrapped(byte[]? blob) => blob is { Length: > 32 } && blob.AsSpan(0, Magic.Length).SequenceEqual(Magic);
-
     private static byte[] WrapSecretWithKey(byte[] plaintext, bool machineKey, string keyName, bool allowInteractiveUse = false)
     {
         ArgumentNullException.ThrowIfNull(plaintext);
@@ -65,7 +57,6 @@ public static class WindowsTpmCng
             CryptographicOperations.ZeroMemory(wrappedDek);
         }
     }
-
     private static byte[] UnwrapSecretWithKey(byte[] blob, bool machineKey, string keyName)
     {
         ArgumentNullException.ThrowIfNull(blob);
@@ -94,7 +85,6 @@ public static class WindowsTpmCng
             CryptographicOperations.ZeroMemory(wrappedDek);
         }
     }
-
     private static RSACng OpenOrCreateTpmWrappingKey(bool machineKey, string keyName, bool allowInteractiveUse = false)
     {
         lock (KeyGate)
@@ -105,8 +95,6 @@ public static class WindowsTpmCng
                 var existing = CngKey.Open(keyName, CngProvider.MicrosoftPlatformCryptoProvider, options);
                 EnsureNonExportable(existing);
                 if (allowInteractiveUse) VerifyLocalUiTokenKeyAcl(existing);
-                // Machine keys retain the provider ACL unless the LOCAL_UI
-                // wrapping key was provisioned with its DACL at creation time.
                 return new RSACng(existing);
             }
             var creation = new CngKeyCreationParameters
@@ -123,16 +111,12 @@ public static class WindowsTpmCng
             {
                 if (allowInteractiveUse)
                 {
-                    // Supply the LOCAL_UI key DACL as part of key creation. The
-                    // Microsoft Platform Crypto Provider rejects changing this
-                    // property after creation on supported TPM implementations.
                     localUiSecurityDescriptor = CreateLocalUiTokenKeySecurityDescriptor();
                     creation.Parameters.Add(new CngProperty(
                         "Security Descr",
                         localUiSecurityDescriptor,
                         CngPropertyOptions.Persist));
                 }
-
                 created = CngKey.Create(CngAlgorithm.Rsa, keyName, creation);
             }
             finally
@@ -140,14 +124,10 @@ public static class WindowsTpmCng
                 if (localUiSecurityDescriptor != null)
                     CryptographicOperations.ZeroMemory(localUiSecurityDescriptor);
             }
-
             if (allowInteractiveUse) VerifyLocalUiTokenKeyAcl(created);
-            // Ordinary service machine keys retain the provider's creation-time
-            // default ACL; no post-creation security descriptor mutation occurs.
             return new RSACng(created);
         }
     }
-
     private static byte[] CreateLocalUiTokenKeySecurityDescriptor()
     {
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
@@ -167,7 +147,6 @@ public static class WindowsTpmCng
         descriptor.GetBinaryForm(descriptorBytes, 0);
         return descriptorBytes;
     }
-
     private static void VerifyLocalUiTokenKeyAcl(CngKey key)
     {
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
@@ -194,7 +173,6 @@ public static class WindowsTpmCng
                     if (common.SecurityIdentifier.Equals(adminSid)) adminAllowed = true;
                 }
             }
-
             if (!interactiveAllowed || !systemAllowed || !adminAllowed)
                 throw new CryptographicException("TPM local-UI wrapping key ACL failed read-back verification.");
         }
@@ -203,7 +181,6 @@ public static class WindowsTpmCng
             CryptographicOperations.ZeroMemory(readBack);
         }
     }
-
     private static RSACng OpenExistingTpmWrappingKey(bool machineKey, string keyName)
     {
         lock (KeyGate)
@@ -216,7 +193,6 @@ public static class WindowsTpmCng
             return new RSACng(key);
         }
     }
-
     private static void EnsureNonExportable(CngKey key)
     {
         if (key.ExportPolicy != CngExportPolicies.None)

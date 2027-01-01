@@ -10,9 +10,7 @@ using Tether.Shared.Security;
 using Tether.CommunicationService.FileTransfer;
 using Tether.CommunicationService.Trust;
 using Xunit;
-
 namespace Tether.Tests;
-
 public class TETH_SEC_017_HttpProofOrderingTests
 {
     private sealed class Fixture : IDisposable
@@ -27,31 +25,25 @@ public class TETH_SEC_017_HttpProofOrderingTests
         public FileTransferAuthMiddleware Middleware { get; }
         public bool NextCalled;
         public string Dir { get; }
-
         public Fixture(bool grantFiles = true)
         {
             var logger = new TestLogger();
             Dir = Path.Combine(Path.GetTempPath(), "tether_http_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Dir);
-
             PhoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             PhoneSpki = Convert.ToBase64String(PhoneKey.ExportSubjectPublicKeyInfo());
             PhoneFingerprint = TrustStore.ComputeFingerprintOrNull(PhoneSpki)!;
             PqcPublicKeyBase64 = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(PqcSeed));
-
             using (var serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256))
             {
                 ServerSpki = Convert.ToBase64String(serverKey.ExportSubjectPublicKeyInfo());
             }
-
             var trust = new TrustStore(logger, Dir);
             trust.AddOrUpdate(PhoneFingerprint, "Phone", PhoneSpki,
                 grantFiles ? new[] { "FILES" } : Array.Empty<string>(), "2.0", PqcPublicKeyBase64);
-
             var tokens = new TokenStore(Dir, logger);
             Token = tokens.GenerateToken(TimeSpan.FromMinutes(5), PhoneFingerprint,
                 grantFiles ? new[] { "FILES" } : Array.Empty<string>());
-
             Middleware = new FileTransferAuthMiddleware(
                 _ => { NextCalled = true; return Task.CompletedTask; },
                 tokens,
@@ -60,7 +52,6 @@ public class TETH_SEC_017_HttpProofOrderingTests
                 logger: logger,
                 serverSpkiBase64: ServerSpki);
         }
-
         public (DefaultHttpContext context, string proof, string timestamp) Request(byte[]? signerSeed = null)
         {
             long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -71,7 +62,6 @@ public class TETH_SEC_017_HttpProofOrderingTests
             byte[] data = FileTransferRequestProof.Build(Token, tsStr, ServerSpki, "GET", rawTarget, contentSha512);
             byte[] signature = MlDsa87Signature.Sign(signerSeed ?? PqcSeed, data);
             CryptographicOperations.ZeroMemory(data);
-
             var context = new DefaultHttpContext();
             context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.50");
             context.Request.Method = "GET";
@@ -86,13 +76,11 @@ public class TETH_SEC_017_HttpProofOrderingTests
             context.Request.Headers["X-Tether-Content-SHA512"] = contentSha512;
             return (context, Convert.ToBase64String(signature), tsStr);
         }
-
         public async Task<int> InvokeAsync(DefaultHttpContext context)
         {
             await Middleware.InvokeAsync(context);
             return context.Response.StatusCode;
         }
-
         public void Dispose()
         {
             PhoneKey.Dispose();
@@ -100,7 +88,6 @@ public class TETH_SEC_017_HttpProofOrderingTests
             try { Directory.Delete(Dir, true); } catch { }
         }
     }
-
     [Fact]
     public async Task FirstValidProof_IsAccepted()
     {
@@ -109,28 +96,22 @@ public class TETH_SEC_017_HttpProofOrderingTests
         Assert.Equal(StatusCodes.Status200OK, await fixture.InvokeAsync(context));
         Assert.True(fixture.NextCalled);
     }
-
     [Fact]
     public async Task DuplicateValidProof_IsRejected()
     {
         using var fixture = new Fixture();
         var (first, _, _) = fixture.Request();
         Assert.Equal(StatusCodes.Status200OK, await fixture.InvokeAsync(first));
-
-        // Rebuild the same proof (same token/timestamp/signature) in a new request.
         var (second, _, _) = fixture.Request();
         second.Request.Headers["X-Tether-Client-Proof"] = first.Request.Headers["X-Tether-Client-Proof"];
         second.Request.Headers["X-Tether-Client-Timestamp"] = first.Request.Headers["X-Tether-Client-Timestamp"];
-
         Assert.Equal(StatusCodes.Status401Unauthorized, await fixture.InvokeAsync(second));
     }
-
     [Fact]
     public async Task InvalidSignatures_DoNotPoisonLaterValidProofs()
     {
         using var fixture = new Fixture();
         byte[] attackerSeed = MlDsa87Signature.GenerateSeed();
-
         try
         {
             for (int i = 0; i < 50; i++)
@@ -138,28 +119,22 @@ public class TETH_SEC_017_HttpProofOrderingTests
                 var (bad, _, _) = fixture.Request(attackerSeed);
                 Assert.Equal(StatusCodes.Status401Unauthorized, await fixture.InvokeAsync(bad));
             }
-
             var (good, _, _) = fixture.Request();
             Assert.Equal(StatusCodes.Status200OK, await fixture.InvokeAsync(good));
         }
         finally { CryptographicOperations.ZeroMemory(attackerSeed); }
     }
-
     [Fact]
     public async Task TokenWithoutCapability_IsForbiddenBeforeProofRegistration()
     {
         using var fixture = new Fixture(grantFiles: false);
         var (context, proof, ts) = fixture.Request();
         Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeAsync(context));
-
-        // The proof was never consumed; a second request with the same proof is still forbidden,
-        // not reported as a replay.
         var (again, _, _) = fixture.Request();
         again.Request.Headers["X-Tether-Client-Proof"] = proof;
         again.Request.Headers["X-Tether-Client-Timestamp"] = ts;
         Assert.Equal(StatusCodes.Status403Forbidden, await fixture.InvokeAsync(again));
     }
-
     [Fact]
     public async Task OversizedProofMaterial_IsRejectedWithoutParsing()
     {
@@ -168,7 +143,6 @@ public class TETH_SEC_017_HttpProofOrderingTests
         context.Request.Headers["X-Tether-Client-Proof"] = new string('A', 4096);
         Assert.Equal(StatusCodes.Status401Unauthorized, await fixture.InvokeAsync(context));
     }
-
     [Fact]
     public async Task WrongDeviceProof_IsRejected()
     {

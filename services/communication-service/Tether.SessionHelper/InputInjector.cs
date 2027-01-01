@@ -6,19 +6,10 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Channels;
-
 namespace Tether.SessionHelper;
-
-/// <summary>
-/// Wraps user32!SendInput for input injection from an interactive-session process.
-/// Dispatches all input events on a dedicated, real-time worker thread associated with
-/// the interactive desktop (WinSta0\Default) to eliminate UIPI, thread detachment, and race conditions.
-/// </summary>
 internal sealed class InputInjector : IDisposable
 {
-    // Packet wire constants (mirrors InputModels.kt).
     private const byte PacketTypeInputEvent = 0x05;
-
     private const byte SubtypeRelativeMove = 0x01;
     private const byte SubtypeButtonState = 0x02;
     private const byte SubtypeScrollDelta = 0x03;
@@ -27,23 +18,16 @@ internal sealed class InputInjector : IDisposable
     private const byte SubtypeAbsoluteMove = 0x06;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
-
     private const byte MouseButtonLeft = 0x01;
     private const byte MouseButtonRight = 0x02;
     private const byte MouseButtonMiddle = 0x03;
-
     private const byte ButtonStateUp = 0x00;
     private const byte ButtonStateDown = 0x01;
-
     private const byte KeyStateUp = 0x00;
     private const byte KeyStateDown = 0x01;
     private const byte KeyStateExtended = 0x02;
-
-    // Win32 INPUT type values.
     private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;
-
-    // MOUSEEVENTF_*
     private const uint MOUSEEVENTF_MOVE = 0x0001;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
@@ -52,28 +36,17 @@ internal sealed class InputInjector : IDisposable
     private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
     private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
-
-    // KEYEVENTF_*
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
-
     private const int WHEEL_DELTA = 120;
-
-    // Window station and Desktop access flags
     private const uint WINSTA_ALL_ACCESS = 0x037F;
     private const uint DESKTOP_ALL_ACCESS = 0x01FF;
     private const uint DESKTOP_READOBJECTS = 0x0001;
-
-    // Reusable single-slot INPUT array on the dedicated injection thread
     private readonly INPUT[] _inputBuffer = new INPUT[1];
-
-    // Held buttons and keys for tracking and fail-safe release
     private readonly HashSet<byte> _heldButtons = new();
     private readonly HashSet<ushort> _heldKeys = new();
     private readonly object _heldLock = new();
-
-    // High-performance bounded channel for real-time sequential input delivery
     private readonly Channel<byte[]> _inputQueue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(2048)
     {
         SingleReader = true,
@@ -81,11 +54,9 @@ internal sealed class InputInjector : IDisposable
         FullMode = BoundedChannelFullMode.DropOldest,
         AllowSynchronousContinuations = true
     });
-
     private readonly Thread _workerThread;
     private readonly CancellationTokenSource _cts = new();
     private volatile bool _disposed;
-
     public InputInjector()
     {
         _workerThread = new Thread(ProcessInputWorker)
@@ -97,40 +68,27 @@ internal sealed class InputInjector : IDisposable
         _workerThread.SetApartmentState(ApartmentState.STA);
         _workerThread.Start();
     }
-
-    /// <summary>
-    /// Non-blocking enqueue for incoming named pipe frames.
-    /// </summary>
     public void Enqueue(byte[] frame)
     {
         if (_disposed || frame.Length < 2) return;
         _inputQueue.Writer.TryWrite(frame);
     }
-
-    /// <summary>
-    /// Direct dispatch entry point. Enqueues for sequential injection on the dedicated input thread.
-    /// </summary>
     public bool Handle(ReadOnlySpan<byte> frame)
     {
         if (frame.Length < 2) return false;
         if (frame[0] != PacketTypeInputEvent) return false;
-
         Enqueue(frame.ToArray());
         return true;
     }
-
     private void ProcessInputWorker()
     {
         EnsureDesktopAttached();
-
         var reader = _inputQueue.Reader;
         var token = _cts.Token;
-
         while (!token.IsCancellationRequested && !_disposed)
         {
             try
             {
-                // Synchronous wait on the dedicated thread ensures minimal latency and CPU efficiency
                 if (!reader.WaitToReadAsync(token).AsTask().GetAwaiter().GetResult())
                 {
                     break;
@@ -150,25 +108,19 @@ internal sealed class InputInjector : IDisposable
                 EnsureDesktopAttached();
             }
         }
-
         ReleaseAllHeldInternal();
     }
-
     private void DispatchFrame(ReadOnlySpan<byte> frame)
     {
         if (frame.Length < 2) return;
         if (frame[0] != PacketTypeInputEvent) return;
-
-        // Security safeguard: Never inject inputs while workstation is locked
         if (LockStateDetector.IsLocked())
         {
             ReleaseAllHeldInternal();
             return;
         }
-
         byte subtype = frame[1];
         var payload = frame[2..];
-
         switch (subtype)
         {
             case SubtypeAbsoluteMove:
@@ -177,61 +129,50 @@ internal sealed class InputInjector : IDisposable
                     BinaryPrimitives.ReadUInt16BigEndian(payload[..2]),
                     BinaryPrimitives.ReadUInt16BigEndian(payload[2..4]));
                 break;
-
             case SubtypeRelativeMove:
                 if (payload.Length < 4) return;
                 HandleRelativeMove(
                     BinaryPrimitives.ReadInt16BigEndian(payload[..2]),
                     BinaryPrimitives.ReadInt16BigEndian(payload[2..4]));
                 break;
-
             case SubtypeButtonState:
                 if (payload.Length < 2) return;
                 HandleButton(payload[0], payload[1]);
                 break;
-
             case SubtypeScrollDelta:
                 if (payload.Length < 2) return;
                 HandleScroll(BinaryPrimitives.ReadInt16BigEndian(payload[..2]));
                 break;
-
             case SubtypeVirtualKey:
                 if (payload.Length < 3) return;
                 HandleVirtualKey(
                     BinaryPrimitives.ReadUInt16BigEndian(payload[..2]),
                     payload[2]);
                 break;
-
             case SubtypeUnicodeChar:
                 if (payload.Length < 2) return;
                 HandleUnicode(BinaryPrimitives.ReadUInt16BigEndian(payload[..2]));
                 break;
-
             default:
                 Console.Error.WriteLine($"InputInjector: unknown subtype 0x{subtype:X2}");
                 break;
         }
     }
-
     private static bool EnsureDesktopAttached()
     {
         try
         {
-            // 1. Ensure process window station is WinSta0
             IntPtr hwinsta = OpenWindowStation("WinSta0", false, WINSTA_ALL_ACCESS);
             if (hwinsta != IntPtr.Zero)
             {
                 SetProcessWindowStation(hwinsta);
                 CloseWindowStation(hwinsta);
             }
-
-            // 2. Open and attach the calling thread to the current input desktop
             IntPtr hDesktop = OpenInputDesktop(0, false, DESKTOP_ALL_ACCESS);
             if (hDesktop == IntPtr.Zero)
             {
                 hDesktop = OpenDesktop("Default", 0, false, DESKTOP_ALL_ACCESS);
             }
-
             if (hDesktop != IntPtr.Zero)
             {
                 bool attached = SetThreadDesktop(hDesktop);
@@ -242,25 +183,20 @@ internal sealed class InputInjector : IDisposable
         catch { }
         return false;
     }
-
     private bool Send(in INPUT input)
     {
         _inputBuffer[0] = input;
         uint sent = SendInput(1, _inputBuffer, Marshal.SizeOf<INPUT>());
         if (sent == 1) return true;
-
         int err = Marshal.GetLastWin32Error();
-        // If access denied or invalid desktop handle, re-attach and retry SendInput once
         if (err == 5 || err == 6 || err == 1400)
         {
             EnsureDesktopAttached();
             sent = SendInput(1, _inputBuffer, Marshal.SizeOf<INPUT>());
             if (sent == 1) return true;
         }
-
         return false;
     }
-
     private void HandleAbsoluteMove(ushort normX, ushort normY)
     {
         var bounds = System.Windows.Forms.SystemInformation.VirtualScreen;
@@ -288,7 +224,6 @@ internal sealed class InputInjector : IDisposable
         };
         if (!Send(in input)) SetCursorPos(targetX, targetY);
     }
-
     private void HandleRelativeMove(short dx, short dy)
     {
         var input = new INPUT
@@ -307,25 +242,19 @@ internal sealed class InputInjector : IDisposable
                 }
             }
         };
-
         if (!Send(in input))
         {
-            // Fallback 1: Legacy mouse_event (inserts into system mouse driver stream)
             mouse_event(MOUSEEVENTF_MOVE, unchecked((uint)dx), unchecked((uint)dy), 0, UIntPtr.Zero);
-
-            // Fallback 2: Absolute SetCursorPos bypass (guarantees movement even under UIPI isolation)
             if (GetCursorPos(out POINT pt))
             {
                 SetCursorPos(pt.X + dx, pt.Y + dy);
             }
         }
     }
-
     private void HandleButton(byte buttonId, byte state)
     {
         uint flag;
         bool isDown = state == ButtonStateDown;
-
         switch (buttonId)
         {
             case MouseButtonLeft:
@@ -341,12 +270,10 @@ internal sealed class InputInjector : IDisposable
                 Console.Error.WriteLine($"InputInjector: unknown mouse button 0x{buttonId:X2}");
                 return;
         }
-
         lock (_heldLock)
         {
             if (isDown) _heldButtons.Add(buttonId); else _heldButtons.Remove(buttonId);
         }
-
         var input = new INPUT
         {
             type = INPUT_MOUSE,
@@ -363,13 +290,11 @@ internal sealed class InputInjector : IDisposable
                 }
             }
         };
-
         if (!Send(in input))
         {
             mouse_event(flag, 0, 0, 0, UIntPtr.Zero);
         }
     }
-
     private void HandleScroll(short delta)
     {
         uint wheelData = unchecked((uint)(delta * WHEEL_DELTA));
@@ -389,35 +314,30 @@ internal sealed class InputInjector : IDisposable
                 }
             }
         };
-
         if (!Send(in input))
         {
             mouse_event(MOUSEEVENTF_WHEEL, 0, 0, wheelData, UIntPtr.Zero);
         }
     }
-
     private static bool IsExtendedKey(ushort vk) => vk switch
     {
-        0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or // Prior, Next, End, Home, Left, Up, Right, Down
-        0x2D or 0x2E or // Insert, Delete
-        0x5B or 0x5C or 0x5D or // LWin, RWin, Apps
-        0x6F or 0x90 or // Divide, NumLock
-        0xA3 or 0xA5 => true, // RControl, RMenu
+        0x21 or 0x22 or 0x23 or 0x24 or 0x25 or 0x26 or 0x27 or 0x28 or 
+        0x2D or 0x2E or 
+        0x5B or 0x5C or 0x5D or 
+        0x6F or 0x90 or 
+        0xA3 or 0xA5 => true, 
         _ => false
     };
-
     private void HandleVirtualKey(ushort vk, byte flags)
     {
         uint dwFlags = 0;
         bool isDown = flags != KeyStateUp;
         if (flags == KeyStateUp) dwFlags |= KEYEVENTF_KEYUP;
         if (flags == KeyStateExtended || IsExtendedKey(vk)) dwFlags |= KEYEVENTF_EXTENDEDKEY;
-
         lock (_heldLock)
         {
             if (isDown) _heldKeys.Add(vk); else _heldKeys.Remove(vk);
         }
-
         var input = new INPUT
         {
             type = INPUT_KEYBOARD,
@@ -433,7 +353,6 @@ internal sealed class InputInjector : IDisposable
                 }
             }
         };
-
         if (!Send(in input))
         {
             byte bVk = (byte)(vk & 0xFF);
@@ -442,7 +361,6 @@ internal sealed class InputInjector : IDisposable
             keybd_event(bVk, 0, bFlags, UIntPtr.Zero);
         }
     }
-
     private void HandleUnicode(ushort utf16Char)
     {
         if (utf16Char == '\n' || utf16Char == '\r')
@@ -451,7 +369,6 @@ internal sealed class InputInjector : IDisposable
             HandleVirtualKey(0x0D, KeyStateUp);
             return;
         }
-
         var down = new INPUT
         {
             type = INPUT_KEYBOARD,
@@ -468,7 +385,6 @@ internal sealed class InputInjector : IDisposable
             }
         };
         Send(in down);
-
         var up = new INPUT
         {
             type = INPUT_KEYBOARD,
@@ -486,12 +402,10 @@ internal sealed class InputInjector : IDisposable
         };
         Send(in up);
     }
-
     public void ReleaseAllHeld()
     {
         ReleaseAllHeldInternal();
     }
-
     private void ReleaseAllHeldInternal()
     {
         byte[] buttons;
@@ -503,7 +417,6 @@ internal sealed class InputInjector : IDisposable
             keys = _heldKeys.ToArray();
             _heldKeys.Clear();
         }
-
         foreach (var b in buttons)
         {
             uint flag = b switch
@@ -526,7 +439,6 @@ internal sealed class InputInjector : IDisposable
                 }
             }
         }
-
         foreach (var vk in keys)
         {
             uint flags = KEYEVENTF_KEYUP;
@@ -543,7 +455,6 @@ internal sealed class InputInjector : IDisposable
             }
         }
     }
-
     public void Dispose()
     {
         if (_disposed) return;
@@ -553,59 +464,42 @@ internal sealed class InputInjector : IDisposable
         try { _workerThread.Join(500); } catch { }
         _cts.Dispose();
     }
-
-    // ---------- P/Invoke ----------
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetCursorPos(int X, int Y);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetCursorPos(out POINT lpPoint);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr OpenWindowStation(string lpszWinSta, bool fInherit, uint dwDesiredAccess);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetProcessWindowStation(IntPtr hWinSta);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool CloseWindowStation(IntPtr hWinSta);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr OpenDesktop(string lpszDesktop, uint dwFlags, bool fInherit, uint dwDesiredAccess);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetThreadDesktop(IntPtr hDesktop);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool CloseDesktop(IntPtr hDesktop);
-
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT
     {
         public int X;
         public int Y;
     }
-
     [StructLayout(LayoutKind.Sequential)]
     internal struct INPUT
     {
         public uint type;
         public InputUnion u;
     }
-
     [StructLayout(LayoutKind.Explicit)]
     internal struct InputUnion
     {
@@ -613,7 +507,6 @@ internal sealed class InputInjector : IDisposable
         [FieldOffset(0)] public KEYBDINPUT ki;
         [FieldOffset(0)] public HARDWAREINPUT hi;
     }
-
     [StructLayout(LayoutKind.Sequential)]
     internal struct MOUSEINPUT
     {
@@ -624,7 +517,6 @@ internal sealed class InputInjector : IDisposable
         public uint time;
         public IntPtr dwExtraInfo;
     }
-
     [StructLayout(LayoutKind.Sequential)]
     internal struct KEYBDINPUT
     {
@@ -634,7 +526,6 @@ internal sealed class InputInjector : IDisposable
         public uint time;
         public IntPtr dwExtraInfo;
     }
-
     [StructLayout(LayoutKind.Sequential)]
     internal struct HARDWAREINPUT
     {

@@ -1,10 +1,3 @@
-// Blocks known AI crawlers/models from site content. robots.txt is advisory;
-// this enforces it for the agents that identify themselves.
-// Exceptions: the AI summary file, robots.txt itself, sitemap, and the
-// submission API (form POSTs come from real users' browsers).
-// Note: plain static Vercel site — no Next.js. Use native Web API Response only.
-// Returning undefined passes the request through to static file serving.
-
 const AI_AGENTS = [
   'gptbot', 'oai-searchbot', 'chatgpt-user', 'claudebot', 'claude-web',
   'anthropic-ai', 'ccbot', 'google-extended', 'perplexitybot', 'bytespider',
@@ -13,13 +6,10 @@ const AI_AGENTS = [
   'imagesiftbot', 'omgili', 'omgilibot', 'webto.model', 'timpibot',
   'pangu.bot', 'kangaroo bot', 'scrapy'
 ];
-
 const ALLOWED = /^\/(ai-summary\.txt|robots\.txt|sitemap\.xml)$/;
-
 export default function middleware(request: Request): Response | undefined {
   const ua = (request.headers.get('user-agent') || '').toLowerCase();
   const path = new URL(request.url).pathname;
-
   if (!ALLOWED.test(path) && AI_AGENTS.some(a => ua.includes(a))) {
     return new Response(
       'AI access is not permitted on this site. Read /ai-summary.txt instead.\n',
@@ -32,11 +22,7 @@ export default function middleware(request: Request): Response | undefined {
       }
     );
   }
-  // Return undefined → Vercel serves the static file normally.
 }
-
-// Static-file matcher: everything except the explicit allowlist above.
-// /api/submit stays reachable so real users can still submit the form.
 export const config = {
   matcher: ['/((?!api/|_vercel|favicon|apple-touch-icon|manifest.webmanifest|ai-summary|robots|sitemap).*)']
 };

@@ -2,26 +2,20 @@
 using System.Linq;
 using Makaretu.Dns;
 using Tether.Shared.Logging;
-
 namespace Tether.CommunicationService.Discovery;
-
 public sealed class MdnsAdvertiser : IDisposable
 {
     public const string ServiceBaseName = "_tether._tcp";
     public const string InstanceName = "TetherWindows";
-
     private readonly ITetherLogger _logger;
     private ServiceDiscovery? _discovery;
     private ServiceProfile? _profile;
-
     public MdnsAdvertiser(ITetherLogger logger) => _logger = logger;
-
     public void Start(int port, string id, string name, string caps, bool pqc, int? ftPort = null)
     {
         try
         {
             Stop();
-
             _discovery = new ServiceDiscovery();
             string shortId = string.IsNullOrWhiteSpace(id)
                 ? "host"
@@ -38,7 +32,6 @@ public sealed class MdnsAdvertiser : IDisposable
             {
                 _profile.AddProperty("ft_port", ftPort.Value.ToString());
             }
-
             _discovery.Advertise(_profile);
             _logger.Info($"mDNS advertised: {instanceName}.{ServiceBaseName}.local on port {port} (id={id}, os=windows, pqc={pqc}, ft_port={ftPort}).");
         }
@@ -47,7 +40,6 @@ public sealed class MdnsAdvertiser : IDisposable
             _logger.Error($"mDNS advertisement failed: {ex.Message}");
         }
     }
-
     public void Stop()
     {
         try
@@ -68,6 +60,5 @@ public sealed class MdnsAdvertiser : IDisposable
             _profile = null;
         }
     }
-
     public void Dispose() => Stop();
 }

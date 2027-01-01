@@ -2,37 +2,26 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-
 namespace Tether.DesktopUI.Updates
 {
     public static class UpdateEnvironment
     {
         private static bool? _cachedIsDebug;
-
-        /// <summary>
-        /// Determines if the current program is running under a Debug configuration or development environment.
-        /// When true, all update watchers, notifications, and prompts are completely deactivated.
-        /// </summary>
         public static bool IsDebugOrDevEnvironment()
         {
             if (_cachedIsDebug.HasValue)
             {
                 return _cachedIsDebug.Value;
             }
-
-            // 1. Compile-time constant check
 #if DEBUG
             _cachedIsDebug = true;
             return true;
 #else
-            // 2. Active debugger check
             if (Debugger.IsAttached)
             {
                 _cachedIsDebug = true;
                 return true;
             }
-
-            // 3. Environment variable overrides apply only in Debug builds so ambient env vars cannot suppress release updates.
 #if DEBUG
             string? devEnv = Environment.GetEnvironmentVariable("TETHER_DEV");
             string? debugEnv = Environment.GetEnvironmentVariable("TETHER_DEBUG");
@@ -45,8 +34,6 @@ namespace Tether.DesktopUI.Updates
                 return true;
             }
 #endif
-
-            // 4. Assembly attributes check
             var entryAssembly = Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly();
             var debuggableAttr = entryAssembly.GetCustomAttribute<DebuggableAttribute>();
             if (debuggableAttr != null && debuggableAttr.IsJITTrackingEnabled)
@@ -54,8 +41,6 @@ namespace Tether.DesktopUI.Updates
                 _cachedIsDebug = true;
                 return true;
             }
-
-            // 5. Execution path detection (e.g., running from Visual Studio bin\Debug folder)
             try
             {
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory.ToLowerInvariant();
@@ -69,9 +54,7 @@ namespace Tether.DesktopUI.Updates
             }
             catch
             {
-                // Fall through on any permission/path error
             }
-
             _cachedIsDebug = false;
             return false;
 #endif

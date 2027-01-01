@@ -7,23 +7,18 @@ using System.Threading;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.Common;
 using Tether.Shared.Logging;
-
 namespace Tether.LinuxDaemon.Capabilities;
-
 public static class LinuxNotificationController
 {
     private static readonly ConcurrentDictionary<string, long> RecentlyForwardedToDesktop = new(StringComparer.Ordinal);
-
     private static string EchoKey(string app, string title, string body) =>
         $"{app ?? ""}\n{title ?? ""}\n{body ?? ""}";
-
     private static bool IsEchoOfPhoneNotification(string app, string title, string body)
     {
         string key = EchoKey(app, title, body);
         if (!RecentlyForwardedToDesktop.TryRemove(key, out long timestamp)) return false;
         return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - timestamp < 15_000;
     }
-
     public static async Task<bool> ShowNotificationOnDesktopAsync(string title, string body, string app, ITetherLogger logger)
     {
         try
@@ -44,11 +39,6 @@ public static class LinuxNotificationController
             return false;
         }
     }
-
-    /// <summary>
-    /// Watches the active desktop session's freedesktop notifications service so PC
-    /// notifications can be forwarded to the paired phone. Runs as the desktop user.
-    /// </summary>
     public static async Task ListenForDesktopNotificationsAsync(
         ITetherLogger logger,
         Func<string, string, string, long, Task> onNotification,
@@ -73,7 +63,6 @@ public static class LinuxNotificationController
                     await Task.Delay(5000, ct);
                     continue;
                 }
-
                 bool inNotify = false;
                 var strings = new List<string>(4);
                 while (!ct.IsCancellationRequested)
@@ -87,7 +76,6 @@ public static class LinuxNotificationController
                         continue;
                     }
                     if (!inNotify) continue;
-
                     string trimmed = line.Trim();
                     if (trimmed.StartsWith("string \"", StringComparison.Ordinal))
                     {
@@ -152,11 +140,9 @@ public static class LinuxNotificationController
                 try { if (monitor != null && !monitor.HasExited) monitor.Kill(entireProcessTree: true); } catch { }
                 try { monitor?.Dispose(); } catch { }
             }
-
             try { await Task.Delay(3000, ct); } catch (OperationCanceledException) { break; }
         }
     }
-
     public static async Task<bool> DismissNotificationAsync(uint notifId, ITetherLogger logger)
     {
         try
@@ -179,7 +165,6 @@ public static class LinuxNotificationController
             return false;
         }
     }
-
     private static async Task<bool> RunBoundedAsync(ProcessStartInfo psi, ITetherLogger logger)
     {
         using var process = Process.Start(psi);

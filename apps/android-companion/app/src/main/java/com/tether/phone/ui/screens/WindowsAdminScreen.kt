@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import android.content.BroadcastReceiver
 import java.util.Locale
 import android.content.Context
@@ -31,7 +30,6 @@ import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
 import org.json.JSONArray
 import org.json.JSONObject
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WindowsAdminScreen(
@@ -45,12 +43,8 @@ fun WindowsAdminScreen(
     }.orEmpty()
     var activePeerFingerprint by remember { mutableStateOf(initialPeerFingerprint) }
     val peerStateKey = activePeerFingerprint
-
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Telemetry", "Hardware & Battery", "Power Plans", "Services & Updates")
-
-    // Compose state is keyed to the authenticated peer. Do not hydrate a disconnected or
-    // unidentified session from the single-slot cache, and never retain values across peers.
     var telemetry by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getAdminTelemetry(context) ?: AdminTelemetry() else AdminTelemetry()) }
     var batteryHealth by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getBatteryHealth(context) ?: BatteryHealthState() else BatteryHealthState()) }
     var batteryReport by remember(peerStateKey) { mutableStateOf(if (peerStateKey.isNotBlank()) LaptopStateCache.getBatteryReport(context) ?: BatteryReportDetails() else BatteryReportDetails()) }
@@ -63,10 +57,8 @@ fun WindowsAdminScreen(
     var serviceFilter by remember { mutableStateOf("") }
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var isGeneratingBatteryReport by remember { mutableStateOf(false) }
-
     DisposableEffect(context) {
         service?.currentActiveScreen = "WindowsAdmin"
-
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -79,7 +71,6 @@ fun WindowsAdminScreen(
                         val availRam = intent.getLongExtra("availRamMb", 0L)
                         val ramPct = intent.getIntExtra("ramUsagePct", 0)
                         val rawJson = intent.getStringExtra("rawJson") ?: "{}"
-
                         var gpu = ""
                         var vram = 0L
                         var cores = 0
@@ -92,7 +83,6 @@ fun WindowsAdminScreen(
                             cores = tObj.optInt("cpuCores", 0)
                             uptime = tObj.optLong("uptimeSeconds", 0L)
                         } catch (_: Exception) {}
-
                         val disksList = mutableListOf<DiskUsageItem>()
                         try {
                             val arr = JSONArray(intent.getStringExtra("disksJson") ?: "[]")
@@ -109,7 +99,6 @@ fun WindowsAdminScreen(
                                 )
                             }
                         } catch (_: Exception) {}
-
                         val netList = mutableListOf<NetworkAdapterItem>()
                         try {
                             val arr = JSONArray(intent.getStringExtra("networksJson") ?: "[]")
@@ -127,7 +116,6 @@ fun WindowsAdminScreen(
                                 )
                             }
                         } catch (_: Exception) {}
-
                         telemetry = AdminTelemetry(
                             cpuUsage = cpu,
                             totalRamMb = totalRam,
@@ -135,8 +123,6 @@ fun WindowsAdminScreen(
                             ramUsagePct = ramPct,
                             disks = disksList,
                             networks = netList,
-                            // Empty/zero fields are meaningful unavailable values from this peer.
-                            // Never preserve a previous peer's hardware values.
                             gpuName = gpu,
                             gpuVramMb = vram,
                             cpuCores = cores,
@@ -296,7 +282,6 @@ fun WindowsAdminScreen(
                 }
             }
         }
-
         val filter = IntentFilter().apply {
             addAction(TetherLanService.ACTION_LAN_STATE_CHANGED)
             addAction(TetherLanService.ACTION_ADMIN_TELEMETRY)
@@ -311,8 +296,6 @@ fun WindowsAdminScreen(
             addAction(TetherLanService.ACTION_COMMAND_CONFIRMED)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-
-        // Request initial live sync
         service?.requestAdminTelemetry()
         service?.requestHardwareSpecs()
         service?.requestBatteryHealth()
@@ -321,15 +304,11 @@ fun WindowsAdminScreen(
         service?.requestUsbDevices()
         service?.requestWindowsServices()
         service?.requestWindowsUpdates()
-
         onDispose {
             service?.currentActiveScreen = null
             try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
         }
     }
-
-    // Keep CPU/RAM/network telemetry live while this screen is visible. The Linux daemon
-    // samples CPU deltas, so a single first request is not a useful live resource monitor.
     LaunchedEffect(service, peerStateKey) {
         if (service != null && peerStateKey.isNotBlank()) {
             while (true) {
@@ -338,10 +317,8 @@ fun WindowsAdminScreen(
             }
         }
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
-
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -396,7 +373,6 @@ fun WindowsAdminScreen(
                         )
                     }
                 }
-
                 when (selectedTab) {
                     0 -> TelemetryTabContent(telemetry, hardwareSpecs)
                     1 -> HardwareTabContent(
@@ -434,7 +410,6 @@ fun WindowsAdminScreen(
         }
     }
 }
-
 @Composable
 fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
     LazyColumn(
@@ -443,7 +418,6 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // CPU Gauge
         item {
             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -474,8 +448,6 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                 }
             }
         }
-
-        // RAM Gauge
         item {
             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -508,12 +480,9 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                 }
             }
         }
-
-        // GPU & Uptime Card
         val gpuName = if (telemetry.gpuName.isNotBlank()) telemetry.gpuName else specs.gpuName
         val gpuVram = if (telemetry.gpuVramMb > 0) telemetry.gpuVramMb else specs.gpuVramMb
         val uptime = if (telemetry.uptimeSeconds > 0) telemetry.uptimeSeconds else specs.uptimeSeconds
-
         if (gpuName.isNotBlank() || uptime > 0) {
             item {
                 ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
@@ -531,7 +500,6 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                                 }
                             }
                         }
-
                         if (uptime > 0) {
                             if (gpuName.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(12.dp))
@@ -553,16 +521,12 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                 }
             }
         }
-
-        // Logical Storage Volumes
         item {
             Text("Storage Volumes (${telemetry.disks.size})", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
         }
-
         items(telemetry.disks) { disk ->
             val usedGb = (disk.totalGb - disk.freeGb).coerceAtLeast(0.0)
             val usedPct = if (disk.totalGb > 0) ((usedGb / disk.totalGb) * 100).toInt().coerceIn(0, 100) else 0
-
             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
@@ -600,8 +564,6 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
                 }
             }
         }
-
-        // Network Adapters
         if (telemetry.networks.isNotEmpty()) {
             item {
                 Text("Network Interfaces (${telemetry.networks.size})", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
@@ -628,7 +590,6 @@ fun TelemetryTabContent(telemetry: AdminTelemetry, specs: HardwareSpecs) {
         }
     }
 }
-
 @Composable
 fun HardwareTabContent(
     batteryHealth: BatteryHealthState,
@@ -646,7 +607,6 @@ fun HardwareTabContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Hardware Specifications Card
         item {
             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -656,7 +616,6 @@ fun HardwareTabContent(
                         Text("Hardware Specifications", color = TextPrimary, fontWeight = FontWeight.Bold)
                     }
                     Spacer(modifier = Modifier.height(12.dp))
-
                     if (hardwareSpecs.processorName.isNotBlank()) {
                         SpecRow("Processor", hardwareSpecs.processorName)
                     }
@@ -678,7 +637,6 @@ fun HardwareTabContent(
                     if (hardwareSpecs.osDescription.isNotBlank()) {
                         SpecRow("Operating System", hardwareSpecs.osDescription)
                     }
-
                     val hasAnySpec = hardwareSpecs.processorName.isNotBlank() ||
                             hardwareSpecs.coreCount > 0 ||
                             hardwareSpecs.totalMemoryMb > 0 ||
@@ -687,15 +645,12 @@ fun HardwareTabContent(
                             hardwareSpecs.systemModel.isNotBlank() ||
                             hardwareSpecs.biosVersion.isNotBlank() ||
                             hardwareSpecs.osDescription.isNotBlank()
-
                     if (!hasAnySpec) {
                         Text("Reading system specifications...", color = TextMuted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
-
-        // Battery Health Diagnostics Card
         item {
             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -735,8 +690,6 @@ fun HardwareTabContent(
                 }
             }
         }
-
-        // Battery Report Generation Action & Details Card
         item {
             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -753,7 +706,6 @@ fun HardwareTabContent(
                             Text("Battery Report", color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-
                         if (isGeneratingReport) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), color = LiquidCyan, strokeWidth = 2.dp)
                         } else {
@@ -767,12 +719,10 @@ fun HardwareTabContent(
                             }
                         }
                     }
-
                     if (batteryReport.success) {
                         Spacer(modifier = Modifier.height(14.dp))
                         Divider(color = GlassBorder)
                         Spacer(modifier = Modifier.height(12.dp))
-
                         if (batteryReport.batteryName.isNotBlank()) SpecRow("Battery Name", batteryReport.batteryName)
                         if (batteryReport.manufacturer.isNotBlank()) SpecRow("Manufacturer", batteryReport.manufacturer)
                         if (batteryReport.serialNumber.isNotBlank()) SpecRow("Serial Number", batteryReport.serialNumber)
@@ -794,8 +744,6 @@ fun HardwareTabContent(
                 }
             }
         }
-
-        // USB Devices
         item {
             Text("Connected USB Hardware (${usbDevices.size})", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
         }
@@ -819,8 +767,6 @@ fun HardwareTabContent(
                 }
             }
         }
-
-        // Printers
         item {
             Text("Printers & Spooler (${printers.size})", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
         }
@@ -846,7 +792,6 @@ fun HardwareTabContent(
         }
     }
 }
-
 @Composable
 private fun SpecRow(label: String, value: String) {
     Row(
@@ -859,7 +804,6 @@ private fun SpecRow(label: String, value: String) {
         Text(value, color = TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
     }
 }
-
 @Composable
 fun PowerTabContent(
     powerPlans: List<PowerPlanItem>,
@@ -877,7 +821,6 @@ fun PowerTabContent(
             Spacer(modifier = Modifier.height(4.dp))
             Text(if (isLinux) "Switch between the power profiles offered by power-profiles-daemon, ACPI or cpufreq." else "Switch between native Windows power profiles remotely.", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
-
         if (powerPlans.isEmpty()) {
             item {
                 ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
@@ -891,7 +834,6 @@ fun PowerTabContent(
                 }
             }
         }
-
         items(powerPlans) { plan ->
             ProfessionalGlassSurface(
                 modifier = Modifier
@@ -923,7 +865,6 @@ fun PowerTabContent(
         }
     }
 }
-
 @Composable
 fun ServicesAndUpdatesTabContent(
     servicesList: List<WindowsServiceItem>,
@@ -941,7 +882,6 @@ fun ServicesAndUpdatesTabContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Windows Update Card
         item {
             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -988,8 +928,6 @@ fun ServicesAndUpdatesTabContent(
                 }
             }
         }
-
-        // Services Filter Header
         item {
             Text("Services Control (${servicesList.size})", color = TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
             Spacer(modifier = Modifier.height(6.dp))
@@ -1010,7 +948,6 @@ fun ServicesAndUpdatesTabContent(
                 shape = RoundedCornerShape(12.dp)
             )
         }
-
         items(servicesList) { s ->
             val isRunning = s.status.equals("Running", ignoreCase = true)
             ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
@@ -1022,7 +959,6 @@ fun ServicesAndUpdatesTabContent(
                         Text(s.displayName, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text("${s.name} • ${s.status}", color = if (isRunning) IntegrityGreen else AlertRed, style = MaterialTheme.typography.labelSmall)
                     }
-
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (!isRunning) {
                             IconButton(onClick = { onServiceAction(s.name, "START") }) {

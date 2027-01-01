@@ -10,14 +10,7 @@ using System.Threading.Tasks;
 using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Config;
 using Tether.Shared.Logging;
-
 namespace Tether.LinuxDaemon.Desktop;
-
-/// <summary>
-/// Manages persistent Wayland screen capture via org.freedesktop.portal.ScreenCast
-/// and PipeWire + GStreamer. Persists portal restore_token values securely per user
-/// and desktop environment so subsequent remote desktop connections require no prompt.
-/// </summary>
 public sealed class LinuxWaylandScreenCast
 {
     public enum StreamCodec
@@ -25,13 +18,11 @@ public sealed class LinuxWaylandScreenCast
         H264,
         Mjpeg
     }
-
     public sealed record PortalStreamHandle(
         int Width,
         int Height,
         uint NodeId,
         string EncoderName);
-
     private sealed class PortalMetaPayload
     {
         [JsonPropertyName("width")] public int Width { get; set; }
@@ -41,10 +32,8 @@ public sealed class LinuxWaylandScreenCast
         [JsonPropertyName("encoder")] public string? Encoder { get; set; }
         [JsonPropertyName("error")] public string? Error { get; set; }
     }
-
     private readonly ITetherLogger _logger;
     private readonly string _tokenDir;
-
     public LinuxWaylandScreenCast(ITetherLogger logger, string? dataDir = null)
     {
         _logger = logger;
@@ -53,16 +42,12 @@ public sealed class LinuxWaylandScreenCast
             : dataDir;
         _tokenDir = Path.Combine(baseDir, "screencast");
     }
-
     public static string? ResolveTrustedGstLaunch() =>
         LinuxDesktopManager.ResolveTrustedBinary("/usr/bin/gst-launch-1.0", "/bin/gst-launch-1.0");
-
     public static string? ResolveTrustedGstInspect() =>
         LinuxDesktopManager.ResolveTrustedBinary("/usr/bin/gst-inspect-1.0", "/bin/gst-inspect-1.0");
-
     public static string? ResolveTrustedPython() =>
         LinuxDesktopManager.ResolveTrustedBinary("/usr/bin/python3", "/bin/python3");
-
     public static bool HasGStreamerElement(string elementName)
     {
         string? inspect = ResolveTrustedGstInspect();
@@ -93,7 +78,6 @@ public sealed class LinuxWaylandScreenCast
             return false;
         }
     }
-
     public static string? ResolveGStreamerH264Encoder()
     {
         foreach (var enc in new[] { "x264enc", "openh264enc", "vaapih264enc", "vah264enc", "nvh264enc" })
@@ -102,13 +86,11 @@ public sealed class LinuxWaylandScreenCast
         }
         return null;
     }
-
     public string GetRestoreTokenPath(LinuxSessionInfo session)
     {
         string de = session.DesktopEnvironment.ToString().ToLowerInvariant();
         return Path.Combine(_tokenDir, $"{session.Uid}-{de}.token");
     }
-
     public string? LoadRestoreToken(LinuxSessionInfo session)
     {
         try
@@ -125,7 +107,6 @@ public sealed class LinuxWaylandScreenCast
             return null;
         }
     }
-
     public void SaveRestoreToken(LinuxSessionInfo session, string? token)
     {
         try
@@ -136,13 +117,11 @@ public sealed class LinuxWaylandScreenCast
                 if (File.Exists(path)) File.Delete(path);
                 return;
             }
-
             Directory.CreateDirectory(_tokenDir);
             if (OperatingSystem.IsLinux())
             {
                 try { File.SetUnixFileMode(_tokenDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
             }
-
             string tmp = path + ".tmp." + Guid.NewGuid().ToString("N");
             var options = new FileStreamOptions
             {
@@ -166,15 +145,7 @@ public sealed class LinuxWaylandScreenCast
             _logger.Debug($"LinuxWaylandScreenCast: Failed to persist restore_token: {ex.Message}");
         }
     }
-
     public void ClearRestoreToken(LinuxSessionInfo session) => SaveRestoreToken(session, null);
-
-    /// <summary>
-    /// Opens a persistent Portal ScreenCast -> PipeWire -> GStreamer stream and copies
-    /// the encoded output (Annex-B H.264 or multipart/x-mixed-replace MJPEG) directly
-    /// to <paramref name="destination"/>. Calls <paramref name="onStreamReady"/> as soon
-    /// as the portal stream dimensions are known and before media bytes are written.
-    /// </summary>
     public async Task StreamPortalAsync(
         LinuxSessionInfo session,
         StreamCodec codec,
@@ -187,14 +158,11 @@ public sealed class LinuxWaylandScreenCast
         string? python = ResolveTrustedPython();
         if (python == null)
             throw new FileNotFoundException("python3 is required for Wayland xdg-desktop-portal ScreenCast.");
-
         string? gstLaunch = ResolveTrustedGstLaunch();
         if (gstLaunch == null)
             throw new FileNotFoundException("GStreamer (gst-launch-1.0) is required for Wayland PipeWire streaming.");
-
         if (!HasGStreamerElement("pipewiresrc"))
             throw new PlatformNotSupportedException("GStreamer pipewiresrc plugin is not installed (install gstreamer1.0-pipewire / pipewire-gstreamer).");
-
         string? h264Encoder = null;
         if (codec == StreamCodec.H264)
         {
@@ -207,14 +175,11 @@ public sealed class LinuxWaylandScreenCast
             if (!HasGStreamerElement("jpegenc") || !HasGStreamerElement("multipartmux"))
                 throw new PlatformNotSupportedException("GStreamer jpegenc/multipartmux plugins are not installed.");
         }
-
         string? restoreToken = LoadRestoreToken(session);
         bool retriedWithoutToken = false;
-
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-
             var args = new List<string>
             {
                 "-u", "-c", PortalPipeWireScript,
@@ -224,19 +189,14 @@ public sealed class LinuxWaylandScreenCast
                 fps.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 qualityOrBitrate.ToString(System.Globalization.CultureInfo.InvariantCulture)
             };
-
             var psi = PlatformDetection.CreateSessionProcessInfo(python, args, session, redirectOutput: true);
             psi.RedirectStandardInput = true;
-
             using var process = Process.Start(psi)
                 ?? throw new InvalidOperationException("Failed to start Wayland ScreenCast portal helper.");
-
             using var registration = ct.Register(() =>
             {
                 try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
             });
-
-            // Pass restore_token over stdin so it never appears in process argv or environment.
             try
             {
                 await process.StandardInput.WriteLineAsync(restoreToken ?? "");
@@ -244,7 +204,6 @@ public sealed class LinuxWaylandScreenCast
                 process.StandardInput.Close();
             }
             catch { }
-
             var stderrLines = new List<string>();
             var stderrTask = Task.Run(async () =>
             {
@@ -261,19 +220,15 @@ public sealed class LinuxWaylandScreenCast
                 }
                 catch { }
             }, CancellationToken.None);
-
             try
             {
                 Stream stdout = process.StandardOutput.BaseStream;
                 string? metaLine = await ReadAsciiLineAsync(stdout, ct);
-
                 if (string.IsNullOrWhiteSpace(metaLine))
                 {
                     await process.WaitForExitAsync(ct);
                     await stderrTask;
                     int exitCode = process.ExitCode;
-
-                    // Exit code 42 indicates a stale or revoked restore_token; clear and retry once.
                     if (exitCode == 42 && !string.IsNullOrWhiteSpace(restoreToken) && !retriedWithoutToken)
                     {
                         _logger.Info("LinuxWaylandScreenCast: Stored portal restore_token was rejected; clearing and requesting fresh consent.");
@@ -282,18 +237,15 @@ public sealed class LinuxWaylandScreenCast
                         retriedWithoutToken = true;
                         continue;
                     }
-
                     string stderrSummary;
                     lock (stderrLines) { stderrSummary = string.Join(" | ", stderrLines); }
                     if (exitCode == 43)
                         throw new UnauthorizedAccessException("Wayland ScreenCast permission was declined by the desktop user.");
-
                     throw new PlatformNotSupportedException(
                         string.IsNullOrWhiteSpace(stderrSummary)
                             ? $"Wayland ScreenCast portal failed (exit {exitCode})."
                             : $"Wayland ScreenCast portal failed: {stderrSummary}");
                 }
-
                 PortalMetaPayload? meta;
                 try
                 {
@@ -303,7 +255,6 @@ public sealed class LinuxWaylandScreenCast
                 {
                     throw new IOException($"Invalid metadata from Wayland ScreenCast helper: {ex.Message}");
                 }
-
                 if (meta == null || !string.IsNullOrWhiteSpace(meta.Error))
                 {
                     string err = meta?.Error ?? "Unknown portal error";
@@ -317,13 +268,11 @@ public sealed class LinuxWaylandScreenCast
                     }
                     throw new PlatformNotSupportedException($"Wayland ScreenCast error: {err}");
                 }
-
                 if (!string.IsNullOrWhiteSpace(meta.RestoreToken) &&
                     !string.Equals(meta.RestoreToken, restoreToken, StringComparison.Ordinal))
                 {
                     SaveRestoreToken(session, meta.RestoreToken);
                 }
-
                 if (onStreamReady != null)
                 {
                     await onStreamReady(new PortalStreamHandle(
@@ -332,7 +281,6 @@ public sealed class LinuxWaylandScreenCast
                         meta.NodeId,
                         meta.Encoder ?? h264Encoder ?? "jpegenc"));
                 }
-
                 byte[] buffer = new byte[64 * 1024];
                 while (!ct.IsCancellationRequested)
                 {
@@ -341,7 +289,6 @@ public sealed class LinuxWaylandScreenCast
                     await destination.WriteAsync(buffer.AsMemory(0, read), ct);
                     await destination.FlushAsync(ct);
                 }
-
                 if (!ct.IsCancellationRequested && process.HasExited && process.ExitCode != 0)
                 {
                     throw new IOException($"Wayland GStreamer pipeline exited with code {process.ExitCode}.");
@@ -356,7 +303,6 @@ public sealed class LinuxWaylandScreenCast
             }
         }
     }
-
     private static async Task<string?> ReadAsciiLineAsync(Stream stream, CancellationToken ct)
     {
         var bytes = new List<byte>(256);
@@ -370,7 +316,6 @@ public sealed class LinuxWaylandScreenCast
         }
         return Encoding.UTF8.GetString(bytes.ToArray());
     }
-
     private const string PortalPipeWireScript = """
         import sys, os, json, signal, subprocess
         try:

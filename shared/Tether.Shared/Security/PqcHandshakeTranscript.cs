@@ -3,17 +3,10 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 using System.Security.Cryptography;
-
 namespace Tether.Shared.Security;
-
-/// <summary>
-/// Canonical, length-prefixed application authentication transcript. Both peers sign the
-/// exact same bytes; transport JSON serialization and property ordering are not trusted.
-/// </summary>
 public static class PqcHandshakeTranscript
 {
     private static readonly byte[] Domain = "TETHER-PQC-HANDSHAKE-CNSA2-MLKEM1024-MLDSA87-v4"u8.ToArray();
-
     public static byte[] Build(
         string purpose,
         byte[] clientNonce,
@@ -36,7 +29,6 @@ public static class PqcHandshakeTranscript
         ArgumentNullException.ThrowIfNull(serverX25519PublicKey);
         ArgumentNullException.ThrowIfNull(mlKem1024Ciphertext);
         ArgumentNullException.ThrowIfNull(requestId);
-
         if (purpose is not ("pairing" or "reconnect"))
             throw new ArgumentException("Unsupported PQ handshake purpose.", nameof(purpose));
         if (clientNonce.Length != 32 || serverNonce.Length != 32)
@@ -50,7 +42,6 @@ public static class PqcHandshakeTranscript
             throw new CryptographicException("PQ handshake hybrid KEM parameters have invalid lengths.");
         if (requestId.Length > 128)
             throw new CryptographicException("PQ handshake request identifier exceeds protocol limits.");
-
         return EncodeCanonicalFields(
             Domain,
             Encoding.UTF8.GetBytes(purpose),
@@ -64,9 +55,6 @@ public static class PqcHandshakeTranscript
             mlKem1024Ciphertext,
             Encoding.UTF8.GetBytes(requestId));
     }
-
-    // Kept internal so the .NET and Android suites can assert the same fixed byte-level
-    // golden vector independently of provider-specific ML-DSA key-generation behavior.
     internal static byte[] EncodeCanonicalFields(params byte[][] fields)
     {
         ArgumentNullException.ThrowIfNull(fields);
@@ -78,7 +66,6 @@ public static class PqcHandshakeTranscript
         }
         return output.ToArray();
     }
-
     private static void WriteField(Stream output, byte[] value)
     {
         Span<byte> length = stackalloc byte[4];

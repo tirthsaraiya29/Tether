@@ -6,9 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
-
 namespace Tether.LinuxDaemon.Common;
-
 public enum DisplayServer
 {
     Unknown,
@@ -16,7 +14,6 @@ public enum DisplayServer
     X11,
     Headless
 }
-
 public enum DesktopEnvironment
 {
     Unknown,
@@ -25,7 +22,6 @@ public enum DesktopEnvironment
     Xfce,
     Other
 }
-
 public sealed class LinuxSessionInfo
 {
     public string SessionId { get; init; } = "";
@@ -46,28 +42,20 @@ public sealed class LinuxSessionInfo
     public bool IsRemote { get; init; }
     public int LeaderProcessId { get; init; }
 }
-
 public static class PlatformDetection
 {
     [DllImport("libc", SetLastError = true)]
     private static extern uint geteuid();
-
     [DllImport("libc", EntryPoint = "getpwuid")]
     private static extern IntPtr getpwuid(uint uid);
-
     [DllImport("libc", EntryPoint = "getpwnam")]
     private static extern IntPtr getpwnam(string name);
-
     internal static readonly object NssLock = new();
-
     public static bool IsLinux => RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
-
     public static bool IsRoot => IsLinux && geteuid() == 0;
-
     public static string GetDistributionName()
     {
         if (!IsLinux) return "Non-Linux";
-
         try
         {
             if (File.Exists("/etc/os-release"))
@@ -82,11 +70,8 @@ public static class PlatformDetection
             }
         }
         catch { }
-
         return "Linux (Generic)";
     }
-
-    /// <summary>Returns the primary gid for a user, or 0 when it cannot be resolved.</summary>
     public static uint GetUserPrimaryGid(string? userName)
     {
         if (!IsLinux || string.IsNullOrWhiteSpace(userName)) return 0;
@@ -104,11 +89,9 @@ public static class PlatformDetection
         catch { }
         return 0;
     }
-
     public static string? GetUserHomeDirectory(string? userName)
     {
         if (string.IsNullOrEmpty(userName)) return null;
-
         if (IsLinux)
         {
             try
@@ -134,24 +117,17 @@ public static class PlatformDetection
             }
             catch { }
         }
-
         foreach (var candidate in new[] { $"/home/{userName}", $"/var/home/{userName}" })
         {
             if (Directory.Exists(candidate)) return candidate;
         }
         return null;
     }
-
-    /// <summary>
-    /// Populates the environment a desktop tool needs to reach the user's session
-    /// (display, X authorisation cookie, session bus, runtime dir).
-    /// </summary>
     public static void ApplySessionEnvironment(ProcessStartInfo psi, LinuxSessionInfo session)
     {
         string runtimeDir = !string.IsNullOrEmpty(session.XdgRuntimeDir) && IsSafeDirectoryPath(session.XdgRuntimeDir)
             ? session.XdgRuntimeDir
             : $"/run/user/{session.Uid}";
-
         psi.Environment["XDG_RUNTIME_DIR"] = runtimeDir;
         psi.Environment["DBUS_SESSION_BUS_ADDRESS"] = $"unix:path={runtimeDir}/bus";
         if (!string.IsNullOrEmpty(session.DisplayName)) psi.Environment["DISPLAY"] = session.DisplayName;
@@ -162,7 +138,6 @@ public static class PlatformDetection
             psi.Environment["XDG_SESSION_TYPE"] = "x11";
         if (!string.IsNullOrWhiteSpace(session.DesktopName))
             psi.Environment["XDG_CURRENT_DESKTOP"] = session.DesktopName;
-
         string? xauth = session.XAuthority ?? Path.Combine(runtimeDir, "Xauthority");
         if (!File.Exists(xauth))
         {
@@ -172,7 +147,6 @@ public static class PlatformDetection
         }
         if (xauth != null) psi.Environment["XAUTHORITY"] = xauth;
     }
-
     private static bool IsSafeDirectoryPath(string path)
     {
         try
@@ -184,11 +158,6 @@ public static class PlatformDetection
         }
         catch { return false; }
     }
-
-    /// <summary>
-    /// Returns true only for an identified, active, non-root graphical login session.
-    /// This predicate is shared by privileged desktop and audio operations.
-    /// </summary>
     public static bool IsSafeNonRootDesktopSession(LinuxSessionInfo? session)
     {
         return session != null &&
@@ -199,11 +168,6 @@ public static class PlatformDetection
             !session.IsRemote &&
             session.DisplayServer is DisplayServer.X11 or DisplayServer.Wayland;
     }
-
-    /// <summary>
-    /// Returns true only when an active, local, non-root, unlocked user graphical session
-    /// is available to receive an interactive consent or pairing prompt.
-    /// </summary>
     public static bool IsSafeUnlockedDesktopSessionForConsent(LinuxSessionInfo? session)
     {
         return IsSafeNonRootDesktopSession(session) &&
@@ -211,16 +175,10 @@ public static class PlatformDetection
                (string.IsNullOrWhiteSpace(session.SessionClass) ||
                 string.Equals(session.SessionClass, "user", StringComparison.OrdinalIgnoreCase));
     }
-
-    /// <summary>
-    /// Builds a ProcessStartInfo that runs a tool as the active desktop user. The daemon is
-    /// root, so running display/audio clients directly would target root's empty session.
-    /// </summary>
     public static ProcessStartInfo CreateSessionProcessInfo(string tool, IReadOnlyList<string> args, bool redirectOutput = false)
     {
         return CreateSessionProcessInfo(tool, args, GetActiveSessionInfo(), redirectOutput);
     }
-
     public static ProcessStartInfo CreateSessionProcessInfo(
         string tool,
         IReadOnlyList<string> args,
@@ -235,8 +193,6 @@ public static class PlatformDetection
             RedirectStandardOutput = redirectOutput,
             RedirectStandardError = redirectOutput
         };
-        // Never leak the daemon's root environment (secrets, LD_*, TETHER_*, etc.) into
-        // user-session child processes.
         psi.Environment.Clear();
         psi.Environment["PATH"] = "/usr/local/bin:/usr/bin:/bin";
         psi.Environment["LANG"] = "C.UTF-8";
@@ -246,18 +202,13 @@ public static class PlatformDetection
             psi.Environment["USER"] = session.UserName;
             psi.Environment["LOGNAME"] = session.UserName;
         }
-
         if (IsRoot)
         {
-            // This helper is exclusively for desktop-session operations. A privileged daemon
-            // must never fall back to launching a desktop-facing process as root when logind
-            // cannot identify a non-root graphical session.
             if (!IsSafeNonRootDesktopSession(session))
             {
                 throw new InvalidOperationException(
                     "Refusing desktop process launch: no active non-root graphical session was identified.");
             }
-
             psi.FileName = File.Exists("/usr/sbin/runuser") ? "/usr/sbin/runuser" : "/sbin/runuser";
             if (!File.Exists(psi.FileName))
             {
@@ -272,9 +223,6 @@ public static class PlatformDetection
         {
             psi.FileName = tool;
         }
-
-        // FileName already supplies argv[0] for direct execution. Only runuser
-        // needs the target tool inserted as its command argument.
         if (IsRoot)
         {
             psi.ArgumentList.Add(tool);
@@ -283,7 +231,6 @@ public static class PlatformDetection
         ApplySessionEnvironment(psi, session);
         return psi;
     }
-
     public static LinuxSessionInfo GetActiveSessionInfo()
     {
         var candidates = new List<LinuxSessionInfo>();
@@ -306,8 +253,6 @@ public static class PlatformDetection
             }
         }
         catch { }
-
-        // Prefer an unlocked session on seat0 with a real display endpoint and a live session leader.
         var selected = candidates
             .OrderByDescending(s => !s.IsLocked)
             .ThenByDescending(s => string.Equals(s.Seat, "seat0", StringComparison.OrdinalIgnoreCase))
@@ -317,9 +262,6 @@ public static class PlatformDetection
             .ThenByDescending(s => s.LeaderProcessId > 0)
             .FirstOrDefault();
         if (selected != null) return selected;
-
-        // No logind session (containers/minimal systems): use the daemon's real UID and
-        // inherited environment. Never guess UID 1000, :0, wayland-0, or GNOME.
         uint uid = IsLinux ? geteuid() : 0;
         string user = GetUserNameForUid(uid) ?? Environment.UserName;
         string? display = Environment.GetEnvironmentVariable("DISPLAY");
@@ -329,7 +271,6 @@ public static class PlatformDetection
         var server = !string.IsNullOrWhiteSpace(wayland) ? DisplayServer.Wayland
             : !string.IsNullOrWhiteSpace(display) ? DisplayServer.X11
             : DisplayServer.Headless;
-
         return new LinuxSessionInfo
         {
             SessionId = "",
@@ -345,21 +286,18 @@ public static class PlatformDetection
             IsActive = server != DisplayServer.Headless
         };
     }
-
     private static LinuxSessionInfo? QuerySessionDetails(string sessionId)
     {
         try
         {
             string output = RunLoginCtl("show-session", sessionId, "--no-pager");
             if (string.IsNullOrWhiteSpace(output)) return null;
-
             var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string raw in output.Split('\n'))
             {
                 int equals = raw.IndexOf('=');
                 if (equals > 0) values[raw[..equals].Trim()] = raw[(equals + 1)..].Trim();
             }
-
             uint.TryParse(Value(values, "User"), out uint uid);
             int.TryParse(Value(values, "Leader"), out int leader);
             string name = Value(values, "Name");
@@ -371,21 +309,17 @@ public static class PlatformDetection
                 || state.Equals("active", StringComparison.OrdinalIgnoreCase);
             bool remote = Value(values, "Remote").Equals("yes", StringComparison.OrdinalIgnoreCase);
             bool locked = Value(values, "LockedHint").Equals("yes", StringComparison.OrdinalIgnoreCase);
-
             var env = leader > 0 ? ReadProcessEnvironment(leader) : new Dictionary<string, string>();
             string? runtime = EnvironmentValue(env, "XDG_RUNTIME_DIR");
             if (string.IsNullOrWhiteSpace(runtime) && Directory.Exists($"/run/user/{uid}"))
                 runtime = $"/run/user/{uid}";
-
             string? display = EnvironmentValue(env, "DISPLAY") ?? NullIfEmpty(Value(values, "Display"));
             string? wayland = EnvironmentValue(env, "WAYLAND_DISPLAY");
             if (type.Equals("wayland", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(wayland))
                 wayland = FindWaylandSocket(runtime);
-
             string desktop = Value(values, "Desktop");
             if (string.IsNullOrWhiteSpace(desktop))
                 desktop = EnvironmentValue(env, "XDG_CURRENT_DESKTOP") ?? EnvironmentValue(env, "DESKTOP_SESSION") ?? "";
-
             string? xauth = EnvironmentValue(env, "XAUTHORITY");
             var server = type.ToLowerInvariant() switch
             {
@@ -396,7 +330,6 @@ public static class PlatformDetection
                     : !string.IsNullOrWhiteSpace(display) ? DisplayServer.X11
                     : DisplayServer.Unknown
             };
-
             string resolvedUser = string.IsNullOrWhiteSpace(name) ? GetUserNameForUid(uid) ?? "" : name;
             return new LinuxSessionInfo
             {
@@ -421,7 +354,6 @@ public static class PlatformDetection
         }
         catch { return null; }
     }
-
     private static string RunLoginCtl(params string[] args)
     {
         try
@@ -455,7 +387,6 @@ public static class PlatformDetection
         }
         catch { return ""; }
     }
-
     private static Dictionary<string, string> ReadProcessEnvironment(int pid)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -471,7 +402,6 @@ public static class PlatformDetection
         catch { }
         return result;
     }
-
     private static string? FindWaylandSocket(string? runtime)
     {
         if (string.IsNullOrWhiteSpace(runtime) || !Directory.Exists(runtime)) return null;
@@ -485,15 +415,11 @@ public static class PlatformDetection
         }
         catch { return null; }
     }
-
     private static string Value(Dictionary<string, string> values, string key) =>
         values.TryGetValue(key, out string? value) ? value : "";
-
     private static string? EnvironmentValue(Dictionary<string, string> values, string key) =>
         values.TryGetValue(key, out string? value) && !string.IsNullOrWhiteSpace(value) ? value : null;
-
     private static string? NullIfEmpty(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
-
     private static string? GetUserNameForUid(uint uid)
     {
         if (!IsLinux) return null;
@@ -516,7 +442,6 @@ public static class PlatformDetection
         catch { }
         return null;
     }
-
     private static DesktopEnvironment ParseDesktopEnvironment(string desktop)
     {
         if (desktop.Contains("GNOME", StringComparison.OrdinalIgnoreCase)) return DesktopEnvironment.Gnome;

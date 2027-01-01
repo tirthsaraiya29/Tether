@@ -7,24 +7,19 @@ using System.Text;
 using Microsoft.Win32;
 using System.Security.AccessControl;
 using System.Security.Principal;
-
 namespace Tether.Shared.Security;
-
 public enum FallbackAuthType : uint
 {
     None = 0,
     Pin = 1,
     Password = 2
 }
-
-// Backward compatibility alias
 public enum MasterAuthType : uint
 {
     None = 0,
     Pin = 1,
     Password = 2
 }
-
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class FallbackCredentialStore
 {
@@ -32,24 +27,19 @@ public static class FallbackCredentialStore
     public const string RootSubKey = @"SOFTWARE\Tether\CredentialProvider";
     public static readonly byte[] SystemBoundEntropy = "Tether_System_Bound_Vault_v1"u8.ToArray();
     private static readonly byte[] LegacyMagic = "TMAP"u8.ToArray();
-    public static readonly byte[] Magic = "TMA2"u8.ToArray(); // Version 2: PBKDF2-HMAC-SHA-512
-
+    public static readonly byte[] Magic = "TMA2"u8.ToArray(); 
     public static byte[] CreatePayload(string credential, FallbackAuthType type) =>
         CreatePayloadCore(credential, type, WindowsTpmCng.WrapFallbackAuth);
-
     internal static byte[] CreatePayloadForTesting(string credential, FallbackAuthType type, Func<byte[], byte[]> wrap) =>
         CreatePayloadCore(credential, type, wrap);
-
     private static byte[] CreatePayloadCore(string credential, FallbackAuthType type, Func<byte[], byte[]> wrap)
     {
         ArgumentNullException.ThrowIfNull(credential);
         ArgumentNullException.ThrowIfNull(wrap);
         if (type is not (FallbackAuthType.Pin or FallbackAuthType.Password))
             throw new ArgumentOutOfRangeException(nameof(type));
-
         if (!IsCredentialInputValid(credential, type))
             throw new ArgumentException("Fallback credential does not meet the required length and character policy.", nameof(credential));
-
         byte[] salt = RandomNumberGenerator.GetBytes(16);
         byte[] credUtf8 = Encoding.UTF8.GetBytes(credential);
         byte[] hash = Array.Empty<byte>();
@@ -75,13 +65,10 @@ public static class FallbackCredentialStore
             CryptographicOperations.ZeroMemory(raw);
         }
     }
-
     public static bool VerifyPayload(string credential, byte[] protectedPayload, FallbackAuthType expectedType) =>
         VerifyPayloadCore(credential, protectedPayload, expectedType, WindowsTpmCng.UnwrapFallbackAuth);
-
     internal static bool VerifyPayloadForTesting(string credential, byte[] protectedPayload, FallbackAuthType expectedType, Func<byte[], byte[]> unwrap) =>
         VerifyPayloadCore(credential, protectedPayload, expectedType, unwrap);
-
     private static bool VerifyPayloadCore(string credential, byte[] protectedPayload, FallbackAuthType expectedType, Func<byte[], byte[]> unwrap)
     {
         byte[]? raw = null;
@@ -96,7 +83,6 @@ public static class FallbackCredentialStore
                 return false;
             raw = unwrap(protectedPayload);
             if (!IsValidRawPayload(raw, expectedType)) return false;
-
             bool legacy = raw.AsSpan(0, 4).SequenceEqual(LegacyMagic);
             int iterations = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(22, 4));
             int hashLength = raw[26];
@@ -118,7 +104,6 @@ public static class FallbackCredentialStore
             if (computedHash != null) CryptographicOperations.ZeroMemory(computedHash);
         }
     }
-
     private static bool IsCredentialInputValid(string? credential, FallbackAuthType type)
     {
         if (string.IsNullOrEmpty(credential) || credential.IndexOf('\0') >= 0) return false;
@@ -128,7 +113,6 @@ public static class FallbackCredentialStore
             return credential.Length is >= 8 and <= 256 && Encoding.UTF8.GetByteCount(credential) <= 512;
         return false;
     }
-
     private static bool IsValidRawPayload(byte[]? raw, FallbackAuthType expectedType)
     {
         if (raw == null || raw.Length < 59) return false;
@@ -143,13 +127,10 @@ public static class FallbackCredentialStore
         int minimumIterations = legacy ? 100_000 : 600_000;
         return iterations >= minimumIterations && iterations <= 2_000_000;
     }
-
     public static bool IsValidProtectedPayload(byte[]? protectedPayload, FallbackAuthType expectedType) =>
         IsValidProtectedPayloadCore(protectedPayload, expectedType, WindowsTpmCng.UnwrapFallbackAuth);
-
     internal static bool IsValidProtectedPayloadForTesting(byte[]? protectedPayload, FallbackAuthType expectedType, Func<byte[], byte[]> unwrap) =>
         IsValidProtectedPayloadCore(protectedPayload, expectedType, unwrap);
-
     private static bool IsValidProtectedPayloadCore(byte[]? protectedPayload, FallbackAuthType expectedType, Func<byte[], byte[]> unwrap)
     {
         byte[]? raw = null;
@@ -164,12 +145,6 @@ public static class FallbackCredentialStore
         catch { return false; }
         finally { if (raw != null) CryptographicOperations.ZeroMemory(raw); }
     }
-
-    /// <summary>
-    /// One-time migration of legacy DPAPI fallback verifiers. DPAPI is accepted only as
-    /// migration input; every successful migration rewrites both registry aliases using
-    /// the dedicated TPM 2.0 wrapping key. No software or DPAPI fallback is used for new writes.
-    /// </summary>
     public static bool MigrateLegacyFallbackPayloads(RegistryKey? rootKey = null)
     {
         var hklm = rootKey ?? Registry.LocalMachine;
@@ -177,17 +152,14 @@ public static class FallbackCredentialStore
         if (root == null) return false;
         using var secrets = hklm.OpenSubKey(SecretSubKey, writable: true);
         if (secrets == null) return false;
-
         object? typeObject = secrets.GetValue("FallbackAuthType") ?? secrets.GetValue("MasterAuthType") ??
                              root.GetValue("FallbackAuthType") ?? root.GetValue("MasterAuthType");
         if (typeObject is not int typeValue ||
             (typeValue != (int)FallbackAuthType.Pin && typeValue != (int)FallbackAuthType.Password))
             return false;
-
         byte[]? legacy = (secrets.GetValue("FallbackAuthPayload") ?? secrets.GetValue("MasterAuthPayload") ??
                           root.GetValue("FallbackAuthPayload") ?? root.GetValue("MasterAuthPayload")) as byte[];
         if (legacy == null || legacy.Length == 0 || WindowsTpmCng.IsTpmWrapped(legacy)) return false;
-
         byte[]? raw = null;
         byte[]? wrapped = null;
         try
@@ -208,7 +180,6 @@ public static class FallbackCredentialStore
             if (wrapped != null) CryptographicOperations.ZeroMemory(wrapped);
         }
     }
-
     public static void EnsureVaultRegistryProtection(RegistryKey? rootKey = null)
     {
         var hklm = rootKey ?? Registry.LocalMachine;
@@ -235,8 +206,6 @@ public static class FallbackCredentialStore
         root.SetValue("VaultDaclVersion", 2, RegistryValueKind.DWord);
         root.Flush();
     }
-
-    /// <summary>Deletes obsolete root-level credential copies after the protected Secrets vault is active.</summary>
     public static bool PurgeLegacyVault(RegistryKey? rootKey = null)
     {
         var hklm = rootKey ?? Registry.LocalMachine;
@@ -252,12 +221,6 @@ public static class FallbackCredentialStore
         if (removed) root.Flush();
         return removed;
     }
-
-    /// <summary>
-    /// Restricts and removes the deprecated machine-scope vault at
-    /// HKLM\\SOFTWARE\\Tether\\Secrets. This is intentionally separate from
-    /// PurgeLegacyVault, which only removes obsolete values inside the active vault root.
-    /// </summary>
     public static bool PurgeLegacyMachineScopeVault(RegistryKey? rootKey = null)
     {
         var hive = rootKey ?? Registry.LocalMachine;
@@ -277,9 +240,6 @@ public static class FallbackCredentialStore
                 }
             }
         }
-
-        // Apply a protected DACL before deletion so inherited principals cannot
-        // race the cleanup or continue accessing the legacy credential location.
         var security = CreateSecretsSecurity();
         using (var legacy = hive.CreateSubKey(legacyPath, RegistryKeyPermissionCheck.ReadWriteSubTree, security))
         {
@@ -300,11 +260,9 @@ public static class FallbackCredentialStore
                 !allowed.Contains(systemSid) || !allowed.Contains(adminsSid))
                 throw new UnauthorizedAccessException("Legacy Tether credential key ACL contains an unexpected principal.");
         }
-
         hive.DeleteSubKeyTree(legacyPath, throwOnMissingSubKey: false);
         return containedSensitivePayload;
     }
-
     private static RegistrySecurity CreateSecretsSecurity()
     {
         var security = new RegistrySecurity();
@@ -315,28 +273,22 @@ public static class FallbackCredentialStore
         security.AddAccessRule(new RegistryAccessRule(adminsSid, RegistryRights.FullControl, AccessControlType.Allow));
         return security;
     }
-
     public static void SaveFallbackAuth(byte[] protectedPayload, FallbackAuthType type, RegistryKey? rootKey = null) =>
         SaveFallbackAuthCore(protectedPayload, type, rootKey, WindowsTpmCng.UnwrapFallbackAuth);
-
     internal static void SaveFallbackAuthForTesting(byte[] protectedPayload, FallbackAuthType type, RegistryKey? rootKey, Func<byte[], byte[]> unwrap) =>
         SaveFallbackAuthCore(protectedPayload, type, rootKey, unwrap);
-
     private static void SaveFallbackAuthCore(byte[] protectedPayload, FallbackAuthType type, RegistryKey? rootKey, Func<byte[], byte[]> unwrap)
     {
         if (type != FallbackAuthType.None && !IsValidProtectedPayloadCore(protectedPayload, type, unwrap))
             throw new ArgumentException("Fallback authentication payload is invalid or does not match its declared type.", nameof(protectedPayload));
-
         var hklm = rootKey ?? Registry.LocalMachine;
         EnsureVaultRegistryProtection(hklm);
         using var cpKey = hklm.OpenSubKey(RootSubKey, writable: true)
             ?? throw new IOException("Could not open the Tether credential-provider registry root.");
         cpKey.SetValue("FallbackAuthType", (int)type, RegistryValueKind.DWord);
         cpKey.SetValue("MasterAuthType", (int)type, RegistryValueKind.DWord);
-
         using var secretsKey = cpKey.OpenSubKey("Secrets", writable: true)
             ?? throw new IOException("Could not open the protected Tether Secrets registry key.");
-
         if (type == FallbackAuthType.None)
         {
             try { secretsKey.DeleteValue("FallbackAuthPayload", false); } catch { }
@@ -347,7 +299,6 @@ public static class FallbackCredentialStore
             secretsKey.SetValue("FallbackAuthPayload", protectedPayload, RegistryValueKind.Binary);
             secretsKey.SetValue("MasterAuthPayload", protectedPayload, RegistryValueKind.Binary);
         }
-
         secretsKey.SetValue("FallbackAuthType", (int)type, RegistryValueKind.DWord);
         secretsKey.SetValue("FallbackAuthFailedAttempts", 0, RegistryValueKind.DWord);
         secretsKey.SetValue("FallbackAuthLockoutUntil", 0L, RegistryValueKind.QWord);
@@ -357,32 +308,20 @@ public static class FallbackCredentialStore
         secretsKey.Flush();
         cpKey.Flush();
     }
-
     public static void DisableFallbackAuth(RegistryKey? rootKey = null) =>
         SaveFallbackAuth(Array.Empty<byte>(), FallbackAuthType.None, rootKey);
-
-    /// <summary>
-    /// Purges every Tether-managed saved credential under the protected Secrets key,
-    /// including the saved vault password and fallback PIN/password payloads.
-    /// Unrelated registry settings under the Tether root are preserved.
-    /// </summary>
     public static void PurgeStoredSecrets(RegistryKey? rootKey = null)
     {
         var hklm = rootKey ?? Registry.LocalMachine;
         EnsureVaultRegistryProtection(hklm);
         using var cpKey = hklm.OpenSubKey(RootSubKey, writable: true)
             ?? throw new IOException("Could not open the Tether credential-provider registry root.");
-
         cpKey.SetValue("FallbackAuthType", (int)FallbackAuthType.None, RegistryValueKind.DWord);
         cpKey.SetValue("MasterAuthType", (int)MasterAuthType.None, RegistryValueKind.DWord);
         cpKey.DeleteValue("FallbackAuthPayload", throwOnMissingValue: false);
         cpKey.DeleteValue("MasterAuthPayload", throwOnMissingValue: false);
-
         using var secretsKey = cpKey.OpenSubKey("Secrets", writable: true)
             ?? throw new IOException("Could not open the protected Tether Secrets registry key.");
-
-        // Preserve failed-attempt and lockout state. Resetting those counters during a
-        // credential purge would weaken the existing brute-force protections.
         secretsKey.DeleteValue("EncryptedPassword", throwOnMissingValue: false);
         secretsKey.DeleteValue("TargetUserSid", throwOnMissingValue: false);
         secretsKey.DeleteValue("TargetUsername", throwOnMissingValue: false);
@@ -393,7 +332,6 @@ public static class FallbackCredentialStore
         secretsKey.Flush();
         cpKey.Flush();
     }
-
     public static (FallbackAuthType Type, byte[]? Payload) LoadFallbackAuth(RegistryKey? rootKey = null)
     {
         var hklm = rootKey ?? Registry.LocalMachine;
@@ -403,37 +341,28 @@ public static class FallbackCredentialStore
             var typeObj = cpKey?.GetValue("FallbackAuthType") ?? cpKey?.GetValue("MasterAuthType");
             if (typeObj is int i) typeVal = i;
         }
-
         using var secretsKey = hklm.OpenSubKey(SecretSubKey, false);
         if (secretsKey == null) return ((FallbackAuthType)typeVal, null);
-
         if (typeVal == 0)
         {
             var typeObj = secretsKey.GetValue("FallbackAuthType") ?? secretsKey.GetValue("MasterAuthType");
             if (typeObj is int i) typeVal = i;
         }
         var payloadObj = (secretsKey.GetValue("FallbackAuthPayload") ?? secretsKey.GetValue("MasterAuthPayload")) as byte[];
-
         return ((FallbackAuthType)typeVal, payloadObj);
     }
 }
-
-// Forwarding helper for any legacy callers
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class MasterCredentialStore
 {
     public static byte[] CreatePayload(string credential, MasterAuthType type) =>
         FallbackCredentialStore.CreatePayload(credential, (FallbackAuthType)type);
-
     public static bool VerifyPayload(string credential, byte[] protectedPayload, MasterAuthType expectedType) =>
         FallbackCredentialStore.VerifyPayload(credential, protectedPayload, (FallbackAuthType)expectedType);
-
     public static void SaveMasterAuth(byte[] protectedPayload, MasterAuthType type, RegistryKey? rootKey = null) =>
         FallbackCredentialStore.SaveFallbackAuth(protectedPayload, (FallbackAuthType)type, rootKey);
-
     public static void DisableMasterAuth(RegistryKey? rootKey = null) =>
         FallbackCredentialStore.DisableFallbackAuth(rootKey);
-
     public static (MasterAuthType Type, byte[]? Payload) LoadMasterAuth(RegistryKey? rootKey = null)
     {
         var (t, p) = FallbackCredentialStore.LoadFallbackAuth(rootKey);

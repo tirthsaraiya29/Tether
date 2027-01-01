@@ -18,37 +18,26 @@ using Tether.Shared.Security;
 using Tether.CommunicationService.Security;
 using WindowsIdentity = System.Security.Principal.WindowsIdentity;
 using WindowsTpmCng = Tether.Shared.Security.WindowsTpmCng;
-
 namespace Tether.CommunicationService;
-
 public class PipeServer : IDisposable
 {
     private const int MaxServerInstances = 10;
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(5);
-
     [DllImport("kernel32.dll", SetLastError = false)]
     private static extern uint WTSGetActiveConsoleSessionId();
-
     [DllImport("wtsapi32.dll", SetLastError = true)]
     private static extern bool WTSQueryUserToken(uint SessionId, out IntPtr phToken);
-
     [DllImport("kernel32.dll", SetLastError = false)]
     private static extern bool CloseHandle(IntPtr hObject);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeClientProcessId(IntPtr Pipe, out uint ClientProcessId);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool ProcessIdToSessionId(uint dwProcessId, out uint pSessionId);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
-
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
-
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(
         IntPtr TokenHandle,
@@ -56,7 +45,6 @@ public class PipeServer : IDisposable
         out uint TokenInformation,
         uint TokenInformationLength,
         out uint ReturnLength);
-
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool LogonUser(
         string lpszUsername,
@@ -65,10 +53,8 @@ public class PipeServer : IDisposable
         int dwLogonType,
         int dwLogonProvider,
         out IntPtr phToken);
-
     private const int LOGON32_LOGON_INTERACTIVE = 2;
     private const int LOGON32_PROVIDER_DEFAULT = 0;
-
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private readonly FileTransfer.TokenStore? _tokenStore;
@@ -76,14 +62,12 @@ public class PipeServer : IDisposable
     private Task? _listenTask;
     private bool _disposed = false;
     private bool _firstInstanceCreated = false;
-
     public PipeServer(IEventBus eventBus, ITetherLogger logger, FileTransfer.TokenStore? tokenStore = null)
     {
         _eventBus = eventBus;
         _logger = logger;
         _tokenStore = tokenStore;
     }
-
     public static bool IsAllowedIpcEvent(TetherEventType type) =>
         type == TetherEventType.PANIC_TRIGGERED ||
         type == TetherEventType.HARDWARE_SYNC_REQUESTED ||
@@ -94,60 +78,41 @@ public class PipeServer : IDisposable
         type == TetherEventType.RESTART_INITIATED ||
         type == TetherEventType.POWER_EVENT_DETECTED ||
         type == TetherEventType.GET_LOCAL_UI_TOKEN;
-
     public void Start()
     {
         _cts = new CancellationTokenSource();
         _listenTask = Task.Run(ListenForClients, _cts.Token);
         _logger.Info("Pipe server started with concurrent client dispatch and idle timeouts.");
     }
-
     internal static PipeSecurity CreatePipeSecurity()
     {
         var pipeSecurity = new PipeSecurity();
-
-        // 1. Explicitly DENY Network SID to reject any remote/network-based named pipe connection (SMB/RPC)
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
             PipeAccessRights.ReadWrite,
             AccessControlType.Deny));
-
-        // 2. Explicitly DENY Anonymous SID to reject unauthenticated / null session connections
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.AnonymousSid, null),
             PipeAccessRights.ReadWrite,
             AccessControlType.Deny));
-
-        // 3. Allow SYSTEM Full Control
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
-
-        // 4. Allow Administrators Full Control
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
-
-        // 5. Allow only the active console user (the legitimate DesktopUI/SessionHelper owner).
-        // Authenticated Users is intentionally not granted: it would expose the service bus to
-        // every local account and to processes outside the interactive session.
         var consoleUserSid = FileTransfer.TokenStore.GetActiveConsoleUserSid();
         if (consoleUserSid != null)
         {
-            // Clients may only connect and exchange messages. Pipe instance creation stays with
-            // the service (SYSTEM/Administrators), so a client cannot impersonate the server side
-            // of the bus by creating a competing instance of the same name.
             pipeSecurity.AddAccessRule(new PipeAccessRule(
                 consoleUserSid,
                 PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize,
                 AccessControlType.Allow));
         }
-
         return pipeSecurity;
     }
-
     private async Task ListenForClients()
     {
         while (_cts?.IsCancellationRequested == false)
@@ -156,12 +121,8 @@ public class PipeServer : IDisposable
             try
             {
                 var pipeSecurity = CreatePipeSecurity();
-
-                // FAIL_IF_EXISTS on the very first instance prevents a squatter from owning the
-                // pipe name before the service does. Later instances deliberately reuse the name.
                 var options = PipeOptions.Asynchronous |
                               (_firstInstanceCreated ? PipeOptions.None : PipeOptions.FirstPipeInstance);
-
                 pipeServer = NamedPipeServerStreamAcl.Create(
                     IpcConstants.PipeName,
                     PipeDirection.InOut,
@@ -172,13 +133,9 @@ public class PipeServer : IDisposable
                     0,
                     pipeSecurity);
                 _firstInstanceCreated = true;
-
                 await pipeServer.WaitForConnectionAsync(_cts.Token);
-
-                // Transfer ownership of the connected stream to an asynchronous worker task
                 var activeStream = pipeServer;
                 pipeServer = null;
-
                 _ = Task.Run(() => ProcessClientAsync(activeStream, _cts.Token));
             }
             catch (OperationCanceledException)
@@ -201,7 +158,6 @@ public class PipeServer : IDisposable
             }
         }
     }
-
     private static uint GetClientSessionId(NamedPipeServerStream pipeStream)
     {
         try
@@ -219,14 +175,6 @@ public class PipeServer : IDisposable
         }
         return 0xFFFFFFFF;
     }
-
-    /// <summary>
-    /// Restricts the service bus to the two first-party executables shipped beside the service.
-    /// The token/session checks establish who the client is; the PID is read from the connected
-    /// pipe handle, the image path is read from that exact process handle, and the image must be
-    /// a direct child of the service installation with a trusted Authenticode publisher (or an
-    /// unsigned portable build in a directory the client cannot modify).
-    /// </summary>
     private bool IsAuthorizedClientExecutable(NamedPipeServerStream pipeStream, string clientSid)
     {
         try
@@ -235,39 +183,30 @@ public class PipeServer : IDisposable
             {
                 return false;
             }
-
             IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, clientPid);
             if (hProc == IntPtr.Zero) return false;
-
             try
             {
                 var sb = new StringBuilder(1024);
                 uint size = (uint)sb.Capacity;
                 if (!QueryFullProcessImageName(hProc, 0, sb, ref size)) return false;
-
                 string imagePath = Path.GetFullPath(sb.ToString());
-
-                // Re-read the owning PID after opening the handle. If the process exited and the
-                // PID was reused in between, these will differ and verification fails.
                 if (!GetNamedPipeClientProcessId(pipeStream.SafePipeHandle.DangerousGetHandle(), out uint currentPid) ||
                     currentPid != clientPid)
                 {
                     return false;
                 }
-
                 string installDir = AppContext.BaseDirectory;
                 if (!IsDirectChildOfDirectory(imagePath, installDir))
                 {
                     return false;
                 }
-
                 string exeName = Path.GetFileName(imagePath);
                 if (!string.Equals(exeName, "Tether.DesktopUI.exe", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(exeName, "Tether.SessionHelper.exe", StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
                 }
-
                 return IsTrustedImageFile(imagePath, clientSid);
             }
             finally
@@ -281,27 +220,21 @@ public class PipeServer : IDisposable
             return false;
         }
     }
-
     internal static bool IsDirectChildOfDirectory(string filePath, string directory)
         => ProcessImageTrust.IsDirectChildOfDirectory(filePath, directory);
-
     internal static bool IsTrustedImageFile(string imagePath, string? clientSid)
         => ProcessImageTrust.IsTrustedImage(imagePath, clientSid);
-
     private bool AuthenticateClient(NamedPipeServerStream pipeStream, out string clientSid, out uint clientSessionId) =>
         AuthenticateClient(pipeStream, out clientSid, out clientSessionId, out _);
-
     private bool AuthenticateClient(NamedPipeServerStream pipeStream, out string clientSid, out uint clientSessionId, out bool isClientSystem)
     {
         clientSid = string.Empty;
         clientSessionId = GetClientSessionId(pipeStream);
         isClientSystem = false;
-
         bool clientAuthorized = false;
         string? extractedSid = null;
         bool localIsClientSystem = false;
         uint tokenSessionId = 0xFFFFFFFF;
-
         try
         {
             pipeStream.RunAsClient(() =>
@@ -311,7 +244,6 @@ public class PipeServer : IDisposable
                 {
                     extractedSid = clientIdentity.User.Value;
                     localIsClientSystem = clientIdentity.User.IsWellKnown(WellKnownSidType.LocalSystemSid);
-
                     if (GetTokenInformation(clientIdentity.Token, 12, out uint sessionInfo, sizeof(uint), out _))
                     {
                         tokenSessionId = sessionInfo;
@@ -324,18 +256,14 @@ public class PipeServer : IDisposable
             _logger.Error($"Failed to collect client identification tokens: {ex.Message}");
             return false;
         }
-
         isClientSystem = localIsClientSystem;
-
         if (string.IsNullOrEmpty(extractedSid))
         {
             _logger.Warning("Rejected connection: Client identity could not be resolved.");
             return false;
         }
-
         clientSid = extractedSid;
         SecurityIdentifier? serviceOwnerSid = WindowsIdentity.GetCurrent().User;
-
         if (serviceOwnerSid != null && clientSid.Equals(serviceOwnerSid.Value, StringComparison.OrdinalIgnoreCase))
         {
             clientAuthorized = true;
@@ -352,13 +280,11 @@ public class PipeServer : IDisposable
                 _logger.Warning("PipeServer: No active console session found. Rejecting non-SYSTEM client.");
                 return false;
             }
-
             if (clientSessionId != consoleSessionId || tokenSessionId != consoleSessionId)
             {
                 _logger.Warning($"PipeServer: Access denied. Client session {clientSessionId} or token session {tokenSessionId} does not match active console session {consoleSessionId}.");
                 return false;
             }
-
             if (WTSQueryUserToken(consoleSessionId, out IntPtr userToken))
             {
                 try
@@ -375,16 +301,13 @@ public class PipeServer : IDisposable
                 }
             }
         }
-
         if (clientAuthorized && !IsAuthorizedClientExecutable(pipeStream, clientSid))
         {
             _logger.Warning("PipeServer: Rejected connection from an executable outside the Tether installation.");
             return false;
         }
-
         return clientAuthorized;
     }
-
     internal static bool IsActiveConsoleUser(string clientSid)
     {
         try
@@ -407,20 +330,17 @@ public class PipeServer : IDisposable
         catch { }
         return false;
     }
-
     private static bool ValidateVaultSecretPayload(byte[] protectedPayload, string clientSid, string? username)
     {
         if (protectedPayload == null || protectedPayload.Length == 0 ||
             !WindowsTpmCng.IsTpmWrapped(protectedPayload))
             return false;
-
         byte[]? plaintext = null;
         try
         {
             plaintext = WindowsTpmCng.UnwrapCredential(protectedPayload);
             if (plaintext.Length == 0 || (plaintext.Length % sizeof(char)) != 0)
                 return false;
-
             if (!string.IsNullOrEmpty(username))
             {
                 try
@@ -432,11 +352,9 @@ public class PipeServer : IDisposable
                 }
                 catch (IdentityNotMappedException)
                 {
-                    // LogonUser token SID validation below remains authoritative for account aliases.
                 }
                 catch { return false; }
             }
-
             string targetUser = username ?? string.Empty;
             string? targetDomain = null;
             if (string.IsNullOrEmpty(targetUser))
@@ -448,7 +366,6 @@ public class PipeServer : IDisposable
                 }
                 catch { return false; }
             }
-
             if (targetUser.Contains('\\'))
             {
                 var parts = targetUser.Split('\\', 2);
@@ -461,7 +378,6 @@ public class PipeServer : IDisposable
                 targetUser = parts[0];
                 targetDomain = parts[1];
             }
-
             string password = Encoding.Unicode.GetString(plaintext).TrimEnd('\0');
             IntPtr tokenHandle = IntPtr.Zero;
             try
@@ -475,7 +391,6 @@ public class PipeServer : IDisposable
                     logon = LogonUser(targetUser, null, password,
                         LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, out tokenHandle);
                 if (!logon || tokenHandle == IntPtr.Zero) return false;
-
                 using var tokenIdentity = new WindowsIdentity(tokenHandle);
                 return string.Equals(tokenIdentity.User?.Value, clientSid, StringComparison.OrdinalIgnoreCase);
             }
@@ -490,20 +405,16 @@ public class PipeServer : IDisposable
             if (plaintext != null) CryptographicOperations.ZeroMemory(plaintext);
         }
     }
-
     private static void SaveVaultSecret(byte[] encryptedPassword, string clientSid, string? username)
     {
         using var rootKey = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Tether\CredentialProvider", true);
         rootKey?.SetValue("VaultDaclVersion", 2, Microsoft.Win32.RegistryValueKind.DWord);
-
         var rs = new RegistrySecurity();
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-
         rs.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         rs.AddAccessRule(new RegistryAccessRule(systemSid, RegistryRights.FullControl, AccessControlType.Allow));
         rs.AddAccessRule(new RegistryAccessRule(adminsSid, RegistryRights.FullControl, AccessControlType.Allow));
-
         using var secretsKey = rootKey?.CreateSubKey("Secrets", RegistryKeyPermissionCheck.ReadWriteSubTree, rs);
         if (secretsKey != null)
         {
@@ -519,7 +430,6 @@ public class PipeServer : IDisposable
             }
         }
     }
-
     private async Task ProcessClientAsync(NamedPipeServerStream pipeStream, CancellationToken serviceCt)
     {
         using (pipeStream)
@@ -530,20 +440,17 @@ public class PipeServer : IDisposable
             string clientSid = string.Empty;
             uint clientSessionId = 0xFFFFFFFF;
             bool isClientSystem = false;
-
             while (pipeStream.IsConnected && !clientCts.IsCancellationRequested)
             {
                 try
                 {
                     using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(clientCts.Token);
                     readTimeoutCts.CancelAfter(IdleTimeout);
-
                     int read = await pipeStream.ReadAsync(buffer, 0, buffer.Length, readTimeoutCts.Token);
                     if (read == 0)
                     {
                         break;
                     }
-
                     if (!isAuthenticated)
                     {
                         if (!AuthenticateClient(pipeStream, out clientSid, out clientSessionId, out isClientSystem))
@@ -551,14 +458,11 @@ public class PipeServer : IDisposable
                             _logger.Warning($"Rejected unauthorized named pipe client (SID: {clientSid}, Session: {clientSessionId}). Closing connection.");
                             return;
                         }
-
                         isAuthenticated = true;
                         _logger.Info($"Authorized client connected to pipe (SID: {clientSid}, Session: {clientSessionId}).");
                     }
-
                     var json = Encoding.UTF8.GetString(buffer, 0, read);
                     var evt = JsonSerializer.Deserialize<TetherEvent>(json);
-
                     if (evt != null)
                     {
                         if (evt.EventType == TetherEventType.PHONE_UNLOCKED ||
@@ -567,13 +471,11 @@ public class PipeServer : IDisposable
                             _logger.Warning($"Security Block: Disallowed state injection event attempt rejected over IPC: {evt.EventType}");
                             continue;
                         }
-
                         if (!IsAllowedIpcEvent(evt.EventType))
                         {
                             _logger.Warning($"Rejected disallowed event type: {evt.EventType}");
                             continue;
                         }
-
                         if (evt.EventType == TetherEventType.GET_LOCAL_UI_TOKEN)
                         {
                             if (!isClientSystem && !IsActiveConsoleUser(clientSid))
@@ -581,7 +483,6 @@ public class PipeServer : IDisposable
                                 _logger.Warning($"Security Block: Rejected GET_LOCAL_UI_TOKEN from non-active console user SID {clientSid}.");
                                 continue;
                             }
-
                             string? token = null;
                             try
                             {
@@ -591,7 +492,6 @@ public class PipeServer : IDisposable
                             {
                                 _logger.Warning($"PipeServer: Failed to provide LOCAL_UI token: {ex.Message}");
                             }
-
                             try
                             {
                                 byte[] reply = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
@@ -608,7 +508,6 @@ public class PipeServer : IDisposable
                             }
                             continue;
                         }
-
                         if (evt.EventType == TetherEventType.VAULT_UPDATE)
                         {
                             if (!isClientSystem && !IsActiveConsoleUser(clientSid))
@@ -616,13 +515,11 @@ public class PipeServer : IDisposable
                                 _logger.Warning($"Security Block: Rejected VAULT_UPDATE from non-active console user SID {clientSid}.");
                                 continue;
                             }
-
                             bool updateSucceeded = false;
                             try
                             {
                                 using var doc = JsonDocument.Parse(evt.PayloadJson ?? "{}");
                                 var root = doc.RootElement;
-
                                 string? hexPayload = root.TryGetProperty("hexPayload", out var hexProp) ? hexProp.GetString() : null;
                                 string? username = root.TryGetProperty("username", out var userProp) ? userProp.GetString() : null;
                                 string? domain = root.TryGetProperty("domain", out var domProp) ? domProp.GetString() : null;
@@ -630,7 +527,6 @@ public class PipeServer : IDisposable
                                 {
                                     username = $"{domain}\\{username}";
                                 }
-
                                 if (!string.IsNullOrEmpty(hexPayload))
                                 {
                                     if (hexPayload.Length > 8192)
@@ -659,7 +555,6 @@ public class PipeServer : IDisposable
                                         }
                                     }
                                 }
-
                                 if (root.TryGetProperty("fallbackAuthType", out var authTypeElement) &&
                                     authTypeElement.TryGetUInt32(out uint authTypeValue))
                                 {
@@ -704,7 +599,6 @@ public class PipeServer : IDisposable
                                 _logger.Error($"Failed to process VAULT_UPDATE: {ex.Message}", ex);
                                 updateSucceeded = false;
                             }
-
                             try
                             {
                                 byte[] ack = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
@@ -721,7 +615,6 @@ public class PipeServer : IDisposable
                             }
                             continue;
                         }
-
                         if (evt.EventType == TetherEventType.FORGET_PHONE)
                         {
                             if (!isClientSystem && !IsActiveConsoleUser(clientSid))
@@ -730,7 +623,6 @@ public class PipeServer : IDisposable
                                 continue;
                             }
                         }
-
                         if (evt.EventType == TetherEventType.SHUTDOWN_INITIATED)
                         {
                             Power.PowerEventHub.Watcher?.RecordInitiated(Power.TetherPowerEventType.Shutdown, evt.Source ?? "IPC.DesktopUI");
@@ -746,7 +638,6 @@ public class PipeServer : IDisposable
                                 powerType = Power.TetherPowerEventType.Restart;
                             Power.PowerEventHub.Watcher?.RecordInitiated(powerType, evt.Source ?? "IPC.DesktopUI");
                         }
-
                         _logger.Debug($"IPC received event: {evt.EventType} from Desktop UI");
                         _eventBus.Publish(evt);
                     }
@@ -767,11 +658,9 @@ public class PipeServer : IDisposable
                     break;
                 }
             }
-
             _logger.Info($"Pipe client disconnected (Session: {clientSessionId}).");
         }
     }
-
     public void Dispose()
     {
         lock (this)
@@ -779,7 +668,6 @@ public class PipeServer : IDisposable
             if (_disposed) return;
             _disposed = true;
         }
-
         try
         {
             _cts?.Cancel();

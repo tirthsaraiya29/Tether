@@ -22,25 +22,20 @@ using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public sealed class LinuxPairingCommitAndAttestationTests : IDisposable
 {
     private readonly string _tempDir;
     private readonly SerilogTetherLogger _logger = new();
-
     public LinuxPairingCommitAndAttestationTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"tether-commit-att-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
     }
-
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
-
     private (LinuxPacketRouter Router, LinuxSession Session, MemoryStream OutStream, LinuxTrustStore TrustStore) CreateRouterAndSession(bool attested)
     {
         var config = new LinuxDaemonConfig
@@ -61,33 +56,27 @@ public sealed class LinuxPairingCommitAndAttestationTests : IDisposable
         var terminalManager = new LinuxTerminalManager(_logger);
         var adminManager = new LinuxAdminManager(_logger);
         var pamServer = new LinuxPamAuthServer(_logger, config);
-
         var router = new LinuxPacketRouter(
             sessionManager, tokenStore, inputInjector, terminalManager, adminManager, pamServer, _logger, trustStore)
         {
             RequireRemoteAttestation = true
         };
-
         var record = trustStore.AddOrUpdate("dev-1", "Phone", Convert.ToBase64String(identity.GetPublicKeySpkiDer()),
             new[] { "MEDIA", "NOTIFICATIONS", "LOCK", "FILES" }, "3.0");
-
         var outStream = new MemoryStream();
         var session = new LinuxSession(
             new InMemoryEventBus(_logger), _logger, identity, deviceManager, sessionManager, pairingManager, trustStore,
             router.RouteFrameAsync);
         session.SetDeviceForTesting(deviceManager.GetDevice(record.Fingerprint)!);
         session.SetStreamForTesting(outStream);
-
         if (attested)
         {
             session.Attestation.RecordResult(new AndroidAttestationResult(
                 true, "OK", AndroidSecurityLevel.StrongBox, AndroidSecurityLevel.StrongBox,
                 true, AndroidVerifiedBootState.Verified, "com.tether.phone", null));
         }
-
         return (router, session, outStream, trustStore);
     }
-
     [Fact]
     public async Task PairingCommitAck_WithoutValidAttestation_FailsClosedAndRevokesPending()
     {
@@ -95,11 +84,9 @@ public sealed class LinuxPairingCommitAndAttestationTests : IDisposable
         using (session)
         using (outStream)
         {
-            // Even if HasPendingPairingCommit were true, missing attestation must fail closed.
             await router.RouteFrameAsync(
                 Encoding.UTF8.GetBytes("{\"type\":\"PAIRING_COMMIT_ACK\",\"requestId\":\"req-1\"}"),
                 session);
-
             outStream.Position = 0;
             var raw = await FrameCodec.ReadFrameAsync(outStream, CancellationToken.None);
             Assert.NotNull(raw);
@@ -109,7 +96,6 @@ public sealed class LinuxPairingCommitAndAttestationTests : IDisposable
             Assert.False(session.HasPendingPairingCommit);
         }
     }
-
     [Fact]
     public async Task AttestationChallenge_RejectsMalformedOrReplayedResponses()
     {
@@ -120,21 +106,17 @@ public sealed class LinuxPairingCommitAndAttestationTests : IDisposable
             await router.RouteFrameAsync(
                 Encoding.UTF8.GetBytes("{\"type\":\"ATTESTATION_CHALLENGE_REQUEST\",\"requestId\":\"att-1\"}"),
                 session);
-
             await router.RouteFrameAsync(
                 Encoding.UTF8.GetBytes("{\"type\":\"ATTESTATION_RESPONSE\",\"requestId\":\"att-1\",\"challenge\":\"AAAA\",\"signature\":\"AAAA\",\"certificateChain\":[]}"),
                 session);
-
             outStream.Position = 0;
             var challengeFrame = await FrameCodec.ReadFrameAsync(outStream, CancellationToken.None);
             var resultFrame = await FrameCodec.ReadFrameAsync(outStream, CancellationToken.None);
             Assert.NotNull(challengeFrame);
             Assert.NotNull(resultFrame);
-
             using var chalDoc = JsonDocument.Parse(challengeFrame!);
             Assert.Equal("ATTESTATION_CHALLENGE", chalDoc.RootElement.GetProperty("type").GetString());
             Assert.True(chalDoc.RootElement.GetProperty("success").GetBoolean());
-
             using var resDoc = JsonDocument.Parse(resultFrame!);
             Assert.Equal("ATTESTATION_RESULT", resDoc.RootElement.GetProperty("type").GetString());
             Assert.False(resDoc.RootElement.GetProperty("success").GetBoolean());
@@ -142,7 +124,6 @@ public sealed class LinuxPairingCommitAndAttestationTests : IDisposable
             Assert.False(session.Attestation.IsCurrentlyValid());
         }
     }
-
     [Fact]
     public async Task ExpiredAttestation_BlocksSensitiveOperations()
     {
@@ -150,20 +131,16 @@ public sealed class LinuxPairingCommitAndAttestationTests : IDisposable
         using (session)
         using (outStream)
         {
-            // Record an already-expired attestation
             session.Attestation.RecordResult(
                 new AndroidAttestationResult(
                     true, "OK", AndroidSecurityLevel.StrongBox, AndroidSecurityLevel.StrongBox,
                     true, AndroidVerifiedBootState.Verified, "com.tether.phone", null),
                 lifetime: TimeSpan.FromSeconds(1),
                 nowUtc: DateTimeOffset.UtcNow.AddMinutes(-5));
-
             Assert.False(session.Attestation.IsCurrentlyValid());
-
             await router.RouteFrameAsync(
                 Encoding.UTF8.GetBytes("{\"type\":\"FILE_TRANSFER_TOKEN_REQUEST\",\"requestId\":\"ft-1\"}"),
                 session);
-
             outStream.Position = 0;
             var raw = await FrameCodec.ReadFrameAsync(outStream, CancellationToken.None);
             Assert.NotNull(raw);

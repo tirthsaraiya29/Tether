@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -9,7 +8,6 @@ import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
-
 data class FileTransferUiState(
     val isTransferring: Boolean = false,
     val fileName: String = "",
@@ -21,7 +19,6 @@ data class FileTransferUiState(
     val savedPath: String? = null,
     val error: String? = null
 )
-
 object FileTransferNotificationManager {
     private const val NOTIFICATION_ID_BASE = 9100
     private fun canNotify(context: Context): Boolean =
@@ -30,10 +27,8 @@ object FileTransferNotificationManager {
                 context, android.Manifest.permission.POST_NOTIFICATIONS
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     private fun notificationId(transferId: Int): Int = NOTIFICATION_ID_BASE + (transferId % 1_000_000)
-
     private val _transferState = MutableStateFlow(FileTransferUiState())
     val transferState = _transferState.asStateFlow()
-
     fun showProgress(
         context: Context,
         transferId: Int,
@@ -50,12 +45,10 @@ object FileTransferNotificationManager {
             return
         }
         TetherNotificationChannels.ensureChannels(context)
-
         val percent = if (totalBytes > 0) ((bytesTransferred * 100) / totalBytes).toInt().coerceIn(0, 100) else 0
         val speedStr = formatSpeed(speedBps)
         val etaStr = formatEta(etaSec)
         val sizeStr = if (totalBytes > 0) "${formatBytes(bytesTransferred)} / ${formatBytes(totalBytes)}" else formatBytes(bytesTransferred)
-
         _transferState.value = FileTransferUiState(
             isTransferring = true,
             fileName = fileName,
@@ -67,10 +60,8 @@ object FileTransferNotificationManager {
             savedPath = null,
             error = null
         )
-
         val actionTitle = if (isUpload) "Uploading $fileName" else "Downloading $fileName"
         val statusText = "$percent% ($sizeStr) • $speedStr • $etaStr"
-
         val notification = NotificationCompat.Builder(context, TetherNotificationChannels.CHANNEL_FILE_TRANSFER)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(actionTitle)
@@ -81,10 +72,8 @@ object FileTransferNotificationManager {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .build()
-
         notificationManager.notify(notificationId(transferId), notification)
     }
-
     fun showComplete(
         context: Context,
         transferId: Int,
@@ -107,14 +96,12 @@ object FileTransferNotificationManager {
         )
         if (!canNotify(context)) return
         TetherNotificationChannels.ensureChannels(context)
-
         val title = if (isUpload) "Upload Complete" else "Download Complete"
         val body = if (isUpload) {
             "Sent $fileName to PC"
         } else {
             "Saved to: ${savedPath ?: fileName}"
         }
-
         val builder = NotificationCompat.Builder(context, TetherNotificationChannels.CHANNEL_FILE_TRANSFER)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title)
@@ -123,7 +110,6 @@ object FileTransferNotificationManager {
             .setOngoing(false)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-
         if (savedUri != null) {
             try {
                 val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -140,10 +126,8 @@ object FileTransferNotificationManager {
                 builder.setContentIntent(pendingIntent)
             } catch (_: Exception) {}
         }
-
         notificationManager.notify(notificationId(transferId), builder.build())
     }
-
     fun showError(
         context: Context,
         transferId: Int,
@@ -165,7 +149,6 @@ object FileTransferNotificationManager {
         )
         if (!canNotify(context)) return
         TetherNotificationChannels.ensureChannels(context)
-
         val title = if (isUpload) "Upload Failed" else "Download Failed"
         val notification = NotificationCompat.Builder(context, TetherNotificationChannels.CHANNEL_FILE_TRANSFER)
             .setSmallIcon(android.R.drawable.stat_notify_error)
@@ -176,14 +159,11 @@ object FileTransferNotificationManager {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-
         notificationManager.notify(notificationId(transferId), notification)
     }
-
     fun clearState() {
         _transferState.value = FileTransferUiState()
     }
-
     fun formatSpeed(bps: Long): String {
         return when {
             bps <= 0 -> "0 KB/s"
@@ -191,7 +171,6 @@ object FileTransferNotificationManager {
             else -> String.format(Locale.US, "%.1f MB/s", bps / (1024.0 * 1024.0))
         }
     }
-
     fun formatEta(sec: Long): String {
         return when {
             sec <= 0 -> "ETA: 0s"
@@ -200,7 +179,6 @@ object FileTransferNotificationManager {
             else -> "ETA: ${sec / 3600}h ${(sec % 3600) / 60}m"
         }
     }
-
     fun formatBytes(bytes: Long): String {
         return when {
             bytes < 0 -> "0 B"

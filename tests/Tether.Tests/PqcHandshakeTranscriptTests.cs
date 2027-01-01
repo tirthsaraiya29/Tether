@@ -2,9 +2,7 @@ using System;
 using System.Security.Cryptography;
 using Tether.Shared.Security;
 using Xunit;
-
 namespace Tether.Tests;
-
 public sealed class PqcHandshakeTranscriptTests
 {
     [Fact]
@@ -25,7 +23,6 @@ public sealed class PqcHandshakeTranscriptTests
         Array.Fill(kemCiphertext, (byte)0x44);
         byte[] hostEc = "host-ec-spki"u8.ToArray();
         byte[] phoneEc = "phone-ec-spki"u8.ToArray();
-
         byte[] transcript = PqcHandshakeTranscript.Build(
             "pairing", clientNonce, serverNonce, hostPqc, phonePqc,
             hostEc, phoneEc, hostX, kemCiphertext, "0123456789abcdef");
@@ -64,7 +61,6 @@ public sealed class PqcHandshakeTranscriptTests
             CryptographicOperations.ZeroMemory(transcript);
         }
     }
-
     [Fact]
     public void CanonicalFieldEncoding_MatchesSharedGoldenVector()
     {
@@ -102,7 +98,6 @@ public sealed class PqcHandshakeTranscriptTests
             CryptographicOperations.ZeroMemory(transcript);
         }
     }
-
     [Fact]
     public void CanonicalTranscriptRejectsInvalidLengthsAndPurpose()
     {

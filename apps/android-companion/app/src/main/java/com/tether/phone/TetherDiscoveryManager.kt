@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -18,7 +17,6 @@ import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
-
 data class DiscoveredDevice(
     val deviceId: String,
     val name: String,
@@ -30,13 +28,11 @@ data class DiscoveredDevice(
     val lastSeenTimestamp: Long = System.currentTimeMillis(),
     val os: String = "unknown",
 )
-
 interface TetherDiscoveryListener {
     fun onDeviceDiscovered(device: DiscoveredDevice)
     fun onDeviceLost(deviceId: String)
     fun onDiscoveryError(errorCode: Int, message: String)
 }
-
 fun isPrivateAddress(address: InetAddress): Boolean {
     if (address.isLoopbackAddress || address.isAnyLocalAddress || address.isMulticastAddress) {
         return false
@@ -45,28 +41,20 @@ fun isPrivateAddress(address: InetAddress): Boolean {
         val bytes = address.address
         val firstOctet = bytes[0].toInt() and 0xFF
         val secondOctet = bytes[1].toInt() and 0xFF
-
-        // 10.0.0.0/8
         if (firstOctet == 10) return true
-        // 172.16.0.0/12
         if (firstOctet == 172 && (secondOctet in 16..31)) return true
-        // 192.168.0.0/16
         if (firstOctet == 192 && secondOctet == 168) return true
-        // Link-local 169.254.0.0/16
         if (firstOctet == 169 && secondOctet == 254) return true
-
-        // Explicitly rejects 100.64.0.0/10 (CGNAT), 127.0.0.0/8 (loopback), 0.0.0.0, 255.255.255.255, public WAN
         return false
     } else if (address is Inet6Address) {
         val bytes = address.address
         val firstOctet = bytes[0].toInt() and 0xFF
         val secondOctet = bytes[1].toInt() and 0xFF
-        if ((firstOctet and 0xFE) == 0xFC) return true // ULA fc00::/7
-        if (firstOctet == 0xFE && (secondOctet and 0xC0) == 0x80) return true // link-local fe80::/10
+        if ((firstOctet and 0xFE) == 0xFC) return true 
+        if (firstOctet == 0xFE && (secondOctet and 0xC0) == 0x80) return true 
     }
     return false
 }
-
 fun isAllowedDiscoveryInterface(
     name: String,
     isUp: Boolean = true,
@@ -85,7 +73,6 @@ fun isAllowedDiscoveryInterface(
     }
     return true
 }
-
 fun isAllowedDiscoveryInterface(iface: java.net.NetworkInterface): Boolean {
     return isAllowedDiscoveryInterface(
         name = iface.name,
@@ -94,7 +81,6 @@ fun isAllowedDiscoveryInterface(iface: java.net.NetworkInterface): Boolean {
         isPointToPoint = iface.isPointToPoint,
     )
 }
-
 fun isIpInSubnet(target: Inet4Address, subnetIp: Inet4Address, prefixLength: Short): Boolean {
     val prefix = prefixLength.toInt()
     if (prefix !in 1..32) return false
@@ -111,18 +97,15 @@ fun isIpInSubnet(target: Inet4Address, subnetIp: Inet4Address, prefixLength: Sho
                  (netBytes[3].toInt() and 0xFF)
     return (targetInt and maskInt) == (netInt and maskInt)
 }
-
 fun isValidDeviceId(id: String?): Boolean {
     if (id.isNullOrBlank() || id.length > 128) return false
     return id.all { c -> c.isLetterOrDigit() || c == '-' || c == '_' || c == '.' || c == ':' }
 }
-
 fun sanitizeDeviceName(name: String?): String {
     if (name.isNullOrBlank()) return "Tether Device"
     val filtered = name.filter { c -> c.code in 32..126 }.take(64).trim()
     return if (filtered.isEmpty()) "Tether Device" else filtered
 }
-
 fun calculateSubnetBroadcast(addr: Inet4Address, prefixLength: Short): InetAddress? {
     val prefix = prefixLength.toInt()
     if (prefix !in 1..30) return null
@@ -141,28 +124,22 @@ fun calculateSubnetBroadcast(addr: Inet4Address, prefixLength: Short): InetAddre
     )
     return try { InetAddress.getByAddress(bcastBytes) } catch (_: Exception) { null }
 }
-
 fun generateSubnetCandidateIps(addr: Inet4Address, prefixLength: Short, maxCandidates: Int = 128): List<InetAddress> {
     val prefix = prefixLength.toInt()
     if (prefix !in 16..30) return emptyList()
-
     val ipBytes = addr.address
     val ipInt = ((ipBytes[0].toInt() and 0xFF) shl 24) or
                 ((ipBytes[1].toInt() and 0xFF) shl 16) or
                 ((ipBytes[2].toInt() and 0xFF) shl 8) or
                 (ipBytes[3].toInt() and 0xFF)
-
     val mask = -1 shl (32 - prefix)
     val networkInt = ipInt and mask
     val bcastInt = networkInt or mask.inv()
-
     val firstHost = networkInt + 1
     val lastHost = bcastInt - 1
     val totalHosts = (lastHost - firstHost + 1).coerceAtLeast(0)
     if (totalHosts <= 0) return emptyList()
-
     val candidateInts = linkedSetOf<Int>()
-
     if (totalHosts <= maxCandidates) {
         for (h in firstHost..lastHost) {
             if (h != ipInt) {
@@ -170,26 +147,21 @@ fun generateSubnetCandidateIps(addr: Inet4Address, prefixLength: Short, maxCandi
             }
         }
     } else {
-        // Enumerate sequential DHCP range starting at firstHost
         for (h in firstHost..(firstHost + 24)) {
             if (h in firstHost..lastHost && h != ipInt) {
                 candidateInts.add(h)
             }
         }
-        // Adaptive DHCP pool sweep: cover vendor .100-.200 range so random hotspot
-        // leases (for example .180) are discovered instead of a tiny fixed subset.
         val midBase = firstHost + 99
         for (h in midBase..(midBase + 100)) {
             if (h in firstHost..lastHost && h != ipInt) {
                 candidateInts.add(h)
             }
         }
-        // Last host before broadcast
         if (lastHost != ipInt && lastHost >= firstHost) {
             candidateInts.add(lastHost)
         }
     }
-
     val result = mutableListOf<InetAddress>()
     for (cInt in candidateInts.take(maxCandidates)) {
         if (cInt in firstHost..lastHost && cInt != ipInt && ((cInt and mask) == networkInt)) {
@@ -206,7 +178,6 @@ fun generateSubnetCandidateIps(addr: Inet4Address, prefixLength: Short, maxCandi
     }
     return result
 }
-
 fun parseArpTableForInterface(
     ifaceName: String,
     subnetIp: Inet4Address,
@@ -221,7 +192,6 @@ fun parseArpTableForInterface(
         }
         for (line in lines) {
             val tokens = line.trim().split("\\s+".toRegex())
-            // Standard /proc/net/arp: IP HW_type Flags HW_address Mask Device
             if (tokens.size >= 6 && tokens[0] != "IP") {
                 val ipStr = tokens[0]
                 val flags = tokens[2]
@@ -239,14 +209,12 @@ fun parseArpTableForInterface(
     } catch (_: Exception) {}
     return addresses
 }
-
 data class InterfaceDiscoveryTargets(
     val interfaceName: String,
     val localAddress: Inet4Address,
     val subnetBroadcast: InetAddress?,
     val candidateIps: List<InetAddress>,
 )
-
 fun resolveInterfaceDiscoveryTargets(arpLines: List<String>? = null): List<InterfaceDiscoveryTargets> {
     val results = mutableListOf<InterfaceDiscoveryTargets>()
     try {
@@ -260,7 +228,6 @@ fun resolveInterfaceDiscoveryTargets(arpLines: List<String>? = null): List<Inter
                     val prefix = interfaceAddress.networkPrefixLength
                     val broadcast = interfaceAddress.broadcast?.takeIf { isPrivateAddress(it) }
                         ?: calculateSubnetBroadcast(addr, prefix)?.takeIf { isPrivateAddress(it) }
-
                     val candidates = mutableListOf<InetAddress>()
                     candidates.addAll(parseArpTableForInterface(networkInterface.name, addr, prefix, arpLines))
                     for (cand in generateSubnetCandidateIps(addr, prefix)) {
@@ -268,7 +235,6 @@ fun resolveInterfaceDiscoveryTargets(arpLines: List<String>? = null): List<Inter
                             candidates.add(cand)
                         }
                     }
-
                     results.add(
                         InterfaceDiscoveryTargets(
                             interfaceName = networkInterface.name,
@@ -285,7 +251,6 @@ fun resolveInterfaceDiscoveryTargets(arpLines: List<String>? = null): List<Inter
     }
     return results
 }
-
 class DiscoveryRateLimiter(
     val maxPerIp: Int = 5,
     val maxGlobal: Int = 30,
@@ -297,14 +262,11 @@ class DiscoveryRateLimiter(
     private val sources = mutableMapOf<String, Pair<Int, Long>>()
     private var globalCount = 0
     private var globalWindowStartMs = 0L
-
     val trackedSourceCount: Int
         get() = synchronized(lock) { sources.size }
-
     fun checkAllowed(sourceIp: String, nowMs: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
         if (sourceIp.isBlank()) return false
         synchronized(lock) {
-            // 1. Global limit checked first (prevents source rotation DoS bypass)
             if (nowMs - globalWindowStartMs > windowMs) {
                 globalWindowStartMs = nowMs
                 globalCount = 1
@@ -314,8 +276,6 @@ class DiscoveryRateLimiter(
                 }
                 globalCount++
             }
-
-            // 2. Per-source limit
             val existing = sources[sourceIp]
             if (existing != null) {
                 if (nowMs - existing.second > windowMs) {
@@ -329,8 +289,6 @@ class DiscoveryRateLimiter(
                     return true
                 }
             }
-
-            // 3. New source tracking with bounded capacity and safe eviction
             if (sources.size >= maxTrackedSources) {
                 val iterator = sources.entries.iterator()
                 while (iterator.hasNext()) {
@@ -339,7 +297,6 @@ class DiscoveryRateLimiter(
                         iterator.remove()
                     }
                 }
-
                 if (sources.size >= maxTrackedSources) {
                     var oldestKey: String? = null
                     var oldestMs = Long.MAX_VALUE
@@ -354,12 +311,10 @@ class DiscoveryRateLimiter(
                     }
                 }
             }
-
             sources[sourceIp] = Pair(1, nowMs)
             return true
         }
     }
-
     fun reset() {
         synchronized(lock) {
             sources.clear()
@@ -368,7 +323,6 @@ class DiscoveryRateLimiter(
         }
     }
 }
-
 class HotspotStateTracker {
     var isWifiApEnabled: Boolean = false
         private set
@@ -376,10 +330,7 @@ class HotspotStateTracker {
         private set
     var activeTetherInterfaces: Set<String> = emptySet()
         private set
-
     fun onWifiApStateChanged(state: Int): Boolean {
-        // WIFI_AP_STATE_DISABLING = 10, WIFI_AP_STATE_DISABLED = 11,
-        // WIFI_AP_STATE_ENABLING = 12, WIFI_AP_STATE_ENABLED = 13, WIFI_AP_STATE_FAILED = 14
         if (state == 13) {
             isWifiApEnabled = true
         } else if (state == 10 || state == 11 || state == 14) {
@@ -387,7 +338,6 @@ class HotspotStateTracker {
         }
         return isHotspotActive()
     }
-
     fun onTetherStateChanged(activeList: List<String>?, localOnlyList: List<String>?): Boolean {
         val active = mutableSetOf<String>()
         if (activeList != null) active.addAll(activeList)
@@ -396,18 +346,15 @@ class HotspotStateTracker {
         isTetheringActive = active.isNotEmpty()
         return isHotspotActive()
     }
-
     fun isHotspotActive(): Boolean {
         return isWifiApEnabled || isTetheringActive
     }
-
     fun reset() {
         isWifiApEnabled = false
         isTetheringActive = false
         activeTetherInterfaces = emptySet()
     }
 }
-
 fun validateDiscoveryResponse(
     responseStr: String,
     senderAddr: InetAddress,
@@ -421,19 +368,15 @@ fun validateDiscoveryResponse(
     val json = try { JSONObject(responseStr) } catch (_: Exception) { return null }
     val type = json.optString("type", "")
     if (type != "TETHER_DISCOVERY_RESPONSE") return null
-
     val devId = json.optString("deviceId", "")
     if (!isValidDeviceId(devId) || devId.equals(ownPhoneId, ignoreCase = true)) return null
-
     val tcpPort = json.optInt("tcpPort", -1)
     if (tcpPort != TetherNetworkConstants.CONTROL_PORT) return null
-
     val os = json.optString("os", "windows").lowercase(java.util.Locale.US)
     val defaultName = if (os == "linux") "Tether Linux Host" else "Tether Windows PC"
     val devName = sanitizeDeviceName(json.optString("deviceName", defaultName))
     val caps = json.optString("capabilities", "")
     val pqc = json.optBoolean("pqc", false)
-
     return DiscoveredDevice(
         deviceId = devId,
         name = devName,
@@ -444,25 +387,21 @@ fun validateDiscoveryResponse(
         os = os,
     )
 }
-
 class NsdResolveQueue(
     private val context: Context,
     private val nsdManager: NsdManager,
 ) {
     private val lock = Any()
-
     private data class PendingResolve(
         val serviceInfo: NsdServiceInfo,
         val onResolved: (NsdServiceInfo) -> Boolean,
         val onError: (NsdServiceInfo?, Int) -> Unit,
     )
-
     private val queue = ArrayDeque<PendingResolve>()
     private var isResolving = false
     private val handler = Handler(Looper.getMainLooper())
     private var activeCallback: NsdManager.ServiceInfoCallback? = null
     private var activeTimeout: Runnable? = null
-
     fun resolveOrEnqueue(
         serviceInfo: NsdServiceInfo,
         onResolved: (NsdServiceInfo) -> Boolean,
@@ -480,7 +419,6 @@ class NsdResolveQueue(
             }
         }
     }
-
     fun clear() {
         val cb: NsdManager.ServiceInfoCallback?
         val timeout: Runnable?
@@ -499,7 +437,6 @@ class NsdResolveQueue(
             }
         }
     }
-
     private fun processNextLocked() {
         if (queue.isEmpty()) {
             isResolving = false
@@ -509,7 +446,6 @@ class NsdResolveQueue(
         val item = queue.first()
         var completed = false
         var callbackRef: NsdManager.ServiceInfoCallback? = null
-
         fun finish(errorCode: Int, errorInfo: NsdServiceInfo?) {
             synchronized(lock) {
                 if (completed) return
@@ -529,12 +465,10 @@ class NsdResolveQueue(
                 processNextLocked()
             }
         }
-
         val resolveListener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
                 finish(errorCode, serviceInfo ?: item.serviceInfo)
             }
-
             override fun onServiceResolved(resolvedInfo: NsdServiceInfo?) {
                 try {
                     resolvedInfo?.let { item.onResolved(it) }
@@ -543,7 +477,6 @@ class NsdResolveQueue(
                 }
             }
         }
-
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val executor = androidx.core.content.ContextCompat.getMainExecutor(context)
@@ -551,7 +484,6 @@ class NsdResolveQueue(
                     override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
                         finish(errorCode, item.serviceInfo)
                     }
-
                     override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
                         val accepted = try {
                             item.onResolved(serviceInfo)
@@ -563,11 +495,9 @@ class NsdResolveQueue(
                             finish(0, null)
                         }
                     }
-
                     override fun onServiceLost() {
                         finish(-1, item.serviceInfo)
                     }
-
                     override fun onServiceInfoCallbackUnregistered() {}
                 }
                 callbackRef = callback
@@ -594,12 +524,10 @@ class NsdResolveQueue(
         }
     }
 }
-
 class TetherDiscoveryManager(
     context: Context,
     private val securityEngine: ProductionSecurityEngine,
 ) {
-
     companion object {
         private const val TAG = "TetherDiscoveryManager"
         const val SERVICE_TYPE = "_tether._tcp"
@@ -607,48 +535,37 @@ class TetherDiscoveryManager(
         const val UDP_DISCOVERY_PORT = TetherNetworkConstants.DISCOVERY_PORT
         private const val MULTICAST_LOCK_TAG = "TetherMdnsMulticastLock"
     }
-
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
     private val multicastLock: WifiManager.MulticastLock = wifiManager.createMulticastLock(MULTICAST_LOCK_TAG).apply {
         setReferenceCounted(false)
     }
-
     private val nsdResolveQueue = NsdResolveQueue(context, nsdManager)
     private val mainHandler = Handler(Looper.getMainLooper())
-
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
-
     private var udpSocket: DatagramSocket? = null
     private var udpWorkerThread: Thread? = null
     @Volatile private var probeThread: Thread? = null
     private var probeExecutor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
-
     private val discoveredDevices = ConcurrentHashMap<String, DiscoveredDevice>()
     private var externalListener: TetherDiscoveryListener? = null
-
     @Volatile
     var isSearching = false
         private set
-
     @Volatile
     var isAdvertising = false
         private set
-
     fun setDiscoveryListener(listener: TetherDiscoveryListener?) {
         this.externalListener = listener
     }
-
     @Synchronized
     fun startDiscovery() {
         stopDiscovery()
         discoveredDevices.clear()
         Log.i(TAG, "Starting mDNS & UDP Broadcast discovery for service type $SERVICE_TYPE / UDP $UDP_DISCOVERY_PORT")
-
         acquireMulticastLock()
         startUdpBroadcastDiscovery()
-
         val listener = object : NsdManager.DiscoveryListener {
             override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
                 Log.e(TAG, "mDNS Discovery start failed: errorCode=$errorCode")
@@ -657,7 +574,6 @@ class TetherDiscoveryManager(
                 discoveryListener = null
                 externalListener?.onDiscoveryError(errorCode, "mDNS discovery start failed")
             }
-
             override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {
                 Log.e(TAG, "mDNS Discovery stop failed: errorCode=$errorCode")
                 isSearching = false
@@ -665,28 +581,23 @@ class TetherDiscoveryManager(
                 discoveryListener = null
                 externalListener?.onDiscoveryError(errorCode, "mDNS discovery stop failed")
             }
-
             override fun onDiscoveryStarted(serviceType: String?) {
                 Log.i(TAG, "mDNS discovery started successfully for $serviceType")
                 isSearching = true
             }
-
             override fun onDiscoveryStopped(serviceType: String?) {
                 Log.i(TAG, "mDNS discovery stopped")
                 isSearching = false
                 releaseMulticastLock()
                 discoveryListener = null
             }
-
             override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
                 if (serviceInfo == null) return
                 Log.d(TAG, "Service found: ${serviceInfo.serviceName}, type=${serviceInfo.serviceType}")
-
                 if (serviceInfo.serviceType.contains("_tether")) {
                     resolveService(serviceInfo)
                 }
             }
-
             override fun onServiceLost(serviceInfo: NsdServiceInfo?) {
                 if (serviceInfo == null) return
                 Log.i(TAG, "Service lost: ${serviceInfo.serviceName}")
@@ -700,7 +611,6 @@ class TetherDiscoveryManager(
                 mainHandler.post { externalListener?.onDeviceLost(deviceId) }
             }
         }
-
         this.discoveryListener = listener
         try {
             nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
@@ -711,13 +621,11 @@ class TetherDiscoveryManager(
             discoveryListener = null
         }
     }
-
     private fun startUdpBroadcastDiscovery() {
         isSearching = true
         val phonePublicKey = securityEngine.getPublicKeyBytes()
         val phoneId = securityEngine.computePublicKeyFingerprint(phonePublicKey)
         val deviceName = "Tether-Android-${Build.MODEL}"
-
         val probeJson = JSONObject().apply {
             put("type", "TETHER_DISCOVERY_PROBE")
             put("deviceId", phoneId)
@@ -725,7 +633,6 @@ class TetherDiscoveryManager(
             put("tcpPort", DEFAULT_PORT)
         }
         val probeBytes = probeJson.toString().toByteArray(StandardCharsets.UTF_8)
-
         udpWorkerThread = Thread {
             val socket = try {
                 DatagramSocket(null).apply {
@@ -747,7 +654,6 @@ class TetherDiscoveryManager(
                 }
             }
             udpSocket = socket
-
             probeThread = Thread {
                 while (isSearching && !Thread.currentThread().isInterrupted) {
                     try {
@@ -772,32 +678,22 @@ class TetherDiscoveryManager(
                     try { Thread.sleep(2000) } catch (_: InterruptedException) { break }
                 }
             }.apply { start() }
-
             val buffer = ByteArray(2048)
             val rateLimiter = DiscoveryRateLimiter()
-
             while (isSearching && !Thread.currentThread().isInterrupted) {
                 try {
                     val recvPacket = DatagramPacket(buffer, buffer.size)
                     socket.receive(recvPacket)
-
-                    // Enforce payload bounds
                     if (recvPacket.length < 10 || recvPacket.length > 1024) continue
-
                     val senderAddr = recvPacket.address
                     if ((senderAddr !is Inet4Address && senderAddr !is Inet6Address) ||
                         !isPrivateAddress(senderAddr) || senderAddr.isLoopbackAddress) {
                         continue
                     }
-
                     val hostAddr = senderAddr.hostAddress ?: continue
-
-                    // Bounded per-source & global rate limiting
                     if (!rateLimiter.checkAllowed(hostAddr)) continue
-
                     val responseStr = String(recvPacket.data, 0, recvPacket.length, StandardCharsets.UTF_8)
                     val device = validateDiscoveryResponse(responseStr, senderAddr, phoneId)
-
                     if (device != null) {
                         Log.i(TAG, "UDP Discovered Tether device: $device")
                         discoveredDevices[device.deviceId] = device
@@ -809,7 +705,6 @@ class TetherDiscoveryManager(
                             val devId = json?.optString("deviceId", "") ?: ""
                             val probePort = json?.optInt("tcpPort", -1) ?: -1
                             if (probePort == DEFAULT_PORT && devId.isNotEmpty() && !devId.equals(phoneId, ignoreCase = true) && isValidDeviceId(devId)) {
-                                // Respond to valid incoming probe without treating the probe as a connection target
                                 val respJson = JSONObject().apply {
                                     put("type", "TETHER_DISCOVERY_RESPONSE")
                                     put("deviceId", phoneId)
@@ -823,18 +718,15 @@ class TetherDiscoveryManager(
                         }
                     }
                 } catch (_: SocketTimeoutException) {
-                    // Normal timeout
                 } catch (e: Exception) {
                     if (!isSearching) break
                     Log.d(TAG, "UDP receive exception: ${e.message}")
                 }
             }
-
             try { probeThread?.interrupt() } catch (_: Exception) {}
             probeThread = null
         }.apply { start() }
     }
-
     private fun resolveService(serviceInfo: NsdServiceInfo) {
         nsdResolveQueue.resolveOrEnqueue(
             serviceInfo,
@@ -853,12 +745,10 @@ class TetherDiscoveryManager(
                 }
                 val port: Int = resolvedInfo.port
                 val hostAddr = host?.hostAddress ?: return@resolveOrEnqueue false
-
                 if (!isPrivateAddress(host)) {
                     Log.w(TAG, "Discarding resolved mDNS address $hostAddr: Not a private LAN IP; waiting for update")
                     return@resolveOrEnqueue false
                 }
-
                 val txtAttributes = parseAttributes(resolvedInfo)
                 val os = (txtAttributes["os"] ?: "windows").lowercase(java.util.Locale.US)
                 val defaultName = if (os == "linux") "Tether Linux Host" else "Tether Windows PC"
@@ -868,18 +758,15 @@ class TetherDiscoveryManager(
                     return@resolveOrEnqueue false
                 }
                 val name = txtAttributes["name"] ?: resolvedInfo.serviceName.ifBlank { defaultName }
-
                 val phonePublicKey = securityEngine.getPublicKeyBytes()
                 val phoneId = securityEngine.computePublicKeyFingerprint(phonePublicKey)
                 if (deviceId.equals(phoneId, ignoreCase = true) || deviceId.replace(":", "").equals(phoneId.replace(":", ""), ignoreCase = true)) {
                     Log.d(TAG, "[XFER-TRACE] ignoring own mDNS advertisement ($phoneId)")
                     return@resolveOrEnqueue true
                 }
-
                 val version = txtAttributes["v"] ?: "1.0"
                 val caps = txtAttributes["caps"] ?: ""
                 val pqc = txtAttributes["pqc"] == "true"
-
                 val device = DiscoveredDevice(
                     deviceId = deviceId,
                     name = name,
@@ -890,7 +777,6 @@ class TetherDiscoveryManager(
                     pqcSupported = pqc,
                     os = os,
                 )
-
                 Log.i(TAG, "Resolved Tether device: $device")
                 discoveredDevices[deviceId] = device
                 mainHandler.post { externalListener?.onDeviceDiscovered(device) }
@@ -900,7 +786,6 @@ class TetherDiscoveryManager(
             Log.w(TAG, "Service resolve failed for ${info?.serviceName}, error=$errorCode")
         }
     }
-
     private fun parseAttributes(info: NsdServiceInfo): Map<String, String> {
         val map = mutableMapOf<String, String>()
         try {
@@ -914,14 +799,11 @@ class TetherDiscoveryManager(
         }
         return map
     }
-
     fun advertiseService(port: Int = DEFAULT_PORT) {
         if (isAdvertising) return
-
         val phonePublicKey = securityEngine.getPublicKeyBytes()
         val phoneId = securityEngine.computePublicKeyFingerprint(phonePublicKey)
         val deviceName = "Tether-Android-${Build.MODEL}"
-
         val serviceInfo = NsdServiceInfo().apply {
             serviceName = deviceName
             serviceType = SERVICE_TYPE
@@ -932,31 +814,26 @@ class TetherDiscoveryManager(
             setAttribute("caps", "FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED")
             setAttribute("pqc", "true")
         }
-
         val listener = object : NsdManager.RegistrationListener {
             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
                 Log.e(TAG, "mDNS Service registration failed: errorCode=$errorCode")
                 isAdvertising = false
                 registrationListener = null
             }
-
             override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
                 Log.e(TAG, "mDNS Service unregistration failed: errorCode=$errorCode")
                 isAdvertising = false
             }
-
             override fun onServiceRegistered(registeredInfo: NsdServiceInfo?) {
                 Log.i(TAG, "mDNS Service registered successfully as ${registeredInfo?.serviceName}")
                 isAdvertising = true
             }
-
             override fun onServiceUnregistered(serviceInfo: NsdServiceInfo?) {
                 Log.i(TAG, "mDNS Service unregistered")
                 isAdvertising = false
                 registrationListener = null
             }
         }
-
         this.registrationListener = listener
         try {
             nsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener)
@@ -966,32 +843,27 @@ class TetherDiscoveryManager(
             registrationListener = null
         }
     }
-
     @Synchronized
     fun stopDiscovery() {
         isSearching = false
         nsdResolveQueue.clear()
         discoveredDevices.clear()
-
         try {
             udpSocket?.close()
         } catch (_: Exception) {}
         udpSocket = null
-
         try { probeThread?.interrupt() } catch (_: Exception) {}
         probeThread = null
         udpWorkerThread?.interrupt()
         udpWorkerThread = null
         try { probeExecutor.shutdownNow() } catch (_: Exception) {}
         probeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
-
         discoveryListener?.let { listener ->
             try { nsdManager.stopServiceDiscovery(listener) } catch (_: Exception) {}
         }
         discoveryListener = null
         releaseMulticastLock()
     }
-
     fun stopAdvertising() {
         registrationListener?.let { listener ->
             try { nsdManager.unregisterService(listener) } catch (_: Exception) {}
@@ -999,7 +871,6 @@ class TetherDiscoveryManager(
         registrationListener = null
         isAdvertising = false
     }
-
     private fun acquireMulticastLock() {
         try {
             if (!multicastLock.isHeld) {
@@ -1010,7 +881,6 @@ class TetherDiscoveryManager(
             Log.w(TAG, "Failed acquiring MulticastLock: ${e.message}")
         }
     }
-
     private fun releaseMulticastLock() {
         try {
             if (multicastLock.isHeld) {
@@ -1021,7 +891,6 @@ class TetherDiscoveryManager(
             Log.w(TAG, "Failed releasing MulticastLock: ${e.message}")
         }
     }
-
     fun sendDirectProbe(targetIp: String, port: Int = UDP_DISCOVERY_PORT) {
         val targetAddr = try { java.net.InetAddress.getByName(targetIp) } catch (_: Exception) { null } ?: return
         val currentSocket = udpSocket ?: return
@@ -1044,7 +913,6 @@ class TetherDiscoveryManager(
             }
         } catch (_: Exception) {}
     }
-
     fun getDiscoveredDevices(): List<DiscoveredDevice> {
         return discoveredDevices.values.toList()
     }

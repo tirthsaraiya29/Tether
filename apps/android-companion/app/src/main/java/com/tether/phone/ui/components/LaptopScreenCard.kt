@@ -1,5 +1,4 @@
 package com.tether.phone.ui.components
-
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -40,7 +39,6 @@ import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-
 @Composable
 fun LaptopScreenCard(
     telemetry: LaptopTelemetry,
@@ -49,7 +47,6 @@ fun LaptopScreenCard(
     onClick: () -> Unit = {},
 ) {
     val wallpaperBitmap = rememberWallpaperBitmap(telemetry.wallpaperPath)
-
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -114,11 +111,9 @@ fun LaptopScreenCard(
                 }
             }
         }
-
         if (telemetry.powerState == LaptopPowerState.CONNECTED_UNLOCKED) {
             ScanLineOverlay(modifier = Modifier.fillMaxSize())
         }
-
         when (telemetry.powerState) {
             LaptopPowerState.POWERED_OFF -> {
                 Box(
@@ -176,7 +171,6 @@ fun LaptopScreenCard(
             }
             else -> {}
         }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -207,7 +201,6 @@ fun LaptopScreenCard(
                             LaptopPowerState.POWERED_OFF -> TextSecondary.copy(alpha = 0.6f) to stringResource(R.string.laptop_state_powered_off)
                             LaptopPowerState.UNKNOWN -> TextMuted to stringResource(R.string.label_unknown)
                         }
-
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
@@ -222,7 +215,6 @@ fun LaptopScreenCard(
                         )
                     }
                 }
-
                 if (telemetry.batteryPercent >= 0) {
                     Surface(
                         color = DeepSpace.copy(alpha = 0.75f),
@@ -240,7 +232,6 @@ fun LaptopScreenCard(
                                 telemetry.batteryPercent <= 50 -> MatrixGold
                                 else -> IntegrityGreen
                             }
-
                             Icon(
                                 imageVector = batIcon,
                                 contentDescription = null,
@@ -275,7 +266,6 @@ fun LaptopScreenCard(
                     }
                 }
             }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -302,7 +292,6 @@ fun LaptopScreenCard(
         }
     }
 }
-
 @Composable
 private fun rememberWallpaperBitmap(wallpaperPath: String?): ImageBitmap? {
     var bitmap by remember(wallpaperPath) { mutableStateOf<ImageBitmap?>(null) }
@@ -322,7 +311,6 @@ private fun rememberWallpaperBitmap(wallpaperPath: String?): ImageBitmap? {
                     inJustDecodeBounds = true
                 }
                 BitmapFactory.decodeFile(file.absolutePath, options)
-
                 var sampleSize = 1
                 val targetW = 1080
                 val targetH = 720
@@ -333,7 +321,6 @@ private fun rememberWallpaperBitmap(wallpaperPath: String?): ImageBitmap? {
                         sampleSize *= 2
                     }
                 }
-
                 val decodeOptions = BitmapFactory.Options().apply {
                     inSampleSize = sampleSize
                 }
@@ -346,7 +333,6 @@ private fun rememberWallpaperBitmap(wallpaperPath: String?): ImageBitmap? {
     }
     return bitmap
 }
-
 @Composable
 private fun WindowsLogoSilhouette(modifier: Modifier = Modifier, alpha: Float = 0.08f) {
     Canvas(modifier = modifier) {
@@ -354,14 +340,12 @@ private fun WindowsLogoSilhouette(modifier: Modifier = Modifier, alpha: Float = 
         val halfW = (size.width - gap) / 2f
         val halfH = (size.height - gap) / 2f
         val color = Color.White.copy(alpha = alpha)
-
         drawRect(color = color, topLeft = Offset(0f, 0f), size = Size(halfW, halfH))
         drawRect(color = color, topLeft = Offset(halfW + gap, 0f), size = Size(halfW, halfH))
         drawRect(color = color, topLeft = Offset(0f, halfH + gap), size = Size(halfW, halfH))
         drawRect(color = color, topLeft = Offset(halfW + gap, halfH + gap), size = Size(halfW, halfH))
     }
 }
-
 @Composable
 private fun ScanLineOverlay(modifier: Modifier = Modifier) {
     val infiniteTransition = rememberInfiniteTransition(label = "ScanLine")
@@ -374,7 +358,6 @@ private fun ScanLineOverlay(modifier: Modifier = Modifier) {
         ),
         label = "ScanY",
     )
-
     Canvas(modifier = modifier) {
         val y = size.height * progress
         drawRect(
@@ -393,7 +376,6 @@ private fun ScanLineOverlay(modifier: Modifier = Modifier) {
         )
     }
 }
-
 private fun formatRelativeTime(lastSeenAtMs: Long): String {
     if (lastSeenAtMs <= 0L) return "Never"
     val diffSec = ((System.currentTimeMillis() - lastSeenAtMs) / 1000L).coerceAtLeast(0L)

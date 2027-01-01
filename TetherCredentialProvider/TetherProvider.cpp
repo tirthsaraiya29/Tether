@@ -8,7 +8,6 @@
 #include "TetherCredential.h"
 #include "TetherCredentialGlobals.h"
 #include "guid.h"
-
 CTetherProvider::CTetherProvider() :
     _cRef(1),
     _pCredProviderUserArray(nullptr),
@@ -21,7 +20,6 @@ CTetherProvider::CTetherProvider() :
     InitializeCriticalSection(&_csEvents);
     DllAddRef();
 }
-
 CTetherProvider::~CTetherProvider()
 {
     _ReleaseEnumeratedCredentials();
@@ -40,7 +38,6 @@ CTetherProvider::~CTetherProvider()
     }
     DllRelease();
 }
-
 HRESULT CTetherProvider::SetUsageScenario(
     _In_ CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     _In_ DWORD dwFlags)
@@ -48,30 +45,26 @@ HRESULT CTetherProvider::SetUsageScenario(
     try
     {
         HRESULT hr = S_OK;
-
         switch (cpus)
         {
         case CPUS_LOGON:
-        case CPUS_UNLOCK_WORKSTATION: // Supports locked workstation transitions natively
+        case CPUS_UNLOCK_WORKSTATION: 
         case CPUS_CREDUI:
             _cpus = cpus;
             g_fPhoneAppTriggered.store(false);
             g_fAutoLogonReady.store(false);
             hr = S_OK;
             break;
-
         case CPUS_CHANGE_PASSWORD:
         case CPUS_PLAP:
         case CPUS_INVALID:
             _cpus = cpus;
             hr = E_NOTIMPL;
             break;
-
         default:
             hr = E_INVALIDARG;
             break;
         }
-
         return hr;
     }
     catch (...)
@@ -79,7 +72,6 @@ HRESULT CTetherProvider::SetUsageScenario(
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::GetFieldDescriptorCount(_Out_ DWORD* pdwCount)
 {
     try
@@ -96,7 +88,6 @@ HRESULT CTetherProvider::GetFieldDescriptorCount(_Out_ DWORD* pdwCount)
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::GetFieldDescriptorAt(
     _In_ DWORD dwIndex,
     _Outptr_result_nullonfailure_ CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** ppcpfd)
@@ -109,12 +100,10 @@ HRESULT CTetherProvider::GetFieldDescriptorAt(
             return E_POINTER;
         }
         *ppcpfd = nullptr;
-
         if (dwIndex < SFI_NUM_FIELDS)
         {
             hr = FieldDescriptorCoAllocCopy(s_rgCredProvFieldDescriptors[dwIndex], ppcpfd);
         }
-
         return hr;
     }
     catch (...)
@@ -122,7 +111,6 @@ HRESULT CTetherProvider::GetFieldDescriptorAt(
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::GetCredentialCount(_Out_ DWORD* pdwCount,
     _Out_ DWORD* pdwDefault,
     _Out_ BOOL* pbAutoLogonWithDefault)
@@ -131,24 +119,19 @@ HRESULT CTetherProvider::GetCredentialCount(_Out_ DWORD* pdwCount,
     {
         if (pdwCount == nullptr || pdwDefault == nullptr || pbAutoLogonWithDefault == nullptr)
             return E_POINTER;
-
         *pdwCount = 0;
         *pdwDefault = CREDENTIAL_PROVIDER_NO_DEFAULT;
         *pbAutoLogonWithDefault = FALSE;
-
         if (_credentials.empty())
         {
             _EnumerateCredentials();
         }
-
         *pdwCount = static_cast<DWORD>(_credentials.size());
-
         if (*pdwCount > 0)
         {
             if (g_fAutoLogonReady.load())
             {
                 DWORD defaultIdx = 0;
-                // Check if a target user SID is configured in registry secrets
                 HKEY hKeyVault = nullptr;
                 WCHAR szTargetSid[128] = { 0 };
                 DWORD dwTargetSidLen = sizeof(szTargetSid);
@@ -158,7 +141,6 @@ HRESULT CTetherProvider::GetCredentialCount(_Out_ DWORD* pdwCount,
                     RegQueryValueExW(hKeyVault, L"TargetUserSid", nullptr, nullptr, (LPBYTE)szTargetSid, &dwTargetSidLen);
                     RegCloseKey(hKeyVault);
                 }
-
                 if (szTargetSid[0] != L'\0')
                 {
                     for (DWORD i = 0; i < *pdwCount; i++)
@@ -176,7 +158,6 @@ HRESULT CTetherProvider::GetCredentialCount(_Out_ DWORD* pdwCount,
                         }
                     }
                 }
-
                 *pdwDefault = defaultIdx;
                 *pbAutoLogonWithDefault = TRUE;
             }
@@ -193,7 +174,6 @@ HRESULT CTetherProvider::GetCredentialCount(_Out_ DWORD* pdwCount,
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::GetCredentialAt(
     _In_ DWORD dwIndex,
     _Outptr_result_nullonfailure_ ICredentialProviderCredential** ppcpc)
@@ -205,12 +185,10 @@ HRESULT CTetherProvider::GetCredentialAt(
             return E_POINTER;
         }
         *ppcpc = nullptr;
-
         if (dwIndex < _credentials.size() && _credentials[dwIndex] != nullptr)
         {
             return _credentials[dwIndex]->QueryInterface(IID_PPV_ARGS(ppcpc));
         }
-
         return E_INVALIDARG;
     }
     catch (...)
@@ -218,7 +196,6 @@ HRESULT CTetherProvider::GetCredentialAt(
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::SetUserArray(_In_ ICredentialProviderUserArray* users)
 {
     try
@@ -228,13 +205,11 @@ HRESULT CTetherProvider::SetUserArray(_In_ ICredentialProviderUserArray* users)
             _pCredProviderUserArray->Release();
             _pCredProviderUserArray = nullptr;
         }
-
         _pCredProviderUserArray = users;
         if (_pCredProviderUserArray != nullptr)
         {
             _pCredProviderUserArray->AddRef();
         }
-
         return S_OK;
     }
     catch (...)
@@ -242,7 +217,6 @@ HRESULT CTetherProvider::SetUserArray(_In_ ICredentialProviderUserArray* users)
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::Advise(_In_ ICredentialProviderEvents* pcpe, _In_ UINT_PTR upAdviseContext)
 {
     try
@@ -253,16 +227,13 @@ HRESULT CTetherProvider::Advise(_In_ ICredentialProviderEvents* pcpe, _In_ UINT_
             _pCredProviderEvents->Release();
             _pCredProviderEvents = nullptr;
         }
-
         _pCredProviderEvents = pcpe;
         _upAdviseContext = upAdviseContext;
-
         if (_pCredProviderEvents != nullptr)
         {
             _pCredProviderEvents->AddRef();
         }
         LeaveCriticalSection(&_csEvents);
-
         return S_OK;
     }
     catch (...)
@@ -270,7 +241,6 @@ HRESULT CTetherProvider::Advise(_In_ ICredentialProviderEvents* pcpe, _In_ UINT_
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::UnAdvise()
 {
     try
@@ -290,7 +260,6 @@ HRESULT CTetherProvider::UnAdvise()
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::SetSerialization(_In_ const CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs)
 {
     try
@@ -303,7 +272,6 @@ HRESULT CTetherProvider::SetSerialization(_In_ const CREDENTIAL_PROVIDER_CREDENT
         return E_UNEXPECTED;
     }
 }
-
 #ifdef TETHER_TEST_HARNESS
 static HKEY g_hPanicRegistryRoot = HKEY_CURRENT_USER;
 static std::wstring g_wszPanicRegistryPath = L"Software\\Tether\\TestPanicLock";
@@ -312,38 +280,31 @@ static bool g_bSimulateUnexpectedAce = false;
 static bool g_bSimulateUnauthorizedAllow = false;
 static bool g_bSimulateWriteFailure = false;
 static bool g_bEnforceAclInTest = false;
-
 void CTetherProvider_SetTestRegistryRoot(HKEY hRoot, const wchar_t* subKey)
 {
     g_hPanicRegistryRoot = hRoot;
     g_wszPanicRegistryPath = (subKey != nullptr && *subKey != L'\0') ? subKey : L"Software\\Tether\\TestPanicLock";
 }
-
 void CTetherProvider_SetSimulateInvalidAcl(bool simulate)
 {
     g_bSimulateInvalidAcl = simulate;
 }
-
 void CTetherProvider_SetSimulateUnexpectedAce(bool simulate)
 {
     g_bSimulateUnexpectedAce = simulate;
 }
-
 void CTetherProvider_SetSimulateUnauthorizedAllow(bool simulate)
 {
     g_bSimulateUnauthorizedAllow = simulate;
 }
-
 void CTetherProvider_SetSimulateWriteFailure(bool simulate)
 {
     g_bSimulateWriteFailure = simulate;
 }
-
 void CTetherProvider_SetEnforceAclInTest(bool enforce)
 {
     g_bEnforceAclInTest = enforce;
 }
-
 static const wchar_t* _GetPanicRegistryPath()
 {
     return g_wszPanicRegistryPath.c_str();
@@ -355,7 +316,6 @@ static const wchar_t* _GetPanicRegistryPath()
     return L"SOFTWARE\\Tether\\PanicLock";
 }
 #endif
-
 static bool _VerifyRegistrySecurity(HKEY hKey)
 {
 #ifdef TETHER_TEST_HARNESS
@@ -376,19 +336,16 @@ static bool _VerifyRegistrySecurity(HKEY hKey)
         return true;
     }
 #endif
-
     DWORD cbSD = 0;
     LONG lRes = RegGetKeySecurity(hKey, DACL_SECURITY_INFORMATION, nullptr, &cbSD);
     if (lRes != ERROR_SUCCESS && lRes != ERROR_INSUFFICIENT_BUFFER)
     {
         return false;
     }
-
     if (cbSD == 0)
     {
         return false;
     }
-
     std::vector<BYTE> sdBuffer(cbSD);
     PSECURITY_DESCRIPTOR pSD = reinterpret_cast<PSECURITY_DESCRIPTOR>(sdBuffer.data());
     lRes = RegGetKeySecurity(hKey, DACL_SECURITY_INFORMATION, pSD, &cbSD);
@@ -396,20 +353,16 @@ static bool _VerifyRegistrySecurity(HKEY hKey)
     {
         return false;
     }
-
     SECURITY_DESCRIPTOR_CONTROL control = 0;
     DWORD dwRevision = 0;
     if (!GetSecurityDescriptorControl(pSD, &control, &dwRevision))
     {
         return false;
     }
-
-    // Strictly require protected ACL (explicit inheritance protection)
     if ((control & SE_DACL_PROTECTED) == 0)
     {
         return false;
     }
-
     BOOL bDaclPresent = FALSE;
     PACL pAcl = nullptr;
     BOOL bDaclDefaulted = FALSE;
@@ -417,7 +370,6 @@ static bool _VerifyRegistrySecurity(HKEY hKey)
     {
         return false;
     }
-
     BYTE sidSystemBuffer[SECURITY_MAX_SID_SIZE] = { 0 };
     DWORD cbSidSystem = sizeof(sidSystemBuffer);
     if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, sidSystemBuffer, &cbSidSystem))
@@ -425,7 +377,6 @@ static bool _VerifyRegistrySecurity(HKEY hKey)
         return false;
     }
     PSID pSidSystem = reinterpret_cast<PSID>(sidSystemBuffer);
-
     BYTE sidAdminsBuffer[SECURITY_MAX_SID_SIZE] = { 0 };
     DWORD cbSidAdmins = sizeof(sidAdminsBuffer);
     if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, sidAdminsBuffer, &cbSidAdmins))
@@ -433,10 +384,8 @@ static bool _VerifyRegistrySecurity(HKEY hKey)
         return false;
     }
     PSID pSidAdmins = reinterpret_cast<PSID>(sidAdminsBuffer);
-
     bool bHasSystem = false;
     bool bHasAdmins = false;
-
     for (WORD i = 0; i < pAcl->AceCount; ++i)
     {
         LPVOID pAce = nullptr;
@@ -444,7 +393,6 @@ static bool _VerifyRegistrySecurity(HKEY hKey)
         {
             return false;
         }
-
         PACE_HEADER pHeader = reinterpret_cast<PACE_HEADER>(pAce);
         if (pHeader->AceType == ACCESS_DENIED_ACE_TYPE)
         {
@@ -459,13 +407,11 @@ static bool _VerifyRegistrySecurity(HKEY hKey)
         {
             PACCESS_ALLOWED_ACE pAllowed = reinterpret_cast<PACCESS_ALLOWED_ACE>(pAce);
             PSID pAceSid = reinterpret_cast<PSID>(&pAllowed->SidStart);
-
             DWORD reqRights = (KEY_READ | KEY_WRITE);
             if ((pAllowed->Mask & reqRights) != reqRights && (pAllowed->Mask & KEY_ALL_ACCESS) != KEY_ALL_ACCESS)
             {
                 return false;
             }
-
             if (EqualSid(pAceSid, pSidSystem))
             {
                 bHasSystem = true;
@@ -476,25 +422,20 @@ static bool _VerifyRegistrySecurity(HKEY hKey)
             }
             else
             {
-                // Disallow unauthorized SIDs
                 return false;
             }
         }
         else
         {
-            // Reject unexpected ACE types
             return false;
         }
     }
-
     if (!bHasSystem || !bHasAdmins)
     {
         return false;
     }
-
     return true;
 }
-
 static HRESULT _ReadPanicFilterState(
     _Out_ bool* pbPanicActive,
     _Out_ std::wstring* pSessionId,
@@ -505,7 +446,6 @@ static HRESULT _ReadPanicFilterState(
     {
         return E_POINTER;
     }
-
     *pbPanicActive = false;
     pSessionId->clear();
     pHiddenProviders->clear();
@@ -513,7 +453,6 @@ static HRESULT _ReadPanicFilterState(
     {
         pIndependentlyDeniedProviders->clear();
     }
-
     HKEY hKey = nullptr;
     LONG lRes = RegOpenKeyExW(g_hPanicRegistryRoot, _GetPanicRegistryPath(), 0, KEY_READ | KEY_WOW64_64KEY, &hKey);
     if (lRes == ERROR_FILE_NOT_FOUND)
@@ -526,14 +465,12 @@ static HRESULT _ReadPanicFilterState(
         WriteDebugLog(L"CTetherProvider::_ReadPanicFilterState: RegOpenKeyExW failed with %ld", lRes);
         return HRESULT_FROM_WIN32(lRes);
     }
-
     if (!_VerifyRegistrySecurity(hKey))
     {
         WriteDebugLog(L"CTetherProvider::_ReadPanicFilterState: _VerifyRegistrySecurity rejected key ACL (E_ACCESSDENIED)");
         RegCloseKey(hKey);
         return E_ACCESSDENIED;
     }
-
     DWORD dwType = 0;
     DWORD dwDaclVer = 0;
     DWORD dwSize = sizeof(dwDaclVer);
@@ -544,7 +481,6 @@ static HRESULT _ReadPanicFilterState(
         RegCloseKey(hKey);
         return E_FAIL;
     }
-
     DWORD dwPanicActive = 0;
     dwSize = sizeof(dwPanicActive);
     lRes = RegQueryValueExW(hKey, L"IsPanicActive", nullptr, &dwType, reinterpret_cast<LPBYTE>(&dwPanicActive), &dwSize);
@@ -555,7 +491,6 @@ static HRESULT _ReadPanicFilterState(
         return E_FAIL;
     }
     *pbPanicActive = (dwPanicActive != 0);
-
     wchar_t szSessionId[128] = { 0 };
     dwSize = sizeof(szSessionId);
     lRes = RegQueryValueExW(hKey, L"PanicSessionId", nullptr, &dwType, reinterpret_cast<LPBYTE>(szSessionId), &dwSize);
@@ -566,8 +501,6 @@ static HRESULT _ReadPanicFilterState(
         return E_FAIL;
     }
     *pSessionId = szSessionId;
-
-    // Read HiddenProviders (optional, but if present must be REG_MULTI_SZ)
     dwType = 0;
     dwSize = 0;
     lRes = RegQueryValueExW(hKey, L"HiddenProviders", nullptr, &dwType, nullptr, &dwSize);
@@ -607,8 +540,6 @@ static HRESULT _ReadPanicFilterState(
         RegCloseKey(hKey);
         return HRESULT_FROM_WIN32(lRes);
     }
-
-    // Read IndependentlyDeniedProviders (optional, if present must be REG_MULTI_SZ)
     if (pIndependentlyDeniedProviders != nullptr)
     {
         dwType = 0;
@@ -651,11 +582,9 @@ static HRESULT _ReadPanicFilterState(
             return HRESULT_FROM_WIN32(lRes);
         }
     }
-
     RegCloseKey(hKey);
     return S_OK;
 }
-
 static HRESULT _WriteHiddenProviders(const std::vector<GUID>& hiddenProviders)
 {
 #ifdef TETHER_TEST_HARNESS
@@ -664,7 +593,6 @@ static HRESULT _WriteHiddenProviders(const std::vector<GUID>& hiddenProviders)
         return E_FAIL;
     }
 #endif
-
     HKEY hKey = nullptr;
     LONG lRes = RegOpenKeyExW(g_hPanicRegistryRoot, _GetPanicRegistryPath(), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &hKey);
     if (lRes != ERROR_SUCCESS)
@@ -672,7 +600,6 @@ static HRESULT _WriteHiddenProviders(const std::vector<GUID>& hiddenProviders)
         WriteDebugLog(L"CTetherProvider::_WriteHiddenProviders: RegOpenKeyExW failed with %ld", lRes);
         return HRESULT_FROM_WIN32(lRes);
     }
-
     if (hiddenProviders.empty())
     {
         LONG lDel = RegDeleteValueW(hKey, L"HiddenProviders");
@@ -683,7 +610,6 @@ static HRESULT _WriteHiddenProviders(const std::vector<GUID>& hiddenProviders)
         }
         return S_OK;
     }
-
     std::vector<wchar_t> multiSz;
     for (const auto& g : hiddenProviders)
     {
@@ -695,18 +621,15 @@ static HRESULT _WriteHiddenProviders(const std::vector<GUID>& hiddenProviders)
         }
     }
     multiSz.push_back(L'\0');
-
     DWORD cbData = static_cast<DWORD>(multiSz.size() * sizeof(wchar_t));
     LONG lSet = RegSetValueExW(hKey, L"HiddenProviders", 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(multiSz.data()), cbData);
     RegCloseKey(hKey);
-
     if (lSet != ERROR_SUCCESS)
     {
         return HRESULT_FROM_WIN32(lSet);
     }
     return S_OK;
 }
-
 HRESULT CTetherProvider::Filter(
     _In_ CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
     _In_ DWORD dwFlags,
@@ -718,68 +641,47 @@ HRESULT CTetherProvider::Filter(
     {
         UNREFERENCED_PARAMETER(cpus);
         UNREFERENCED_PARAMETER(dwFlags);
-
         if (rgclsidProviders == nullptr || rgbAllow == nullptr || cProviders == 0)
         {
             WriteDebugLog(L"CTetherProvider::Filter: Null arguments or 0 providers (scenario=%u, cProviders=%u)", cpus, cProviders);
             return S_OK;
         }
-
         WriteDebugLog(L"CTetherProvider::Filter: Invoked (scenario=%u, flags=0x%08X, cProviders=%u)", cpus, dwFlags, cProviders);
-
         bool bPanicActive = false;
         std::wstring sessionId;
         std::vector<GUID> previouslyHidden;
         std::vector<GUID> independentlyDenied;
-
         HRESULT hr = _ReadPanicFilterState(&bPanicActive, &sessionId, &previouslyHidden, &independentlyDenied);
         if (FAILED(hr))
         {
             WriteDebugLog(L"CTetherProvider::Filter: Failed to read PanicLock state (hr=0x%08X). Failing closed, preserving allow states.", hr);
-            // Fail closed: missing, malformed, inaccessible or inconsistent panic state
-            // must NEVER trigger provider restoration!
-            // Preserve incoming allow states without modification.
             return hr;
         }
-
         WriteDebugLog(L"CTetherProvider::Filter: State read ok. bPanicActive=%d, session='%ls', prevHidden=%zu, indepDenied=%zu",
             bPanicActive ? 1 : 0, sessionId.c_str(), previouslyHidden.size(), independentlyDenied.size());
-
         if (bPanicActive)
         {
-            // Panic Lock is ACTIVE:
-            // 1. Preserve any incoming FALSE decision: if a provider (including Tether's own)
-            //    was already denied (FALSE), it must remain FALSE (never override another filter).
-            // 2. Hide alternative providers that are currently allowed (TRUE) and track them.
-            // 3. For providers already FALSE, keep them FALSE and do not track as hidden by Tether.
             std::vector<GUID> newlyHidden = previouslyHidden;
             std::vector<DWORD> newlyHiddenIndices;
-
             for (DWORD i = 0; i < cProviders; ++i)
             {
                 wchar_t szGuid[64] = { 0 };
                 StringFromGUID2(rgclsidProviders[i], szGuid, ARRAYSIZE(szGuid));
-
                 if (IsEqualGUID(rgclsidProviders[i], CLSID_TetherProvider))
                 {
-                    // Preserve incoming rgbAllow[i] decision. If already FALSE, leave FALSE.
-                    // Do not force rgbAllow[i] = TRUE over another filter's denial.
                     WriteDebugLog(L"CTetherProvider::Filter [PANIC ACTIVE]: Preserving Tether provider [%u] %ls allow=%d", i, szGuid, rgbAllow[i]);
                 }
                 else
                 {
                     if (rgbAllow[i] == FALSE)
                     {
-                        // Already denied before Tether touched it. Keep FALSE and do not claim ownership.
                         WriteDebugLog(L"CTetherProvider::Filter [PANIC ACTIVE]: Provider [%u] %ls already denied (allow=0), preserving denial", i, szGuid);
                     }
                     else
                     {
-                        // Provider was currently allowed. Tether explicitly hides it.
                         rgbAllow[i] = FALSE;
                         newlyHiddenIndices.push_back(i);
                         WriteDebugLog(L"CTetherProvider::Filter [PANIC ACTIVE]: Hiding alternative provider [%u] %ls (allow=1 -> allow=0)", i, szGuid);
-
                         bool alreadyTracked = false;
                         for (const auto& g : newlyHidden)
                         {
@@ -796,16 +698,12 @@ HRESULT CTetherProvider::Filter(
                     }
                 }
             }
-
             if (newlyHidden.size() > previouslyHidden.size())
             {
                 HRESULT hrWrite = _WriteHiddenProviders(newlyHidden);
                 if (FAILED(hrWrite))
                 {
                     WriteDebugLog(L"CTetherProvider::Filter [PANIC ACTIVE]: Failed to persist hidden providers (hr=0x%08X), reverting allow states", hrWrite);
-                    // Persistence failed: never silently report successful ownership persistence!
-                    // Revert the allow states modified during this pass so we don't hide providers
-                    // without persistent backing.
                     for (DWORD idx : newlyHiddenIndices)
                     {
                         rgbAllow[idx] = TRUE;
@@ -816,25 +714,15 @@ HRESULT CTetherProvider::Filter(
         }
         else
         {
-            // Panic Lock is INACTIVE:
-            // 1. Restore only providers explicitly hidden by Tether.
-            // 2. Never set a provider's allow state to TRUE merely because it appears in HiddenProviders.
-            // 3. If incoming rgbAllow[i] == FALSE or the provider is in independentlyDenied,
-            //    preserve the denial (leave FALSE), and do NOT mark as restored!
-            // 4. Retain records for providers absent from the current enumeration.
-            // 5. Remove an ownership record only after its restoration has been successfully completed.
             if (!previouslyHidden.empty())
             {
                 std::vector<GUID> successfullyRestored;
-
                 for (DWORD i = 0; i < cProviders; ++i)
                 {
                     wchar_t szGuid[64] = { 0 };
                     StringFromGUID2(rgclsidProviders[i], szGuid, ARRAYSIZE(szGuid));
-
                     if (IsEqualGUID(rgclsidProviders[i], CLSID_TetherProvider))
                     {
-                        // Preserve incoming decision
                         WriteDebugLog(L"CTetherProvider::Filter [RESTORE]: Tether provider [%u] %ls preserved allow=%d", i, szGuid, rgbAllow[i]);
                     }
                     else
@@ -848,7 +736,6 @@ HRESULT CTetherProvider::Filter(
                                 break;
                             }
                         }
-
                         bool isIndependentlyDenied = false;
                         for (const auto& g : independentlyDenied)
                         {
@@ -858,21 +745,16 @@ HRESULT CTetherProvider::Filter(
                                 break;
                             }
                         }
-
                         if (wasHiddenByTether)
                         {
-                            // If independently denied OR incoming rgbAllow[i] is already FALSE (imposed by preceding filter),
-                            // preserve the denial rather than guessing!
                             if (isIndependentlyDenied || rgbAllow[i] == FALSE)
                             {
                                 rgbAllow[i] = FALSE;
                                 WriteDebugLog(L"CTetherProvider::Filter [RESTORE]: Provider [%u] %ls has independent denial (isIndep=%d, incoming=%d), keeping allow=0",
                                     i, szGuid, isIndependentlyDenied ? 1 : 0, rgbAllow[i]);
-                                // NOT added to successfullyRestored: retain ownership record until demonstrably restored
                             }
                             else
                             {
-                                // Clean restoration: Tether hid it and no independent denial exists
                                 rgbAllow[i] = TRUE;
                                 successfullyRestored.push_back(rgclsidProviders[i]);
                                 WriteDebugLog(L"CTetherProvider::Filter [RESTORE]: Clean restoration of provider [%u] %ls (allow=0 -> allow=1)", i, szGuid);
@@ -884,7 +766,6 @@ HRESULT CTetherProvider::Filter(
                         }
                     }
                 }
-
                 if (!successfullyRestored.empty())
                 {
                     std::vector<GUID> remainingHidden;
@@ -901,23 +782,18 @@ HRESULT CTetherProvider::Filter(
                         }
                         if (!restored)
                         {
-                            // Retain record for providers absent from the current enumeration
                             remainingHidden.push_back(g);
                         }
                     }
-
-                    // Remove ownership records only after successful restoration!
                     HRESULT hrWrite = _WriteHiddenProviders(remainingHidden);
                     if (FAILED(hrWrite))
                     {
                         WriteDebugLog(L"CTetherProvider::Filter [RESTORE]: Failed to update remaining hidden providers in registry (hr=0x%08X)", hrWrite);
-                        // Failed to update registry: preserve recovery information!
                         return hrWrite;
                     }
                 }
             }
         }
-
         WriteDebugLog(L"CTetherProvider::Filter: Completed successfully.");
         return S_OK;
     }
@@ -926,7 +802,6 @@ HRESULT CTetherProvider::Filter(
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::UpdateRemoteCredential(
     _In_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION const* pcpcsIn,
     _Out_ CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcsOut)
@@ -946,12 +821,10 @@ HRESULT CTetherProvider::UpdateRemoteCredential(
         return E_UNEXPECTED;
     }
 }
-
 HRESULT CTetherProvider::SignalCredentialsChanged()
 {
     ICredentialProviderEvents* pEvents = nullptr;
     UINT_PTR upContext = 0;
-
     EnterCriticalSection(&_csEvents);
     if (_pCredProviderEvents != nullptr)
     {
@@ -960,7 +833,6 @@ HRESULT CTetherProvider::SignalCredentialsChanged()
         upContext = _upAdviseContext;
     }
     LeaveCriticalSection(&_csEvents);
-
     if (pEvents != nullptr)
     {
         HRESULT hr = pEvents->CredentialsChanged(upContext);
@@ -969,7 +841,6 @@ HRESULT CTetherProvider::SignalCredentialsChanged()
     }
     return S_FALSE;
 }
-
 void CTetherProvider::_ReleaseEnumeratedCredentials()
 {
     for (auto* pCred : _credentials)
@@ -981,11 +852,9 @@ void CTetherProvider::_ReleaseEnumeratedCredentials()
     }
     _credentials.clear();
 }
-
 HRESULT CTetherProvider::_EnumerateCredentials()
 {
     _ReleaseEnumeratedCredentials();
-
     if (_pCredProviderUserArray != nullptr)
     {
         DWORD dwUserCount = 0;
@@ -1018,7 +887,6 @@ HRESULT CTetherProvider::_EnumerateCredentials()
     }
     return S_OK;
 }
-
 HRESULT CTetherProvider_CreateInstance(_In_ REFIID riid, _Outptr_ void** ppv)
 {
     if (ppv == nullptr)
@@ -1026,19 +894,15 @@ HRESULT CTetherProvider_CreateInstance(_In_ REFIID riid, _Outptr_ void** ppv)
         return E_POINTER;
     }
     *ppv = nullptr;
-
     HRESULT hr = E_OUTOFMEMORY;
     CTetherProvider* pProvider = new(std::nothrow) CTetherProvider();
-
     if (pProvider != nullptr)
     {
         hr = pProvider->QueryInterface(riid, ppv);
         pProvider->Release();
     }
-
     return hr;
 }
-
 HRESULT CSample_CreateInstance(_In_ REFIID riid, _Outptr_ void** ppv)
 {
     return CTetherProvider_CreateInstance(riid, ppv);

@@ -2,9 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using Tether.SessionHelper;
 using Xunit;
-
 namespace Tether.Tests;
-
 public class Win32InputAbiTests
 {
     [Fact]

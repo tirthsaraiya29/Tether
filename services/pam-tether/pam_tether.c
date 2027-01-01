@@ -14,12 +14,10 @@
 #include <arpa/inet.h>
 #include <security/pam_modules.h>
 #include <security/pam_ext.h>
-
 #define DEFAULT_SOCKET_PATH "/run/tether/auth.sock"
 #define DEFAULT_TIMEOUT_SEC 3
 #define MAX_TIMEOUT_SEC 30
 #define MAX_BUFFER_SIZE 4096
-
 static void secure_clean(void *p, size_t len)
 {
     if (p == NULL || len == 0) return;
@@ -28,14 +26,12 @@ static void secure_clean(void *p, size_t len)
         *v++ = 0;
     }
 }
-
 static long long monotonic_ms(void)
 {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
     return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
 }
-
 static int remaining_ms(long long deadline_ms)
 {
     long long now = monotonic_ms();
@@ -44,7 +40,6 @@ static int remaining_ms(long long deadline_ms)
     if (rem > 0x7fffffff) return 0x7fffffff;
     return (int)rem;
 }
-
 static int wait_fd(int fd, short events, long long deadline_ms)
 {
     for (;;) {
@@ -67,7 +62,6 @@ static int wait_fd(int fd, short events, long long deadline_ms)
         if (pfd.revents & events) return 0;
     }
 }
-
 static int json_escape_string(const char *src, char *dst, size_t dst_size)
 {
     if (!src || !dst || dst_size == 0) return -1;
@@ -107,7 +101,6 @@ static int json_escape_string(const char *src, char *dst, size_t dst_size)
     dst[d] = '\0';
     return (int)d;
 }
-
 static int write_all(int fd, const void *buf, size_t len, long long deadline_ms)
 {
     const char *p = (const char *)buf;
@@ -124,7 +117,6 @@ static int write_all(int fd, const void *buf, size_t len, long long deadline_ms)
     }
     return 0;
 }
-
 static int read_all(int fd, void *buf, size_t len, long long deadline_ms)
 {
     char *p = (char *)buf;
@@ -141,15 +133,10 @@ static int read_all(int fd, void *buf, size_t len, long long deadline_ms)
     }
     return 0;
 }
-
-/* ---- Minimal strict top-level JSON reader ---- */
-
 static void skip_ws(const char **p)
 {
     while (**p == ' ' || **p == '\t' || **p == '\r' || **p == '\n') (*p)++;
 }
-
-/* Parse and skip a JSON string starting at opening quote; optionally copy decoded-ish content. */
 static int skip_string(const char **p)
 {
     if (**p != '"') return -1;
@@ -179,7 +166,6 @@ static int skip_string(const char **p)
     }
     return -1;
 }
-
 static int read_string_token(const char **p, char *out, size_t out_size)
 {
     if (**p != '"') return -1;
@@ -215,9 +201,7 @@ static int read_string_token(const char **p, char *out, size_t out_size)
     }
     return -1;
 }
-
 static int skip_value(const char **p, int depth);
-
 static int skip_array(const char **p, int depth)
 {
     if (depth > 32) return -1;
@@ -234,7 +218,6 @@ static int skip_array(const char **p, int depth)
         return -1;
     }
 }
-
 static int skip_object(const char **p, int depth)
 {
     if (depth > 32) return -1;
@@ -256,7 +239,6 @@ static int skip_object(const char **p, int depth)
         return -1;
     }
 }
-
 static int skip_value(const char **p, int depth)
 {
     skip_ws(p);
@@ -287,8 +269,6 @@ static int skip_value(const char **p, int depth)
     }
     return -1;
 }
-
-/* Returns 1 for top-level "status":"SUCCESS", 2 for NO_GRANT, 0 otherwise/rejected. */
 static int parse_auth_status(const char *json, size_t len)
 {
     if (!json || len == 0) return 0;
@@ -296,13 +276,11 @@ static int parse_auth_status(const char *json, size_t len)
     if (!buf) return 0;
     memcpy(buf, json, len);
     buf[len] = '\0';
-    /* Embedded NUL bytes are invalid JSON */
     if (strlen(buf) != len) {
         secure_clean(buf, len + 1);
         free(buf);
         return 0;
     }
-
     const char *p = buf;
     int result = 0;
     int saw_status = 0;
@@ -349,20 +327,17 @@ static int parse_auth_status(const char *json, size_t len)
             }
         }
     }
-
     secure_clean(buf, len + 1);
     free(buf);
     if (!valid || !saw_status) return 0;
     return result;
 }
-
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)flags;
     const char *socket_path = DEFAULT_SOCKET_PATH;
     int timeout_sec = DEFAULT_TIMEOUT_SEC;
     int debug = 0;
-
     for (int i = 0; i < argc; i++) {
         if (strncmp(argv[i], "socket=", 7) == 0) {
             socket_path = argv[i] + 7;
@@ -379,7 +354,6 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
             debug = 1;
         }
     }
-
     const char *username = NULL;
     int rc = pam_get_user(pamh, &username, NULL);
     if (rc == PAM_CONV_AGAIN || rc == PAM_INCOMPLETE) {
@@ -389,7 +363,6 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         if (debug) syslog(LOG_AUTHPRIV | LOG_DEBUG, "pam_tether: pam_get_user failed or empty username");
         return PAM_USER_UNKNOWN;
     }
-
     const void *service_item = NULL;
     if (pam_get_item(pamh, PAM_SERVICE, &service_item) != PAM_SUCCESS) {
         if (debug) syslog(LOG_AUTHPRIV | LOG_ERR, "pam_tether: pam_get_item(PAM_SERVICE) failed");
@@ -397,30 +370,24 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     }
     const char *service = (const char *)service_item;
     if (service == NULL) service = "unknown";
-
     if (debug) {
         syslog(LOG_AUTHPRIV | LOG_DEBUG, "pam_tether: authenticating user for service");
     }
-
     long long deadline_ms = monotonic_ms() + (long long)timeout_sec * 1000LL;
-
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         if (debug) syslog(LOG_AUTHPRIV | LOG_WARNING, "pam_tether: socket() failed: %m");
         return PAM_AUTHINFO_UNAVAIL;
     }
-
     int sock_flags = fcntl(fd, F_GETFL, 0);
     if (sock_flags < 0 || fcntl(fd, F_SETFL, sock_flags | O_NONBLOCK) < 0) {
         if (debug) syslog(LOG_AUTHPRIV | LOG_WARNING, "pam_tether: fcntl failed: %m");
         close(fd);
         return PAM_AUTHINFO_UNAVAIL;
     }
-
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-
     if (strlen(socket_path) >= sizeof(addr.sun_path)) {
         if (debug) syslog(LOG_AUTHPRIV | LOG_ERR, "pam_tether: socket path length exceeds buffer");
         close(fd);
@@ -428,7 +395,6 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     }
     strncpy(addr.sun_path, socket_path, sizeof(addr.sun_path) - 1);
     addr.sun_path[sizeof(addr.sun_path) - 1] = '\0';
-
     int cr = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
     if (cr < 0 && errno != EINPROGRESS) {
         if (debug) syslog(LOG_AUTHPRIV | LOG_DEBUG, "pam_tether: connect failed: %m");
@@ -447,8 +413,6 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
             return PAM_AUTHINFO_UNAVAIL;
         }
     }
-
-    // Verify peer identity via SO_PEERCRED: the daemon must run as root.
     struct ucred cred;
     socklen_t cred_len = sizeof(cred);
     memset(&cred, 0, sizeof(cred));
@@ -457,10 +421,8 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         close(fd);
         return PAM_AUTHINFO_UNAVAIL;
     }
-
     uid_t required_uid = 0;
 #ifdef TETHER_PAM_TESTING
-    /* Test-only build may talk to a mock daemon running as the test user. */
     required_uid = geteuid();
 #endif
     if (cred.uid != required_uid) {
@@ -468,7 +430,6 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         close(fd);
         return PAM_AUTHINFO_UNAVAIL;
     }
-
     char esc_user[256];
     char esc_svc[256];
     if (json_escape_string(username, esc_user, sizeof(esc_user)) < 0) {
@@ -480,20 +441,16 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         close(fd);
         return PAM_SERVICE_ERR;
     }
-
     char req_json[1024];
     int json_len = snprintf(req_json, sizeof(req_json),
         "{\"action\":\"AUTH_REQUEST\",\"user\":\"%s\",\"service\":\"%s\"}",
         esc_user, esc_svc);
-
     secure_clean(esc_user, sizeof(esc_user));
     secure_clean(esc_svc, sizeof(esc_svc));
-
     if (json_len <= 0 || (size_t)json_len >= sizeof(req_json)) {
         close(fd);
         return PAM_SERVICE_ERR;
     }
-
     uint32_t len_be = htonl((uint32_t)json_len);
     if (write_all(fd, &len_be, 4, deadline_ms) < 0 ||
         write_all(fd, req_json, (size_t)json_len, deadline_ms) < 0) {
@@ -503,27 +460,23 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         return PAM_AUTHINFO_UNAVAIL;
     }
     secure_clean(req_json, sizeof(req_json));
-
     uint32_t resp_len_be = 0;
     if (read_all(fd, &resp_len_be, 4, deadline_ms) < 0) {
         if (debug) syslog(LOG_AUTHPRIV | LOG_DEBUG, "pam_tether: failed reading response length: %m");
         close(fd);
         return PAM_AUTHINFO_UNAVAIL;
     }
-
     uint32_t resp_len = ntohl(resp_len_be);
     if (resp_len == 0 || resp_len > MAX_BUFFER_SIZE) {
         if (debug) syslog(LOG_AUTHPRIV | LOG_WARNING, "pam_tether: invalid response length %u", resp_len);
         close(fd);
         return PAM_SERVICE_ERR;
     }
-
     char *resp_buf = malloc((size_t)resp_len + 1);
     if (resp_buf == NULL) {
         close(fd);
         return PAM_BUF_ERR;
     }
-
     if (read_all(fd, resp_buf, resp_len, deadline_ms) < 0) {
         secure_clean(resp_buf, (size_t)resp_len + 1);
         free(resp_buf);
@@ -532,7 +485,6 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     }
     close(fd);
     resp_buf[resp_len] = '\0';
-
     int status_code = parse_auth_status(resp_buf, resp_len);
     int auth_result = PAM_AUTH_ERR;
     if (status_code == 1) {
@@ -542,12 +494,10 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     } else {
         auth_result = PAM_AUTH_ERR;
     }
-
     secure_clean(resp_buf, (size_t)resp_len + 1);
     free(resp_buf);
     return auth_result;
 }
-
 PAM_EXTERN int pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)pamh;
@@ -556,7 +506,6 @@ PAM_EXTERN int pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const cha
     (void)argv;
     return PAM_SUCCESS;
 }
-
 PAM_EXTERN int pam_sm_acct_mgmt(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)pamh;
@@ -565,7 +514,6 @@ PAM_EXTERN int pam_sm_acct_mgmt(pam_handle_t *pamh, int flags, int argc, const c
     (void)argv;
     return PAM_IGNORE;
 }
-
 PAM_EXTERN int pam_sm_open_session(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)pamh;
@@ -574,7 +522,6 @@ PAM_EXTERN int pam_sm_open_session(pam_handle_t *pamh, int flags, int argc, cons
     (void)argv;
     return PAM_IGNORE;
 }
-
 PAM_EXTERN int pam_sm_close_session(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)pamh;
@@ -583,7 +530,6 @@ PAM_EXTERN int pam_sm_close_session(pam_handle_t *pamh, int flags, int argc, con
     (void)argv;
     return PAM_IGNORE;
 }
-
 PAM_EXTERN int pam_sm_chauthtok(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
     (void)pamh;

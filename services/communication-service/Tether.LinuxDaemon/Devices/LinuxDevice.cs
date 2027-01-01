@@ -4,13 +4,10 @@ using System.Linq;
 using System.Threading;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Security;
-
 namespace Tether.LinuxDaemon.Devices;
-
 public sealed class LinuxDevice
 {
     private List<string> _capabilities = new();
-
     public string DeviceId { get; init; } = "";
     public string DisplayName { get; set; } = "";
     public string Fingerprint { get; init; } = "";
@@ -26,7 +23,6 @@ public sealed class LinuxDevice
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList());
     }
-
     public void UpdateCapabilities(IEnumerable<string> newCapabilities)
     {
         var sanitized = (newCapabilities ?? Enumerable.Empty<string>())
@@ -40,14 +36,9 @@ public sealed class LinuxDevice
     public DateTime PairedAtUtc { get; init; }
     public DateTime LastSeenUtc { get; set; }
     public bool IsConnected { get; set; }
-
     public static LinuxDevice FromRecord(TrustedPhoneRecord r)
     {
-        // Preserve only capabilities explicitly stored in the trust record. Never infer
-        // LINUX_ADMIN from a missing/legacy capability field: that silently escalates every
-        // historical paired device to administrator access. LOCK remains a narrow permission. 
         var caps = new List<string>(r.Capabilities ?? new List<string>());
-
         return new()
         {
             DeviceId = r.DeviceId,

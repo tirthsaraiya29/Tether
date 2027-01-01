@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -64,19 +63,15 @@ import com.tether.phone.ui.theme.LiquidCyan
 import com.tether.phone.ui.theme.TetherTheme
 import com.tether.phone.ui.theme.TextPrimary
 import com.tether.phone.ui.theme.TextSecondary
-
 class PowerEventActivity : FragmentActivity() {
-
     companion object {
         const val TAG = "PowerEventActivity"
         const val EXTRA_POWER_EVENT_TYPE = "eventType"
         const val EXTRA_POWER_EVENT_TIMESTAMP = "eventTimestamp"
     }
-
     private var eventType: String = "LOCK"
     private var eventTimestamp: Long = 0L
     private var lockSessionId: String? = null
-
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -87,7 +82,6 @@ class PowerEventActivity : FragmentActivity() {
             android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
             android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         )
-
         try {
             val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
             val screenWakeLock = pm.newWakeLock(
@@ -100,16 +94,13 @@ class PowerEventActivity : FragmentActivity() {
         } catch (e: Exception) {
             Log.w(TAG, "Failed acquiring screen wakeup lock: ${e.message}")
         }
-
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         }
-
         eventType = intent.getStringExtra(EXTRA_POWER_EVENT_TYPE) ?: "LOCK"
         eventTimestamp = intent.getLongExtra(EXTRA_POWER_EVENT_TIMESTAMP, 0L)
         lockSessionId = intent.getStringExtra(PowerEventActionReceiver.EXTRA_LOCK_SESSION_ID)
-
         setContent {
             TetherTheme {
                 PowerEventScreen(
@@ -120,7 +111,6 @@ class PowerEventActivity : FragmentActivity() {
             }
         }
     }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -128,12 +118,6 @@ class PowerEventActivity : FragmentActivity() {
         eventTimestamp = intent.getLongExtra(EXTRA_POWER_EVENT_TIMESTAMP, 0L)
         lockSessionId = intent.getStringExtra(PowerEventActionReceiver.EXTRA_LOCK_SESSION_ID)
     }
-
-    /**
-     * Unlock from the power-event prompt uses the same biometric-bound unlock key and
-     * server-issued challenge as the in-app unlock button. The identity key never signs an
-     * unlock proof.
-     */
     private fun triggerBiometricUnlock() {
         if (BiometricManager.from(this)
                 .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
@@ -143,16 +127,13 @@ class PowerEventActivity : FragmentActivity() {
             finish()
             return
         }
-
         val service = TetherLanService.instance
         if (service == null) {
             Log.w(TAG, "Unlock refused: LAN service is not running.")
             finish()
             return
         }
-
         val securityEngine = ProductionSecurityEngine()
-
         lifecycleScope.launch {
             val prepared = withContext(Dispatchers.IO) { service.prepareUnlockChallenge() }.getOrNull()
             if (prepared == null) {
@@ -160,7 +141,6 @@ class PowerEventActivity : FragmentActivity() {
                 finish()
                 return@launch
             }
-
             val cryptoObject = withContext(Dispatchers.IO) {
                 securityEngine.createUnlockSignatureCryptoObject(prepared.transcript)
             }
@@ -169,7 +149,6 @@ class PowerEventActivity : FragmentActivity() {
                 finish()
                 return@launch
             }
-
             val biometricPrompt = BiometricPrompt(
                 this@PowerEventActivity,
                 ContextCompat.getMainExecutor(this@PowerEventActivity),
@@ -181,7 +160,6 @@ class PowerEventActivity : FragmentActivity() {
                             finish()
                             return
                         }
-
                         lifecycleScope.launch {
                             val proof = withContext(Dispatchers.IO) {
                                 securityEngine.completeUnlockSignature(signature)
@@ -197,24 +175,20 @@ class PowerEventActivity : FragmentActivity() {
                             withContext(Dispatchers.Main) { finish() }
                         }
                     }
-
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                         Log.w(TAG, "Biometric authentication error ($errorCode): $errString")
                     }
-
                     override fun onAuthenticationFailed() {
                         Log.w(TAG, "Biometric authentication failed")
                     }
                 },
             )
-
             val promptInfo = BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Unlock PC")
                 .setSubtitle("Confirm biometric authentication to unlock your PC")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .setNegativeButtonText(getString(R.string.btn_abort))
                 .build()
-
             try {
                 biometricPrompt.authenticate(promptInfo, cryptoObject)
             } catch (e: Exception) {
@@ -223,7 +197,6 @@ class PowerEventActivity : FragmentActivity() {
             }
         }
     }
-
     private fun recordAnswered() {
         val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
         prefs.edit {
@@ -235,7 +208,6 @@ class PowerEventActivity : FragmentActivity() {
         nm.cancel(PowerEventActionReceiver.POWER_EVENT_NOTIFICATION_ID)
         nm.cancel(UnlockPromptNotifier.UNLOCK_NOTIFICATION_ID)
     }
-
     private fun dismissAndFinish() {
         val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
         prefs.edit {
@@ -259,7 +231,6 @@ class PowerEventActivity : FragmentActivity() {
         finish()
     }
 }
-
 @Composable
 fun PowerEventScreen(
     eventType: String,
@@ -268,7 +239,6 @@ fun PowerEventScreen(
 ) {
     var isVisible by remember { mutableStateOf(false) }
     var secondsLeft by remember { mutableIntStateOf(30) }
-
     LaunchedEffect(Unit) {
         isVisible = true
         while (secondsLeft > 0) {
@@ -277,19 +247,16 @@ fun PowerEventScreen(
         }
         onReject()
     }
-
     val alphaAnim by animateFloatAsState(
         targetValue = if (isVisible) 1f else 0f,
         animationSpec = tween(400, easing = FastOutSlowInEasing),
         label = "Alpha"
     )
-
     val scaleAnim by animateFloatAsState(
         targetValue = if (isVisible) 1f else 0.92f,
         animationSpec = tween(400, easing = FastOutSlowInEasing),
         label = "Scale"
     )
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -308,7 +275,6 @@ fun PowerEventScreen(
         ) {
             DeepSpaceCanvasVisualizer()
         }
-
         ProfessionalGlassSurface(
             modifier = Modifier
                 .fillMaxWidth(0.88f)
@@ -320,7 +286,7 @@ fun PowerEventScreen(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {} // Prevent dismissal on clicking dialog body
+                    onClick = {} 
                 ),
             tint = LiquidCyan,
             alpha = 0.16f,
@@ -333,7 +299,6 @@ fun PowerEventScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // Header Badge
                 Text(
                     text = "AUTHENTICATION DIRECTIVE",
                     fontFamily = FontFamily.Monospace,
@@ -342,10 +307,7 @@ fun PowerEventScreen(
                     letterSpacing = 3.sp,
                     color = LiquidCyan
                 )
-
                 Spacer(modifier = Modifier.height(20.dp))
-
-                // Cyan Icon Container
                 Box(
                     modifier = Modifier
                         .size(64.dp)
@@ -361,9 +323,7 @@ fun PowerEventScreen(
                         tint = LiquidCyan
                     )
                 }
-
                 Spacer(modifier = Modifier.height(20.dp))
-
                 Text(
                     text = "UNLOCK PC?",
                     fontFamily = FontFamily.Monospace,
@@ -372,9 +332,7 @@ fun PowerEventScreen(
                     letterSpacing = 2.sp,
                     color = TextPrimary
                 )
-
                 Spacer(modifier = Modifier.height(10.dp))
-
                 Text(
                     text = "Your PC generated a ${eventType.uppercase()} directive.\nAuthorize unlock payload dispatch?",
                     fontFamily = FontFamily.SansSerif,
@@ -384,9 +342,7 @@ fun PowerEventScreen(
                     color = TextSecondary,
                     textAlign = TextAlign.Center
                 )
-
                 Spacer(modifier = Modifier.height(10.dp))
-
                 Text(
                     text = "Auto-dismissing in ${secondsLeft}s",
                     fontFamily = FontFamily.Monospace,
@@ -395,9 +351,7 @@ fun PowerEventScreen(
                     color = LiquidCyan.copy(alpha = 0.7f),
                     textAlign = TextAlign.Center
                 )
-
                 Spacer(modifier = Modifier.height(20.dp))
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -409,7 +363,6 @@ fun PowerEventScreen(
                         onClick = onReject,
                         modifier = Modifier.weight(1f)
                     )
-
                     TacticalAction(
                         label = "AUTHORIZE",
                         subLabel = "BIOMETRIC",

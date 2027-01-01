@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.PendingIntent
@@ -54,7 +53,6 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-
 enum class TransportState {
     DISCONNECTED,
     DISCOVERING,
@@ -67,12 +65,9 @@ enum class TransportState {
     READY,
     FAILED
 }
-
 class TetherLanService : Service(), TetherDiscoveryListener {
-
     companion object {
         const val TAG = "TetherLanService"
-
         const val ACTION_LAN_STATE_CHANGED = "com.tether.phone.ACTION_GATT_STATE_CHANGED"
         const val ACTION_COMMAND_CONFIRMED = "com.tether.phone.ACTION_COMMAND_CONFIRMED"
         const val ACTION_CONNECT_DIRECT = "com.tether.phone.ACTION_CONNECT_DIRECT"
@@ -87,7 +82,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         const val EXTRA_REMAINING_ATTEMPTS = "com.tether.phone.EXTRA_REMAINING_ATTEMPTS"
         const val EXTRA_ERROR_MESSAGE = "com.tether.phone.EXTRA_ERROR_MESSAGE"
         const val EXTRA_LOCK_SESSION_ID = "com.tether.phone.EXTRA_LOCK_SESSION_ID"
-
         const val EXTRA_CONNECTION_COUNT = "extra_connection_count"
         const val EXTRA_TRANSPORT_STATE = "extra_transport_state"
         const val EXTRA_TRUST_STATE = "extra_trust_state"
@@ -97,7 +91,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         const val EXTRA_PAIRING_PIN = "extra_pairing_pin"
         const val EXTRA_PAIRING_SAS_CODE = "extra_pairing_sas_code"
         const val EXTRA_PEER_DEVICE_NAME = "extra_peer_device_name"
-
         const val EXTRA_LAPTOP_POWER_STATE = "extra_laptop_power_state"
         const val EXTRA_LAPTOP_BATTERY_PERCENT = "extra_laptop_battery_percent"
         const val EXTRA_LAPTOP_IS_CHARGING = "extra_laptop_is_charging"
@@ -105,10 +98,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         const val EXTRA_LAPTOP_LAST_SEEN_MS = "extra_laptop_last_seen_ms"
         const val EXTRA_LAPTOP_LAST_POWER_CMD = "extra_laptop_last_power_cmd"
         const val EXTRA_LAPTOP_LAST_POWER_CMD_MS = "extra_laptop_last_power_cmd_ms"
-
         const val ACTION_RESET_LAPTOP_STATE = "com.tether.phone.ACTION_RESET_LAPTOP_STATE"
         const val DEBUG_INJECT_LAPTOP_STATE = "com.tether.phone.DEBUG_INJECT_LAPTOP_STATE"
-
         const val ALARM_ACTION = "com.tether.phone.ALARM_HEALTH_CHECK"
         const val ACTION_RESTART_SERVER = "com.tether.phone.ACTION_RESTART_SERVER"
         const val ACTION_NOTIFICATION_SYNC = "com.tether.phone.ACTION_NOTIFICATION_SYNC"
@@ -127,13 +118,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         const val ACTION_INSTALLED_APPS = "com.tether.phone.ACTION_INSTALLED_APPS"
         const val ACTION_BATTERY_REPORT = "com.tether.phone.ACTION_BATTERY_REPORT"
         const val ACTION_HARDWARE_SPECS = "com.tether.phone.ACTION_HARDWARE_SPECS"
-
         private const val CHANNEL_ID = "tether_lan_channel"
         private const val NOTIFICATION_ID = 1
         private const val NOTIFICATION_PAIRING_ID = 1002
         private const val HEALTH_CHECK_INTERVAL_MS = 60000L
         private const val WAKE_LOCK_TAG = "tether:LanWakeLock"
-
         fun sanitizeLog(input: String?): String {
             if (input == null) return "null"
             return input
@@ -143,7 +132,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 .filter { (it.code >= 0x20) && (it.code != 0x7F) }
                 .take(256)
         }
-
         fun normalizeCommand(cmd: String): String {
             return when (cmd.trim().uppercase()) {
                 "PWR_SHUTDOWN", "SHUTDOWN", "HALT" -> "shutdown"
@@ -154,17 +142,13 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 else -> cmd.trim().lowercase()
             }
         }
-
         @Volatile
         var instance: TetherLanService? = null
             private set
     }
-
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
-
     private val mainHandler = Handler(Looper.getMainLooper())
-
     lateinit var securityEngine: ProductionSecurityEngine
     private lateinit var discoveryManager: TetherDiscoveryManager
     private lateinit var pairingManager: TetherPairingManager
@@ -172,15 +156,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     private lateinit var connectivityManager: ConnectivityManager
     private var activeTransport: TetherTransport? = null
     private var connectingTransport: TetherTransport? = null
-
     private lateinit var powerManager: PowerManager
     private var wakeLock: PowerManager.WakeLock? = null
-
     private var alarmManager: AlarmManager? = null
     private var alarmPendingIntent: PendingIntent? = null
-
     enum class AttestationState { PENDING, VALID, FAILED, EXPIRED }
-
     private val attestationLock = Any()
     @Volatile var attestationState: AttestationState = AttestationState.PENDING
         private set
@@ -191,10 +171,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     @Volatile private var attestationExpiresAtMs: Long = 0L
     @Volatile private var pendingAttestationRequestId: String? = null
     private var attestationRefreshJob: Job? = null
-
     private var reconnectJob: Job? = null
     private var reconnectAttempt = 0
-
     private val notificationMirrorReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == TetherNotificationListenerService.ACTION_NOTIFICATION_POSTED) {
@@ -207,7 +185,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     @Volatile var currentPowerState: LaptopPowerState = LaptopPowerState.UNKNOWN
     @Volatile var batteryPercent: Int = -1
     @Volatile var isCharging: Boolean = false
@@ -215,10 +192,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     @Volatile var lastSeenAtMs: Long = 0L
     @Volatile var lastPowerCommand: String? = null
     @Volatile var lastPowerCommandAtMs: Long = 0L
-
     @Volatile var lastPowerEventType: String? = null
     @Volatile var lastPowerEventTimestampMs: Long = 0L
-
     private var rebootTimeoutJob: Job? = null
     private var shutdownTimeoutJob: Job? = null
     private var connectJob: Job? = null
@@ -228,10 +203,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
     @Volatile private var lastNotifiedLockSessionId: String? = null
     @Volatile private var lastNotifiedLockAtMs: Long = 0L
     @Volatile private var pendingUnlockUntilMs: Long = 0L
-
     @Volatile var connectedPeerName: String = "Paired PC"
     @Volatile var connectedPeerOs: String = "windows"
-
     @Volatile
     var currentState: TransportState = TransportState.DISCONNECTED
         private set(value) {
@@ -247,10 +220,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
             notifyStateToInterface()
         }
-
     private fun resetPeerTelemetry() {
-        // In-memory values are shown immediately on the next state broadcast; clear them so a
-        // different PC's battery/wallpaper/volume is never painted during a peer switch.
         batteryPercent = -1
         isCharging = false
         wallpaperPath = null
@@ -258,20 +228,16 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         currentVolumeLevel = -1
         currentBrightnessLevel = -1
     }
-
     private fun onHostConnected() {
-        while (inputFrameChannel.tryReceive().isSuccess) { /* flush stale frames before reconnect */ }
+        while (inputFrameChannel.tryReceive().isSuccess) {  }
         resetPeerTelemetry()
-        // Drop cached telemetry belonging to a previously paired PC before this session paints anything.
         LaptopStateCache.claimOwner(applicationContext, activeTransport?.getPeerIdentityFingerprint())
         pendingUnlockRequests.clear()
         lastPowerCommand = null
         lastPowerCommandAtMs = 0L
         rebootTimeoutJob?.cancel()
         shutdownTimeoutJob?.cancel()
-
         startInputPump()
-
         currentPowerState = LaptopPowerState.UNKNOWN
         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
             remove("last_power_command")
@@ -280,11 +246,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         updateUnlockNotificationState()
     }
-
     private fun onHostDisconnected() {
         readyTransitionJob?.cancel()
         readyTransitionJob = null
-        while (inputFrameChannel.tryReceive().isSuccess) { /* flush stale frames on link loss */ }
+        while (inputFrameChannel.tryReceive().isSuccess) {  }
         pendingUnlockRequests.clear()
         pendingTokenRequests.values.forEach { it.completeExceptionally(IllegalStateException("Host disconnected")) }
         pendingTokenRequests.clear()
@@ -301,11 +266,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         updateUnlockNotificationState()
         notifyStateToInterface()
     }
-
     fun updateUnlockNotificationState() {
         UnlockPromptNotifier.cancelUnlockPrompt(this)
     }
-
     private fun saveWallpaperBase64(base64Str: String) {
         serviceScope.launch(Dispatchers.IO) {
             wallpaperWriteMutex.lock()
@@ -314,10 +277,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 if (cleanB64.isEmpty()) return@launch
                 val imageBytes = Base64.decode(cleanB64, Base64.DEFAULT)
                 if (imageBytes.isEmpty()) return@launch
-
                 val oldPng = File(filesDir, "laptop_wallpaper.png")
                 if (oldPng.exists()) try { oldPng.delete() } catch (_: Exception) {}
-
                 val file = File(filesDir, "laptop_wallpaper.jpg")
                 val tmpFile = File(filesDir, "laptop_wallpaper.jpg.tmp")
                 tmpFile.writeBytes(imageBytes)
@@ -334,7 +295,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private val debugStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == DEBUG_INJECT_LAPTOP_STATE && BuildConfig.DEBUG) {
@@ -343,7 +303,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 val charging = intent.getBooleanExtra("isCharging", isCharging)
                 val lockStr = intent.getStringExtra("lockState")
                 val wpPath = intent.getStringExtra("wallpaperPath")
-
                 if (!stateStr.isNullOrEmpty()) {
                     try { currentPowerState = LaptopPowerState.valueOf(stateStr) } catch (_: Exception) {}
                 } else if (!lockStr.isNullOrEmpty()) {
@@ -364,7 +323,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     @Volatile
     var trustState: TrustState = TrustState.UNPAIRED
         private set(value) {
@@ -372,38 +330,27 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Log.i(TAG, "Trust state changed to: $value")
             notifyStateToInterface()
         }
-
     @Volatile
     private var isExplicitPairingRequested: Boolean = false
-
     @Volatile
     var connectedHostAddress: String? = null
-
     @Volatile
     private var currentVolumeLevel: Int = 50
-
     @Volatile
     private var currentBrightnessLevel: Int = 50
-
     @Volatile
     private var connectedHostPort: Int = TetherDiscoveryManager.DEFAULT_PORT
-
     @Volatile
     var pendingRequestId: String? = null
         private set
-
     @Volatile
     private var pendingWinEcPubKey: ByteArray? = null
-
     @Volatile
     private var pendingWinPqcPubKey: ByteArray? = null
-
     @Volatile
     private var pendingTranscriptHash: ByteArray? = null
-
     @Volatile
     private var pendingPakeRound1Json: String? = null
-
     private fun savePendingPairingState(
         requestId: String,
         winPubKey: ByteArray?,
@@ -424,16 +371,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             putString("pending_pake_round1", pakeRound1Json)
         }
     }
-
-    /**
-     * Starts the single background consumer of [inputFrameChannel] that actually
-     * transmits queued input frames over the active transport. Idempotent: the
-     * pump was previously launched only from the interactive pairing flow, so
-     * pinned-key reconnects (the normal path) silently dropped every input.
-     */
     @Volatile
     var isHeavyTaskActive: Boolean = false
-
     @Volatile
     var currentActiveScreen: String? = null
         set(value) {
@@ -442,9 +381,7 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 prioritizeScreenSync(value)
             }
         }
-
     private var activeScreenSyncJob: kotlinx.coroutines.Job? = null
-
     fun prioritizeScreenSync(screenName: String) {
         if (isHeavyTaskActive && screenName != "RemoteInput" && screenName != "RemoteDesktop") return
         activeScreenSyncJob?.cancel()
@@ -473,7 +410,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         requestWindowsUpdates()
                     }
                     "RemoteInput" -> {
-                        // High-speed interactive mode, no extra background sync spam
                     }
                     else -> {
                         dispatchCommand("laptop_state_get")
@@ -486,7 +422,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     @Synchronized
     private fun startInputPump() {
         if (inputPumpJob?.isActive == true) return
@@ -496,13 +431,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     val transport = activeTransport
                     if (transport != null && transport.isConnected()) {
                         var frameToSend = firstFrame
-                        // High-speed move coalescing: aggregate micro mouse deltas if queued under backpressure
                         if (frameToSend.size == 6 && frameToSend[0] == 0x05.toByte() && frameToSend[1] == 0x01.toByte()) {
                             var dx = (frameToSend[2].toInt() shl 8) or (frameToSend[3].toInt() and 0xFF)
                             var dy = (frameToSend[4].toInt() shl 8) or (frameToSend[5].toInt() and 0xFF)
                             if (dx > 32767) dx -= 65536
                             if (dy > 32767) dy -= 65536
-
                             while (true) {
                                 val next = inputFrameChannel.tryReceive().getOrNull() ?: break
                                 if (next.size == 6 && next[0] == 0x05.toByte() && next[1] == 0x01.toByte()) {
@@ -525,7 +458,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                     break
                                 }
                             }
-
                             if (frameToSend === firstFrame) {
                                 val b = ByteArray(6)
                                 b[0] = 0x05
@@ -545,7 +477,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     fun triggerFullSyncIfNeeded() {
         if (isHeavyTaskActive) {
             Log.i(TAG, "Heavy task active. Skipping background full sync.")
@@ -582,11 +513,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private fun loadPendingPairingState() {
         val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
         prefs.edit { remove("is_unlock_prompt_dismissed") }
-
         startInputPump()
         if (pendingRequestId.isNullOrBlank()) pendingRequestId = prefs.getString("pending_pairing_req_id", null)
         if (pendingWinEcPubKey == null) {
@@ -605,7 +534,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             pendingPakeRound1Json = prefs.getString("pending_pake_round1", null)
         }
     }
-
     private fun clearPendingPairingState() {
         pendingRequestId = null
         pendingWinEcPubKey = null
@@ -620,16 +548,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             remove("pending_pake_round1")
         }
     }
-
     private val processedRequestIds = ConcurrentHashMap<String, Long>()
     private val pendingTokenRequests = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String>>()
     private val pendingUnlockChallenges = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<String>>()
     private val pendingEnrollRequests = ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Boolean>>()
-
-    /**
-     * A server-issued unlock challenge bound to one request/session. The transcript must be
-     * signed by both the biometric unlock key and ML-DSA identity key on the original transport generation.
-     */
     data class PreparedUnlock(
         val requestId: String,
         val challenge: String,
@@ -638,7 +560,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         val transport: TetherTransport,
         val peerAddress: String?,
     )
-
     data class PendingUnlockRequest(
         val requestId: String,
         val createdAtMs: Long,
@@ -646,7 +567,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         val transport: TetherTransport?
     )
     val pendingUnlockRequests = ConcurrentHashMap<String, PendingUnlockRequest>()
-
     fun cleanExpiredUnlockRequests() {
         val cutoff = System.currentTimeMillis() - 30_000L
         val iterator = pendingUnlockRequests.entries.iterator()
@@ -656,7 +576,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private val powerSaveReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -668,11 +587,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private val hotspotStateTracker = HotspotStateTracker()
     private val recentFailedConnectionAttempts = ConcurrentHashMap<String, Long>()
     private val recentDiscoveredConnectTimes = ConcurrentHashMap<String, Long>()
-
     private val hotspotReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
@@ -688,7 +605,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             handleNetworkStateChange("Hotspot event: $action")
         }
     }
-
     fun isHotspotOrLocalNetworkActive(): Boolean {
         if (hotspotStateTracker.isHotspotActive()) {
             if (hasAnyActiveAllowedInterface()) {
@@ -697,7 +613,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         return hasActiveApInterface()
     }
-
     private fun hasAnyActiveAllowedInterface(): Boolean {
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
@@ -714,7 +629,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         } catch (_: Exception) {}
         return false
     }
-
     private fun hasActiveApInterface(): Boolean {
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
@@ -737,7 +651,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         } catch (_: Exception) {}
         return false
     }
-
     private fun isWifiClientConnected(): Boolean {
         return try {
             val activeNet = connectivityManager.activeNetwork ?: return false
@@ -747,12 +660,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             false
         }
     }
-
     private fun normalizeHostAddress(hostAddress: String): String {
         val withoutScope = hostAddress.substringBefore('%').trim().lowercase(Locale.US)
         return if (withoutScope.startsWith("::ffff:")) withoutScope.removePrefix("::ffff:") else withoutScope
     }
-
     private fun isIpInActiveLocalSubnet(targetIpStr: String): Boolean {
         val scope = targetIpStr.substringAfter('%', "").takeIf { it.isNotBlank() }
         val normalizedTarget = normalizeHostAddress(targetIpStr)
@@ -791,7 +702,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         } catch (_: Exception) {}
         return false
     }
-
     private fun isIpv6InPrefix(target: java.net.Inet6Address, subnet: java.net.Inet6Address, prefixLength: Int): Boolean {
         val tb = target.address
         val sb = subnet.address
@@ -806,12 +716,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         return true
     }
-
     private fun handleNetworkStateChange(trigger: String) {
         val hasWifi = isWifiClientConnected()
         val hasHotspot = isHotspotOrLocalNetworkActive()
         Log.i(TAG, "Network state evaluation ($trigger): Wi-Fi client=$hasWifi, Hotspot/AP=$hasHotspot, state=$currentState")
-
         if (hasWifi || hasHotspot) {
             resetReconnectBackoff()
             if (currentState == TransportState.DISCONNECTED || currentState == TransportState.FAILED || currentState == TransportState.DISCOVERING) {
@@ -825,19 +733,16 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             disconnectActiveSession("No local network")
         }
     }
-
     private val wifiNetworkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             Log.i(TAG, "Wi-Fi network AVAILABLE. Resetting reconnect backoff...")
             handleNetworkStateChange("Wi-Fi network available")
         }
-
         override fun onLost(network: Network) {
             Log.w(TAG, "Wi-Fi network LOST. Evaluating remaining connectivity...")
             handleNetworkStateChange("Wi-Fi network lost")
         }
     }
-
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -857,13 +762,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             false
         }
         val hasUnlockedOnce = prefs.getBoolean("has_unlocked_app_once", false)
-
         if (!isPaired && !hasUnlockedOnce) {
             Log.w(TAG, "Tether app has not been unlocked/authorized by user yet; refusing to start service.")
             stopSelf()
             return
         }
-
         TetherNotificationChannels.createAllChannels(this)
         try {
             ContextCompat.registerReceiver(
@@ -875,7 +778,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to register notification mirror receiver: ${e.message}")
         }
-
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, createNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -886,7 +788,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             stopSelf()
             return
         }
-
         securityEngine = try {
             ProductionSecurityEngine()
         } catch (e: Exception) {
@@ -894,13 +795,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             stopSelf()
             return
         }
-
         discoveryManager = TetherDiscoveryManager(this, securityEngine)
         discoveryManager.setDiscoveryListener(this)
-
         pairingManager = TetherPairingManager(this, securityEngine)
         capabilityManager = TetherCapabilityManager()
-
         val pinnedKeyResult = securityEngine.getPinnedKeyResult(this)
         trustState = when (pinnedKeyResult) {
             is PinnedKeyResult.Present -> TrustState.PAIRED
@@ -910,13 +808,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
             is PinnedKeyResult.Unprovisioned -> TrustState.UNPAIRED
         }
-
         powerManager = getSystemService(POWER_SERVICE) as PowerManager
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
         try {
             wakeLock?.acquire(10 * 60 * 1000L)
         } catch (_: Exception) {}
-
         connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val wifiRequest = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -926,14 +822,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         } catch (e: Exception) {
             Log.e(TAG, "Failed registering Wi-Fi NetworkCallback: ${e.message}")
         }
-
         ContextCompat.registerReceiver(
             this,
             powerSaveReceiver,
             IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-
         val hotspotFilter = IntentFilter().apply {
             addAction("android.net.wifi.WIFI_AP_STATE_CHANGED")
             addAction("android.net.conn.TETHER_STATE_CHANGED")
@@ -952,12 +846,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 Log.w(TAG, "Failed registering hotspot receiver: ${e.message}")
             }
         }
-
         if (isHotspotOrLocalNetworkActive() && currentState == TransportState.DISCONNECTED) {
             Log.i(TAG, "Local AP / Hotspot active at service start. Initiating discovery...")
             startDiscovery()
         }
-
         lastPowerCommand = prefs.getString("last_power_command", null)
         lastPowerCommandAtMs = prefs.getLong("last_power_command_at_ms", 0L)
         lastPowerEventType = prefs.getString("last_power_event_type", null)
@@ -972,15 +864,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         } else {
             currentPowerState = LaptopPowerState.DISCONNECTED
         }
-
         val oldPng = File(filesDir, "laptop_wallpaper.png")
         if (oldPng.exists()) try { oldPng.delete() } catch (_: Exception) {}
-
         val wpFile = File(filesDir, "laptop_wallpaper.jpg")
         if (wpFile.exists() && wpFile.length() > 0) {
             wallpaperPath = wpFile.absolutePath
         }
-
         if (BuildConfig.DEBUG) {
             ContextCompat.registerReceiver(
                 this,
@@ -989,7 +878,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 ContextCompat.RECEIVER_EXPORTED,
             )
         }
-
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             if (instance != null) {
                 scheduleAlarmForHealthCheck()
@@ -998,7 +886,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }, 200L)
     }
-
     private fun startTelemetryPolling() {
         serviceScope.launch {
             while (isActive) {
@@ -1009,7 +896,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private fun startRequestIdCleanup() {
         serviceScope.launch {
             while (isActive) {
@@ -1023,7 +909,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
         val isPaired = try {
@@ -1033,13 +918,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             securityEngine.getPinnedKeyResult(this) is PinnedKeyResult.Present
         } catch (_: Exception) { false }
         val hasUnlockedOnce = prefs.getBoolean("has_unlocked_app_once", false)
-
         if (!isPaired && !hasUnlockedOnce) {
             Log.w(TAG, "Tether app has not been unlocked/authorized by user yet; refusing to run service.")
             stopSelf()
             return START_NOT_STICKY
         }
-
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, createNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -1047,14 +930,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 startForeground(NOTIFICATION_ID, createNotification())
             }
         } catch (_: Exception) {}
-
         if (wakeLock?.isHeld == false) {
             try { wakeLock?.acquire(10 * 60 * 1000L) } catch (_: Exception) {}
         }
-
         val action = intent?.action
         Log.d(TAG, "onStartCommand action: ${sanitizeLog(action)}")
-
         when (action) {
             ALARM_ACTION -> {
                 performHealthCheck()
@@ -1181,10 +1061,8 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 }
             }
         }
-
         return START_STICKY
     }
-
     @Synchronized
     fun startDiscovery() {
         if ((currentState == TransportState.AUTHENTICATED) || (currentState == TransportState.READY) || (currentState == TransportState.CONNECTING) || (currentState == TransportState.PAIRING_REQUIRED) || (trustState == TrustState.PAIRING_REQUESTED)) {
@@ -1192,11 +1070,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         currentState = TransportState.DISCOVERING
         Log.i(TAG, "Starting mDNS local discovery & UDP advertisement...")
-
         discoveryManager.stopDiscovery()
         discoveryManager.startDiscovery()
         discoveryManager.advertiseService()
-
         val savedHostIp = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
             .getString("saved_host_ip", null)
         if (!savedHostIp.isNullOrBlank() && isIpInActiveLocalSubnet(savedHostIp)) {
@@ -1208,12 +1084,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     override fun onDeviceDiscovered(device: DiscoveredDevice) {
         val safeName = sanitizeLog(device.name)
         val safeAddr = sanitizeLog(device.hostAddress)
-
-        // Strict discovery validation: control port must be exactly CONTROL_PORT (37123)
         if (device.port != TetherNetworkConstants.CONTROL_PORT) {
             Log.w(TAG, "Rejecting discovered device: Invalid TCP port ${device.port}, expected ${TetherNetworkConstants.CONTROL_PORT}")
             return
@@ -1226,8 +1099,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Log.w(TAG, "Rejecting discovered device: Address $safeAddr not in any active local subnet")
             return
         }
-
-        // If currently in PAIRED state, only allow connecting to the pinned peer workstation
         if (trustState == TrustState.PAIRED) {
             val pinnedResult = securityEngine.getPinnedKeyResult(this)
             if (pinnedResult is PinnedKeyResult.Present) {
@@ -1240,51 +1111,38 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 }
             }
         }
-
         val endpointKey = "${device.hostAddress}:${device.port}"
         val now = System.currentTimeMillis()
-
-        // Deduplicate connection attempts: 5s backoff after failure, 3s throttle per endpoint
         val lastFailed = recentFailedConnectionAttempts[endpointKey] ?: 0L
         if (now - lastFailed < 5000L) {
             return
         }
-
         val lastAttempt = recentDiscoveredConnectTimes[endpointKey] ?: 0L
         if (now - lastAttempt < 3000L) {
             return
         }
-
         val isConnectedToTarget = ((currentState == TransportState.AUTHENTICATED) || (currentState == TransportState.READY))
                 && (connectedHostAddress == device.hostAddress)
-
         if (isConnectedToTarget) {
             return
         }
-
         if ((currentState == TransportState.PAIRING_REQUIRED || trustState == TrustState.PAIRING_REQUESTED) && (activeTransport?.isConnected() == true)) {
             Log.d(TAG, "Pairing is currently pending on active transport. Skipping connectToHost from onDeviceDiscovered for $safeAddr.")
             return
         }
-
-        // Do not abort an ongoing connection attempt
         if ((currentState == TransportState.CONNECTING) || (currentState == TransportState.TLS_HANDSHAKE) || (currentState == TransportState.AUTHENTICATING)) {
             return
         }
-
         recentDiscoveredConnectTimes[endpointKey] = now
         val activeCount = getDiscoveredDevices().size
         Log.i(TAG, "mDNS/UDP Discovered Tether device ($activeCount active): $safeName at $safeAddr:${device.port}")
-
         currentState = TransportState.HOST_FOUND
         connectToHost(device.hostAddress, device.port)
     }
-
     override fun onDeviceLost(deviceId: String) {
         val safeDevId = sanitizeLog(deviceId)
         Log.i(TAG, "mDNS Device lost: $safeDevId")
     }
-
     override fun onDiscoveryError(errorCode: Int, message: String) {
         Log.e(TAG, "mDNS Discovery error: $errorCode - ${sanitizeLog(message)}")
         val savedHostIp = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
@@ -1294,7 +1152,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             connectToHost(savedHostIp)
         }
     }
-
     fun resolveExpectedFingerprint(hostAddress: String): String? {
         val pinned = securityEngine.getPinnedKeyResult(this)
         if (pinned is PinnedKeyResult.Present) {
@@ -1312,7 +1169,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         return null
     }
-
     fun connectToHost(hostAddress: String, port: Int = TetherDiscoveryManager.DEFAULT_PORT) {
         synchronized(connectLock) {
             if ((currentState == TransportState.AUTHENTICATING) || (currentState == TransportState.AUTHENTICATED) || (currentState == TransportState.READY)) return
@@ -1325,11 +1181,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 Log.d(TAG, "Already connecting to ${sanitizeLog(hostAddress)}:$port. Skipping duplicate.")
                 return
             }
-
             currentState = TransportState.CONNECTING
             connectedHostAddress = hostAddress
             connectedHostPort = port
-
             try { connectingTransport?.disconnect("Replaced by new connection") } catch (_: Exception) {}
             connectingTransport = null
             connectJob?.cancel()
@@ -1340,10 +1194,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             activeTransport = null
             val isPairingReq = isExplicitPairingRequested || (trustState == TrustState.PAIRING_REQUESTED) || (trustState == TrustState.REPAIRING) || (trustState == TrustState.UNPAIRED)
             var expectedFingerprint = resolveExpectedFingerprint(hostAddress)
-
-            // First-contact TLS must be bound to the identity advertised by LAN discovery.
-            // A direct-IP action can race the UDP/mDNS response, so allow discovery a short
-            // bounded window rather than weakening certificate validation or failing early.
             if (expectedFingerprint.isNullOrBlank() && isPairingReq) {
                 if (!discoveryManager.isSearching) {
                     try { discoveryManager.startDiscovery() } catch (_: Exception) {}
@@ -1355,7 +1205,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     expectedFingerprint = resolveExpectedFingerprint(hostAddress)
                 }
             }
-
             if (expectedFingerprint.isNullOrBlank()) {
                 Log.w(TAG, "Refusing first-contact TLS connection: no matching LAN-discovered identity fingerprint is available.")
                 isExplicitPairingRequested = false
@@ -1363,7 +1212,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 notifyStateToInterface()
                 return@launch
             }
-
             val transport = TetherTlsTransport(
                 appContext = this@TetherLanService,
                 securityEngine = securityEngine,
@@ -1375,20 +1223,16 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             try {
                 currentState = TransportState.TLS_HANDSHAKE
                 transport.connect(hostAddress, port)
-
                 synchronized(connectLock) {
                     activeTransport = transport
                     connectingTransport = null
                 }
                 currentState = TransportState.AUTHENTICATING
-
                 isExplicitPairingRequested = false
-
                 val result = pairingManager.executeHandshake(
                     transport = transport,
                     isUserInitiatedPairing = isPairingReq,
                 )
-
                 when (result) {
                     is PairingResult.Authenticated -> {
                         Log.i(TAG, "Successfully authenticated with Windows host ${sanitizeLog(result.peerDeviceId)}!")
@@ -1405,7 +1249,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         try { discoveryManager.stopDiscovery() } catch (_: Exception) {}
                         capabilityManager.negotiateCapabilities(result.peerCapabilities, result.peerOs)
                         recordVerifiedAttestation(result.attestationSecurityLevel, result.attestationVerifiedAtMs)
-
                         readyTransitionJob?.cancel()
                         readyTransitionJob = serviceScope.launch {
                             delay(150)
@@ -1418,16 +1261,13 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                 triggerFullSyncIfNeeded()
                             }
                         }
-
                         listenSocketLoop(transport)
                     }
                     is PairingResult.PairingPending -> {
                         val safeReqId = sanitizeLog(result.requestId)
                         Log.i(TAG, "Pairing pending for requestId=$safeReqId. Launching PairingConfirmationActivity...")
                         resetReconnectBackoff()
-
                         val isNewPairingRequest = (pendingRequestId != result.requestId) || (trustState != TrustState.PAIRING_REQUESTED)
-
                         savePendingPairingState(
                             result.requestId,
                             result.winEcPubKeyBytes,
@@ -1435,13 +1275,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                             result.transcriptHash,
                             result.pakeRound1Json,
                         )
-
                         trustState = TrustState.PAIRING_REQUESTED
                         currentState = TransportState.PAIRING_REQUIRED
-
                         if (isNewPairingRequest) {
                             showPairingNotification(result)
-
                             val promptIntent = Intent(this@TetherLanService, PairingConfirmationActivity::class.java).apply {
                                 action = ACTION_SHOW_PAIRING_PROMPT
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -1516,7 +1353,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         connectJob = job
         }
     }
-
     fun confirmPairing(requestId: String, userPin: String) {
         serviceScope.launch {
             val transport = activeTransport
@@ -1525,23 +1361,19 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 disconnectActiveSession("Transport lost before confirmation")
                 return@launch
             }
-
             loadPendingPairingState()
-
             val transcriptHash = pendingTranscriptHash
             if (transcriptHash == null) {
                 Log.e(TAG, "Cannot confirm pairing: pending transcript hash is null.")
                 disconnectActiveSession("Transcript hash lost")
                 return@launch
             }
-
             val pakeRound1Json = pendingPakeRound1Json
             if (pakeRound1Json.isNullOrBlank()) {
                 Log.e(TAG, "Cannot confirm pairing: PAKE round 1 state is missing.")
                 disconnectActiveSession("PAKE state lost")
                 return@launch
             }
-
             val effectiveReqId = requestId.ifBlank { pendingRequestId ?: "" }
             val safeReqId = sanitizeLog(effectiveReqId)
             Log.i(TAG, "Finalizing pairing with Windows host for requestId=$safeReqId...")
@@ -1555,13 +1387,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 transcriptHash = transcriptHash,
                 pakeRound1Json = pakeRound1Json,
             )
-
             when (result) {
                 is PairingResult.Authenticated -> {
                     Log.i(TAG, "Pairing successfully finalized and keys pinned! Entering READY state...")
                     resetReconnectBackoff()
                     clearPendingPairingState()
-                    
                     connectedHostAddress?.let { ip ->
                         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
                             putString("saved_host_ip", ip)
@@ -1569,13 +1399,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     }
                     connectedPeerName = result.peerDeviceId.ifBlank { if (result.peerOs.equals("linux", true)) "Linux Host" else "Windows PC" }
                     connectedPeerOs = result.peerOs
-                    
                     trustState = TrustState.PAIRED
                     currentState = TransportState.AUTHENTICATED
                     try { discoveryManager.stopDiscovery() } catch (_: Exception) {}
                     capabilityManager.negotiateCapabilities(result.peerCapabilities, result.peerOs)
                     recordVerifiedAttestation(result.attestationSecurityLevel, result.attestationVerifiedAtMs)
-
                     readyTransitionJob?.cancel()
                     readyTransitionJob = serviceScope.launch {
                         delay(200)
@@ -1586,7 +1414,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                             enrollUnlockKey()
                         }
                     }
-
                     listenSocketLoop(transport)
                 }
                 is PairingResult.InvalidPin -> {
@@ -1632,7 +1459,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     fun rejectPairing(requestId: String) {
         if (requestId.isBlank() || pendingRequestId != requestId) {
             Log.w(TAG, "Ignoring stale rejectPairing for reqId=${sanitizeLog(requestId)} (pending=${sanitizeLog(pendingRequestId)})")
@@ -1656,7 +1482,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             disconnectActiveSession("Pairing rejected by user")
         }
     }
-
     private fun listenSocketLoop(transport: TetherTransport) {
         try {
             while (activeTransport?.generationId == transport.generationId &&
@@ -1688,25 +1513,19 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private fun processIncomingBinaryFrame(bytes: ByteArray, transport: TetherTransport) {
         Log.d(TAG, "Received binary input frame from transport gen=${transport.generationId}: ${bytes.size} bytes (type=0x${String.format("%02X", bytes[0])})")
     }
-
     private fun processIncomingFrame(json: JSONObject, transport: TetherTransport) {
-        // A retired socket loop can finish after another peer has connected. Ignore its frames
-        // before they can mutate current peer state, populate caches, or complete pending calls.
         if (activeTransport?.generationId != transport.generationId) {
             Log.w(TAG, "Ignoring frame from retired transport generation=${transport.generationId}")
             return
         }
-
         if (processedRequestIds.size > 10_000) {
             Log.w(TAG, "processedRequestIds exceeded cap; clearing oldest half")
             val sorted = processedRequestIds.entries.sortedBy { (_, timestamp) -> timestamp }
             sorted.take(sorted.size / 2).forEach { (key, _) -> processedRequestIds.remove(key) }
         }
-
         val requestId = json.optString("requestId", "")
         val type = json.optString("type", "")
         val command = json.optString("command", "")
@@ -1719,11 +1538,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         if (dedupKey.isNotEmpty()) {
             processedRequestIds[dedupKey] = System.currentTimeMillis()
         }
-
         val safeType = sanitizeLog(type)
         val safeCmd = sanitizeLog(command)
         Log.d(TAG, "Incoming frame type=$safeType command=$safeCmd")
-
         when (type) {
             "PING" -> {
                 Log.d(TAG, "Received PING probe from Windows host. Responding with PONG...")
@@ -1740,8 +1557,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 }
             }
             "UNLOCK_CHALLENGE_RESPONSE" -> {
-                // The response reuses the command's requestId; it must not poison the
-                // duplicate-response cache for the subsequent CONFIRM_COMMAND.
                 if (requestId.isNotEmpty()) {
                     processedRequestIds.remove(requestId)
                     val pending = pendingUnlockChallenges.remove(requestId)
@@ -1878,7 +1693,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     if (pending == null) {
                         Log.w(TAG, "Discarded token response with unmatched requestId: $requestId")
                     } else if (!success || token.isEmpty()) {
-                        // Surface the host's authorization reason instead of issuing an unauthenticated request.
                         val reason = json.optString("reason", "Host refused to issue a transfer token")
                         Log.w(TAG, "File transfer token denied: $reason")
                         pending.completeExceptionally(IllegalStateException(reason))
@@ -1891,20 +1705,17 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 val eventsArray = json.optJSONArray("events")
                 var newestEvent: JSONObject? = null
                 var newestTimestamp: Long = -1L
-
                 val qualifyingTypes = setOf(
                     "SHUTDOWN", "RESTART", "SLEEP", "HIBERNATE", "LOCK",
                     "LOCKED", "WORKSTATION_LOCK", "SESSION_LOCK", "WTS_SESSION_LOCK",
                     "LOCK_SCREEN", "DESKTOP_LOCK", "LOCK_NOW", "LOCKED_OUT", "LOCKOUT",
                     "UNLOCK", "UNLOCKED", "WTS_SESSION_UNLOCK", "CONSOLE_CONNECT"
                 )
-
                 if (eventsArray != null && eventsArray.length() > 0) {
                     for (i in 0 until eventsArray.length()) {
                         val eventObj = eventsArray.optJSONObject(i) ?: continue
                         val eventType = eventObj.optString("eventType", "").uppercase()
                         val timestamp = eventObj.optLong("timestamp", 0L)
-
                         if (eventType in qualifyingTypes) {
                             if (timestamp >= newestTimestamp) {
                                 newestTimestamp = timestamp
@@ -1919,35 +1730,27 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         newestTimestamp = json.optLong("timestamp", System.currentTimeMillis())
                     }
                 }
-
                 if (newestEvent == null) {
                     Log.d(TAG, "Received POWER_EVENT JSON but no qualifying lock/power event found.")
                     return
                 }
-
                 val eventType = newestEvent.optString("eventType", "LOCK").uppercase()
                 val timestamp = if (newestTimestamp > 0L) newestTimestamp else System.currentTimeMillis()
-
                 lastPowerEventType = eventType
                 lastPowerEventTimestampMs = timestamp
-
                 val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
                 prefs.edit {
                     putString("last_power_event_type", eventType)
                     putLong("last_power_event_timestamp_ms", timestamp)
                 }
-
                 val lastAnsweredType = prefs.getString("last_answered_power_event_type", null)
                 val lastAnsweredTs = prefs.getLong("last_answered_power_event_timestamp_ms", 0L)
-
                 if (timestamp > 0L && eventType.equals(lastAnsweredType, ignoreCase = true) && timestamp == lastAnsweredTs) {
                     val safeEventType = sanitizeLog(eventType)
                     Log.i(TAG, "Ignoring already answered power event: $safeEventType at $timestamp")
                     return
                 }
-
                 val incomingLockSessionId = newestEvent.optString("lockSessionId", json.optString("lockSessionId", ""))
-
                 when (eventType) {
                     "LOCK", "SLEEP", "HIBERNATE", "LOCKED", "WORKSTATION_LOCK", "SESSION_LOCK", "WTS_SESSION_LOCK", "LOCK_SCREEN", "DESKTOP_LOCK", "LOCK_NOW", "LOCKED_OUT", "LOCKOUT" -> {
                         activeLockSessionId = incomingLockSessionId.ifEmpty { null }
@@ -2033,36 +1836,30 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 val safeReason = sanitizeLog(errorReason)
                 val safeReqId = sanitizeLog(responseReqId)
                 Log.i(TAG, "Command response from Windows host: $safeConfirmed (reqId=$safeReqId, success=$success, reason=$safeReason, vol=$currentVolumeLevel, bright=$currentBrightnessLevel)")
-
                 if (safeConfirmed.equals("unlock", ignoreCase = true)) {
                     val isAuthenticatedTransport = (currentState == TransportState.READY || currentState == TransportState.AUTHENTICATED) && (activeTransport?.isConnected() == true)
                     if (!isAuthenticatedTransport) {
                         Log.w(TAG, "Rejected unlock confirmation: transport not in authenticated state ($currentState)")
                         return
                     }
-
                     val pending = if (responseReqId.isNotBlank()) pendingUnlockRequests.remove(responseReqId) else null
                     if (pending == null) {
                         Log.w(TAG, "Rejected unsolicited, duplicate, or mismatched unlock confirmation (reqId=$safeReqId)")
                         return
                     }
-
                     val now = System.currentTimeMillis()
                     if (now - pending.createdAtMs > 30_000L) {
                         Log.w(TAG, "Rejected stale unlock confirmation (reqId=$safeReqId, ageMs=${now - pending.createdAtMs})")
                         return
                     }
-
                     if (pending.peerAddress != null && connectedHostAddress != null && pending.peerAddress != connectedHostAddress) {
                         Log.w(TAG, "Rejected unlock confirmation from mismatched peer (expected=${pending.peerAddress}, actual=$connectedHostAddress)")
                         return
                     }
-
                     if (pending.transport != null && pending.transport !== transport) {
                         Log.w(TAG, "Rejected unlock confirmation from mismatched transport session (reqId=$safeReqId)")
                         return
                     }
-
                     if (success) {
                         currentPowerState = LaptopPowerState.CONNECTED_UNLOCKED
                         getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit { putBoolean("is_unlock_prompt_dismissed", false) }
@@ -2072,7 +1869,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         Log.w(TAG, "Host reported unlock failure for reqId=$safeReqId: $safeReason")
                     }
                 }
-
                 val hasMute = json.has("isMuted") || json.has("IsMuted")
                 val isMutedVal = json.optBoolean("isMuted", json.optBoolean("IsMuted", false))
                 mainHandler.post {
@@ -2115,14 +1911,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         if (!isRootPath && !isWithinAndroidExternalStorage(reqPath)) {
                             throw SecurityException("Access to path outside external storage is restricted")
                         }
-
                         if (isRootPath) {
                             val roots = mutableListOf<File>()
                             val primaryStorage = Environment.getExternalStorageDirectory()
                             if (primaryStorage != null && primaryStorage.exists()) {
                                 roots.add(primaryStorage)
                             }
-
                             try {
                                 val externalDirs = getExternalFilesDirs(null)
                                 for (dir in externalDirs) {
@@ -2135,7 +1929,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                     }
                                 }
                             } catch (_: Exception) {}
-
                             for (root in roots) {
                                 val isPrimary = root.absolutePath == Environment.getExternalStorageDirectory()?.absolutePath
                                 val item = JSONObject().apply {
@@ -2172,7 +1965,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                                 Log.w(TAG, "Directory does not exist or is not a directory: $reqPath")
                             }
                         }
-
                         val responseJson = JSONObject().apply {
                             put("type", "FS_LIST_RESULT")
                             put("requestId", requestId)
@@ -2209,7 +2001,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     }
                     return
                 }
-                
                 serviceScope.launch(Dispatchers.IO) {
                     try {
                         val hostIp = connectedHostAddress ?: throw Exception("No connected host IP")
@@ -2217,10 +2008,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         if (safeFileName.isBlank() || safeFileName == ".." || safeFileName == ".") {
                             throw IllegalArgumentException("Invalid filename in file receive request")
                         }
-
-                        // Use MediaStore instead of direct public-storage paths. This keeps
-                        // incoming transfers compatible with scoped storage and avoids requiring
-                        // MANAGE_EXTERNAL_STORAGE just to receive a file.
                         val safeDisplayName = safeFileName
                             .replace('/', '_')
                             .replace('\\', '_')
@@ -2241,7 +2028,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         }
                         val destUri = contentResolver.insert(collection, values)
                             ?: throw IOException("Could not create a Downloads entry for the incoming file")
-
                         try {
                             FileTransferClient.downloadFile(hostIp, windowsPath, destUri, this@TetherLanService, token)
                             val publishValues = ContentValues().apply {
@@ -2254,7 +2040,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                             try { contentResolver.delete(destUri, null, null) } catch (_: Exception) { }
                             throw e
                         }
-
                         val responseJson = JSONObject().apply {
                             put("type", "FS_TRANSFER_STATUS")
                             put("requestId", requestId)
@@ -2295,16 +2080,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         val hostIp = connectedHostAddress ?: throw Exception("No connected host IP")
                         val sourceFile = File(androidPath)
                         if (!sourceFile.exists() || !sourceFile.isFile) throw Exception("Source file does not exist or is not a file")
-
                         val canonicalPath = sourceFile.canonicalPath
                         if (!isWithinAndroidExternalStorage(canonicalPath)) {
                             throw SecurityException("Access to path outside storage is restricted")
                         }
-
                         val sourceUri = Uri.fromFile(sourceFile)
-                        
                         FileTransferClient.uploadFile(hostIp, sourceUri, windowsDestPath, this@TetherLanService, token)
-                        
                         val responseJson = JSONObject().apply {
                             put("type", "FS_TRANSFER_STATUS")
                             put("requestId", requestId)
@@ -2324,10 +2105,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 }
             }
 "UNLOCK_PROMPT" -> {
-                // PC-side credential provider explicitly asked the phone to surface
-                // the unlock prompt. This request is authoritative: bypass the
-                // dismissed-session and local power-state gates (the phone's lock
-                // state can be stale relative to the actual secure desktop).
                 getSharedPreferences("tether_secure_prefs", MODE_PRIVATE).edit {
                     putBoolean("is_unlock_prompt_dismissed", false)
                 }
@@ -2669,7 +2446,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     }
                     sendBroadcast(intent)
                 }
-
                 val bat = if (json.has("batteryPercent")) json.optInt("batteryPercent", -1) else json.optInt("batteryLevel", -1)
                 if (bat in 0..100) {
                     batteryPercent = bat
@@ -2691,21 +2467,17 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 if (wpB64.isNotEmpty()) {
                     saveWallpaperBase64(wpB64)
                 }
-
                 lastSeenAtMs = System.currentTimeMillis()
                 notifyStateToInterface()
             }
         }
     }
-
     private fun postPowerEventNotification(
         eventType: String,
         timestamp: Long,
         lockSessionId: String? = null,
         force: Boolean = false
     ) {
-        // force=true bypasses dismissal and lock-session gating: the PC-side
-        // credential provider explicitly asked for this prompt, so it must show.
         if (!force && lockSessionId != null && lockSessionId == dismissedLockSessionId) {
             val safeEventType = sanitizeLog(eventType)
             Log.i(TAG, "Unlock prompt for $safeEventType at $timestamp is dismissed for lock session $lockSessionId; skipping notification.")
@@ -2733,11 +2505,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Log.i(TAG, "Power event $safeEventType does not allow unlock operation; skipping notification.")
             return
         }
-
         try {
             wakeLock?.acquire(5000L)
         } catch (_: Exception) {}
-
         val activityIntent = Intent(this, PowerEventActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -2749,14 +2519,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             putExtra(PowerEventActionReceiver.EXTRA_POWER_EVENT_TIMESTAMP, timestamp)
             putExtra(PowerEventActionReceiver.EXTRA_LOCK_SESSION_ID, lockSessionId)
         }
-
         val fullScreenPendingIntent = PendingIntent.getActivity(
             this,
             4001,
             activityIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val options = android.app.ActivityOptions.makeBasic().apply {
@@ -2776,7 +2544,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 Log.e(TAG, "Direct startActivity launch failed: ${e2.message}")
             }
         }
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ActivityCompat.checkSelfPermission(
                 this,
@@ -2786,7 +2553,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Log.w(TAG, "POST_NOTIFICATIONS permission not granted; notification posting skipped")
             return
         }
-
         val rejectIntent = Intent(this, PowerEventActionReceiver::class.java).apply {
             action = PowerEventActionReceiver.ACTION_REJECT
             putExtra(PowerEventActionReceiver.EXTRA_POWER_EVENT_TYPE, eventType)
@@ -2799,7 +2565,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             rejectIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val notification = NotificationCompat.Builder(this, TetherNotificationChannels.CHANNEL_POWER_EVENTS)
             .setContentTitle("PC Lock Event Detected")
             .setContentText("Workstation locked. Tap to authorize unlock.")
@@ -2813,11 +2578,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             .setFullScreenIntent(fullScreenPendingIntent, true)
             .setDeleteIntent(rejectPendingIntent)
             .build()
-
         NotificationManagerCompat.from(this)
             .notify(PowerEventActionReceiver.POWER_EVENT_NOTIFICATION_ID, notification)
     }
-
     suspend fun sendCommand(command: String): Result<Unit> = kotlinx.coroutines.withContext(Dispatchers.IO) {
         try {
             if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
@@ -2836,21 +2599,17 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             if (!transport.isConnected()) {
                 return@withContext Result.failure(IllegalStateException("Transport socket is disconnected"))
             }
-            // Unlock must never be signed by the ordinary identity key. It has its own
-            // challenge/prepare/complete flow below, gated by BiometricPrompt.CryptoObject.
             if (normCmd.equals("unlock", ignoreCase = true)) {
                 return@withContext Result.failure(
                     IllegalStateException("Unlock requires biometric authorization in the app")
                 )
             }
-
             val cmdJson = JSONObject().apply {
                 put("type", "COMMAND_EXECUTE")
                 put("requestId", reqId)
                 put("command", normCmd)
                 put("timestamp", System.currentTimeMillis())
             }
-
             transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
             Log.i(TAG, "Dispatched command frame over TLS 1.3: $normCmd (reqId=$reqId)")
             Result.success(Unit)
@@ -2859,7 +2618,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Result.failure(e)
         }
     }
-
     private suspend fun requestUnlockChallenge(transport: TetherTransport, requestId: String): String {
         val deferred = kotlinx.coroutines.CompletableDeferred<String>()
         pendingUnlockChallenges[requestId] = deferred
@@ -2875,11 +2633,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             pendingUnlockChallenges.remove(requestId)
         }
     }
-
-    /**
-     * Requests a server challenge and builds the exact transcript that the biometric key must
-     * sign. The challenge remains bound to this request id, device and session.
-     */
     suspend fun prepareUnlockChallenge(): Result<PreparedUnlock> = kotlinx.coroutines.withContext(Dispatchers.IO) {
         try {
             if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
@@ -2890,7 +2643,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             if (!transport.isConnected()) {
                 return@withContext Result.failure(IllegalStateException("Transport socket is disconnected"))
             }
-
             val reqId = UUID.randomUUID().toString()
             cleanExpiredUnlockRequests()
             pendingUnlockRequests[reqId] = PendingUnlockRequest(
@@ -2899,20 +2651,17 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 peerAddress = connectedHostAddress,
                 transport = transport
             )
-
             val challenge = try {
                 requestUnlockChallenge(transport, reqId)
             } catch (e: Exception) {
                 pendingUnlockRequests.remove(reqId)
                 throw e
             }
-
             val timestampMs = System.currentTimeMillis()
             val engine = ProductionSecurityEngine()
             val fingerprint = engine.computePublicKeyFingerprint(engine.getPublicKeyBytes())
             val transcript = "TETHER-UNLOCK-v3-MLDSA87:$fingerprint:$reqId:$challenge:$timestampMs"
                 .toByteArray(StandardCharsets.UTF_8)
-
             Result.success(
                 PreparedUnlock(
                     requestId = reqId,
@@ -2928,11 +2677,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Result.failure(e)
         }
     }
-
-    /**
-     * Sends the biometric-authorized ECDSA proof plus an ML-DSA-87 identity proof over the
-     * same fresh challenge transcript. Both are mandatory on the host.
-     */
     suspend fun sendUnlockCommand(prepared: PreparedUnlock, signature: ByteArray): Result<Unit> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             try {
@@ -2942,14 +2686,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 if (signature.isEmpty()) {
                     return@withContext Result.failure(IllegalStateException("Biometric unlock signature is empty"))
                 }
-
                 val transport = activeTransport
                 if (transport == null || transport !== prepared.transport || !transport.isConnected()) {
                     return@withContext Result.failure(
                         IllegalStateException("Session changed before the biometric proof was completed")
                     )
                 }
-
                 val engine = ProductionSecurityEngine()
                 val pqcSignature = try {
                     engine.signWithPqcIdentityKey(applicationContext, prepared.transcript)
@@ -2966,7 +2708,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                         put("unlockProof", android.util.Base64.encodeToString(signature, android.util.Base64.NO_WRAP))
                         put("pqcUnlockProof", android.util.Base64.encodeToString(pqcSignature, android.util.Base64.NO_WRAP))
                     }
-
                     transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
                     Log.i(TAG, "Dispatched hybrid biometric/PQC unlock (reqId=${sanitizeLog(prepared.requestId)})")
                     Result.success(Unit)
@@ -2979,11 +2720,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 Result.failure(e)
             }
         }
-
-    /**
-     * Enrolls (or rotates) the biometric-gated unlock public key with the paired host, authenticated by
-     * the already-paired device identity key over a fresh, session-bound request.
-     */
     suspend fun enrollUnlockKey(): Result<Boolean> = kotlinx.coroutines.withContext(Dispatchers.IO) {
         try {
             if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
@@ -2994,7 +2730,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             if (!transport.isConnected()) {
                 return@withContext Result.failure(IllegalStateException("Transport socket is disconnected"))
             }
-
             val engine = ProductionSecurityEngine()
             val unlockSpki = android.util.Base64.encodeToString(
                 engine.getUnlockPublicKeyBytes(),
@@ -3007,7 +2742,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 .toByteArray(StandardCharsets.UTF_8)
             val signature = engine.signWithIdentityKey(transcript)
             val pqcSignature = engine.signWithPqcIdentityKey(applicationContext, transcript)
-
             val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
             pendingEnrollRequests[reqId] = deferred
             try {
@@ -3029,7 +2763,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Result.failure(e)
         }
     }
-
     suspend fun requestFileTransferToken(): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
             throw IllegalStateException("TLS session not connected")
@@ -3055,51 +2788,40 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 deferred.await()
             }
         } finally {
-            // A failed send, timeout, cancellation, or disconnect must not leak a waiter.
             pendingTokenRequests.remove(reqId, deferred)
         }
     }
-
     fun getActivePeerPublicKeyBytes(): ByteArray? {
         val transport = activeTransport ?: return null
         if (!transport.isConnected()) return null
         return transport.getPeerCertificate()?.publicKey?.encoded
     }
-
     fun getActivePeerCertificate(): java.security.cert.X509Certificate? {
         val transport = activeTransport ?: return null
         if (!transport.isConnected()) return null
         return transport.getPeerCertificate()
     }
-
     fun dispatchCommand(actionCommand: String) {
         serviceScope.launch {
             try {
                 val normCmd = normalizeCommand(actionCommand)
-
                 if (normCmd.equals("unlock", ignoreCase = true)) {
-                    // Unlock is only available through the app's biometric CryptoObject flow.
-                    // Notifications and queued power-event prompts must not bypass fresh user presence.
                     Log.w(TAG, "Unlock request ignored: biometric authorization in the app is required.")
                     return@launch
                 }
-
                 if ((currentState != TransportState.READY) && (currentState != TransportState.AUTHENTICATED)) {
                     Log.w(TAG, "Transport not ready ($currentState). Command '$normCmd' discarded.")
                     return@launch
                 }
-
                 if (!capabilityManager.canExecuteCommand(normCmd)) {
                     Log.w(TAG, "Capability check failed for command: ${sanitizeLog(normCmd)}")
                     return@launch
                 }
-
                 if (requiresValidAttestationForCommand(normCmd) && !isAttestationValid()) {
                     Log.w(TAG, "Command '${sanitizeLog(normCmd)}' blocked: attestation state is $attestationState ($attestationFailureReason)")
                     broadcastAttestationState()
                     return@launch
                 }
-
                 val reqId = UUID.randomUUID().toString()
                 val cmdJson = JSONObject().apply {
                     put("type", "COMMAND_EXECUTE")
@@ -3107,7 +2829,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                     put("command", normCmd)
                     put("timestamp", System.currentTimeMillis())
                 }
-
                 val transport = activeTransport
                 if ((transport != null) && transport.isConnected()) {
                     transport.sendFrame(cmdJson.toString().toByteArray(StandardCharsets.UTF_8))
@@ -3118,7 +2839,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     fun disconnectActiveSession(reason: String) {
         val safeReason = sanitizeLog(reason)
         Log.w(TAG, "Disconnecting active session: $safeReason")
@@ -3133,7 +2853,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         currentState = TransportState.DISCONNECTED
     }
-
     private fun showPairingNotification(result: PairingResult.PairingPending) {
         TetherNotificationChannels.createAllChannels(this)
         val promptIntent = Intent(this, PairingConfirmationActivity::class.java).apply {
@@ -3144,14 +2863,12 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             putExtra(EXTRA_WINDOWS_FINGERPRINT, result.peerFingerprint)
             putExtra(EXTRA_PAIRING_SAS_CODE, result.peerFingerprint.take(6))
         }
-
         val pendingIntent = PendingIntent.getActivity(
             this,
             result.requestId.hashCode(),
             promptIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val notification = NotificationCompat.Builder(this, TetherNotificationChannels.CHANNEL_PAIRING_PROMPT)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("Pairing Request from ${result.peerName}")
@@ -3163,7 +2880,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             .setAutoCancel(true)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .build()
-
         if (ActivityCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             try {
                 NotificationManagerCompat.from(this).notify(NOTIFICATION_PAIRING_ID, notification)
@@ -3172,18 +2888,15 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private fun dismissPairingNotification() {
         try {
             NotificationManagerCompat.from(this).cancel(NOTIFICATION_PAIRING_ID)
         } catch (_: Exception) {}
     }
-
     private fun restartTransport() {
         disconnectActiveSession("Transport restart requested")
         startDiscovery()
     }
-
     private fun scheduleReconnectWithBackoff(reason: String) {
         if ((currentState == TransportState.AUTHENTICATED) || (currentState == TransportState.READY) || (currentState == TransportState.CONNECTING) || (currentState == TransportState.PAIRING_REQUIRED) || (trustState == TrustState.PAIRING_REQUESTED)) {
             return
@@ -3202,13 +2915,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private fun resetReconnectBackoff() {
         reconnectAttempt = 0
         reconnectJob?.cancel()
         reconnectJob = null
     }
-
     private fun sendPingProbe() {
         val transport = activeTransport ?: return
         if (!transport.isConnected()) return
@@ -3225,7 +2936,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private fun performHealthCheck() {
         if ((currentState == TransportState.DISCONNECTED) || (currentState == TransportState.FAILED) || (currentState == TransportState.DISCOVERING)) {
             if (trustState != TrustState.PAIRING_REQUESTED && currentState != TransportState.PAIRING_REQUIRED) {
@@ -3236,7 +2946,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             sendPingProbe()
         }
     }
-
     private fun computeEffectivePowerState(): LaptopPowerState {
         val isConn = (currentState == TransportState.READY || currentState == TransportState.AUTHENTICATED)
         return if (isConn) {
@@ -3254,19 +2963,15 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private fun notifyStateToInterface() {
         val effectivePowerState = computeEffectivePowerState()
         val isConn = ((currentState == TransportState.READY) || (currentState == TransportState.AUTHENTICATED))
         val count = if (isConn) 1 else 0
-
         val phoneKeyBytes = securityEngine.getPublicKeyBytes()
         val phoneFp = securityEngine.computePublicKeyFingerprint(phoneKeyBytes)
-
         val pinnedKeyResult = securityEngine.getPinnedKeyResult(this)
         val pinnedKeyBytes = (pinnedKeyResult as? PinnedKeyResult.Present)?.keyBytes
         val winFp = securityEngine.computePublicKeyFingerprint(pinnedKeyBytes)
-
         val intent = Intent(ACTION_LAN_STATE_CHANGED).apply {
             putExtra(EXTRA_CONNECTION_COUNT, count)
             putExtra(EXTRA_TRANSPORT_STATE, currentState.name)
@@ -3280,7 +2985,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             putExtra("extra_attestation_level", attestationSecurityLevel)
             putExtra("extra_volume_level", currentVolumeLevel)
             putExtra("extra_brightness_level", currentBrightnessLevel)
-
             putExtra(EXTRA_LAPTOP_POWER_STATE, effectivePowerState.name)
             putExtra(EXTRA_LAPTOP_BATTERY_PERCENT, batteryPercent)
             putExtra(EXTRA_LAPTOP_IS_CHARGING, isCharging)
@@ -3288,12 +2992,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             putExtra(EXTRA_LAPTOP_LAST_SEEN_MS, lastSeenAtMs)
             putExtra(EXTRA_LAPTOP_LAST_POWER_CMD, lastPowerCommand ?: "")
             putExtra(EXTRA_LAPTOP_LAST_POWER_CMD_MS, lastPowerCommandAtMs)
-
             setPackage(packageName)
         }
         sendBroadcast(intent)
     }
-
     private fun scheduleAlarmForHealthCheck() {
         alarmManager = getSystemService(ALARM_SERVICE) as AlarmManager
         val intent = Intent(this, TetherAlarmReceiver::class.java).apply {
@@ -3304,19 +3006,16 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         alarmPendingIntent = pendingIntent
-
         alarmManager?.setAndAllowWhileIdle(
             AlarmManager.ELAPSED_REALTIME_WAKEUP,
             SystemClock.elapsedRealtime() + HEALTH_CHECK_INTERVAL_MS,
             pendingIntent,
         )
     }
-
     private fun cancelAlarm() {
         alarmPendingIntent?.let { alarmManager?.cancel(it) }
         alarmPendingIntent = null
     }
-
     private fun createNotification(): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
         .setContentTitle(getString(R.string.notification_title))
         .setContentText(getString(R.string.notification_text))
@@ -3326,21 +3025,17 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         .setOngoing(true)
         .setSilent(true)
         .build()
-
     inner class LocalBinder : android.os.Binder() {
         fun getService(): TetherLanService = this@TetherLanService
     }
     private val binder = LocalBinder()
-
     override fun onBind(intent: Intent?): IBinder = binder
-
     private var lastNotReadyInputLogMs = 0L
     private var inputFramesSent = 0L
     private var dismissedLockSessionId: String? = null
     private var activeLockSessionId: String? = null
     private val inputFrameChannel = kotlinx.coroutines.channels.Channel<ByteArray>(kotlinx.coroutines.channels.Channel.UNLIMITED)
     private var inputPumpJob: Job? = null
-
     private fun isOperationalEgressAllowed(type: String): Boolean {
         if (!::capabilityManager.isInitialized) return false
         val transport = activeTransport
@@ -3375,7 +3070,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         return true
     }
-
     private fun capabilityForFrameType(type: String): TetherCapability? {
         val upper = type.uppercase(java.util.Locale.US)
         return when {
@@ -3394,8 +3088,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
                 upper.startsWith("HARDWARE_SPECS_") || upper.startsWith("POWER_PLANS_") ||
                 upper.startsWith("SET_POWER_") || upper.startsWith("PRINTERS_") ||
                 upper.startsWith("USB_DEVICES_") ||
-                // Android's admin screen uses GET_* request names. Keep these aliases
-                // under the same OS-specific admin capability as the daemon-side handlers.
                 upper in setOf(
                     "GET_ADMIN_TELEMETRY", "GET_BATTERY_HEALTH", "GET_HARDWARE_SPECS",
                     "GET_POWER_PLANS", "GET_PRINTERS", "GET_USB_DEVICES", "GET_SERVICES",
@@ -3409,12 +3101,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             else -> null
         }
     }
-
     fun sendInputFrame(data: ByteArray) {
         val transport = activeTransport
         val isReady = transport != null && transport.isConnected() &&
                 (currentState == TransportState.READY || currentState == TransportState.AUTHENTICATED)
-
         if (!isReady) {
             val now = System.currentTimeMillis()
             if (now - lastNotReadyInputLogMs > 5000L) {
@@ -3427,17 +3117,14 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             Log.w(TAG, "Input frame discarded: INPUT capability and remote attestation are required")
             return
         }
-
         if (BuildConfig.DEBUG) {
             val count = ++inputFramesSent
             if (count % 500L == 0L) {
                 Log.d(TAG, "DEBUG: Input frames transmitted: $count framesSent")
             }
         }
-
         inputFrameChannel.trySend(data)
     }
-
     fun sendDirectControlFrame(data: ByteArray) {
         val type = try {
             JSONObject(String(data, StandardCharsets.UTF_8)).optString("type", "")
@@ -3452,38 +3139,29 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     fun getDiscoveredDevices(): List<DiscoveredDevice> = discoveryManager.getDiscoveredDevices()
-
     val activeHostAddress: String?
         get() = connectedHostAddress
-
     override fun onDestroy() {
         instance = null
         serviceJob.cancelChildren()
-
         try { unregisterReceiver(powerSaveReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(hotspotReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(notificationMirrorReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(debugStateReceiver) } catch (_: Exception) {}
         try { connectivityManager.unregisterNetworkCallback(wifiNetworkCallback) } catch (_: Exception) {}
-
         discoveryManager.stopDiscovery()
         discoveryManager.stopAdvertising()
-
         cancelAlarm()
         disconnectActiveSession("Service destroyed")
         try { FileTransferClient.clearCache() } catch (_: Exception) {}
         processedRequestIds.clear()
-
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-
         mainHandler.removeCallbacksAndMessages(null)
         serviceJob.cancel()
         super.onDestroy()
     }
-
     private fun allowedAndroidStorageRoots(): List<String> {
         val roots = linkedSetOf<String>()
         try {
@@ -3499,7 +3177,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         } catch (_: Exception) {}
         return roots.toList()
     }
-
     private fun isWithinAndroidExternalStorage(path: String): Boolean {
         return try {
             val canonical = File(path).canonicalPath
@@ -3511,13 +3188,11 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             false
         }
     }
-
     private fun computeSha256(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val bytes = digest.digest(input.toByteArray(StandardCharsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
     }
-
     fun sendNotificationMirror(id: Long, app: String, title: String, body: String, timestamp: Long) {
         val prefs = getSharedPreferences("tether_secure_prefs", MODE_PRIVATE)
         if (!prefs.getBoolean("mirror_phone_to_pc", true)) return
@@ -3533,7 +3208,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendNotificationDismiss(id: Long) {
         val json = JSONObject().apply {
             put("type", "NOTIFICATION_DISMISS")
@@ -3543,7 +3217,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestAudioSessions() {
         val json = JSONObject().apply {
             put("type", "AUDIO_SESSIONS_GET")
@@ -3551,7 +3224,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestAudioDevices(isInput: Boolean = false) {
         val json = JSONObject().apply {
             put("type", "AUDIO_DEVICES_GET")
@@ -3560,7 +3232,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestMicState() {
         val json = JSONObject().apply {
             put("type", "MIC_GET_STATE")
@@ -3568,7 +3239,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendTerminalStart(shellType: String? = null, workingDir: String = "", sessionId: String? = null) {
         val effectiveShell = shellType ?: if (connectedPeerOs.equals("linux", true)) "bash" else "powershell"
         val json = JSONObject().apply {
@@ -3584,7 +3254,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendTerminalInput(sessionId: String, data: String) {
         val json = JSONObject().apply {
             put("type", "TERMINAL_INPUT")
@@ -3594,7 +3263,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendTerminalClose(sessionId: String) {
         val json = JSONObject().apply {
             put("type", "TERMINAL_CLOSE")
@@ -3603,7 +3271,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendTerminalResize(sessionId: String, cols: Int, rows: Int) {
         if (cols <= 0 || rows <= 0) return
         val json = JSONObject().apply {
@@ -3615,7 +3282,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestTerminalSessions() {
         val json = JSONObject().apply {
             put("type", "TERMINAL_LIST")
@@ -3623,7 +3289,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendMediaControl(action: String, seekSeconds: Long? = null) {
         val json = JSONObject().apply {
             put("type", "MEDIA_CONTROL")
@@ -3635,7 +3300,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendSetAppVolume(pid: Int, volume: Int, id: String = "") {
         val json = JSONObject().apply {
             put("type", "SET_APP_VOLUME")
@@ -3646,7 +3310,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendSetAppMute(pid: Int, mute: Boolean, id: String = "") {
         val json = JSONObject().apply {
             put("type", "SET_APP_MUTE")
@@ -3657,7 +3320,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendSetAudioDevice(deviceId: String, isInput: Boolean) {
         val json = JSONObject().apply {
             put("type", "SET_AUDIO_DEVICE")
@@ -3667,7 +3329,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendSetMicGain(gain: Int) {
         val json = JSONObject().apply {
             put("type", "SET_MIC_GAIN")
@@ -3676,11 +3337,9 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendSetMasterMute(mute: Boolean) {
         dispatchCommand(if (mute) "mute_on" else "mute_off")
     }
-
     fun sendSetMicMute(mute: Boolean) {
         val json = JSONObject().apply {
             put("type", "SET_MIC_MUTE")
@@ -3689,7 +3348,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestAdminTelemetry() {
         val json = JSONObject().apply {
             put("type", "GET_ADMIN_TELEMETRY")
@@ -3697,7 +3355,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestBatteryHealth() {
         val json = JSONObject().apply {
             put("type", "GET_BATTERY_HEALTH")
@@ -3705,7 +3362,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestHardwareSpecs() {
         val json = JSONObject().apply {
             put("type", "GET_HARDWARE_SPECS")
@@ -3713,7 +3369,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestGenerateBatteryReport() {
         val json = JSONObject().apply {
             put("type", "GENERATE_BATTERY_REPORT")
@@ -3721,7 +3376,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestPowerPlans() {
         val json = JSONObject().apply {
             put("type", "GET_POWER_PLANS")
@@ -3729,7 +3383,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendSetPowerPlan(guid: String) {
         val json = JSONObject().apply {
             put("type", "SET_POWER_PLAN")
@@ -3738,7 +3391,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestPrinters() {
         val json = JSONObject().apply {
             put("type", "GET_PRINTERS")
@@ -3746,7 +3398,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestUsbDevices() {
         val json = JSONObject().apply {
             put("type", "GET_USB_DEVICES")
@@ -3754,7 +3405,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestWindowsServices(filter: String = "") {
         val json = JSONObject().apply {
             put("type", "GET_SERVICES")
@@ -3763,7 +3413,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendControlService(serviceName: String, action: String) {
         val json = JSONObject().apply {
             put("type", "CONTROL_SERVICE")
@@ -3773,7 +3422,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestWindowsUpdates() {
         val json = JSONObject().apply {
             put("type", "CHECK_UPDATES")
@@ -3781,7 +3429,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestInstalledApps() {
         val json = JSONObject().apply {
             put("type", "APP_GET_INSTALLED")
@@ -3789,7 +3436,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendLaunchApp(path: String, args: String = "") {
         val json = JSONObject().apply {
             put("type", "APP_LAUNCH")
@@ -3799,7 +3445,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendWindowFocus(hwnd: Long) {
         val json = JSONObject().apply {
             put("type", "WINDOW_FOCUS")
@@ -3808,7 +3453,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendWindowSnap(hwnd: Long, direction: String) {
         val json = JSONObject().apply {
             put("type", "WINDOW_SNAP")
@@ -3818,7 +3462,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendWindowState(hwnd: Long, state: String) {
         val json = JSONObject().apply {
             put("type", "WINDOW_STATE")
@@ -3828,7 +3471,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun sendWindowClose(hwnd: Long, forceKill: Boolean = false) {
         val json = JSONObject().apply {
             put("type", "WINDOW_CLOSE")
@@ -3838,7 +3480,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     fun requestRunningWindows() {
         val json = JSONObject().apply {
             put("type", "GET_RUNNING_WINDOWS")
@@ -3846,12 +3487,10 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         sendDirectControlFrame(json.toString().toByteArray(StandardCharsets.UTF_8))
     }
-
     private fun requiresValidAttestationForCommand(normCmd: String): Boolean {
         val lower = normCmd.lowercase(java.util.Locale.US)
         return lower !in setOf("volume_get", "get_volume", "brightness_get", "get_brightness", "laptop_state_get", "get_laptop_state")
     }
-
     fun isAttestationValid(): Boolean {
         synchronized(attestationLock) {
             if (attestationState == AttestationState.VALID &&
@@ -3863,7 +3502,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             return attestationState == AttestationState.VALID
         }
     }
-
     private fun recordVerifiedAttestation(level: String, verifiedAtMs: Long) {
         val effectiveTime = if (verifiedAtMs > 0L) verifiedAtMs else System.currentTimeMillis()
         synchronized(attestationLock) {
@@ -3875,7 +3513,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         broadcastAttestationState()
     }
-
     private fun resetAttestationState() {
         attestationRefreshJob?.cancel()
         attestationRefreshJob = null
@@ -3888,7 +3525,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         }
         broadcastAttestationState()
     }
-
     private fun broadcastAttestationState() {
         val (state, level, reason) = synchronized(attestationLock) {
             Triple(attestationState, attestationSecurityLevel, attestationFailureReason)
@@ -3903,7 +3539,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
         sendBroadcast(intent)
         notifyStateToInterface()
     }
-
     private fun scheduleAttestationRefresh(transport: TetherTransport) {
         attestationRefreshJob?.cancel()
         attestationRefreshJob = serviceScope.launch {
@@ -3920,7 +3555,6 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
     private fun requestRemoteAttestation(transport: TetherTransport) {
         val reqId = synchronized(attestationLock) {
             if (pendingAttestationRequestId != null) {
@@ -3960,5 +3594,4 @@ class TetherLanService : Service(), TetherDiscoveryListener {
             }
         }
     }
-
 }

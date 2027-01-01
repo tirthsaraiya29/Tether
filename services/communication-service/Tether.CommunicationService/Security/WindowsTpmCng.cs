@@ -1,8 +1,5 @@
 using System.Runtime.Versioning;
-
 namespace Tether.CommunicationService.Security;
-
-/// <summary>Compatibility facade for the shared TPM-backed CNG implementation.</summary>
 [SupportedOSPlatform("windows")]
 public static class WindowsTpmCng
 {

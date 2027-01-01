@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
@@ -13,7 +12,6 @@ import org.json.JSONObject
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-
 data class UpdateInfo(
     val latestVersion: String,
     val releaseUrl: String,
@@ -21,9 +19,7 @@ data class UpdateInfo(
     val apkDownloadUrl: String?,
     val expectedSha256: String? = null,
 )
-
 object UpdateChecker {
-
     private const val TAG = "UpdateChecker"
     private const val MAX_RESPONSE_BYTES = 1024 * 1024
     private const val MAX_MANIFEST_BYTES = 512 * 1024
@@ -32,7 +28,6 @@ object UpdateChecker {
     private const val OWNER = "tirthsaraiya29"
     private const val REPO = "Tether"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
-
     private const val PREFS_NAME = "tether_update_prefs"
     private const val KEY_CACHED_VERSION = "cached_latest_version"
     private const val KEY_CACHED_RELEASE_URL = "cached_release_url"
@@ -43,28 +38,20 @@ object UpdateChecker {
     private const val KEY_CACHED_ETAG = "cached_github_etag"
     private const val KEY_SNOOZE_UNTIL_MS = "update_snooze_until_ms"
     private const val KEY_SNOOZED_VERSION = "update_snoozed_version"
-
-    /**
-     * Checks if the app is running in a Debug configuration or development environment.
-     * In debug environments, all update checks are completely bypassed.
-     */
     fun isDebugMode(context: Context): Boolean {
         if (BuildConfig.DEBUG) return true
         val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         return isDebuggable
     }
-
     suspend fun fetchLatestRelease(context: Context, force: Boolean = false): UpdateInfo? = withContext(Dispatchers.IO) {
         if (!force && isDebugMode(context)) {
             Log.d(TAG, "Debug build detected - background update checks bypassed.")
             return@withContext null
         }
-
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val cachedEtag = prefs.getString(KEY_CACHED_ETAG, null)
         var conn: HttpsURLConnection? = null
         try {
-            // nosemgrep: kotlin.lang.security.android.missing-certificate-pinning, java.android.security.certificate-pinning
             conn = (URL(LATEST_RELEASE_API).openConnection() as HttpsURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github+json")
@@ -75,30 +62,23 @@ object UpdateChecker {
                 connectTimeout = 8_000
                 readTimeout = 8_000
             }
-
             if (conn.responseCode == HttpsURLConnection.HTTP_NOT_MODIFIED) {
                 Log.d(TAG, "GitHub API returned 304 Not Modified - using cached release info.")
                 return@withContext getCachedUpdateInfo(context)
             }
-
             if (conn.responseCode != HttpsURLConnection.HTTP_OK) {
                 Log.w(TAG, "GitHub API returned ${conn.responseCode}")
                 return@withContext null
             }
-
             val newEtag = conn.getHeaderField("ETag")
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
-            // Persist the ETag only after the response body parsed successfully.
             if (!newEtag.isNullOrBlank()) {
                 prefs.edit { putString(KEY_CACHED_ETAG, newEtag) }
             }
-
             val tagName = json.optString("tag_name", "").trimStart('v', 'V')
             val htmlUrl = json.optString("html_url", "")
             val bodyText = json.optString("body", "")
-
-            // Only offer the APK whose package ID matches this installed flavor.
             val assets = json.optJSONArray("assets")
             val apkUrl = selectFlavorApkDownloadUrl(
                 assets = assets,
@@ -108,8 +88,6 @@ object UpdateChecker {
                 val parsed = url.toHttpUrlOrNull()
                 parsed != null && parsed.isHttps && parsed.host.equals("github.com", ignoreCase = true)
             }
-
-            // Require the release's update-manifest.json SHA-256 before offering an in-app install.
             val expectedAssetName = expectedApkAssetName(tagName, BuildConfig.BYPASS_BUILD)
             val manifestUrl = selectReleaseAssetUrl(assets, UPDATE_MANIFEST_ASSET_NAME, "github.com")
             val expectedSha256 = if (apkUrl != null && manifestUrl != null) {
@@ -118,7 +96,6 @@ object UpdateChecker {
                 null
             }
             val verifiedApkUrl = apkUrl?.takeIf { !expectedSha256.isNullOrBlank() }
-
             val info = UpdateInfo(
                 latestVersion = tagName,
                 releaseUrl = htmlUrl,
@@ -126,7 +103,6 @@ object UpdateChecker {
                 apkDownloadUrl = verifiedApkUrl,
                 expectedSha256 = expectedSha256,
             )
-
             cacheUpdateInfo(context, info)
             info
         } catch (e: Exception) {
@@ -136,17 +112,11 @@ object UpdateChecker {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
-
-    /**
-     * Selects only the release asset intended for this installed application ID.
-     * The exact filename prevents a normal APK from being offered to bypass users.
-     */
     internal fun expectedApkAssetName(tagName: String, bypassBuild: Boolean): String {
         val version = tagName.trim().removePrefix("v").removePrefix("V")
         val flavor = if (bypassBuild) "bypass" else "normal"
         return "Tether-r-v$version-$flavor.apk"
     }
-
     internal fun selectFlavorApkDownloadUrl(
         assets: org.json.JSONArray?,
         tagName: String,
@@ -155,24 +125,19 @@ object UpdateChecker {
         val expectedName = expectedApkAssetName(tagName, bypassBuild)
         return selectReleaseAssetUrl(assets, expectedName, expectedHost = "github.com")
     }
-
     internal fun selectManifestDownloadUrl(assets: org.json.JSONArray?): String? =
         selectReleaseAssetUrl(assets, UPDATE_MANIFEST_ASSET_NAME, expectedHost = "github.com")
-
     internal fun selectReleaseAssetUrl(
         assets: org.json.JSONArray?,
         assetName: String,
         expectedHost: String = "github.com",
     ): String? {
         if (assets == null) return null
-
         for (index in 0 until assets.length()) {
             val asset = assets.optJSONObject(index) ?: continue
             if (!asset.optString("name").equals(assetName, ignoreCase = true)) continue
-
             val downloadUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
                 ?: return null
-            // Release assets must be served over HTTPS from the exact known release host.
             val parsed = downloadUrl.toHttpUrlOrNull() ?: return null
             return downloadUrl.takeIf {
                 parsed.isHttps && parsed.host.equals(expectedHost, ignoreCase = true)
@@ -180,7 +145,6 @@ object UpdateChecker {
         }
         return null
     }
-
     private fun isAllowedReleaseRedirectHost(url: okhttp3.HttpUrl): Boolean {
         if (!url.isHttps) return false
         val host = url.host.lowercase(java.util.Locale.US)
@@ -189,7 +153,6 @@ object UpdateChecker {
             host == "github-releases.githubusercontent.com" ||
             host == "release-assets.githubusercontent.com"
     }
-
     private fun readBoundedUtf8(connection: HttpsURLConnection, maxBytes: Int): String? {
         val buffer = ByteArray(8192)
         val output = java.io.ByteArrayOutputStream()
@@ -203,7 +166,6 @@ object UpdateChecker {
         }
         return output.toString(Charsets.UTF_8.name())
     }
-
     private fun fetchManifestApkSha256(
         manifestUrl: String,
         apkAssetName: String,
@@ -223,7 +185,6 @@ object UpdateChecker {
                 connection.connectTimeout = 8_000
                 connection.readTimeout = 8_000
                 connection.instanceFollowRedirects = false
-
                 val code = connection.responseCode
                 if (code in 300..399) {
                     val location = connection.getHeaderField("Location")
@@ -245,7 +206,6 @@ object UpdateChecker {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
-
     internal fun selectApkSha256FromManifest(
         manifestJson: String,
         apkAssetName: String,
@@ -274,16 +234,10 @@ object UpdateChecker {
             null
         }
     }
-
     internal fun isValidSha256Hex(value: String): Boolean =
         value.length == 64 && value.all { c ->
             (c in '0'..'9') || (c in 'a'..'f') || (c in 'A'..'F')
         }
-
-    /**
-     * Compares dotted version strings (e.g. "1.1.5" vs "1.1.6").
-     * Returns true when [remote] is strictly newer than [local].
-     */
     fun isNewerVersion(local: String, remote: String): Boolean {
         val localClean = local.trimStart('v', 'V').substringBefore('-')
         val remoteClean = remote.trimStart('v', 'V').substringBefore('-')
@@ -298,20 +252,15 @@ object UpdateChecker {
         }
         return false
     }
-
     fun isSnoozed(context: Context, remoteVersion: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val snoozeUntilMs = prefs.getLong(KEY_SNOOZE_UNTIL_MS, 0L)
         val snoozedVersion = prefs.getString(KEY_SNOOZED_VERSION, null) ?: return false
-
-        // If a newer critical version dropped than the one snoozed, bypass snooze!
         if (isNewerVersion(snoozedVersion, remoteVersion)) {
             return false
         }
-
         return System.currentTimeMillis() < snoozeUntilMs
     }
-
     fun snooze(context: Context, version: String, hours: Int) {
         val snoozeUntil = System.currentTimeMillis() + (hours * 3600L * 1000L)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -319,8 +268,6 @@ object UpdateChecker {
             putLong(KEY_SNOOZE_UNTIL_MS, snoozeUntil)
             putString(KEY_SNOOZED_VERSION, version)
         }
-
-        // Schedule an alarm to notify user when snooze expires
         try {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
             val intent = Intent(context, UpdateSnoozeReceiver::class.java).apply {
@@ -333,7 +280,6 @@ object UpdateChecker {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-
             alarmManager?.setAndAllowWhileIdle(
                 AlarmManager.RTC_WAKEUP,
                 snoozeUntil,
@@ -344,7 +290,6 @@ object UpdateChecker {
             Log.w(TAG, "Failed to schedule snooze alarm: ${e.message}")
         }
     }
-
     fun cacheUpdateInfo(context: Context, info: UpdateInfo) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit {
@@ -356,7 +301,6 @@ object UpdateChecker {
             putString(KEY_CACHED_APK_FLAVOR, if (BuildConfig.BYPASS_BUILD) "bypass" else "normal")
         }
     }
-
     fun getCachedUpdateInfo(context: Context): UpdateInfo? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val version = prefs.getString(KEY_CACHED_VERSION, null) ?: return null

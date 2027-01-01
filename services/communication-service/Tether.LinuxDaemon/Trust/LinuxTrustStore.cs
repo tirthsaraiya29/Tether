@@ -9,9 +9,7 @@ using System.Text.Json.Serialization;
 using Tether.LinuxDaemon.Config;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
-
 namespace Tether.LinuxDaemon.Trust;
-
 public sealed record TrustedPhoneRecord
 {
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
@@ -27,7 +25,6 @@ public sealed record TrustedPhoneRecord
     [JsonPropertyName("capabilityConsentVersion")] public int CapabilityConsentVersion { get; init; }
     [JsonPropertyName("trustProfile")] public string TrustProfile { get; init; } = "";
 }
-
 public sealed class LinuxTrustStore
 {
     public const int CurrentCapabilityConsentVersion = 1;
@@ -36,28 +33,23 @@ public sealed class LinuxTrustStore
         "MEDIA", "NOTIFICATIONS", "LOCK"
     };
     private static readonly byte[] LegacyKeyDerivationSalt = "Tether_Linux_TrustStore_Salt_v1"u8.ToArray();
-    private static readonly byte[] Magic = "TLTS"u8.ToArray(); // Tether Linux Trust Store
+    private static readonly byte[] Magic = "TLTS"u8.ToArray(); 
     private const string KeyPurposeInfo = "Tether_Linux_TrustStore_v2";
-
     private readonly ITetherLogger _logger;
     private readonly LinuxDaemonConfig _config;
     private readonly string _expectedTrustProfile;
     private readonly string _dataFile;
     private readonly string _keyFile;
     private readonly object _gate = new();
-
     internal string DataDir => _config.DataDir;
     public string ExpectedTrustProfile => _expectedTrustProfile;
     private readonly Dictionary<string, TrustedPhoneRecord> _byFingerprint = new(StringComparer.OrdinalIgnoreCase);
     private bool _loadFailed = false;
-
     private byte[] GetTrustAad() => Encoding.UTF8.GetBytes("Tether_Linux_TrustStore_v2:" + _expectedTrustProfile);
-
     private static TrustedPhoneRecord CloneRecord(TrustedPhoneRecord record) => record with
     {
         Capabilities = (record.Capabilities ?? new List<string>()).ToList()
     };
-
     private static void EnsureNotSymlink(string path)
     {
         if (!File.Exists(path)) return;
@@ -65,7 +57,6 @@ public sealed class LinuxTrustStore
         if (info.LinkTarget != null || (info.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Trust store file must not be a symbolic link or reparse point.");
     }
-
     private static void WriteAtomicPrivateFile(string path, byte[] data)
     {
         string? directory = Path.GetDirectoryName(path);
@@ -96,7 +87,6 @@ public sealed class LinuxTrustStore
             try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
         }
     }
-
     public LinuxTrustStore(ITetherLogger logger, LinuxDaemonConfig config, string? expectedTrustProfile = null)
     {
         _logger = logger;
@@ -112,7 +102,6 @@ public sealed class LinuxTrustStore
         _keyFile = Path.Combine(_config.DataDir, isDevProfile ? "trust.dev.key" : "trust.key");
         Load();
     }
-
     public bool IsEmpty
     {
         get
@@ -120,31 +109,26 @@ public sealed class LinuxTrustStore
             lock (_gate) return _byFingerprint.Count == 0;
         }
     }
-
     public IReadOnlyCollection<TrustedPhoneRecord> All()
     {
         lock (_gate) return _byFingerprint.Values.Select(CloneRecord).ToArray();
     }
-
     public TrustedPhoneRecord? FindByFingerprint(string fingerprint)
     {
         lock (_gate) return _byFingerprint.TryGetValue(fingerprint, out var d) ? CloneRecord(d) : null;
     }
-
     public TrustedPhoneRecord? FindBySpkiBase64(string spkiBase64)
     {
         var fp = ComputeFingerprintOrNull(spkiBase64);
         if (fp is null) return null;
         return FindByFingerprint(fp);
     }
-
     public TrustedPhoneRecord AddOrUpdate(string deviceId, string displayName, string spkiBase64,
                                           IEnumerable<string> capabilities, string protocolVersion,
                                           string? pqcPublicKeyBase64 = null)
     {
         var fingerprint = ComputeFingerprintOrNull(spkiBase64)
             ?? throw new ArgumentException("Invalid SPKI in trust store update.", nameof(spkiBase64));
-
         var entry = new TrustedPhoneRecord
         {
             DeviceId = string.IsNullOrEmpty(deviceId) ? fingerprint : deviceId,
@@ -159,7 +143,6 @@ public sealed class LinuxTrustStore
             CapabilityConsentVersion = CurrentCapabilityConsentVersion,
             TrustProfile = _expectedTrustProfile
         };
-
         lock (_gate)
         {
             if (_byFingerprint.TryGetValue(fingerprint, out var existing))
@@ -173,18 +156,14 @@ public sealed class LinuxTrustStore
             }
             _byFingerprint[fingerprint] = entry;
         }
-
         Save();
         _logger.Info($"Linux trust store: pinned phone {fingerprint} ('{displayName}').");
         return CloneRecord(entry);
     }
-
-    /// <summary>Stores the separately biometric-gated unlock key for a paired phone.</summary>
     public bool SetUnlockPublicKey(string fingerprint, string unlockPublicKeySpkiBase64)
     {
         if (string.IsNullOrWhiteSpace(fingerprint) || string.IsNullOrWhiteSpace(unlockPublicKeySpkiBase64) ||
             unlockPublicKeySpkiBase64.Length > 4096) return false;
-
         try
         {
             byte[] spki = Convert.FromBase64String(unlockPublicKeySpkiBase64);
@@ -196,22 +175,17 @@ public sealed class LinuxTrustStore
                 return false;
         }
         catch { return false; }
-
         lock (_gate)
         {
             if (!_byFingerprint.TryGetValue(fingerprint, out var existing))
                 return false;
-
             if (string.Equals(existing.UnlockPublicKeySpkiBase64, unlockPublicKeySpkiBase64, StringComparison.Ordinal))
-                return true; // Idempotent reconnect enrollment.
-
+                return true; 
             _byFingerprint[fingerprint] = existing with { UnlockPublicKeySpkiBase64 = unlockPublicKeySpkiBase64 };
         }
-
         Save();
         return true;
     }
-
     public void Touch(string fingerprint)
     {
         lock (_gate)
@@ -221,34 +195,28 @@ public sealed class LinuxTrustStore
         }
         Save();
     }
-
     public bool UpdateCapabilities(string fingerprint, IEnumerable<string> capabilities)
     {
         if (string.IsNullOrWhiteSpace(fingerprint)) return false;
-
         var sanitized = (capabilities ?? Enumerable.Empty<string>())
             .Where(TetherCapabilities.IsLinuxSupported)
             .Select(c => c.Trim().ToUpperInvariant())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-
         lock (_gate)
         {
             if (!_byFingerprint.TryGetValue(fingerprint, out var existing))
                 return false;
-
             _byFingerprint[fingerprint] = existing with
             {
                 Capabilities = sanitized,
                 CapabilityConsentVersion = CurrentCapabilityConsentVersion
             };
         }
-
         Save();
         _logger.Info($"Linux trust store: updated capabilities for {fingerprint} -> [{string.Join(",", sanitized)}].");
         return true;
     }
-
     public bool Remove(string fingerprint)
     {
         bool removed;
@@ -260,7 +228,6 @@ public sealed class LinuxTrustStore
         }
         return removed;
     }
-
     public void Clear()
     {
         lock (_gate)
@@ -271,7 +238,6 @@ public sealed class LinuxTrustStore
             {
                 if (File.Exists(file)) snapshot[file] = File.ReadAllBytes(file);
             }
-
             try
             {
                 foreach (string file in new[] { _dataFile, _dataFile + ".bak", _keyFile, _keyFile + ".tmp" })
@@ -284,12 +250,10 @@ public sealed class LinuxTrustStore
                 {
                     File.Delete(tempFile);
                 }
-
                 Save();
             }
             catch
             {
-                // Restore prior trust material if the reset could not be persisted.
                 foreach (var kvp in snapshot)
                 {
                     try { WriteAtomicPrivateFile(kvp.Key, kvp.Value); } catch { }
@@ -299,42 +263,29 @@ public sealed class LinuxTrustStore
             }
             foreach (var kvp in snapshot) CryptographicOperations.ZeroMemory(kvp.Value);
         }
-
         if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
             throw new IOException("Linux trust store reset could not be persisted completely.");
-
         _logger.Info("Linux trust store: explicitly cleared and rotated its trust master key.");
     }
-
-    /// <summary>
-    /// Revokes all paired devices while retaining the protected trust master key and
-    /// shared secret-sealing key. Used by the one-time fresh-pairing migration.
-    /// </summary>
     public void ClearPreservingWrappingKey()
     {
         lock (_gate) _byFingerprint.Clear();
-
         foreach (string file in new[] { _dataFile + ".bak", _keyFile + ".tmp" })
         {
             if (File.Exists(file))
                 File.Delete(file);
         }
-
         foreach (string tempFile in Directory.EnumerateFiles(
             _config.DataDir,
             Path.GetFileName(_dataFile) + ".*.tmp"))
         {
             File.Delete(tempFile);
         }
-
         Save();
-
         if (!File.Exists(_dataFile) || !File.Exists(_keyFile) || File.Exists(_dataFile + ".bak"))
             throw new IOException("Linux trust store purge could not be persisted completely.");
-
         _logger.Info("Linux trust store: paired-device trust revoked; existing protected wrapping keys preserved.");
     }
-
     public static string? ComputeFingerprintOrNull(string spkiBase64)
     {
         try
@@ -345,7 +296,6 @@ public sealed class LinuxTrustStore
         }
         catch { return null; }
     }
-
     private byte[] GetOrCreateMasterKey()
     {
         if (File.Exists(_keyFile))
@@ -376,10 +326,8 @@ public sealed class LinuxTrustStore
                 {
                     CryptographicOperations.ZeroMemory(rawBlob);
                 }
-
                 if (existingKey.Length == 32)
                     return existingKey;
-
                 CryptographicOperations.ZeroMemory(existingKey);
                 throw new CryptographicException($"Existing master key file at {_keyFile} has invalid size (expected 32 bytes after unsealing).");
             }
@@ -389,8 +337,6 @@ public sealed class LinuxTrustStore
                 throw;
             }
         }
-
-        // Generate fresh 256-bit cryptographically secure master key
         byte[] freshKey = RandomNumberGenerator.GetBytes(32);
         try
         {
@@ -410,10 +356,8 @@ public sealed class LinuxTrustStore
             _logger.Error($"Could not persist the protected trust master key: {ex.Message}");
             throw new CryptographicException("Could not persist the protected Linux trust master key; refusing to use an ephemeral key.", ex);
         }
-
         return freshKey;
     }
-
     private static string GetMachineId()
     {
         if (File.Exists("/etc/machine-id"))
@@ -426,13 +370,11 @@ public sealed class LinuxTrustStore
         }
         return Environment.MachineName;
     }
-
     private byte[] GetV2EncryptionKey()
     {
         byte[] masterKey = GetOrCreateMasterKey();
         byte[] machineIdBytes = Encoding.UTF8.GetBytes(GetMachineId());
         byte[] purposeBytes = Encoding.UTF8.GetBytes(KeyPurposeInfo);
-
         try
         {
             return HKDF.DeriveKey(HashAlgorithmName.SHA256, masterKey, 32, machineIdBytes, purposeBytes);
@@ -443,15 +385,12 @@ public sealed class LinuxTrustStore
             CryptographicOperations.ZeroMemory(machineIdBytes);
         }
     }
-
-
     private void Load()
     {
         lock (_gate)
         {
             _byFingerprint.Clear();
             if (!File.Exists(_dataFile)) return;
-
             try
             {
                 EnsureNotSymlink(_dataFile);
@@ -461,13 +400,10 @@ public sealed class LinuxTrustStore
                     _loadFailed = true;
                     throw new CryptographicException("Trust store file is empty or truncated; refusing to treat it as an empty store.");
                 }
-
                 string? json = null;
                 bool needsMigration = false;
-
                 if (raw.Length <= 4 + 12 + 16 || !raw.AsSpan(0, 4).SequenceEqual(Magic))
                     throw new CryptographicException("Legacy or unprotected Linux trust-store formats are rejected after the fresh-pairing migration.");
-
                 var nonce = raw.AsSpan(4, 12);
                 var tag = raw.AsSpan(16, 16);
                 var cipher = raw.AsSpan(32);
@@ -483,7 +419,6 @@ public sealed class LinuxTrustStore
                     }
                     catch (CryptographicException)
                     {
-                        // Legacy stores written before AAD binding are migrated on read.
                         aes.Decrypt(nonce, cipher, tag, plain);
                         needsMigration = true;
                     }
@@ -495,7 +430,6 @@ public sealed class LinuxTrustStore
                     CryptographicOperations.ZeroMemory(plain);
                     CryptographicOperations.ZeroMemory(aad);
                 }
-
                 if (!string.IsNullOrEmpty(json))
                 {
                     var list = JsonSerializer.Deserialize<List<TrustedPhoneRecord>>(json);
@@ -506,15 +440,12 @@ public sealed class LinuxTrustStore
                             if (loadedRecord == null) continue;
                             var record = loadedRecord;
                             if (string.IsNullOrEmpty(record.PublicKeySpkiBase64)) continue;
-
                             string? verifiedFp = ComputeFingerprintOrNull(record.PublicKeySpkiBase64);
                             if (verifiedFp == null || !string.Equals(verifiedFp, record.Fingerprint, StringComparison.OrdinalIgnoreCase))
                             {
                                 _logger.Warning($"Linux trust store: rejected corrupted/tampered device record '{record.DisplayName}' (fingerprint mismatch).");
                                 continue;
                             }
-
-                            // Enforce strict development vs production trust isolation.
                             if (string.IsNullOrWhiteSpace(record.TrustProfile))
                             {
                                 _logger.Warning($"Linux trust store: rejected untagged device record '{record.DisplayName}'.");
@@ -525,13 +456,8 @@ public sealed class LinuxTrustStore
                                 _logger.Warning($"Linux trust store: rejected device record '{record.DisplayName}' with mismatched trustProfile '{record.TrustProfile}' (expected '{_expectedTrustProfile}').");
                                 continue;
                             }
-
                             if (record.CapabilityConsentVersion < CurrentCapabilityConsentVersion)
                             {
-                                // Older Linux pairings silently granted terminal, file, input,
-                                // power and administrator access. Preserve only passive media,
-                                // notifications and the narrow LOCK capability until the user
-                                // explicitly approves additional permissions during re-pairing.
                                 record = record with
                                 {
                                     Capabilities = (record.Capabilities ?? new List<string>())
@@ -542,14 +468,11 @@ public sealed class LinuxTrustStore
                                 };
                                 needsMigration = true;
                             }
-
                             _byFingerprint[record.Fingerprint] = record;
                         }
                     }
                 }
-
                 _logger.Info($"Linux trust store loaded {_byFingerprint.Count} trusted device(s).");
-
                 if (needsMigration)
                 {
                     Save();
@@ -563,7 +486,6 @@ public sealed class LinuxTrustStore
             }
         }
     }
-
     private void Save()
     {
         lock (_gate)
@@ -572,20 +494,17 @@ public sealed class LinuxTrustStore
             {
                 throw new InvalidOperationException("Refusing to save trust store because initial load failed. Manual recovery required to prevent data loss.");
             }
-
             string? tmpFile = null;
             try
             {
                 var list = _byFingerprint.Values.ToList();
                 byte[] plainBytes = JsonSerializer.SerializeToUtf8Bytes(list, new JsonSerializerOptions { WriteIndented = false });
-
                 EnsureNotSymlink(_dataFile);
                 byte[] key = GetV2EncryptionKey();
                 byte[] nonce = RandomNumberGenerator.GetBytes(12);
                 byte[] tag = new byte[16];
                 byte[] cipher = new byte[plainBytes.Length];
                 byte[] aad = GetTrustAad();
-
                 try
                 {
                     using var aes = new AesGcm(key, 16);
@@ -597,13 +516,11 @@ public sealed class LinuxTrustStore
                     CryptographicOperations.ZeroMemory(plainBytes);
                     CryptographicOperations.ZeroMemory(aad);
                 }
-
                 byte[] result = new byte[4 + 12 + 16 + cipher.Length];
                 Buffer.BlockCopy(Magic, 0, result, 0, 4);
                 Buffer.BlockCopy(nonce, 0, result, 4, 12);
                 Buffer.BlockCopy(tag, 0, result, 16, 16);
                 Buffer.BlockCopy(cipher, 0, result, 32, cipher.Length);
-
                 WriteAtomicPrivateFile(_dataFile, result);
                 CryptographicOperations.ZeroMemory(result);
             }

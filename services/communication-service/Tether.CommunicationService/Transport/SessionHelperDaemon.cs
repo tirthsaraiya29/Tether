@@ -6,36 +6,29 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 using Tether.CommunicationService.Capabilities;
 using Tether.Shared.Logging;
-
 namespace Tether.CommunicationService.Transport;
-
 public sealed class SessionHelperDaemon : IHostedService, IDisposable
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(10);
     private const string HelperProcessName = "Tether.SessionHelper";
-
     [DllImport("kernel32.dll", SetLastError = false)]
     private static extern uint WTSGetActiveConsoleSessionId();
-
     private readonly ITetherLogger _logger;
     private readonly InputForwarder _inputForwarder;
     private readonly CancellationTokenSource _cts = new();
     private Task? _loop;
     private int _disconnectedTicks;
-
     public SessionHelperDaemon(ITetherLogger logger, InputForwarder inputForwarder)
     {
         _logger = logger;
         _inputForwarder = inputForwarder;
     }
-
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _loop = Task.Run(() => LoopAsync(_cts.Token));
         _logger.Info("SessionHelperDaemon: started.");
         return Task.CompletedTask;
     }
-
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         try { _cts.Cancel(); } catch { }
@@ -46,11 +39,9 @@ public sealed class SessionHelperDaemon : IHostedService, IDisposable
         TerminateHelperProcesses();
         _logger.Info("SessionHelperDaemon: stopped.");
     }
-
     private async Task LoopAsync(CancellationToken ct)
     {
         try { await Task.Delay(TimeSpan.FromSeconds(2), ct); } catch { return; }
-
         while (!ct.IsCancellationRequested)
         {
             try
@@ -61,12 +52,10 @@ public sealed class SessionHelperDaemon : IHostedService, IDisposable
             {
                 _logger.Warning($"SessionHelperDaemon: tick failed: {ex.Message}");
             }
-
             try { await Task.Delay(TickInterval, ct); }
             catch (OperationCanceledException) { break; }
         }
     }
-
     private void EnsureRunning()
     {
         uint activeSession = WTSGetActiveConsoleSessionId();
@@ -74,20 +63,15 @@ public sealed class SessionHelperDaemon : IHostedService, IDisposable
         {
             return;
         }
-
         if (_inputForwarder.IsHelperConnected)
         {
             _disconnectedTicks = 0;
             return;
         }
-
         _disconnectedTicks++;
-
-        // Audit running helper instances in active and background sessions
         Process[] procs;
         try { procs = Process.GetProcessesByName(HelperProcessName); }
         catch { procs = Array.Empty<Process>(); }
-
         try
         {
             bool hasRunningInActiveSession = false;
@@ -96,12 +80,10 @@ public sealed class SessionHelperDaemon : IHostedService, IDisposable
                 try
                 {
                     if (p.HasExited) continue;
-
                     if ((uint)p.SessionId == activeSession)
                     {
                         if (hasRunningInActiveSession || _disconnectedTicks > 2)
                         {
-                            // Duplicate or hung instance that failed to connect within 20s: kill it
                             _logger.Warning($"SessionHelperDaemon: terminating hung/duplicate helper PID {p.Id} in session {activeSession}.");
                             try { p.Kill(); } catch { }
                         }
@@ -113,13 +95,10 @@ public sealed class SessionHelperDaemon : IHostedService, IDisposable
                 }
                 catch { }
             }
-
-            // If a healthy instance is already in active session and we haven't timed out, give it time
             if (hasRunningInActiveSession && _disconnectedTicks <= 2)
             {
                 return;
             }
-
             bool launched = HardwareExecutor.LaunchHelperDaemonInUserSession(_logger);
             if (launched)
             {
@@ -139,14 +118,12 @@ public sealed class SessionHelperDaemon : IHostedService, IDisposable
             }
         }
     }
-
     public void Dispose()
     {
         try { _cts.Cancel(); } catch { }
         try { _cts.Dispose(); } catch { }
         TerminateHelperProcesses();
     }
-
     private void TerminateHelperProcesses()
     {
         try

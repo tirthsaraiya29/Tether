@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Shared Linux installation, PAM safety, and cleanup helpers for Tether.
-# Sourced by install.sh, install_dev.sh, uninstall.sh, and test_installer_lifecycle.sh.
-
 tether_detect_runtime_id() {
     case "$(uname -m)" in
         x86_64|amd64) echo "linux-x64" ;;
@@ -9,17 +6,14 @@ tether_detect_runtime_id() {
         *) return 1 ;;
     esac
 }
-
 tether_detect_distro() {
     if [[ -r /etc/os-release ]]; then
-        # shellcheck disable=SC1091
         . /etc/os-release
         echo "${ID:-unknown}"
     else
         echo "unknown"
     fi
 }
-
 tether_detect_pam_dir() {
     local pam_multiarch
     pam_multiarch="$(gcc -print-multiarch 2>/dev/null || true)"
@@ -41,8 +35,6 @@ tether_detect_pam_dir() {
     done
     return 1
 }
-
-# List of shared distribution-managed PAM files that Tether must NEVER modify directly.
 tether_is_protected_pam_file() {
     local pam_name="$1"
     case "${pam_name}" in
@@ -54,32 +46,23 @@ tether_is_protected_pam_file() {
             ;;
     esac
 }
-
-# Verify a PAM service file has at least one valid non-Tether auth fallback mechanism
-# so adding pam_tether.so never leaves the system without password authentication.
 tether_validate_pam_has_auth_fallback() {
     local pam_file="$1"
     [[ -f "${pam_file}" && -s "${pam_file}" ]] || return 1
-
     grep -Eq '^[[:space:]]*[-@]?auth[[:space:]]+|^[[:space:]]*@include[[:space:]]+common-auth' "${pam_file}" || return 1
-    # Require a genuine non-Tether authentication fallback. A stack whose only
-    # remaining module is pam_deny.so must be rejected to avoid login lockout.
     grep -Ev '^[[:space:]]*#|pam_tether\.so' "${pam_file}" | \
         grep -Eq '(substack|include|@include|pam_unix\.so|pam_sss\.so|pam_systemd_home\.so|pam_fprintd\.so|pam_faillock\.so|pam_env\.so)' || return 1
     return 0
 }
-
 tether_pam_apply_security_context() {
     local pam_file="$1"
     if command -v restorecon >/dev/null 2>&1; then
         restorecon -F "${pam_file}" >/dev/null 2>&1 || true
     fi
 }
-
 tether_pam_publish_staged() {
     local staged="$1"
     local target="$2"
-    # Preserve target ownership/mode when possible, with PAM configs always 0644.
     if [[ -f "${target}" ]]; then
         chmod --reference="${target}" "${staged}" 2>/dev/null || chmod 0644 "${staged}"
         chown --reference="${target}" "${staged}" 2>/dev/null || true
@@ -91,9 +74,6 @@ tether_pam_publish_staged() {
     mv -f -T "${staged}" "${target}"
     tether_pam_apply_security_context "${target}"
 }
-
-# Resolve upstream PAM service template across Fedora/RHEL (/usr/lib/pam.d),
-# openSUSE (/usr/etc/pam.d), and Debian/Arch (/etc/pam.d).
 tether_find_upstream_pam_file() {
     local pam_name="$1"
     local usr_pam_dir="${TETHER_USR_PAM_DIR:-/usr/lib/pam.d}"
@@ -106,22 +86,16 @@ tether_find_upstream_pam_file() {
     done
     return 1
 }
-
-# Configure a single PAM display-manager service safely.
-# Respects TETHER_ETC_PAM_DIR, TETHER_USR_PAM_DIR, and TETHER_PAM_MODULE_PATH for testing.
 tether_configure_pam_service() {
     local pam_name="$1"
     local etc_pam_dir="${TETHER_ETC_PAM_DIR:-/etc/pam.d}"
     local pam_file="${etc_pam_dir}/${pam_name}"
     local backup_file="${pam_file}.tether-orig"
     local symlink_record="${pam_file}.tether-orig-symlink"
-
     if tether_is_protected_pam_file "${pam_name}"; then
         echo "[ERROR] Refusing to modify protected distribution PAM file: ${pam_name}" >&2
         return 1
     fi
-
-    # Verify pam_tether.so exists on disk before referencing it in PAM config.
     if [[ -n "${TETHER_PAM_MODULE_PATH:-}" ]]; then
         if [[ ! -s "${TETHER_PAM_MODULE_PATH}" ]]; then
             echo "[ERROR] PAM module missing at ${TETHER_PAM_MODULE_PATH}; refusing to edit ${pam_file}." >&2
@@ -131,8 +105,6 @@ tether_configure_pam_service() {
         echo "[ERROR] PAM module missing at ${PAM_DIR}/pam_tether.so; refusing to edit ${pam_file}." >&2
         return 1
     fi
-
-    # Handle symlinks safely: never mutate the symlink target (which may be distro-managed).
     if [[ -L "${pam_file}" ]]; then
         local target
         target="$(readlink "${pam_file}")"
@@ -159,30 +131,24 @@ tether_configure_pam_service() {
             return 0
         fi
     fi
-
     if [[ ! -f "${pam_file}" ]]; then
         return 0
     fi
-
     if grep -Eq '^[[:space:]]*[^#].*pam_tether\.so' "${pam_file}"; then
         echo "  [INFO] pam_tether.so already configured in ${pam_file}."
         return 0
     fi
-
     if ! tether_validate_pam_has_auth_fallback "${pam_file}"; then
         echo "  [WARN] Skipping ${pam_file}: missing recognized auth/password fallback stack (refusing unsafe PAM edit)." >&2
         return 0
     fi
-
     echo "  Configuring ${pam_file} for mobile authentication..."
     if [[ ! -f "${backup_file}" ]]; then
         cp -p "${pam_file}" "${backup_file}"
     fi
-
     local staged
     staged="$(mktemp "${pam_file}.tether-tmp.XXXXXX")"
     cp -p "${pam_file}" "${staged}"
-
     if grep -qE "auth.*substack.*(gdm-password-auth-substack|password-auth|system-auth)" "${staged}"; then
         sed -i '/auth.*substack.*\(gdm-password-auth-substack\|password-auth\|system-auth\)/i auth     sufficient    pam_tether.so' "${staged}"
     elif grep -qE "@include.*common-auth" "${staged}"; then
@@ -196,29 +162,23 @@ tether_configure_pam_service() {
         echo "  [WARN] Skipping ${pam_file}: no safe insertion point found." >&2
         return 0
     fi
-
     if ! grep -q "pam_tether\.so" "${staged}" || ! tether_validate_pam_has_auth_fallback "${staged}"; then
         rm -f "${staged}"
         echo "[ERROR] Staged PAM validation failed for ${pam_file}; original file left untouched." >&2
         return 1
     fi
-
     tether_pam_publish_staged "${staged}" "${pam_file}"
     echo "  Successfully configured ${pam_file}."
 }
-
-# Idempotently restore a single PAM service file, removing only Tether entries/backups.
 tether_restore_pam_service() {
     local pam_name="$1"
     local etc_pam_dir="${TETHER_ETC_PAM_DIR:-/etc/pam.d}"
     local pam_file="${etc_pam_dir}/${pam_name}"
     local backup_file="${pam_file}.tether-orig"
     local symlink_record="${pam_file}.tether-orig-symlink"
-
     if tether_is_protected_pam_file "${pam_name}"; then
         return 0
     fi
-
     if [[ -f "${symlink_record}" ]]; then
         local orig_target
         orig_target="$(tr -d '\r\n' < "${symlink_record}")"
@@ -234,10 +194,7 @@ tether_restore_pam_service() {
         fi
         rm -f "${symlink_record}"
     fi
-
     if [[ -f "${backup_file}" ]]; then
-        # If the distro replaced the PAM file since our backup, do not overwrite its
-        # newer security updates with the stale .tether-orig snapshot.
         if [[ -f "${pam_file}" ]] && [[ ! -L "${pam_file}" ]] && ! grep -Eq '^[[:space:]]*[^#].*pam_tether\.so' "${pam_file}"; then
             echo "  [INFO] ${pam_file} was replaced by the distribution; discarding stale backup."
             rm -f "${backup_file}"
@@ -262,15 +219,12 @@ tether_restore_pam_service() {
         tether_pam_publish_staged "${staged}" "${pam_file}"
     fi
 }
-
 tether_restore_all_pam_services() {
     local pam_name
     for pam_name in gdm-password sddm lightdm; do
         tether_restore_pam_service "${pam_name}"
     done
 }
-
-# Warn if any live process currently has pam_tether.so memory-mapped.
 tether_check_active_pam_processes() {
     local maps_hits
     maps_hits="$(grep -l "pam_tether\.so" /proc/[0-9]*/maps 2>/dev/null || true)"
@@ -278,7 +232,6 @@ tether_check_active_pam_processes() {
         echo "  [WARN] Active process(es) currently map pam_tether.so; PAM config entries were removed first so new logins use standard password auth."
     fi
 }
-
 tether_remove_pam_binaries() {
     tether_check_active_pam_processes
     rm -f /usr/lib64/security/pam_tether.so
@@ -292,12 +245,10 @@ tether_remove_pam_binaries() {
         semodule -r tether_pam >/dev/null 2>&1 || true
     fi
 }
-
 tether_configure_firewall() {
-    local action="$1" # add or remove
+    local action="$1" 
     if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
         local flag="--${action}-port"
-        # Scope openings to the trusted/LAN zone instead of the public default zone.
         firewall-cmd --permanent --zone=trusted "${flag}=37123/tcp" >/dev/null 2>&1 || true
         firewall-cmd --permanent --zone=trusted "${flag}=37124/tcp" >/dev/null 2>&1 || true
         firewall-cmd --permanent --zone=trusted "${flag}=37124/udp" >/dev/null 2>&1 || true
@@ -321,7 +272,6 @@ tether_configure_firewall() {
         fi
     fi
 }
-
 tether_get_installed_profile() {
     local profile_file="/opt/tether/BUILD_PROFILE"
     if [[ -f "${profile_file}" ]]; then
@@ -329,19 +279,15 @@ tether_get_installed_profile() {
         return 0
     fi
     if [[ -x /opt/tether/daemon/Tether.LinuxDaemon ]] || [[ -f /etc/systemd/system/tether.service ]] || [[ -L /usr/local/bin/tether-daemon ]]; then
-        # Legacy installations predating BUILD_PROFILE are production installations.
-        # Do not execute an older daemon binary with --print-profile because it would start the host.
         echo "production"
         return 0
     fi
     echo "none"
 }
-
 tether_verify_bundle_profile() {
     local bundle_dir="$1"
     local expected_profile="$2"
     local profile_file="${bundle_dir}/BUILD_PROFILE"
-
     if [[ ! -f "${profile_file}" ]]; then
         echo "[ERROR] Bundle at '${bundle_dir}' is missing BUILD_PROFILE metadata; refusing installation." >&2
         return 1
@@ -352,7 +298,6 @@ tether_verify_bundle_profile() {
         echo "[ERROR] Profile mismatch: expected '${expected_profile}' bundle, got '${actual_profile}'." >&2
         return 1
     fi
-
     if [[ -x "${bundle_dir}/daemon/Tether.LinuxDaemon" ]]; then
         local binary_profile
         binary_profile="$(timeout 5s "${bundle_dir}/daemon/Tether.LinuxDaemon" --print-profile 2>/dev/null || echo "unknown")"
@@ -363,9 +308,6 @@ tether_verify_bundle_profile() {
     fi
     return 0
 }
-
-# Full idempotent cleanup of installed Tether service, binaries, PAM entries, udev, firewall, and runtime state.
-# Preserves /var/lib/tether unless --purge-prod-data or --purge-all is specified.
 tether_cleanup_installation() {
     local purge_dev=0
     local purge_prod=0
@@ -377,18 +319,15 @@ tether_cleanup_installation() {
             --purge-all) purge_dev=1; purge_prod=1 ;;
         esac
     done
-
     echo "[1/6] Stopping and disabling tether.service..."
     systemctl stop tether.service >/dev/null 2>&1 || true
     systemctl disable tether.service >/dev/null 2>&1 || true
     systemctl reset-failed tether.service >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/tether.service
     systemctl daemon-reload >/dev/null 2>&1 || true
-
     echo "[2/6] Restoring PAM configuration (before removing PAM binary)..."
     tether_restore_all_pam_services
     tether_remove_pam_binaries
-
     echo "[3/6] Removing installed binaries, desktop launchers, and staging files..."
     rm -f /usr/local/bin/tether-daemon
     rm -f /usr/local/bin/tetherctl
@@ -396,19 +335,14 @@ tether_cleanup_installation() {
     rm -f /usr/local/bin/tether-greeter
     rm -f /usr/share/applications/tether-greeter.desktop
     rm -rf /opt/tether
-
     echo "[4/6] Removing udev rules and input permissions..."
     rm -f /etc/udev/rules.d/99-tether-uinput.rules
     udevadm control --reload-rules >/dev/null 2>&1 || true
     udevadm trigger --name-match=uinput >/dev/null 2>&1 || true
-
     echo "[5/6] Cleaning firewall rules..."
     tether_configure_firewall remove
-
     echo "[6/6] Cleaning runtime sockets..."
-    # Never glob-delete /tmp as root; installer staging directories are removed by their own trap.
     rm -rf /run/tether
-
     if [[ "${purge_dev}" -eq 1 ]]; then
         rm -rf /var/lib/tether-dev /var/log/tether-dev /etc/tether/tether.dev.conf
     fi
@@ -417,14 +351,12 @@ tether_cleanup_installation() {
         rmdir /etc/tether >/dev/null 2>&1 || true
     fi
 }
-
 tether_apt_update_once() {
     if [[ "${_TETHER_APT_UPDATED:-0}" -eq 0 ]]; then
         DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
         _TETHER_APT_UPDATED=1
     fi
 }
-
 tether_find_dotnet_10_root() {
     local existing_dotnet=""
     if command -v dotnet >/dev/null 2>&1; then
@@ -434,7 +366,6 @@ tether_find_dotnet_10_root() {
     if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
         sudo_home="$(getent passwd "${SUDO_USER}" 2>/dev/null | cut -d: -f6 || true)"
     fi
-
     local candidate
     for candidate in \
         "${existing_dotnet:+$(dirname "${existing_dotnet}")}" \
@@ -452,16 +383,13 @@ tether_find_dotnet_10_root() {
     done
     return 1
 }
-
 tether_ensure_build_deps() {
     local need_deps=0
     local need_selinux_tools=0
     local have_dotnet_10=0
-
     if tether_find_dotnet_10_root >/dev/null 2>&1; then
         have_dotnet_10=1
     fi
-
     command -v gcc >/dev/null 2>&1 || need_deps=1
     command -v make >/dev/null 2>&1 || need_deps=1
     [[ -f /usr/include/security/pam_modules.h ]] || need_deps=1
@@ -479,16 +407,13 @@ tether_ensure_build_deps() {
             need_deps=1
         fi
     fi
-
     if [[ "${need_deps}" -eq 0 ]]; then
         return 0
     fi
-
     if [[ "${TETHER_SKIP_AUTO_DEPS:-0}" -eq 1 ]]; then
         echo "[WARN] Build dependencies are missing and TETHER_SKIP_AUTO_DEPS=1 is set."
         return 0
     fi
-
     echo "[INFO] Installing missing build dependencies (compiler, PAM headers, .NET prerequisites)..."
     if command -v apt-get >/dev/null 2>&1; then
         tether_apt_update_once
@@ -531,7 +456,6 @@ tether_ensure_build_deps() {
         echo "[WARN] Unsupported package manager; ensure gcc, make, PAM headers, curl/wget, libicu, and libssl are installed."
     fi
 }
-
 tether_ensure_dotnet_sdk() {
     local found_root
     if found_root="$(tether_find_dotnet_10_root)"; then
@@ -542,17 +466,14 @@ tether_ensure_dotnet_sdk() {
         echo "[INFO] Using .NET 10 SDK at ${found_root}."
         return 0
     fi
-
     if [[ "${TETHER_SKIP_AUTO_DEPS:-0}" -eq 1 ]]; then
         echo "[ERROR] .NET 10 SDK is required for source builds and TETHER_SKIP_AUTO_DEPS=1 is set." >&2
         return 1
     fi
-
     echo "[INFO] .NET 10 SDK not found; installing via official Microsoft installer..."
     local install_dir="/usr/local/share/dotnet"
     local tmp_installer
     tmp_installer="$(mktemp /tmp/tether-dotnet-install.XXXXXX.sh)"
-
     if command -v curl >/dev/null 2>&1; then
         if ! curl -fsSL https://dot.net/v1/dotnet-install.sh -o "${tmp_installer}"; then
             rm -f -- "${tmp_installer}"
@@ -570,7 +491,6 @@ tether_ensure_dotnet_sdk() {
         echo "[ERROR] Neither curl nor wget is available to download .NET 10 SDK." >&2
         return 1
     fi
-
     chmod +x "${tmp_installer}"
     if ! bash "${tmp_installer}" --channel 10.0 --install-dir "${install_dir}"; then
         rm -f -- "${tmp_installer}"
@@ -578,37 +498,30 @@ tether_ensure_dotnet_sdk() {
         return 1
     fi
     rm -f -- "${tmp_installer}"
-
     local had_system_dotnet=0
     if command -v dotnet >/dev/null 2>&1 && [[ "$(command -v dotnet)" != "/usr/local/bin/dotnet" ]]; then
         had_system_dotnet=1
     fi
-
     export DOTNET_ROOT="${install_dir}"
     export PATH="${install_dir}:${PATH}"
     export DOTNET_CLI_TELEMETRY_OPTOUT=1
     export DOTNET_NOLOGO=1
-
     if [[ "${had_system_dotnet}" -eq 0 ]]; then
         ln -sf "${install_dir}/dotnet" /usr/local/bin/dotnet
     fi
-
     if ! "${install_dir}/dotnet" --list-sdks 2>/dev/null | grep -Eq '^10\.'; then
         echo "[ERROR] .NET 10 SDK installation completed but no 10.x SDK was detected in ${install_dir}." >&2
         return 1
     fi
     echo "[INFO] Installed .NET 10 SDK to ${install_dir}."
 }
-
 tether_ensure_remote_desktop_deps() {
-    # Persist and load the uinput kernel module so /dev/uinput is available across reboots.
     if [[ -d /etc/modules-load.d ]]; then
         printf 'uinput\n' > /etc/modules-load.d/tether-uinput.conf 2>/dev/null || true
     fi
     if [[ ! -e /dev/uinput ]] && command -v modprobe >/dev/null 2>&1; then
         modprobe uinput >/dev/null 2>&1 || true
     fi
-
     local missing=0
     if [[ ! -x /usr/bin/gst-launch-1.0 && ! -x /bin/gst-launch-1.0 ]]; then
         missing=1
@@ -622,26 +535,21 @@ tether_ensure_remote_desktop_deps() {
             missing=1
         fi
     fi
-
     if [[ ! -x /usr/bin/python3 && ! -x /bin/python3 ]]; then
         missing=1
     elif ! /usr/bin/python3 -c 'import gi; gi.require_version("Gio", "2.0"); gi.require_version("GLib", "2.0")' >/dev/null 2>&1; then
         missing=1
     fi
-
     if [[ ! -x /usr/bin/ffmpeg && ! -x /bin/ffmpeg ]]; then
         missing=1
     fi
-
     if [[ "${missing}" -eq 0 ]]; then
         return 0
     fi
-
     if [[ "${TETHER_SKIP_AUTO_DEPS:-0}" -eq 1 ]]; then
         echo "[WARN] Remote desktop dependencies are missing and TETHER_SKIP_AUTO_DEPS=1 is set."
         return 0
     fi
-
     echo "[INFO] Installing missing Linux Remote Desktop dependencies (GStreamer, PipeWire, FFmpeg, PyGObject)..."
     if command -v apt-get >/dev/null 2>&1; then
         tether_apt_update_once

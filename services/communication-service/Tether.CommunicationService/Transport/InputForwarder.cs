@@ -13,25 +13,16 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 using Tether.Shared.Logging;
-
 namespace Tether.CommunicationService.Transport;
-
-/// <summary>
-/// Service-side (Session 0) named pipe host that relays raw input frames and bidirectional
-/// control commands to and from the interactive-session Tether.SessionHelper process.
-/// </summary>
 public sealed class InputForwarder : IHostedService, IDisposable
 {
     public const string BasePipeName = "Tether.InputPipe";
     private const int PipeBufferSize = 10 * 1024 * 1024;
     private const int WriteQueueCapacity = 4096;
-
     [DllImport("kernel32.dll", SetLastError = false)]
     private static extern uint WTSGetActiveConsoleSessionId();
-
     [DllImport("wtsapi32.dll", SetLastError = true)]
     private static extern bool WTSQueryUserToken(uint SessionId, out IntPtr phToken);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(
         IntPtr TokenHandle,
@@ -39,40 +30,30 @@ public sealed class InputForwarder : IHostedService, IDisposable
         IntPtr TokenInformation,
         uint TokenInformationLength,
         out uint ReturnLength);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr hObject);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeClientProcessId(IntPtr Pipe, out uint ClientProcessId);
-
     private const int TokenUserClass = 1;
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint processAccess, bool bInheritHandle, uint processId);
-
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
-
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint TOKEN_QUERY = 0x0008;
-
     private readonly ITetherLogger _logger;
     private readonly Channel<byte[]> _queue;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _pipeLock = new();
     private readonly ConcurrentDictionary<string, TaskCompletionSource<string>> _pendingRequests = new();
-
     private Task? _acceptTask;
     private Task? _writeTask;
     private NamedPipeServerStream? _activePipe;
     private TaskCompletionSource<bool>? _clientDisconnectTcs;
-
     public event Action<string>? OnHelperEventReceived;
     public event Action<string>? OnDesktopFrameReceived;
-
     public InputForwarder(ITetherLogger logger)
     {
         _logger = logger;
@@ -84,7 +65,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
             AllowSynchronousContinuations = false
         });
     }
-
     public bool IsHelperConnected
     {
         get
@@ -95,7 +75,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
             }
         }
     }
-
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
@@ -103,7 +82,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
         _logger.Info("InputForwarder started.");
         return Task.CompletedTask;
     }
-
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         try { _cts.Cancel(); } catch { }
@@ -111,33 +89,26 @@ public sealed class InputForwarder : IHostedService, IDisposable
         try { await Task.WhenAny(_writeTask ?? Task.CompletedTask, Task.Delay(2000, cancellationToken)); } catch { }
         _logger.Info("InputForwarder stopped.");
     }
-
     public void Forward(ReadOnlySpan<byte> frame)
     {
         if (frame.Length <= 0) return;
         _queue.Writer.TryWrite(frame.ToArray());
     }
-
     public void PostToHelper(object payload)
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(payload);
         _queue.Writer.TryWrite(bytes);
     }
-
     public async Task<string?> RequestAsync(object payload, string requestId, TimeSpan timeout, CancellationToken ct)
     {
         if (!IsHelperConnected) return null;
-
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingRequests[requestId] = tcs;
-
         try
         {
             PostToHelper(payload);
-
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             linkedCts.CancelAfter(timeout);
-
             using (linkedCts.Token.Register(() => tcs.TrySetCanceled()))
             {
                 return await tcs.Task;
@@ -157,7 +128,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
             _pendingRequests.TryRemove(requestId, out _);
         }
     }
-
     private bool IsAuthorizedHelperClient(NamedPipeServerStream pipe, uint activeSessionId, SecurityIdentifier? expectedUserSid, out uint clientPid)
     {
         clientPid = 0;
@@ -167,19 +137,16 @@ public sealed class InputForwarder : IHostedService, IDisposable
             {
                 return false;
             }
-
             if (clientPid == (uint)Environment.ProcessId)
             {
                 return false;
             }
-
             IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, clientPid);
             if (hProc == IntPtr.Zero)
             {
                 _logger.Warning($"InputForwarder: Could not open pipe client PID {clientPid} (error {Marshal.GetLastWin32Error()}).");
                 return false;
             }
-
             try
             {
                 using var proc = Process.GetProcessById((int)clientPid);
@@ -188,7 +155,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
                     _logger.Warning($"InputForwarder: Rejected pipe client PID {clientPid} in session {proc.SessionId} (expected active session {activeSessionId}).");
                     return false;
                 }
-
                 var sb = new StringBuilder(1024);
                 uint size = (uint)sb.Capacity;
                 if (!QueryFullProcessImageName(hProc, 0, sb, ref size) || size == 0)
@@ -196,16 +162,13 @@ public sealed class InputForwarder : IHostedService, IDisposable
                     _logger.Warning($"InputForwarder: QueryFullProcessImageName failed for PID {clientPid} (error {Marshal.GetLastWin32Error()}).");
                     return false;
                 }
-
                 string clientExePath = Path.GetFullPath(sb.ToString());
                 string expectedExePath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Tether.SessionHelper.exe"));
-
                 if (!string.Equals(clientExePath, expectedExePath, StringComparison.OrdinalIgnoreCase))
                 {
                     _logger.Warning($"InputForwarder: Rejected client PID {clientPid} from untrusted path '{clientExePath}' (expected '{expectedExePath}').");
                     return false;
                 }
-
                 if (OpenProcessToken(hProc, TOKEN_QUERY, out IntPtr hToken))
                 {
                     try
@@ -220,10 +183,8 @@ public sealed class InputForwarder : IHostedService, IDisposable
                                 {
                                     IntPtr pSid = Marshal.ReadIntPtr(pTokenUser);
                                     var clientSid = new SecurityIdentifier(pSid);
-
                                     bool isSystem = clientSid.IsWellKnown(WellKnownSidType.LocalSystemSid);
                                     bool isExpectedUser = expectedUserSid != null && clientSid == expectedUserSid;
-
                                     if (!isSystem && !isExpectedUser)
                                     {
                                         _logger.Warning($"InputForwarder: Rejected pipe client PID {clientPid} with unauthorized SID '{clientSid.Value}' (expected '{expectedUserSid?.Value}').");
@@ -252,7 +213,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
                     _logger.Warning($"InputForwarder: OpenProcessToken failed for PID {clientPid}.");
                     return false;
                 }
-
                 return true;
             }
             finally
@@ -272,7 +232,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
         {
             NamedPipeServerStream? pipe = null;
             var disconnectTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-
             try
             {
                 var userSid = GetActiveConsoleUserSid(out uint activeSessionId);
@@ -281,35 +240,28 @@ public sealed class InputForwarder : IHostedService, IDisposable
                     await Task.Delay(1000, ct);
                     continue;
                 }
-
                 string pipeName = $"{BasePipeName}.{activeSessionId}";
                 var security = new PipeSecurity();
-
                 security.AddAccessRule(new PipeAccessRule(
                     new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
                     PipeAccessRights.ReadWrite,
                     AccessControlType.Deny));
-
                 security.AddAccessRule(new PipeAccessRule(
                     new SecurityIdentifier(WellKnownSidType.AnonymousSid, null),
                     PipeAccessRights.ReadWrite,
                     AccessControlType.Deny));
-
                 security.AddAccessRule(new PipeAccessRule(
                     new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
                     PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
                     AccessControlType.Allow));
-
                 security.AddAccessRule(new PipeAccessRule(
                     new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
                     PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
                     AccessControlType.Allow));
-
                 security.AddAccessRule(new PipeAccessRule(
                     userSid,
                     PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
                     AccessControlType.Allow));
-
                 pipe = NamedPipeServerStreamAcl.Create(
                     pipeName,
                     PipeDirection.InOut,
@@ -319,7 +271,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
                     PipeBufferSize,
                     PipeBufferSize,
                     security);
-
                 while (!ct.IsCancellationRequested)
                 {
                     using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -339,13 +290,11 @@ public sealed class InputForwarder : IHostedService, IDisposable
                         }
                     }
                 }
-
                 if (!pipe.IsConnected)
                 {
                     try { pipe.Dispose(); } catch { }
                     continue;
                 }
-
                 if (!IsAuthorizedHelperClient(pipe, activeSessionId, userSid, out uint clientPid))
                 {
                     _logger.Warning($"InputForwarder: Terminating unauthorized connection from PID {clientPid} on pipe '{pipeName}'.");
@@ -353,20 +302,14 @@ public sealed class InputForwarder : IHostedService, IDisposable
                     try { pipe.Dispose(); } catch { }
                     continue;
                 }
-
                 lock (_pipeLock)
                 {
                     _activePipe = pipe;
                     _clientDisconnectTcs = disconnectTcs;
                 }
                 _logger.Info($"SessionHelper connected to bridge pipe '{pipeName}'.");
-
                 var readTask = Task.Run(() => ReadLoopAsync(pipe, disconnectTcs, ct), ct);
-
                 using var reg = ct.Register(() => disconnectTcs.TrySetResult(true));
-
-                // Wait for client disconnect. A silent client death (no writes
-                // in flight) never surfaces as a write error, so poll IsConnected.
                 while (!disconnectTcs.Task.IsCompleted)
                 {
                     bool connected;
@@ -406,7 +349,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
             }
         }
     }
-
     private async Task ReadLoopAsync(NamedPipeServerStream pipe, TaskCompletionSource<bool> disconnectTcs, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && pipe.IsConnected)
@@ -420,9 +362,7 @@ public sealed class InputForwarder : IHostedService, IDisposable
             {
                 break;
             }
-
             if (frame is null || frame.Length == 0) break;
-
             if (frame[0] == (byte)'{')
             {
                 try
@@ -430,20 +370,17 @@ public sealed class InputForwarder : IHostedService, IDisposable
                     using var doc = JsonDocument.Parse(frame);
                     var root = doc.RootElement;
                     string type = root.TryGetProperty("type", out var tProp) ? (tProp.GetString() ?? "") : "";
-
                     if (type == "DESKTOP_FRAME")
                     {
                         string b64 = root.TryGetProperty("frameB64", out var fbProp) ? (fbProp.GetString() ?? "") : "";
                         OnDesktopFrameReceived?.Invoke(b64);
                         continue;
                     }
-
                     string reqId = root.TryGetProperty("requestId", out var rProp) ? (rProp.GetString() ?? "") : "";
                     if (!string.IsNullOrEmpty(reqId) && _pendingRequests.TryGetValue(reqId, out var tcs))
                     {
                         tcs.TrySetResult(System.Text.Encoding.UTF8.GetString(frame));
                     }
-
                     if (type == "POWER_EVENT")
                     {
                         string pType = root.TryGetProperty("eventType", out var ptProp) ? (ptProp.GetString() ?? "") : "";
@@ -453,7 +390,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
                         Power.PowerEventHub.Watcher?.RecordInitiated(evtType, "SessionHelper.WM_QUERYENDSESSION");
                         continue;
                     }
-
                     if (type is "NOTIFICATION_EVENT" or "MEDIA_METADATA_UPDATE" or "TERMINAL_OUTPUT")
                     {
                         OnHelperEventReceived?.Invoke(System.Text.Encoding.UTF8.GetString(frame));
@@ -464,7 +400,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
         }
         disconnectTcs.TrySetResult(true);
     }
-
     private async Task WriteLoopAsync(CancellationToken ct)
     {
         var reader = _queue.Reader;
@@ -477,7 +412,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
             }
             catch (OperationCanceledException) { break; }
             catch (ChannelClosedException) { break; }
-
             NamedPipeServerStream? pipe;
             TaskCompletionSource<bool>? staleTcs = null;
             lock (_pipeLock)
@@ -485,8 +419,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
                 pipe = _activePipe;
                 if (pipe is null || !pipe.IsConnected)
                 {
-                    // A dead-but-instanced pipe blocks AcceptLoopAsync on its
-                    // disconnect TCS; signal it so a fresh pipe can be created.
                     staleTcs = _clientDisconnectTcs;
                     _activePipe = null;
                     _clientDisconnectTcs = null;
@@ -495,9 +427,8 @@ public sealed class InputForwarder : IHostedService, IDisposable
             if (pipe is null || !pipe.IsConnected)
             {
                 staleTcs?.TrySetResult(true);
-                continue; // realtime input frames are useless after reconnect; drop them
+                continue; 
             }
-
             try
             {
                 byte[] packet = new byte[4 + frame.Length];
@@ -513,7 +444,6 @@ public sealed class InputForwarder : IHostedService, IDisposable
             catch (Exception ex)
             {
                 _logger.Warning($"Bridge pipe forward / keepalive error: {ex.Message}");
-
                 TaskCompletionSource<bool>? tcs = null;
                 lock (_pipeLock)
                 {
@@ -528,19 +458,15 @@ public sealed class InputForwarder : IHostedService, IDisposable
             }
         }
     }
-
     private static SecurityIdentifier? GetActiveConsoleUserSid(out uint activeSessionId)
     {
         activeSessionId = WTSGetActiveConsoleSessionId();
         if (activeSessionId == 0xFFFFFFFF) return null;
-
         if (!WTSQueryUserToken(activeSessionId, out IntPtr hToken)) return null;
-
         try
         {
             GetTokenInformation(hToken, TokenUserClass, IntPtr.Zero, 0, out uint dwLength);
             if (dwLength == 0) return null;
-
             IntPtr tokenInfo = Marshal.AllocHGlobal((int)dwLength);
             try
             {
@@ -562,10 +488,8 @@ public sealed class InputForwarder : IHostedService, IDisposable
         {
             CloseHandle(hToken);
         }
-
         return null;
     }
-
     public void Dispose()
     {
         try { _queue.Writer.TryComplete(); } catch { }

@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.view.HapticFeedbackConstants
@@ -56,7 +55,6 @@ import java.security.MessageDigest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import okhttp3.Call
-
 private fun mapDesktopPoint(
     offset: Offset,
     box: IntSize,
@@ -79,7 +77,6 @@ private fun mapDesktopPoint(
     val ny = (offset.y / box.height.toFloat()).coerceIn(0f, 1f)
     return Pair((nx * 65535f).roundToInt().coerceIn(0, 65535), (ny * 65535f).roundToInt().coerceIn(0, 65535))
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteDesktopScreen(
@@ -90,11 +87,9 @@ fun RemoteDesktopScreen(
     val coroutineScope = rememberCoroutineScope()
     val service = TetherLanService.instance
     val hostIp = service?.connectedHostAddress
-
     val configuration = LocalConfiguration.current
     var isFullScreenLandscape by remember { mutableStateOf(false) }
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || isFullScreenLandscape
-
     var token by remember { mutableStateOf<String?>(null) }
     var currentFrame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var videoWidth by remember { mutableIntStateOf(0) }
@@ -132,18 +127,13 @@ fun RemoteDesktopScreen(
     var targetFps by remember { mutableIntStateOf(if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) 60 else 30) }
     var targetQuality by remember { mutableIntStateOf(65) }
     var showFpsMenu by remember { mutableStateOf(false) }
-
     var showWindowDialog by remember { mutableStateOf(false) }
     var openWindows by remember { mutableStateOf<List<DesktopWindow>>(emptyList()) }
     var selectedWindow by remember { mutableStateOf<DesktopWindow?>(null) }
-
     var showScreenshotPreview by remember { mutableStateOf(false) }
     var screenshotBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var isCapturingScreenshot by remember { mutableStateOf(false) }
-
     var imageBoxSize by remember { mutableStateOf(IntSize.Zero) }
-
-    // Prioritization: Mark active heavy task so background sync yields completely
     DisposableEffect(Unit) {
         service?.isHeavyTaskActive = true
         service?.currentActiveScreen = "RemoteDesktop"
@@ -155,7 +145,6 @@ fun RemoteDesktopScreen(
             service?.triggerFullSyncIfNeeded()
         }
     }
-
     LaunchedEffect(Unit) {
         if (service != null && hostIp != null) {
             try {
@@ -167,27 +156,20 @@ fun RemoteDesktopScreen(
             streamError = "Host computer not connected."
         }
     }
-
-    // Closing the underlying OkHttp call interrupts a blocking multipart read.
     LaunchedEffect(isStreaming) {
         if (!isStreaming) {
             activeStreamCall?.cancel()
             activeStreamCall = null
         }
     }
-
-    // Desktop streaming coroutine (H.264 preferred on Linux when Surface is ready, MJPEG fallback).
     LaunchedEffect(hostIp, token, isStreaming, targetFps, targetQuality, selectedWindow, streamSessionKey, videoSurface) {
         val currentHost = hostIp ?: return@LaunchedEffect
         val currentToken = token ?: return@LaunchedEffect
         if (!isStreaming) return@LaunchedEffect
-
         withContext(Dispatchers.IO) {
             var streamCall: Call? = null
             var h264FallbackReason: String? = null
             try {
-                // Prefer the persistent H.264 pipeline on Linux. A 501/503 response
-                // falls back cleanly to the authenticated MJPEG compatibility stream.
                 val surface = videoSurface
                 if (service?.connectedPeerOs.equals("linux", ignoreCase = true) && surface?.isValid == true) {
                     try {
@@ -233,7 +215,6 @@ fun RemoteDesktopScreen(
                         h264FallbackReason = videoError.message
                     }
                 }
-
                 FileTransferClient.openDesktopStream(
                     hostIp = currentHost,
                     token = currentToken,
@@ -257,10 +238,8 @@ fun RemoteDesktopScreen(
                     }
                     val rawStream: InputStream = response.body?.byteStream() ?: return@use
                     val bis = BufferedInputStream(rawStream, 65536)
-
                     val headerBuf = ByteArrayOutputStream(256)
                     val maxHeaderBytes = 8192
-
                     fun readLine(): String? {
                         headerBuf.reset()
                         while (isActive && isStreaming) {
@@ -284,7 +263,6 @@ fun RemoteDesktopScreen(
                         }
                         return if (headerBuf.size() > 0) String(headerBuf.toByteArray(), Charsets.US_ASCII) else null
                     }
-
                     while (isActive && isStreaming) {
                         var contentLength = -1
                         var inHeaderSection = false
@@ -309,13 +287,11 @@ fun RemoteDesktopScreen(
                                 contentLength = line.substringAfter(":").trim().toIntOrNull() ?: -1
                             }
                         }
-
                         if (eofDetected) {
                             streamError = "Stream closed by server"
                             isStreaming = false
                             break
                         }
-
                         if (contentLength > 0 && contentLength <= 10_485_760) {
                             val imgBytes = ByteArray(contentLength)
                             var readTotal = 0
@@ -324,7 +300,6 @@ fun RemoteDesktopScreen(
                                 if (r == -1) break
                                 readTotal += r
                             }
-
                             if (readTotal == contentLength) {
                                 val bmp = BitmapFactory.decodeByteArray(imgBytes, 0, contentLength)
                                 if (bmp != null) {
@@ -356,9 +331,7 @@ fun RemoteDesktopScreen(
             }
         }
     }
-
     val clickMutex = remember { Mutex() }
-
     fun sendClick(buttonId: Byte, clickCount: Int = 1) {
         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         coroutineScope.launch {
@@ -372,12 +345,9 @@ fun RemoteDesktopScreen(
             }
         }
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
-
         if (isLandscape) {
-            // Fullscreen Landscape Display Mode
             Box(modifier = Modifier.fillMaxSize()) {
                 if (service?.connectedPeerOs.equals("linux", ignoreCase = true)) AndroidView(
                     factory = { videoSurfaceView },
@@ -462,8 +432,6 @@ fun RemoteDesktopScreen(
                         contentScale = ContentScale.Fit
                     )
                 }
-
-                // Landscape Floating Controls Overlay
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -489,7 +457,6 @@ fun RemoteDesktopScreen(
                 }
             }
         } else {
-            // Portrait Mode: Framed Screen at Top + Dedicated Trackpad & Controls Below
             Scaffold(
                 topBar = {
                     TopAppBar(
@@ -509,12 +476,9 @@ fun RemoteDesktopScreen(
                             }
                         },
                         actions = {
-                            // Fullscreen Landscape Toggle
                             IconButton(onClick = { isFullScreenLandscape = true }) {
                                 Icon(Icons.Default.Fullscreen, contentDescription = "Landscape Fullscreen", tint = LiquidCyan)
                             }
-
-                            // Capture screenshot
                             IconButton(
                                 onClick = {
                                     coroutineScope.launch {
@@ -542,8 +506,6 @@ fun RemoteDesktopScreen(
                             ) {
                                 Icon(Icons.Default.CameraAlt, contentDescription = "Capture Screenshot", tint = LiquidCyan)
                             }
-
-                            // Select Window
                             IconButton(
                                 onClick = {
                                     coroutineScope.launch {
@@ -559,8 +521,6 @@ fun RemoteDesktopScreen(
                             ) {
                                 Icon(Icons.Default.FeaturedPlayList, contentDescription = "Select Window", tint = TextPrimary)
                             }
-
-                            // Pause / Resume Stream
                             IconButton(onClick = { isStreaming = !isStreaming }) {
                                 Icon(
                                     if (isStreaming) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -609,7 +569,6 @@ fun RemoteDesktopScreen(
                             }
                         }
                     }
-                    // TOP: Laptop Screen Display Viewport
                     ProfessionalGlassSurface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -690,7 +649,6 @@ fun RemoteDesktopScreen(
                                     contentScale = ContentScale.Fit
                                 )
                             } else if (usingH264 && videoWidth > 0) {
-                                // H.264 stream is actively rendering on videoSurfaceView.
                             } else if (streamError != null) {
                                 Column(
                                     modifier = Modifier
@@ -723,8 +681,6 @@ fun RemoteDesktopScreen(
                                     Text("Connecting Display Stream...", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
-
-                            // Minimal FPS/Quality badge inside screen
                             Row(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -745,10 +701,7 @@ fun RemoteDesktopScreen(
                             }
                         }
                     }
-
                     Spacer(modifier = Modifier.height(10.dp))
-
-                    // BOTTOM: High-Precision Mouse Trackpad Area
                     ProfessionalGlassSurface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -756,7 +709,6 @@ fun RemoteDesktopScreen(
                             .clip(RoundedCornerShape(16.dp))
                     ) {
                         Row(modifier = Modifier.fillMaxSize()) {
-                            // Main Trackpad Surface
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -764,7 +716,6 @@ fun RemoteDesktopScreen(
                                     .pointerInput(Unit) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
-                                            // High-speed relative movement: input pump automatically aggregates micro deltas
                                             val dx = (dragAmount.x * 1.8f).toInt().coerceIn(-32000, 32000).toShort()
                                             val dy = (dragAmount.y * 1.8f).toInt().coerceIn(-32000, 32000).toShort()
                                             if (dx != 0.toShort() || dy != 0.toShort()) {
@@ -797,8 +748,6 @@ fun RemoteDesktopScreen(
                                     Text("Slide to move cursor • Tap to click", color = TextMuted.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall, fontSize = 9.sp)
                                 }
                             }
-
-                            // Right Edge Scroll Strip
                             Box(
                                 modifier = Modifier
                                     .width(36.dp)
@@ -824,10 +773,7 @@ fun RemoteDesktopScreen(
                             }
                         }
                     }
-
                     Spacer(modifier = Modifier.height(8.dp))
-
-                    // Left & Right Physical Mouse Click Buttons
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -844,7 +790,6 @@ fun RemoteDesktopScreen(
                         ) {
                             Text("Left Click", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                         }
-
                         Button(
                             onClick = { sendClick(MOUSE_BUTTON_RIGHT) },
                             modifier = Modifier
@@ -860,8 +805,6 @@ fun RemoteDesktopScreen(
             }
         }
     }
-
-    // Windows selector dialog
     if (showWindowDialog) {
         AlertDialog(
             onDismissRequest = { showWindowDialog = false },
@@ -918,8 +861,6 @@ fun RemoteDesktopScreen(
             containerColor = SurfaceElevated
         )
     }
-
-    // Screenshot full preview dialog
     if (showScreenshotPreview && screenshotBitmap != null) {
         AlertDialog(
             onDismissRequest = { showScreenshotPreview = false },

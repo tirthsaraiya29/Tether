@@ -21,9 +21,7 @@ using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public class LinuxPacketRouterAuthorizationTests : IDisposable
 {
     private readonly string _testDir;
@@ -41,7 +39,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
     private readonly LinuxAdminManager _adminManager;
     private readonly LinuxPamAuthServer _pamServer;
     private readonly LinuxPacketRouter _router;
-
     public LinuxPacketRouterAuthorizationTests()
     {
         _testDir = Path.Combine(Path.GetTempPath(), "tether_router_auth_" + Guid.NewGuid().ToString("N"));
@@ -54,7 +51,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             PamSocketPath = Path.Combine(_testDir, "run", "auth.sock")
         };
         Directory.CreateDirectory(_config.RunDir);
-
         _logger = new SerilogTetherLogger();
         _trustStore = new LinuxTrustStore(_logger, _config);
         _deviceManager = new LinuxDeviceManager(_logger, _trustStore);
@@ -67,7 +63,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         _terminalManager = new LinuxTerminalManager(_logger);
         _adminManager = new LinuxAdminManager(_logger);
         _pamServer = new LinuxPamAuthServer(_logger, _config);
-
         _router = new LinuxPacketRouter(
             _sessionManager,
             _tokenStore,
@@ -77,13 +72,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             _pamServer,
             _logger,
             _trustStore);
-
-        // These tests exercise command authorization and protocol routing independently
-        // of the remote Android hardware-attestation handshake. Attestation enforcement
-        // is covered by the dedicated TETH_SEC_019 verifier tests.
         _router.RequireRemoteAttestation = false;
     }
-
     public void Dispose()
     {
         _identity.Dispose();
@@ -96,7 +86,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         }
         catch { }
     }
-
     private LinuxSession CreateTestSession(MemoryStream pipe, LinuxDevice? device = null)
     {
         var session = new LinuxSession(
@@ -108,21 +97,17 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             _pairingManager,
             _trustStore,
             (frame, s, ct) => _router.RouteFrameAsync(frame, s, ct));
-
         session.SetStreamForTesting(pipe);
         session.SetDeviceForTesting(device);
         return session;
     }
-
     [Fact]
     public async Task BinaryInput_DroppedIfUnauthenticated()
     {
         bool injected = false;
         _inputInjector.OnEventInjected = (t, c, v) => injected = true;
-
         using var pipe = new MemoryStream();
-        using var session = CreateTestSession(pipe, device: null); // Unauthenticated session
-
+        using var session = CreateTestSession(pipe, device: null); 
         byte[] frame = new byte[]
         {
             LinuxUinputInjector.PacketTypeInputEvent,
@@ -130,26 +115,21 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             LinuxUinputInjector.MouseButtonLeft,
             LinuxUinputInjector.ButtonStateDown
         };
-
         await _router.RouteFrameAsync(frame, session, CancellationToken.None);
-
         Assert.False(injected);
     }
-
     [Fact]
     public async Task BinaryInput_RejectedIfLacksInputCapability()
     {
         bool injected = false;
         _inputInjector.OnEventInjected = (t, c, v) => injected = true;
-
         using var pipe = new MemoryStream();
         var device = new LinuxDevice
         {
             DeviceId = "dev-no-input",
-            Capabilities = new List<string> { "MEDIA", "TERMINAL" } // No INPUT
+            Capabilities = new List<string> { "MEDIA", "TERMINAL" } 
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] frame = new byte[]
         {
             LinuxUinputInjector.PacketTypeInputEvent,
@@ -157,18 +137,14 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             LinuxUinputInjector.MouseButtonLeft,
             LinuxUinputInjector.ButtonStateDown
         };
-
         await _router.RouteFrameAsync(frame, session, CancellationToken.None);
-
         Assert.False(injected);
     }
-
     [Fact]
     public async Task BinaryInput_SucceedsWithInputCapability()
     {
         var tcs = new TaskCompletionSource<bool>();
         _inputInjector.OnEventInjected = (t, c, v) => tcs.TrySetResult(true);
-
         using var pipe = new MemoryStream();
         var device = new LinuxDevice
         {
@@ -176,7 +152,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "INPUT", "MEDIA" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] frame = new byte[]
         {
             LinuxUinputInjector.PacketTypeInputEvent,
@@ -184,14 +159,11 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             LinuxUinputInjector.MouseButtonLeft,
             LinuxUinputInjector.ButtonStateDown
         };
-
         await _router.RouteFrameAsync(frame, session, CancellationToken.None);
-
         var completed = await Task.WhenAny(tcs.Task, Task.Delay(2000));
         Assert.Same(tcs.Task, completed);
         Assert.True(await tcs.Task);
     }
-
     [Fact]
     public async Task CommandExecute_PowerCommand_RequiresPowerElevatedCapability()
     {
@@ -199,13 +171,11 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         var device = new LinuxDevice
         {
             DeviceId = "dev-media-only",
-            Capabilities = new List<string> { "MEDIA" } // Lacks POWER_ELEVATED
+            Capabilities = new List<string> { "MEDIA" } 
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"shutdown\",\"requestId\":\"req_shut_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -214,7 +184,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.Equal("ERR_UNAUTHORIZED", doc.RootElement.GetProperty("errorCode").GetString());
         Assert.Contains("POWER_ELEVATED", doc.RootElement.GetProperty("reason").GetString());
     }
-
     [Fact]
     public async Task CommandExecute_UnlockCommand_RequiresExplicitPowerElevated()
     {
@@ -225,17 +194,14 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "LOCK" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"unlock\",\"requestId\":\"req_unlock_lock\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("CONFIRM_COMMAND", doc.RootElement.GetProperty("type").GetString());
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
     }
-
     [Fact]
     public async Task CommandExecute_UnlockCommand_RequiresBiometricProofEvenWithPowerElevated()
     {
@@ -247,10 +213,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "POWER_ELEVATED" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"unlock\",\"requestId\":\"req_unlock_power\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -258,7 +222,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Contains("Unlock authorization failed", doc.RootElement.GetProperty("reason").GetString());
     }
-
     [Fact]
     public async Task UnlockChallenge_IssuedOnlyForPowerElevatedDeviceWithEnrolledKey()
     {
@@ -275,10 +238,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "POWER_ELEVATED" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] request = Encoding.UTF8.GetBytes("{\"type\":\"UNLOCK_CHALLENGE_REQUEST\",\"requestId\":\"challenge-1\"}");
         await _router.RouteFrameAsync(request, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var response = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(response);
@@ -286,7 +247,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.True(response.RootElement.GetProperty("success").GetBoolean());
         Assert.False(string.IsNullOrWhiteSpace(response.RootElement.GetProperty("challenge").GetString()));
     }
-
     [Fact]
     public async Task CommandExecute_VolumeCommand_RequiresMediaCapability()
     {
@@ -294,13 +254,11 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         var device = new LinuxDevice
         {
             DeviceId = "dev-power-only",
-            Capabilities = new List<string> { "POWER_ELEVATED" } // Lacks MEDIA
+            Capabilities = new List<string> { "POWER_ELEVATED" } 
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"volume_up\",\"requestId\":\"req_vol_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -309,7 +267,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.Equal("ERR_UNAUTHORIZED", doc.RootElement.GetProperty("errorCode").GetString());
         Assert.Contains("MEDIA", doc.RootElement.GetProperty("reason").GetString());
     }
-
     [Theory]
     [InlineData("lock")]
     [InlineData("lock_now")]
@@ -323,17 +280,14 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "MEDIA" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes($"{{\"type\":\"COMMAND_EXECUTE\",\"command\":\"{command}\",\"requestId\":\"req_{command}\"}}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("ERR_UNAUTHORIZED", doc.RootElement.GetProperty("errorCode").GetString());
     }
-
     [Fact]
     public async Task LaptopStateGet_RequiresMediaCapability()
     {
@@ -344,10 +298,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "TERMINAL" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"LAPTOP_STATE_GET\",\"requestId\":\"req_state_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -355,7 +307,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Contains("MEDIA", doc.RootElement.GetProperty("reason").GetString());
     }
-
     [Fact]
     public async Task AdminTelemetryGet_AllowsLinuxAdminGrant_AndReturnsResourceMetrics()
     {
@@ -366,15 +317,12 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "LINUX_ADMIN" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"GET_ADMIN_TELEMETRY\",\"requestId\":\"req_linux_telemetry\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("ADMIN_TELEMETRY_RESPONSE", doc.RootElement.GetProperty("type").GetString());
-
         JsonElement telemetry = doc.RootElement.GetProperty("telemetry");
         Assert.InRange(telemetry.GetProperty("cpuUsage").GetInt32(), 0, 100);
         ulong totalRamMb = telemetry.GetProperty("totalRamMb").GetUInt64();
@@ -383,24 +331,20 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.True(availableRamMb <= totalRamMb);
         Assert.InRange(telemetry.GetProperty("ramUsagePct").GetInt32(), 0, 100);
     }
-
     [Fact]
     public async Task PrintersGet_ReturnsResponse_WhenAuthorized()
     {
         using var pipe = new MemoryStream();
         var device = new LinuxDevice { DeviceId = "dev-admin-print", Capabilities = new List<string> { "LINUX_ADMIN" } };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"GET_PRINTERS\",\"requestId\":\"req_prn_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("PRINTERS_RESPONSE", doc.RootElement.GetProperty("type").GetString());
         Assert.Equal(JsonValueKind.Array, doc.RootElement.GetProperty("printers").ValueKind);
     }
-
     [Fact]
     public async Task UpdatesGet_RespondsWithUpdatesProperty()
     {
@@ -411,19 +355,15 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "LINUX_ADMIN" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"UPDATES_GET\",\"requestId\":\"req_upd_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("UPDATES_RESPONSE", doc.RootElement.GetProperty("type").GetString());
-        // Android reads "updates"; "updateInfo" was the mismatched key.
         Assert.True(doc.RootElement.TryGetProperty("updates", out var updates));
         Assert.Equal(JsonValueKind.Object, updates.ValueKind);
     }
-
     [Theory]
     [InlineData("mute_on")]
     [InlineData("mute_off")]
@@ -436,18 +376,14 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "MEDIA" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes($"{{\"type\":\"COMMAND_EXECUTE\",\"command\":\"{command}\",\"requestId\":\"req_{command}\"}}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("CONFIRM_COMMAND", doc.RootElement.GetProperty("type").GetString());
-        // Must reach the executor instead of being rejected as an unknown command.
         Assert.NotEqual("ERR_UNSUPPORTED", doc.RootElement.GetProperty("errorCode").GetString());
     }
-
     [Fact]
     public async Task CommandExecute_UnsupportedCommand_ReturnsErrUnsupported()
     {
@@ -458,10 +394,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "POWER_ELEVATED", "MEDIA", "TERMINAL" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"destroy_hard_drive\",\"requestId\":\"req_bad_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -469,7 +403,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("ERR_UNSUPPORTED", doc.RootElement.GetProperty("errorCode").GetString());
     }
-
     [Fact]
     public async Task CommandExecute_DuplicateUnlockWithoutBiometricProof_IsRejectedOnEveryAttempt()
     {
@@ -481,14 +414,12 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "POWER_ELEVATED" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"unlock\",\"requestId\":\"req_dedup_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
         pipe.Position = 0;
         using var doc1 = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc1);
         Assert.False(doc1.RootElement.GetProperty("success").GetBoolean());
-
         pipe.SetLength(0);
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
         pipe.Position = 0;
@@ -497,7 +428,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.False(doc2.RootElement.GetProperty("success").GetBoolean());
         Assert.Contains("Unlock authorization failed", doc2.RootElement.GetProperty("reason").GetString());
     }
-
     [Fact]
     public async Task CommandExecute_SameRequestIdFromDifferentDevice_IsNotServedFromCache()
     {
@@ -511,59 +441,48 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         {
             DeviceId = "dev-b",
             Fingerprint = "FP_DEVICE_B",
-            Capabilities = new List<string>() // deliberately lacks POWER_ELEVATED
+            Capabilities = new List<string>() 
         };
-
         using var pipeA = new MemoryStream();
         using var sessionA = CreateTestSession(pipeA, deviceA);
         byte[] frame = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"unlock\",\"requestId\":\"req_shared_1\"}");
         await _router.RouteFrameAsync(frame, sessionA, CancellationToken.None);
-
         pipeA.Position = 0;
         using (var docA = await FrameCodec.ReadJsonFrameAsync(pipeA, CancellationToken.None))
         {
             Assert.NotNull(docA);
             Assert.False(docA.RootElement.GetProperty("success").GetBoolean());
         }
-
         using var pipeB = new MemoryStream();
         using var sessionB = CreateTestSession(pipeB, deviceB);
         await _router.RouteFrameAsync(frame, sessionB, CancellationToken.None);
-
         pipeB.Position = 0;
         using var docB = await FrameCodec.ReadJsonFrameAsync(pipeB, CancellationToken.None);
         Assert.NotNull(docB);
         Assert.False(docB.RootElement.GetProperty("success").GetBoolean());
         Assert.Contains("Unauthorized", docB.RootElement.GetProperty("reason").GetString());
     }
-
     [Fact]
     public async Task CommandExecute_FromUnauthenticatedSession_IsRejectedWithoutExecuting()
     {
         using var pipe = new MemoryStream();
         using var session = CreateTestSession(pipe, device: null);
-
         byte[] frame = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"shutdown\",\"requestId\":\"req_unauth\"}");
         await _router.RouteFrameAsync(frame, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("ERR_UNAUTHORIZED", doc.RootElement.GetProperty("errorCode").GetString());
     }
-
     [Fact]
     public async Task UnknownFrameType_IsIgnoredWithoutThrowing()
     {
         using var pipe = new MemoryStream();
         var device = new LinuxDevice { DeviceId = "dev-x", Fingerprint = "FP_X", Capabilities = new List<string> { "MEDIA" } };
         using var session = CreateTestSession(pipe, device);
-
         byte[] frame = Encoding.UTF8.GetBytes("{\"type\":\"TOTALLY_UNKNOWN_COMMAND\",\"requestId\":\"r1\"}");
         await _router.RouteFrameAsync(frame, session, CancellationToken.None);
-
-        // Unknown frame types must return a structured ERR_UNSUPPORTED response without throwing.
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -571,7 +490,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("ERR_UNSUPPORTED", doc.RootElement.GetProperty("errorCode").GetString());
     }
-
     [Fact]
     public async Task TerminalStart_RejectedIfLacksTerminalCapability()
     {
@@ -582,10 +500,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "MEDIA" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"TERMINAL_START\",\"requestId\":\"req_term_1\",\"shellType\":\"bash\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -593,7 +509,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
         Assert.Contains("TERMINAL", doc.RootElement.GetProperty("reason").GetString());
     }
-
     [Fact]
     public async Task MediaControl_RejectedIfLacksMediaCapability()
     {
@@ -604,17 +519,14 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "TERMINAL" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"MEDIA_CONTROL\",\"action\":\"play\",\"requestId\":\"req_med_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("CONFIRM_ACTION", doc.RootElement.GetProperty("type").GetString());
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
     }
-
     [Fact]
     public async Task AudioDevicesGet_RejectedIfLacksMediaCapability()
     {
@@ -625,17 +537,14 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "TERMINAL" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"AUDIO_DEVICES_GET\",\"requestId\":\"req_audio_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("CONFIRM_ACTION", doc.RootElement.GetProperty("type").GetString());
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
     }
-
     [Fact]
     public async Task AudioDevicesGet_ReturnsDeviceList_WhenAuthorized()
     {
@@ -646,10 +555,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "MEDIA" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"AUDIO_DEVICES_GET\",\"requestId\":\"req_audio_2\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -658,7 +565,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.True(doc.RootElement.TryGetProperty("devices", out var devProp));
         Assert.Equal(JsonValueKind.Array, devProp.ValueKind);
     }
-
     [Fact]
     public async Task AudioSessionsGet_ReturnsSessionsAndDevices_WhenAuthorized()
     {
@@ -669,10 +575,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "MEDIA" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"AUDIO_SESSIONS_GET\",\"requestId\":\"req_sess_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
@@ -682,7 +586,6 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
         Assert.True(doc.RootElement.TryGetProperty("devices", out _));
         Assert.True(doc.RootElement.TryGetProperty("micGain", out _));
     }
-
     [Fact]
     public async Task MicGetState_ReturnsMicState_WhenAuthorized()
     {
@@ -693,10 +596,8 @@ public class LinuxPacketRouterAuthorizationTests : IDisposable
             Capabilities = new List<string> { "MEDIA" }
         };
         using var session = CreateTestSession(pipe, device);
-
         byte[] cmd = Encoding.UTF8.GetBytes("{\"type\":\"MIC_GET_STATE\",\"requestId\":\"req_mic_1\"}");
         await _router.RouteFrameAsync(cmd, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);

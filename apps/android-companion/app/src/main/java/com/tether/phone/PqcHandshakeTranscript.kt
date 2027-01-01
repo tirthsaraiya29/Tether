@@ -1,17 +1,10 @@
 package com.tether.phone
-
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
-
-/**
- * Canonical length-prefixed application authentication transcript shared with .NET.
- * Do not sign serialized JSON: JSON whitespace and property ordering are not protocol state.
- */
 object PqcHandshakeTranscript {
     private val domain = "TETHER-PQC-HANDSHAKE-CNSA2-MLKEM1024-MLDSA87-v4".toByteArray(StandardCharsets.UTF_8)
-
     fun build(
         purpose: String,
         clientNonce: ByteArray,
@@ -34,7 +27,6 @@ object PqcHandshakeTranscript {
             "Invalid hybrid KEM parameter lengths."
         }
         require(requestId.length <= 128) { "PQ handshake request ID exceeds protocol limits." }
-
         return encodeCanonicalFields(
             listOf(
                 domain,
@@ -51,8 +43,6 @@ object PqcHandshakeTranscript {
             )
         )
     }
-
-    // Shared byte-level encoder used by production and fixed cross-platform golden tests.
     internal fun encodeCanonicalFields(fields: List<ByteArray>): ByteArray {
         val output = ByteArrayOutputStream()
         fields.forEach { field ->

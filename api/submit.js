@@ -1,48 +1,28 @@
-// Tether website submission endpoint (Vercel serverless).
-// Creates public GitHub issues for bug/feature/appreciation submissions and
-// stores contact details privately. Security reports never become public issues.
-//
-// Required environment variables (set in Vercel project settings, never committed):
-//   GITHUB_TOKEN        — fine-grained token with "Issues: Read & write" on Tether
-//   PRIVATE_REPO_TOKEN  — (optional) token with repo scope on the private contacts repo;
-//                         falls back to GITHUB_TOKEN if unset
-//   CONTACTS_REPO       — (optional) private repo for contact storage,
-//                         default "tirthsaraiya29/tether-submissions" (must be private)
-
 const REPO = 'tirthsaraiya29/Tether';
 const API = 'https://api.github.com';
-
 const MAX_FIELD = 10000;
 const MAX_BODY = 200000;
-
 const LABELS = {
   bug: { title: 'Bug', label: 'bug' },
   feature: { title: 'Feature', label: 'enhancement' },
   appreciation: { title: 'Appreciation', label: 'appreciation' }
 };
-
-// Simple per-IP rate limiter (per serverless instance; Vercel also fronts this).
 const rateMap = new Map();
 const RATE_LIMIT = 5;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_MAP_PRUNE_AT = 500;
 const RATE_MAP_MAX = 10000;
 const verifiedPrivateRepos = new Set();
-
 function json(res, status, obj) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(obj));
 }
-
 function cleanStr(v, max = MAX_FIELD) {
   if (typeof v !== 'string') return '';
-  // strip control chars except \n\r\t
   return v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
 }
-
 function mdEsc(s) {
-  // Prevent Markdown/HTML injection into issue bodies: no leading headers/links forgery.
   return String(s == null ? '' : s)
     .replace(/^#/gm, '#​')
     .replace(/</g, '&lt;')
@@ -52,7 +32,6 @@ function mdEsc(s) {
     .replace(/\]\(/g, '\\]\\(')
     .replace(/[`*_~|]/g, '\\$&');
 }
-
 function getClientIp(req) {
   const xff = req.headers && req.headers['x-forwarded-for'];
   if (typeof xff === 'string') {
@@ -62,7 +41,6 @@ function getClientIp(req) {
   }
   return (req.socket && req.socket.remoteAddress) || 'unknown';
 }
-
 function checkRate(ip) {
   const now = Date.now();
   if (rateMap.size > RATE_MAP_PRUNE_AT) {
@@ -91,7 +69,6 @@ function checkRate(ip) {
   }
   return { ok: true };
 }
-
 function ghHeaders(token) {
   return {
     'Authorization': `Bearer ${token}`,
@@ -99,7 +76,6 @@ function ghHeaders(token) {
     'User-Agent': 'tether-website'
   };
 }
-
 function buildBody(category, f, credit) {
   const creditLine = credit ? '<sub>Reported by [@' + credit + '](https://github.com/' + credit + ').</sub>\n' : '';
   const lines = [];
@@ -133,7 +109,6 @@ function buildBody(category, f, credit) {
   }
   return lines.join('\n').slice(0, MAX_BODY);
 }
-
 async function ensurePrivateRepo(contactsRepo, token) {
   if (verifiedPrivateRepos.has(contactsRepo)) return;
   const res = await fetch(`${API}/repos/${contactsRepo}`, {
@@ -149,7 +124,6 @@ async function ensurePrivateRepo(contactsRepo, token) {
   }
   verifiedPrivateRepos.add(contactsRepo);
 }
-
 async function putPrivateFile(path, message, contentB64, token, contactsRepo, label) {
   await ensurePrivateRepo(contactsRepo, token);
   const url = `${API}/repos/${contactsRepo}/contents/${path}`;
@@ -171,7 +145,6 @@ async function putPrivateFile(path, message, contentB64, token, contactsRepo, la
     throw new Error(`${label} failed: ${res.status}`);
   }
 }
-
 // Contact details go ONLY here — a private repo owned by the maintainer.
 async function storeContact(ref, email, phone, github, githubPublic, token, contactsRepo) {
   const content = Buffer.from(
@@ -183,23 +156,19 @@ async function storeContact(ref, email, phone, github, githubPublic, token, cont
   ).toString('base64');
   await putPrivateFile(`${ref}.json`, `Contact info for submission ${ref}`, content, token, contactsRepo, 'contact store');
 }
-
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     return json(res, 405, { ok: false, error: 'Method not allowed' });
   }
-
   const token = process.env.GITHUB_TOKEN;
   if (!token) {
     return json(res, 503, { ok: false, error: 'Submission service is not configured yet. Please report issues on GitHub directly.' });
   }
-
   const ip = getClientIp(req);
   const rate = checkRate(ip);
   if (!rate.ok) {
     return json(res, 429, { ok: false, error: 'Too many submissions. Please wait before trying again.', retry_after: rate.retry });
   }
-
   let body;
   try {
     const raw = await new Promise((resolve, reject) => {
@@ -215,7 +184,6 @@ module.exports = async (req, res) => {
   } catch (e) {
     return json(res, 400, { ok: false, error: 'Invalid request.' });
   }
-
   const category = cleanStr(body.category, 20);
   const honeypot = cleanStr(body.website, 100);
   if (honeypot) return json(res, 200, { ok: true }); // bot: pretend success, do nothing
@@ -225,7 +193,6 @@ module.exports = async (req, res) => {
       return json(res, 400, { ok: false, error: 'Submission rejected.' }); // too-fast/invalid: likely bot
     }
   }
-
   const fields = body.fields && typeof body.fields === 'object' ? body.fields : {};
   const f = {};
   for (const k of Object.keys(fields)) {
@@ -236,7 +203,6 @@ module.exports = async (req, res) => {
       f[key] = cleanStr(fields[k]);
     }
   }
-
   const email = cleanStr(body.contact_email, 200);
   const phone = cleanStr(body.contact_phone, 30);
   const github = cleanStr(body.contact_github, 40);
@@ -247,10 +213,8 @@ module.exports = async (req, res) => {
   if (github && !/^[a-zA-Z\d](?:[a-zA-Z\d]|-(?=[a-zA-Z\d])){0,38}$/.test(github)) {
     return json(res, 400, { ok: false, error: 'Invalid GitHub username format.' });
   }
-
   const ref = `sub-${Date.now().toString(36)}-${require('crypto').randomBytes(4).toString('hex')}`;
   const contactsRepo = process.env.CONTACTS_REPO || 'tirthsaraiya29/tether-submissions';
-
   try {
     // ---- Security vulnerabilities: private only, never a public issue ----
     if (category === 'security') {
@@ -289,15 +253,12 @@ module.exports = async (req, res) => {
       // https://github.com/tirthsaraiya29/Tether/security/advisories/new
       return json(res, 200, { ok: true, reference: ref });
     }
-
     // ---- Public categories: create a GitHub issue ----
     const tpl = LABELS[category];
     if (!tpl) return json(res, 400, { ok: false, error: 'Unknown submission category.' });
-
     const titleGuess = f.description || f.problem || f.message || '';
     const title = `[${tpl.title}]: ${mdEsc(titleGuess.split('\n')[0]).slice(0, 80) || ref}`;
     const issueBody = buildBody(category, f, githubPublic ? github : null);
-
     const created = await fetch(`${API}/repos/${REPO}/issues`, {
       method: 'POST',
       headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
@@ -309,7 +270,6 @@ module.exports = async (req, res) => {
       return json(res, 502, { ok: false, error: 'Could not create the issue on GitHub. Please try again shortly.' });
     }
     const issue = await created.json();
-
     // Store contact details privately, associated with the issue number.
     try {
       await storeContact(`issue-${issue.number}`, email, phone, github, githubPublic, process.env.PRIVATE_REPO_TOKEN || token, contactsRepo);
@@ -324,7 +284,6 @@ module.exports = async (req, res) => {
         });
       } catch (_) { /* best effort */ }
     }
-
     return json(res, 200, { ok: true, number: issue.number, url: issue.html_url });
   } catch (e) {
     console.error(`submit error: ${e.message}`);

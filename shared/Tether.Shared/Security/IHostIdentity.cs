@@ -1,8 +1,6 @@
 using System;
 using System.Security.Cryptography.X509Certificates;
-
 namespace Tether.Shared.Security;
-
 public interface IHostIdentity
 {
     X509Certificate2 Certificate { get; }

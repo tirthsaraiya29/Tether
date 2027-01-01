@@ -1,7 +1,5 @@
 package com.tether.phone
-
 import android.util.Log
-
 enum class TetherCapability(val scopeName: String, val isElevated: Boolean) {
     NOTIFICATIONS("NOTIFICATIONS", false),
     MEDIA("MEDIA", false),
@@ -14,10 +12,8 @@ enum class TetherCapability(val scopeName: String, val isElevated: Boolean) {
     POWER_ELEVATED("POWER_ELEVATED", true),
     LINUX_ADMIN("LINUX_ADMIN", true),
     WINDOWS_ADMIN("WINDOWS_ADMIN", true);
-
     companion object {
         const val MODEL_VERSION = 2
-
         fun fromScopeName(name: String): TetherCapability? {
             val trimmed = name.trim()
             if (trimmed.isEmpty() || trimmed == "*") return null
@@ -25,12 +21,9 @@ enum class TetherCapability(val scopeName: String, val isElevated: Boolean) {
         }
     }
 }
-
 class TetherCapabilityManager {
-
     companion object {
         private const val TAG = "TetherCapabilityManager"
-
         val DEFAULT_ANDROID_CAPABILITIES = setOf(
             TetherCapability.NOTIFICATIONS,
             TetherCapability.MEDIA,
@@ -44,7 +37,6 @@ class TetherCapabilityManager {
             TetherCapability.LINUX_ADMIN,
             TetherCapability.WINDOWS_ADMIN,
         )
-
         val DEFAULT_WINDOWS_LEGACY_CAPABILITIES = setOf(
             TetherCapability.NOTIFICATIONS,
             TetherCapability.MEDIA,
@@ -54,18 +46,13 @@ class TetherCapabilityManager {
             TetherCapability.APP_MANAGEMENT,
         )
     }
-
-    // Fail closed until capabilities are actively negotiated with the authenticated peer.
     @Volatile
     private var negotiatedCapabilities: Set<TetherCapability> = emptySet()
-
     @Volatile
     private var peerOs: String = ""
-
     fun negotiateCapabilities(peerCapsString: String, os: String = "windows"): Set<TetherCapability> {
         val normalizedOs = os.trim().lowercase(java.util.Locale.US).ifEmpty { "windows" }
         peerOs = normalizedOs
-
         if (peerCapsString.isBlank()) {
             if (normalizedOs == "linux") {
                 Log.w(TAG, "Linux host advertised empty capability set; failing closed to no capabilities.")
@@ -76,7 +63,6 @@ class TetherCapabilityManager {
             negotiatedCapabilities = DEFAULT_WINDOWS_LEGACY_CAPABILITIES
             return negotiatedCapabilities
         }
-
         val peerCaps = peerCapsString.split(",")
             .asSequence()
             .mapNotNull { TetherCapability.fromScopeName(it) }
@@ -87,7 +73,6 @@ class TetherCapabilityManager {
                 }
             }
             .toSet()
-
         negotiatedCapabilities = DEFAULT_ANDROID_CAPABILITIES.intersect(peerCaps)
         Log.i(TAG, "Negotiated capabilities (os=$normalizedOs): ${getNegotiatedCapabilitiesString()}")
         if (!isCapabilityGranted(TetherCapability.MEDIA)) {
@@ -98,20 +83,16 @@ class TetherCapabilityManager {
         }
         return negotiatedCapabilities
     }
-
     fun clearCapabilities() {
         negotiatedCapabilities = emptySet()
         peerOs = ""
     }
-
     fun isCapabilityGranted(capability: TetherCapability): Boolean {
         return negotiatedCapabilities.contains(capability)
     }
-
     fun canExecuteCommand(command: String): Boolean {
         val cmdLower = command.trim().lowercase(java.util.Locale.US)
         if (cmdLower.isEmpty()) return false
-
         if (cmdLower in setOf("app_get_installed", "get_installed_apps")) {
             val granted = isCapabilityGranted(TetherCapability.APP_LAUNCH) ||
                 isCapabilityGranted(TetherCapability.APP_MANAGEMENT)
@@ -120,7 +101,6 @@ class TetherCapabilityManager {
             }
             return granted
         }
-
         val requiredCap = when {
             cmdLower in setOf("lock", "lock_now", "lock_workstation") -> TetherCapability.LOCK
             cmdLower in setOf("shutdown", "poweroff", "halt", "reboot", "restart", "sleep", "suspend", "hibernate", "unlock", "panic", "panic_lock") -> TetherCapability.POWER_ELEVATED
@@ -143,14 +123,12 @@ class TetherCapabilityManager {
                 cmdLower.startsWith("audio_") || cmdLower.startsWith("mic_") || cmdLower.startsWith("media_") -> TetherCapability.MEDIA
             else -> return false
         }
-
         val isGranted = isCapabilityGranted(requiredCap)
         if (!isGranted) {
             Log.w(TAG, "Command execution denied for '$command': missing required capability ${requiredCap.scopeName} (isElevated=${requiredCap.isElevated})")
         }
         return isGranted
     }
-
     fun getNegotiatedCapabilitiesString(): String {
         return negotiatedCapabilities.joinToString(",") { it.scopeName }
     }

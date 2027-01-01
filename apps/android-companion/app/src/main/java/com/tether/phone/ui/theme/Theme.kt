@@ -1,5 +1,4 @@
 package com.tether.phone.ui.theme
-
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -12,9 +11,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-
 val TetherEase = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
-
 private val LiquidGlassColorScheme = darkColorScheme(
     primary = LiquidCyan,
     onPrimary = DeepSpace,
@@ -32,7 +29,6 @@ private val LiquidGlassColorScheme = darkColorScheme(
     onSurfaceVariant = TextSecondary,
     outline = GlassBorder,
 )
-
 @Composable
 fun TetherTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -47,25 +43,20 @@ fun TetherTheme(
         darkTheme -> LiquidGlassColorScheme
         else -> LiquidGlassColorScheme
     }
-
     val colorScheme = baseColorScheme.copy(
         error = ColorPanic,
     )
-
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val activity = view.context as Activity
             val window = activity.window
-
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = false
             insetsController.isAppearanceLightNavigationBars = false
-            
             WindowCompat.setDecorFitsSystemWindows(window, false)
         }
     }
-
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,

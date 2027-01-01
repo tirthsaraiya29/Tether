@@ -1,5 +1,4 @@
 #pragma once
-
 #include <windows.h>
 #include <strsafe.h>
 #include <shlguid.h>
@@ -9,10 +8,8 @@
 #include "dll.h"
 #include "resource.h"
 #include "TetherCredentialGlobals.h"
-
 class CTetherProvider;
 typedef CTetherProvider CSampleProvider;
-
 class CTetherCredential : public ICredentialProviderCredential2,
     public ICredentialProviderCredentialWithFieldOptions
 {
@@ -34,9 +31,7 @@ public:
         };
         return QISearch(this, qit, riid, ppv);
     }
-
     void SetProvider(CTetherProvider* pProvider) { _pProvider = pProvider; }
-
     IFACEMETHODIMP Advise(ICredentialProviderCredentialEvents* pcpce);
     IFACEMETHODIMP UnAdvise();
     IFACEMETHODIMP SetSelected(BOOL* pbAutoLogon);
@@ -59,21 +54,16 @@ public:
     IFACEMETHODIMP ReportResult(NTSTATUS ntsStatus, NTSTATUS ntsSubstatus,
         PWSTR* ppwszOptionalStatusText,
         CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon);
-
     IFACEMETHODIMP GetUserSid(PWSTR* ppszSid);
-
     IFACEMETHODIMP GetFieldOptions(DWORD dwFieldID, CREDENTIAL_PROVIDER_CREDENTIAL_FIELD_OPTIONS* pcpcfo);
-
 public:
     HRESULT Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
         const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR* rgcpfd,
         const FIELD_STATE_PAIR* rgfsp,
         ICredentialProviderUser* pcpUser);
     CTetherCredential();
-
 private:
     virtual ~CTetherCredential();
-
     void _StartBackgroundIPCListeners();
     static void CALLBACK _OnAppEventSignaled(PVOID lpParameter, BOOLEAN TimerOrWaitFired);
     void _BeginUnlockPromptCooldown();
@@ -84,7 +74,6 @@ private:
     void _CheckStatusAndRefreshUi();
     void _PerformServiceActionAsync();
     ICredentialProviderCredentialEvents* _GetCredentialEventsSafe();
-
     HRESULT _PackActualPasswordCredential(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
         CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
         PCWSTR pszPassword);
@@ -92,7 +81,6 @@ private:
         CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs);
     bool _IsEncryptedPasswordBlobPresent();
     void _LoadFallbackAuthConfiguration();
-
 private:
     std::atomic<long>                       _cRef;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO      _cpus;
@@ -101,19 +89,14 @@ private:
     PWSTR                                   _rgFieldStrings[SFI_NUM_FIELDS];
     PWSTR                                   _pszUserSid;
     PWSTR                                   _pszQualifiedUserName;
-
     CRITICAL_SECTION                        _csCredentialEvents;
     ICredentialProviderCredentialEvents*    _pCredProvCredentialEvents;
-
     bool                                    _fIsLocalUser;
     CTetherProvider*                        _pProvider;
-
     HANDLE                                  _hAppEvent{ nullptr };
     HANDLE                                  _hWaitApp{ nullptr };
-
     PTP_TIMER                               _pCooldownTimer{ nullptr };
     PTP_TIMER                               _pStatusTimer{ nullptr };
-
     std::atomic<bool>                       _isValid{ true };
     std::atomic<bool>                       _fInstancePhoneAppTriggered{ false };
     std::atomic<bool>                       _fInstanceAutoLogonReady{ false };
@@ -123,7 +106,6 @@ private:
     std::atomic<bool>                       _prevServiceRunning{ false };
     std::atomic<bool>                       _prevPhoneConnected{ false };
     std::atomic<bool>                       _fServiceActionInProgress{ false };
-
     DWORD                                   _dwFallbackAuthType{ 0 };
     std::vector<DWORD>                      _availableMethods;
     DWORD                                   _dwSelectedMethodIndex{ 0 };

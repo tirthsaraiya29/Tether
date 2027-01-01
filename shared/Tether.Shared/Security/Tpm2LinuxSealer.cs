@@ -4,20 +4,11 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
-
 namespace Tether.Shared.Security;
-
-/// <summary>
-/// Production Linux secret sealing requires systemd-creds with TPM 2.0. Legacy host-file-key
-/// envelopes may be read only during migration on a TPM-equipped host and are re-sealed with
-/// TPM2. Software sealing is exposed solely for tests through an explicit non-serializable flag.
-/// </summary>
 public static class Tpm2LinuxSealer
 {
     private static readonly byte[] TpmMagic = "T2LN"u8.ToArray();
     private static readonly byte[] HostFileMagic = "S3LN"u8.ToArray();
-    // systemd-creds credential header UUIDs for TPM2-only key modes. Host-keyed,
-    // host+TPM2, and null-key blobs are intentionally not accepted.
     private static readonly byte[][] Tpm2OnlyCredentialKeyIds =
     {
         new byte[] { 0x0c, 0x7c, 0xc0, 0x7b, 0x11, 0x76, 0x45, 0x91, 0x9c, 0x4b, 0x0b, 0xea, 0x08, 0xbc, 0x20, 0xfe },
@@ -27,7 +18,6 @@ public static class Tpm2LinuxSealer
     };
     private static readonly object KeyFileGate = new();
     private static readonly string SystemdCredsPath = ResolveSystemdCredsPath();
-
     private static string ResolveSystemdCredsPath()
     {
         foreach (string candidate in new[] { "/usr/bin/systemd-creds", "/bin/systemd-creds" })
@@ -36,7 +26,6 @@ public static class Tpm2LinuxSealer
         }
         return "/usr/bin/systemd-creds";
     }
-
     public static void EnsureTpm2Available()
     {
         if (!OperatingSystem.IsLinux())
@@ -59,12 +48,10 @@ public static class Tpm2LinuxSealer
             if (recovered != null) CryptographicOperations.ZeroMemory(recovered);
         }
     }
-
     public static byte[] SealSecret(byte[] plaintext, string label, string? fallbackKeyPath = null, bool allowSoftwareFallbackForTests = false)
     {
         ArgumentNullException.ThrowIfNull(plaintext);
         ValidateLabel(label);
-
         if (!allowSoftwareFallbackForTests && TrySealWithSystemdTpm2(plaintext, label, out byte[]? tpmBlob) && tpmBlob != null)
         {
             byte[] result = new byte[TpmMagic.Length + tpmBlob.Length];
@@ -73,10 +60,8 @@ public static class Tpm2LinuxSealer
             CryptographicOperations.ZeroMemory(tpmBlob);
             return result;
         }
-
         if (!allowSoftwareFallbackForTests)
             throw new CryptographicException("TPM 2.0 sealing is required; software-key fallback is disabled.");
-
         byte[] key = LoadOrCreateFallbackKey(fallbackKeyPath);
         byte[] nonce = RandomNumberGenerator.GetBytes(12);
         byte[] tag = new byte[16];
@@ -86,7 +71,6 @@ public static class Tpm2LinuxSealer
         {
             using var aes = new AesGcm(key, 16);
             aes.Encrypt(nonce, plaintext, cipher, tag, aad);
-
             byte[] result = new byte[HostFileMagic.Length + 12 + 16 + cipher.Length];
             Buffer.BlockCopy(HostFileMagic, 0, result, 0, HostFileMagic.Length);
             Buffer.BlockCopy(nonce, 0, result, HostFileMagic.Length, 12);
@@ -101,12 +85,10 @@ public static class Tpm2LinuxSealer
             CryptographicOperations.ZeroMemory(aad);
         }
     }
-
     public static byte[] UnsealSecret(byte[] sealedBlob, string label, string? fallbackKeyPath = null, bool allowSoftwareFallbackForTests = false, bool allowLegacySoftwareUnseal = false)
     {
         ArgumentNullException.ThrowIfNull(sealedBlob);
         ValidateLabel(label);
-
         if (sealedBlob.Length > TpmMagic.Length && sealedBlob.AsSpan(0, TpmMagic.Length).SequenceEqual(TpmMagic))
         {
             byte[] credBytes = sealedBlob.AsSpan(TpmMagic.Length).ToArray();
@@ -123,13 +105,11 @@ public static class Tpm2LinuxSealer
                 CryptographicOperations.ZeroMemory(credBytes);
             }
         }
-
         if (sealedBlob.Length > HostFileMagic.Length + 28 &&
             sealedBlob.AsSpan(0, HostFileMagic.Length).SequenceEqual(HostFileMagic))
         {
             if (!allowSoftwareFallbackForTests && !allowLegacySoftwareUnseal)
                 throw new CryptographicException("Software-sealed secrets are disabled by policy.");
-
             byte[] key = ReadExistingFallbackKey(fallbackKeyPath);
             var nonce = sealedBlob.AsSpan(HostFileMagic.Length, 12);
             var tag = sealedBlob.AsSpan(HostFileMagic.Length + 12, 16);
@@ -153,12 +133,8 @@ public static class Tpm2LinuxSealer
                 CryptographicOperations.ZeroMemory(aad);
             }
         }
-
-        // Previous S2LN blobs derived from public machine-id values are intentionally rejected.
-        // The v1.2.5 fresh-pairing migration removes the old trust and identity files first.
         throw new CryptographicException("Unrecognized or legacy-insecure sealed secret format.");
     }
-
     private static byte[] LoadOrCreateFallbackKey(string? keyPath)
     {
         string path = keyPath ?? Path.Combine(
@@ -168,16 +144,13 @@ public static class Tpm2LinuxSealer
         string? directory = Path.GetDirectoryName(path);
         if (string.IsNullOrWhiteSpace(directory))
             throw new CryptographicException("Secret sealing key path has no parent directory.");
-
         lock (KeyFileGate)
         {
             Directory.CreateDirectory(directory);
             if (OperatingSystem.IsLinux())
                 File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-
             if (File.Exists(path))
                 return ReadFallbackKey(path);
-
             byte[] freshKey = RandomNumberGenerator.GetBytes(32);
             try
             {
@@ -189,7 +162,6 @@ public static class Tpm2LinuxSealer
                 };
                 if (OperatingSystem.IsLinux())
                     options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-
                 try
                 {
                     using var stream = new FileStream(path, options);
@@ -208,7 +180,6 @@ public static class Tpm2LinuxSealer
             }
         }
     }
-
     private static byte[] ReadExistingFallbackKey(string? keyPath)
     {
         string path = keyPath ?? Path.Combine(
@@ -219,7 +190,6 @@ public static class Tpm2LinuxSealer
             throw new CryptographicException("Host secret sealing key is missing; refusing to create a replacement while unsealing.");
         return ReadFallbackKey(path);
     }
-
     private static byte[] ReadFallbackKey(string path)
     {
         if (OperatingSystem.IsLinux())
@@ -228,7 +198,6 @@ public static class Tpm2LinuxSealer
                 throw new CryptographicException("Secret sealing key must not be a symbolic link.");
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
-
         byte[] key = File.ReadAllBytes(path);
         if (key.Length != 32)
         {
@@ -237,7 +206,6 @@ public static class Tpm2LinuxSealer
         }
         return key;
     }
-
     private static void EnsureSystemdCredsTpm2Version()
     {
         try
@@ -263,12 +231,10 @@ public static class Tpm2LinuxSealer
                 throw new PlatformNotSupportedException("Could not determine systemd-creds version.");
             }
             string versionText = stdoutTask.GetAwaiter().GetResult();
-
             string[] tokens = versionText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             int marker = Array.FindIndex(tokens, token => string.Equals(token, "systemd", StringComparison.OrdinalIgnoreCase));
             if (marker < 0 || marker + 1 >= tokens.Length)
                 throw new PlatformNotSupportedException("Could not parse systemd-creds version.");
-
             string majorText = tokens[marker + 1].Split('.')[0];
             if (!int.TryParse(majorText, out int major) || major < 250)
                 throw new PlatformNotSupportedException(
@@ -284,7 +250,6 @@ public static class Tpm2LinuxSealer
                 "Tether requires systemd 250+ with systemd-creds TPM2 support and a usable TPM 2.0 device.", ex);
         }
     }
-
     private static bool TrySealWithSystemdTpm2(byte[] plaintext, string label, out byte[]? sealedBytes)
     {
         sealedBytes = null;
@@ -303,14 +268,12 @@ public static class Tpm2LinuxSealer
         }
         return true;
     }
-
     private static bool TryUnsealWithSystemdTpm2(byte[] credBytes, string label, out byte[]? plaintext)
     {
         plaintext = null;
         if (!OperatingSystem.IsLinux()) return false;
         return TryRunSystemdCreds("decrypt", null, label, credBytes, out plaintext);
     }
-
     private static bool IsTpm2OnlyCredential(byte[] credentialBytes)
     {
         if (credentialBytes == null || credentialBytes.Length == 0) return false;
@@ -323,7 +286,6 @@ public static class Tpm2LinuxSealer
         {
             return false;
         }
-
         try
         {
             if (decoded.Length < 16) return false;
@@ -340,7 +302,6 @@ public static class Tpm2LinuxSealer
             CryptographicOperations.ZeroMemory(decoded);
         }
     }
-
     private static bool TryRunSystemdCreds(
         string command,
         string? keyType,
@@ -374,10 +335,8 @@ public static class Tpm2LinuxSealer
             psi.ArgumentList.Add("-");
             psi.ArgumentList.Add("-");
             psi.Environment["LC_ALL"] = "C";
-
             using var process = Process.Start(psi);
             if (process == null) return false;
-
             var outputStream = new MemoryStream();
             Task<byte[]> auditDrainTask = process.StandardError.BaseStream.CopyToAsync(Stream.Null)
                 .ContinueWith(_ => Array.Empty<byte>(), TaskScheduler.Default);
@@ -392,7 +351,6 @@ public static class Tpm2LinuxSealer
                 }
                 catch { }
             });
-
             try
             {
                 if (!Task.WhenAll(auditDrainTask, stdoutTask, waitTask, writeTask).Wait(TimeSpan.FromSeconds(30)))
@@ -401,10 +359,8 @@ public static class Tpm2LinuxSealer
                     try { process.WaitForExit(1000); } catch { }
                     return false;
                 }
-
                 if (process.ExitCode != 0 || outputStream.Length == 0)
                     return false;
-
                 output = outputStream.ToArray();
                 return true;
             }
@@ -425,7 +381,6 @@ public static class Tpm2LinuxSealer
             return false;
         }
     }
-
     private static void ValidateLabel(string label)
     {
         if (string.IsNullOrWhiteSpace(label) || label.Length > 128)

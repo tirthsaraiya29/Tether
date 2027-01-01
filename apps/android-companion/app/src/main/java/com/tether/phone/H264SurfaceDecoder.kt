@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.os.Build
 import android.media.MediaCodec
 import android.media.MediaFormat
@@ -11,12 +10,6 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
-
-/**
- * Low-allocation Annex-B H.264 decoder. The server emits AUD-delimited access units
- * (x264 aud=1); each complete access unit is submitted to MediaCodec and rendered
- * directly to a Surface. No per-frame Bitmap is created.
- */
 class H264SurfaceDecoder(
     private val surface: Surface,
     private val width: Int,
@@ -30,7 +23,6 @@ class H264SurfaceDecoder(
         private set
     var usingHardwareDecoder: Boolean = false
         private set
-
     init {
         require(surface.isValid) { "Video output surface is not valid" }
         require(width in 2..16384 && height in 2..16384) { "Invalid H.264 dimensions" }
@@ -56,8 +48,6 @@ class H264SurfaceDecoder(
             usingHardwareDecoder = Build.VERSION.SDK_INT >= 29 && selectedInfo.isHardwareAccelerated
             MediaCodec.createByCodecName(selectedInfo.name)
         } else {
-            // Platform fallback remains available for API 28 and devices with incomplete
-            // codec capability metadata; MediaCodec still owns decoder selection.
             MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         }
         try {
@@ -69,7 +59,6 @@ class H264SurfaceDecoder(
             throw t
         }
     }
-
     fun decode(input: InputStream) {
         val stream = BufferedInputStream(input, 256 * 1024)
         val reader = AnnexBReader(stream)
@@ -96,7 +85,6 @@ class H264SurfaceDecoder(
             try { stream.close() } catch (_: Exception) {}
         }
     }
-
     private fun submit(bytes: ByteArray, ptsUs: Long) {
         if (stopped.get() || bytes.isEmpty()) return
         val decoder = codec ?: return
@@ -105,8 +93,6 @@ class H264SurfaceDecoder(
             if (stopped.get()) return
             index = decoder.dequeueInputBuffer(10_000)
             if (index >= 0) break
-            // Let the decoder drain before accepting more network bytes. This applies
-            // bounded backpressure instead of dropping reference frames or queueing latency.
             drain(endOfStream = false)
         }
         val buffer = decoder.getInputBuffer(index)
@@ -120,7 +106,6 @@ class H264SurfaceDecoder(
         decoder.queueInputBuffer(index, 0, bytes.size, ptsUs, 0)
         drain(endOfStream = false)
     }
-
     private fun drain(endOfStream: Boolean) {
         val decoder = codec ?: return
         val info = MediaCodec.BufferInfo()
@@ -138,7 +123,6 @@ class H264SurfaceDecoder(
             }
         }
     }
-
     override fun close() {
         if (!stopped.compareAndSet(false, true)) return
         val decoder = codec
@@ -146,12 +130,10 @@ class H264SurfaceDecoder(
         try { decoder?.stop() } catch (_: Exception) {}
         try { decoder?.release() } catch (_: Exception) {}
     }
-
     companion object {
         private const val MAX_NAL_BYTES = 4 * 1024 * 1024
         private const val MAX_ACCESS_UNIT_BYTES = 4 * 1024 * 1024
     }
-
     private class AnnexBReader(private val input: InputStream) {
         private var started = false
         fun readNal(): ByteArray? {

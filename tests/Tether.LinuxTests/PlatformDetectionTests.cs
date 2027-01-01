@@ -2,9 +2,7 @@ using System;
 using System.Linq;
 using Tether.LinuxDaemon.Common;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public class PlatformDetectionTests
 {
     [Fact]
@@ -13,7 +11,6 @@ public class PlatformDetectionTests
         bool expected = OperatingSystem.IsLinux();
         Assert.Equal(expected, PlatformDetection.IsLinux);
     }
-
     [Fact]
     public void GetDistributionName_ReturnsValidString()
     {
@@ -28,7 +25,6 @@ public class PlatformDetectionTests
             Assert.Equal("Non-Linux", distro);
         }
     }
-
     [Theory]
     [InlineData(1000u, "alice", true, false, DisplayServer.X11, true)]
     [InlineData(1000u, "alice", true, false, DisplayServer.Wayland, true)]
@@ -47,18 +43,14 @@ public class PlatformDetectionTests
             IsRemote = remote,
             DisplayServer = display
         };
-
         Assert.Equal(expected, PlatformDetection.IsSafeNonRootDesktopSession(session));
     }
-
     [Fact]
     public void CreateSessionProcessInfo_DoesNotDuplicateDirectExecutable()
     {
         if (!OperatingSystem.IsLinux()) return;
-
         var psi = PlatformDetection.CreateSessionProcessInfo(
             "tether-test-executable", new[] { "--probe", "value" });
-
         if (psi.FileName == "tether-test-executable")
         {
             Assert.Equal(new[] { "--probe", "value" }, psi.ArgumentList.ToArray());
@@ -72,7 +64,6 @@ public class PlatformDetectionTests
             Assert.Equal("value", psi.ArgumentList[6]);
         }
     }
-
     [Fact]
     public void GetActiveSessionInfo_ReturnsPopulatedSession()
     {

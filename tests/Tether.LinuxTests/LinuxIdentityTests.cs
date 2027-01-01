@@ -5,15 +5,12 @@ using Tether.LinuxDaemon.Config;
 using Tether.LinuxDaemon.Security;
 using Tether.Shared.Logging;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public class LinuxIdentityTests : IDisposable
 {
     private readonly string _testDir;
     private readonly LinuxDaemonConfig _config;
     private readonly ITetherLogger _logger;
-
     public LinuxIdentityTests()
     {
         _testDir = Path.Combine(Path.GetTempPath(), "tether_identity_test_" + Guid.NewGuid().ToString("N"));
@@ -26,7 +23,6 @@ public class LinuxIdentityTests : IDisposable
         };
         _logger = new SerilogTetherLogger();
     }
-
     public void Dispose()
     {
         try
@@ -35,28 +31,22 @@ public class LinuxIdentityTests : IDisposable
         }
         catch { }
     }
-
     [Fact]
     public void Identity_GeneratesCertificateAndCalculatesFingerprint()
     {
         using var identity = new LinuxIdentity(_logger, _config);
-
         Assert.NotNull(identity.Certificate);
         Assert.True(identity.Certificate.HasPrivateKey);
         Assert.False(string.IsNullOrWhiteSpace(identity.Fingerprint));
         Assert.Contains(":", identity.Fingerprint);
-
         byte[] spki = identity.GetPublicKeySpkiDer();
         Assert.NotNull(spki);
         Assert.True(spki.Length > 0);
-
         string spkiBase64 = identity.GetPublicKeySpkiBase64();
         Assert.False(string.IsNullOrWhiteSpace(spkiBase64));
-
         Assert.Equal(identity.Fingerprint, identity.DeviceId);
         Assert.Equal(Environment.MachineName, identity.DeviceName);
     }
-
     [Fact]
     public void Identity_PqcSigningUnsealsSeedPerOperation()
     {
@@ -79,7 +69,6 @@ public class LinuxIdentityTests : IDisposable
             System.Security.Cryptography.CryptographicOperations.ZeroMemory(signature);
         }
     }
-
     [Fact]
     public void Identity_ReloadsExistingCertificateFromDisk()
     {
@@ -88,7 +77,6 @@ public class LinuxIdentityTests : IDisposable
         {
             originalFingerprint = firstIdentity.Fingerprint;
         }
-
         using (var secondIdentity = new LinuxIdentity(_logger, _config))
         {
             Assert.Equal(originalFingerprint, secondIdentity.Fingerprint);

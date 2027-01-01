@@ -1,16 +1,13 @@
 using System;
 using Tether.SessionHelper;
 using Xunit;
-
 namespace Tether.Tests;
-
 public class ApplicationManagerTests
 {
     [Fact]
     public void GetRunningWindows_ReturnsOnlyRealTitledWindows()
     {
         var windows = ApplicationManager.GetRunningWindows();
-
         Assert.NotNull(windows);
         Assert.DoesNotContain(windows, w => w.Title == "Program Manager");
         Assert.All(windows, w =>
@@ -19,15 +16,12 @@ public class ApplicationManagerTests
             Assert.True(w.Hwnd != 0);
         });
     }
-
     [Fact]
     public void GetRunningWindows_IsDistinctFromInstalledApplications()
     {
-        // Window enumeration must not degrade into a process dump: every entry needs a window handle.
         var windows = ApplicationManager.GetRunningWindows();
         Assert.All(windows, w => Assert.True(w.Hwnd > 0));
     }
-
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -37,7 +31,6 @@ public class ApplicationManagerTests
         bool result = ApplicationManager.LaunchApplication(input!);
         Assert.False(result);
     }
-
     [Theory]
     [InlineData("calc.exe & notepad.exe")]
     [InlineData("calc.exe | notepad.exe")]
@@ -51,7 +44,6 @@ public class ApplicationManagerTests
         bool result = ApplicationManager.LaunchApplication(maliciousPath);
         Assert.False(result);
     }
-
     [Theory]
     [InlineData("& echo pwned")]
     [InlineData("| whoami")]
@@ -62,7 +54,6 @@ public class ApplicationManagerTests
         bool result = ApplicationManager.LaunchApplication("notepad.exe", maliciousArgs);
         Assert.False(result);
     }
-
     [Theory]
     [InlineData("calc.exe\nnotepad.exe")]
     [InlineData("calc.exe\r\nnotepad.exe")]
@@ -72,7 +63,6 @@ public class ApplicationManagerTests
         bool result = ApplicationManager.LaunchApplication(maliciousPath);
         Assert.False(result);
     }
-
     [Theory]
     [InlineData("cmd.exe")]
     [InlineData("CMD.EXE")]
@@ -91,7 +81,6 @@ public class ApplicationManagerTests
         bool result = ApplicationManager.LaunchApplication(shellPath);
         Assert.False(result);
     }
-
     [Theory]
     [InlineData("malicious.bat")]
     [InlineData("payload.cmd")]

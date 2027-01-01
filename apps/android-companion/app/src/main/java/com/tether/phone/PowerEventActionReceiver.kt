@@ -1,14 +1,11 @@
 package com.tether.phone
-
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
-
 class PowerEventActionReceiver : BroadcastReceiver() {
-
     companion object {
         const val POWER_EVENT_NOTIFICATION_ID = 4001
         const val ACTION_ACCEPT = "com.tether.phone.POWER_EVENT_ACCEPT"
@@ -18,19 +15,16 @@ class PowerEventActionReceiver : BroadcastReceiver() {
         const val EXTRA_LOCK_SESSION_ID = "lockSessionId"
         const val EXTRA_ACTION = "extra_action"
     }
-
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val eventType = intent.getStringExtra(EXTRA_POWER_EVENT_TYPE) ?: "LOCK"
         val timestamp = intent.getLongExtra(EXTRA_POWER_EVENT_TIMESTAMP, 0L)
         val lockSessionId = intent.getStringExtra(EXTRA_LOCK_SESSION_ID)
-
         val prefs = context.getSharedPreferences("tether_secure_prefs", Context.MODE_PRIVATE)
         prefs.edit {
             putString("last_answered_power_event_type", eventType)
             putLong("last_answered_power_event_timestamp_ms", timestamp)
         }
-
         when (action) {
             ACTION_ACCEPT -> {
                 val activityIntent = Intent(context, PowerEventActivity::class.java).apply {
@@ -57,7 +51,6 @@ class PowerEventActionReceiver : BroadcastReceiver() {
                 if (running != null) {
                     running.onStartCommand(dismissIntent, 0, 0)
                 } else {
-                    // No active LAN service: dismiss state is meaningless without a session.
                     Log.d("PowerEventActionReceiver", "Ignoring dismiss: TetherLanService is not running")
                 }
                 val nm = NotificationManagerCompat.from(context)

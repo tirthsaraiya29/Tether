@@ -12,9 +12,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-
 namespace Tether.Cli;
-
 public static class Program
 {
     private sealed class CliConfig
@@ -26,7 +24,6 @@ public static class Program
         public string RunDir { get; set; } = "";
         public string LogDir { get; set; } = "";
         public string PamSocketPath { get; set; } = "";
-
         public static CliConfig Load()
         {
             string systemConfigPath = CliBuildProfile.DefaultSystemConfigPath;
@@ -34,7 +31,6 @@ public static class Program
             string path = File.Exists(systemConfigPath)
                 ? systemConfigPath
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "tether", userConfigName);
-
             CliConfig? cfg = null;
             if (File.Exists(path))
             {
@@ -48,7 +44,6 @@ public static class Program
                 }
                 catch (UnauthorizedAccessException) when (!CliPlatform.IsRoot && string.Equals(path, systemConfigPath, StringComparison.Ordinal))
                 {
-                    // System config may be 0640 root:root; fall back to system defaults so non-root status/CLI commands still work.
                 }
                 catch (Exception ex)
                 {
@@ -62,11 +57,9 @@ public static class Program
                 LogDir = CliBuildProfile.DefaultSystemLogDir,
                 PamSocketPath = Path.Combine(CliBuildProfile.DefaultSystemRunDir, "auth.sock")
             };
-
             if (string.IsNullOrWhiteSpace(cfg.RunDir)) cfg.RunDir = CliBuildProfile.DefaultSystemRunDir;
             if (string.IsNullOrWhiteSpace(cfg.PamSocketPath))
                 cfg.PamSocketPath = Path.Combine(cfg.RunDir, "auth.sock");
-
             if (!CliPlatform.IsRoot && !File.Exists(systemConfigPath))
             {
                 string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -78,11 +71,9 @@ public static class Program
                     ? "/run/tether/auth.sock"
                     : Path.Combine(cfg.RunDir, "auth.sock");
             }
-
             return cfg;
         }
     }
-
     private static class CliBuildProfile
     {
 #if TETHER_DEV_BUILD
@@ -101,7 +92,6 @@ public static class Program
         public const string DefaultSystemRunDir = "/run/tether";
 #endif
     }
-
     private sealed class CliSessionInfo
     {
         public string SessionId { get; init; } = "";
@@ -110,18 +100,14 @@ public static class Program
         public string DisplayServer { get; init; } = "Headless";
         public string DesktopEnvironment { get; init; } = "Unknown";
     }
-
     private static class CliPlatform
     {
         [DllImport("libc", SetLastError = true)]
         private static extern uint geteuid();
-
         [DllImport("libc", EntryPoint = "getpwuid")]
         private static extern IntPtr getpwuid(uint uid);
-
         public static bool IsLinux => RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
         public static bool IsRoot => IsLinux && geteuid() == 0;
-
         public static string GetDistributionName()
         {
             if (!IsLinux) return "Non-Linux";
@@ -139,7 +125,6 @@ public static class Program
             catch { }
             return "Linux (Generic)";
         }
-
         private static string? GetUserNameForUid(uint uid)
         {
             if (!IsLinux) return null;
@@ -159,7 +144,6 @@ public static class Program
             catch { }
             return null;
         }
-
         public static CliSessionInfo GetActiveSessionInfo()
         {
             try
@@ -172,7 +156,6 @@ public static class Program
                     string id = fields[0];
                     if (string.IsNullOrWhiteSpace(id) || id.Length > 64 ||
                         !id.All(c => char.IsAsciiLetterOrDigit(c))) continue;
-
                     string output = RunCommand("loginctl", "show-session", id, "--no-pager");
                     if (string.IsNullOrWhiteSpace(output)) continue;
                     var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -181,7 +164,6 @@ public static class Program
                         int equals = raw.IndexOf('=');
                         if (equals > 0) values[raw[..equals].Trim()] = raw[(equals + 1)..].Trim();
                     }
-
                     if (!Value(values, "Active").Equals("yes", StringComparison.OrdinalIgnoreCase) &&
                         !Value(values, "State").Equals("active", StringComparison.OrdinalIgnoreCase))
                         continue;
@@ -191,7 +173,6 @@ public static class Program
                     if (!string.IsNullOrWhiteSpace(sessionClass) &&
                         !sessionClass.Equals("user", StringComparison.OrdinalIgnoreCase))
                         continue;
-
                     string type = Value(values, "Type");
                     string server = type.ToLowerInvariant() switch
                     {
@@ -201,14 +182,12 @@ public static class Program
                         _ => "Unknown"
                     };
                     if (server != "Wayland" && server != "X11") continue;
-
                     uint.TryParse(Value(values, "User"), out uint uid);
                     string user = Value(values, "Name");
                     if (string.IsNullOrWhiteSpace(user)) user = GetUserNameForUid(uid) ?? "";
                     string desktop = Value(values, "Desktop");
                     if (string.IsNullOrWhiteSpace(desktop))
                         desktop = Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "";
-
                     return new CliSessionInfo
                     {
                         SessionId = id,
@@ -220,7 +199,6 @@ public static class Program
                 }
             }
             catch { }
-
             uint currentUid = IsLinux ? geteuid() : 0;
             string? display = Environment.GetEnvironmentVariable("DISPLAY");
             string? wayland = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
@@ -237,12 +215,9 @@ public static class Program
                 DesktopEnvironment = string.IsNullOrWhiteSpace(desktopEnv) ? "Unknown" : desktopEnv
             };
         }
-
         private static string Value(Dictionary<string, string> values, string key) =>
             values.TryGetValue(key, out string? value) ? value : "";
-
         private static string RunCommand(string fileName, params string[] args) => RunCommand(fileName, TimeSpan.FromMilliseconds(1500), args);
-
         private static string RunCommand(string fileName, TimeSpan timeout, params string[] args)
         {
             try
@@ -280,7 +255,6 @@ public static class Program
             }
         }
     }
-
     private static class CliDiscovery
     {
         public static List<IPEndPoint> GetDiscoveryTargetEndPoints(int port)
@@ -294,7 +268,6 @@ public static class Program
                         ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
                         !IsAllowedInterface(ni))
                         continue;
-
                     var ipProps = ni.GetIPProperties();
                     var subnets = new List<(byte[] netBytes, byte[] maskBytes)>();
                     foreach (var unicast in ipProps.UnicastAddresses)
@@ -317,7 +290,6 @@ public static class Program
                                 targets.Add(new IPEndPoint(subnetBcast, port));
                         }
                     }
-
                     foreach (var gw in ipProps.GatewayAddresses)
                     {
                         if (!IsPrivateIpv4(gw.Address)) continue;
@@ -336,7 +308,6 @@ public static class Program
             catch { }
             return targets;
         }
-
         private static bool IsAllowedInterface(NetworkInterface ni)
         {
             string name = ni.Name ?? "";
@@ -350,7 +321,6 @@ public static class Program
                 return false;
             return true;
         }
-
         private static bool IsPrivateIpv4(IPAddress addr)
         {
             if (addr.AddressFamily != AddressFamily.InterNetwork) return false;
@@ -362,14 +332,12 @@ public static class Program
             return false;
         }
     }
-
     private sealed class ConsoleLogger
     {
         public void Info(string message) => Console.WriteLine(message);
         public void Warning(string message) => Console.Error.WriteLine($"[WARN] {message}");
         public void Error(string message) => Console.Error.WriteLine($"[ERROR] {message}");
     }
-
     public static async Task<int> Main(string[] args)
     {
         if (args.Length == 0 || args[0] is "help" or "--help" or "-h")
@@ -377,7 +345,6 @@ public static class Program
             PrintUsage();
             return 0;
         }
-
         string cmd = args[0].ToLowerInvariant();
         var logger = new ConsoleLogger();
         CliConfig config;
@@ -390,20 +357,16 @@ public static class Program
             Console.Error.WriteLine($"Error loading configuration: {ex.Message}");
             return 1;
         }
-
         try
         {
             switch (cmd)
             {
                 case "status":
                     return await HandleStatusAsync(config, logger);
-
                 case "devices":
                     return HandleDevices(config, logger);
-
                 case "pairing" or "pair":
                     return HandlePairing(config);
-
                 case "unpair":
                     if (args.Length < 2)
                     {
@@ -411,39 +374,28 @@ public static class Program
                         return 1;
                     }
                     return HandleUnpair(args[1], config, logger);
-
                 case "lock":
                     return HandleLock(logger);
-
                 case "unlock":
                     return HandleUnlock(config, logger);
-
                 case "restart":
                     return HandleRestart(config);
-
                 case "greeter" or "tile":
                     return HandleGreeter(args.Skip(1).ToArray());
-
                 case "recover" or "recovery":
                     return HandleRecovery(args.Skip(1).ToArray(), logger);
-
                 case "pam-status":
                     return HandlePamStatus(config);
-
                 case "pam-restore":
                     return HandlePamRestore();
-
                 case "logs":
                     return HandleLogs(args.Skip(1).ToArray());
-
                 case "version" or "--version" or "-v":
                     Console.WriteLine($"Tether Linux CLI (tetherctl) v2.0-{CliBuildProfile.Name}");
                     return 0;
-
                 case "--print-profile":
                     Console.WriteLine(CliBuildProfile.Name);
                     return 0;
-
                 default:
                     Console.Error.WriteLine($"Unknown command '{cmd}'. Run 'tetherctl help' for available commands.");
                     return 1;
@@ -455,7 +407,6 @@ public static class Program
             return 1;
         }
     }
-
     private static void PrintUsage()
     {
         Console.WriteLine(@"Tether Linux Command-Line Utility (tetherctl)
@@ -476,7 +427,6 @@ Commands:
   logs [-f]     Show recent daemon logs from systemd journal
   version       Show version information");
     }
-
     private static async Task<int> HandleStatusAsync(CliConfig config, ConsoleLogger logger)
     {
         var session = CliPlatform.GetActiveSessionInfo();
@@ -485,7 +435,6 @@ Commands:
         Console.WriteLine($"Display Server:    {session.DisplayServer}");
         Console.WriteLine($"Desktop Env:       {session.DesktopEnvironment}");
         Console.WriteLine($"Active Session:    User={session.UserName} (Id={session.SessionId}, Uid={session.Uid})");
-
         bool isServiceRunning = false;
         try
         {
@@ -507,10 +456,8 @@ Commands:
             }
         }
         catch { }
-
         Console.WriteLine($"Daemon Service:    {(isServiceRunning ? "ACTIVE (Running)" : "INACTIVE (Stopped)")}");
         Console.WriteLine($"PAM Auth Socket:   {(File.Exists(config.PamSocketPath) ? "ONLINE" : "OFFLINE")}");
-
         if (File.Exists(config.PamSocketPath))
         {
             try
@@ -534,12 +481,10 @@ Commands:
             }
             catch { }
         }
-
         PrintLocalTelemetry();
         await Task.CompletedTask;
         return 0;
     }
-
     private static void PrintLocalTelemetry()
     {
         try
@@ -562,14 +507,12 @@ Commands:
                 int pct = totalKb > 0 ? (int)Math.Round((double)(totalKb - availKb) * 100.0 / totalKb) : 0;
                 Console.WriteLine($"Memory Usage:      {usedMb} MB / {totalMb} MB ({pct}%)");
             }
-
             if (double.TryParse(File.ReadAllText("/proc/uptime").Split(' ')[0],
                     System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out double uptimeSeconds))
             {
                 Console.WriteLine($"System Uptime:     {TimeSpan.FromSeconds(uptimeSeconds):d\\d\\ hh\\:mm\\:ss}");
             }
-
             foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady &&
                          (d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable)))
             {
@@ -580,7 +523,6 @@ Commands:
         }
         catch { }
     }
-
     private static int HandleDevices(CliConfig config, ConsoleLogger logger)
     {
         byte[]? body = SendUnixRequest(config.PamSocketPath, new { action = "LIST_DEVICES" });
@@ -589,7 +531,6 @@ Commands:
             Console.Error.WriteLine("Error: Unable to query paired devices. Is the Tether daemon running and are you running as root?");
             return 1;
         }
-
         using var doc = JsonDocument.Parse(body);
         string status = ReadString(doc.RootElement, "status");
         if (!status.Equals("ONLINE", StringComparison.OrdinalIgnoreCase))
@@ -597,7 +538,6 @@ Commands:
             Console.Error.WriteLine($"Error: {ReadString(doc.RootElement, "reason")}");
             return 1;
         }
-
         var devices = new List<(string DeviceId, string DisplayName, string Fingerprint, string PairedAt)>();
         if (doc.RootElement.TryGetProperty("devices", out var devicesProp) && devicesProp.ValueKind == JsonValueKind.Array)
         {
@@ -610,14 +550,12 @@ Commands:
                     ReadString(dev, "PairedAtUtc")));
             }
         }
-
         Console.WriteLine($"=== Paired Android Devices ({devices.Count}) ===");
         if (devices.Count == 0)
         {
             Console.WriteLine("No Android devices are currently paired.");
             return 0;
         }
-
         foreach (var dev in devices)
         {
             Console.WriteLine($"- Name:        {dev.DisplayName}");
@@ -626,17 +564,14 @@ Commands:
             Console.WriteLine($"  Paired At:   {FormatUtc(dev.PairedAt)} UTC");
             Console.WriteLine();
         }
-
         return 0;
     }
-
     private static string FormatUtc(string raw) =>
         DateTime.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
             out DateTime parsed)
             ? parsed.ToString("yyyy-MM-dd HH:mm:ss")
             : raw;
-
     private static int HandlePairing(CliConfig config)
     {
         Console.WriteLine("=== Tether Linux Pairing Guide ===");
@@ -654,7 +589,6 @@ Commands:
         Console.WriteLine();
         return 0;
     }
-
     private static int HandleUnpair(string target, CliConfig config, ConsoleLogger logger)
     {
         byte[]? body = SendUnixRequest(config.PamSocketPath, new { action = "UNPAIR_DEVICE", target });
@@ -663,7 +597,6 @@ Commands:
             Console.Error.WriteLine("Error: Unable to contact the Tether daemon. Ensure the service is running and run as root.");
             return 1;
         }
-
         using var doc = JsonDocument.Parse(body);
         string status = ReadString(doc.RootElement, "status");
         if (status.Equals("REMOVED", StringComparison.OrdinalIgnoreCase))
@@ -673,12 +606,10 @@ Commands:
             Console.WriteLine($"Successfully removed and revoked device '{name}' ({fp}).");
             return 0;
         }
-
         string reason = ReadString(doc.RootElement, "reason");
         Console.Error.WriteLine($"Error: {(string.IsNullOrWhiteSpace(reason) ? status : reason)}");
         return 1;
     }
-
     private static int HandleLock(ConsoleLogger logger)
     {
         Console.WriteLine("Locking graphical session...");
@@ -694,11 +625,9 @@ Commands:
             Console.WriteLine("Workstation session locked.");
             return 0;
         }
-
         Console.Error.WriteLine("Failed to lock session via loginctl.");
         return 1;
     }
-
     private static bool TryRun(string fileName, string[] args, int timeoutMs = 3000)
     {
         try
@@ -723,7 +652,6 @@ Commands:
             return false;
         }
     }
-
     private static int HandleUnlock(CliConfig config, ConsoleLogger logger)
     {
         var session = CliPlatform.GetActiveSessionInfo();
@@ -732,13 +660,11 @@ Commands:
             Console.Error.WriteLine("Error: Unable to identify active user session.");
             return 1;
         }
-
         if (!File.Exists(config.PamSocketPath))
         {
             Console.Error.WriteLine($"Error: PAM auth socket '{config.PamSocketPath}' is not active. Is tether.service running?");
             return 1;
         }
-
         try
         {
             byte[]? body = SendUnixRequest(config.PamSocketPath, new
@@ -755,7 +681,6 @@ Commands:
             string status = ReadString(doc.RootElement, "status");
             string message = ReadString(doc.RootElement, "message");
             string reason = ReadString(doc.RootElement, "reason");
-
             if (status == "PROMPTED")
             {
                 Console.WriteLine($"Unlock authorization request dispatched to connected phone for user '{session.UserName}'.");
@@ -771,7 +696,6 @@ Commands:
             return 1;
         }
     }
-
     private static int HandleRestart(CliConfig config)
     {
         Console.WriteLine("Requesting tether.service restart...");
@@ -792,7 +716,6 @@ Commands:
             }
             catch { }
         }
-
         if (TryRun("systemctl", new[] { "restart", "tether.service" }, 10000))
         {
             Console.WriteLine("Tether Linux Daemon successfully restarted.");
@@ -801,13 +724,11 @@ Commands:
         Console.Error.WriteLine("Failed to restart tether.service.");
         return 1;
     }
-
     private static int HandleGreeter(string[] args)
     {
         string greeterPath = "/usr/local/bin/tether-greeter";
         if (!File.Exists(greeterPath))
         {
-            // Relative fallback in repo
             greeterPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../tools/tether-greeter/tether-greeter"));
         }
         if (!File.Exists(greeterPath))
@@ -815,7 +736,6 @@ Commands:
             Console.Error.WriteLine("Error: tether-greeter helper was not found.");
             return 1;
         }
-
         try
         {
             bool isExecutable = OperatingSystem.IsLinux() &&
@@ -841,7 +761,6 @@ Commands:
             return 1;
         }
     }
-
     private static int HandleLogs(string[] args)
     {
         var psi = new ProcessStartInfo
@@ -861,7 +780,6 @@ Commands:
             psi.ArgumentList.Add("50");
             psi.ArgumentList.Add("--no-pager");
         }
-
         try
         {
             using var p = Process.Start(psi);
@@ -874,21 +792,17 @@ Commands:
             return 1;
         }
     }
-
     private static int HandleRecovery(string[] args, ConsoleLogger logger)
     {
         if (args.Length > 0 && args[0] is "--restore-pam" or "restore" or "restore-pam")
         {
             return HandlePamRestore();
         }
-
         return HandlePamStatus(CliConfig.Load());
     }
-
     private static int HandlePamStatus(CliConfig config)
     {
         Console.WriteLine("=== Tether PAM & Authentication Health Check ===");
-
         var searchPaths = new List<string>
         {
             "/usr/lib64/security/pam_tether.so",
@@ -921,14 +835,12 @@ Commands:
         {
             Console.WriteLine("[WARN] Native pam_tether.so shared library not found in standard security paths!");
         }
-
         string[] pamConfigs = new[]
         {
             "/etc/pam.d/gdm-password",
             "/etc/pam.d/sddm",
             "/etc/pam.d/lightdm"
         };
-
         foreach (var file in pamConfigs)
         {
             if (File.Exists(file))
@@ -943,12 +855,10 @@ Commands:
                     });
                 }
                 catch { }
-
                 bool hasBackup = File.Exists(file + ".tether-orig");
                 Console.WriteLine($"[INFO] {file}: Configured={hasTether}, Pristine Backup Present={hasBackup}");
             }
         }
-
         if (File.Exists(config.PamSocketPath))
         {
             Console.WriteLine($"[OK] PAM auth socket present: {config.PamSocketPath}");
@@ -957,11 +867,9 @@ Commands:
         {
             Console.WriteLine($"[INFO] PAM auth socket '{config.PamSocketPath}' not active (starts when daemon is running).");
         }
-
         Console.WriteLine("\nTo restore pristine PAM configs: sudo tetherctl recover --restore-pam");
         return 0;
     }
-
     private static int HandlePamRestore()
     {
         if (CliPlatform.IsLinux && !CliPlatform.IsRoot)
@@ -969,16 +877,13 @@ Commands:
             Console.Error.WriteLine("Error: Restoring PAM configuration requires root privileges. Please run: sudo tetherctl recover --restore-pam");
             return 1;
         }
-
         Console.WriteLine("=== Restoring Pristine PAM Configurations ===");
-
         string[] pamConfigs = new[]
         {
             "/etc/pam.d/gdm-password",
             "/etc/pam.d/sddm",
             "/etc/pam.d/lightdm"
         };
-
         int restoredCount = 0;
         int failureCount = 0;
         foreach (var file in pamConfigs)
@@ -1036,11 +941,9 @@ Commands:
                 Console.Error.WriteLine($"[ERROR] Failed to restore {file}: {ex.Message}");
             }
         }
-
         Console.WriteLine($"PAM restoration complete. ({restoredCount} file(s) processed, {failureCount} failure(s))");
         return failureCount == 0 ? 0 : 1;
     }
-
     private static void RunRestorecon(string path)
     {
         Process? p = null;
@@ -1060,10 +963,8 @@ Commands:
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            // restorecon is absent on non-SELinux distributions; nothing to relabel.
             return;
         }
-
         if (p == null) return;
         using (p)
         {
@@ -1080,8 +981,6 @@ Commands:
             }
         }
     }
-
-    /// <summary>Bounded synchronous Unix-socket IPC helper with explicit timeouts.</summary>
     private static byte[]? SendUnixRequest(string socketPath, object payload, int timeoutMs = 3000, int maxResponseBytes = 262144)
     {
         if (!File.Exists(socketPath)) return null;
@@ -1092,14 +991,12 @@ Commands:
             sock.SendTimeout = timeoutMs;
             using var cts = new CancellationTokenSource(timeoutMs);
             sock.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), cts.Token).AsTask().GetAwaiter().GetResult();
-
             byte[] reqBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
             if (reqBytes.Length <= 0 || reqBytes.Length > 4096) return null;
             byte[] packet = new byte[4 + reqBytes.Length];
             BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(0, 4), reqBytes.Length);
             reqBytes.CopyTo(packet.AsSpan(4));
             SendAll(sock, packet);
-
             byte[] lenBytes = new byte[4];
             ReadExactly(sock, lenBytes, timeoutMs);
             int respLen = BinaryPrimitives.ReadInt32BigEndian(lenBytes);
@@ -1113,7 +1010,6 @@ Commands:
             return null;
         }
     }
-
     private static void SendAll(Socket sock, byte[] data)
     {
         int sent = 0;
@@ -1124,7 +1020,6 @@ Commands:
             sent += n;
         }
     }
-
     private static void ReadExactly(Socket sock, byte[] buffer, int timeoutMs)
     {
         int total = 0;
@@ -1139,7 +1034,6 @@ Commands:
             total += n;
         }
     }
-
     private static string ReadString(JsonElement element, string name)
     {
         if (element.ValueKind != JsonValueKind.Object) return "";
@@ -1157,7 +1051,6 @@ Commands:
         }
         return "";
     }
-
     private static bool ReadBool(JsonElement element, string name)
     {
         if (element.ValueKind != JsonValueKind.Object) return false;
@@ -1168,7 +1061,6 @@ Commands:
         }
         return false;
     }
-
     private static bool TryReadInt64(JsonElement element, string name, out long value)
     {
         value = 0;

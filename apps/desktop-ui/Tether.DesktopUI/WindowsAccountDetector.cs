@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
 using Microsoft.Win32;
-
 namespace Tether.DesktopUI
 {
     public enum WindowsAccountType
@@ -15,7 +14,6 @@ namespace Tether.DesktopUI
         Domain,
         Unknown
     }
-
     public sealed class WindowsAccountInfo
     {
         public WindowsAccountType AccountType { get; init; } = WindowsAccountType.Local;
@@ -25,12 +23,10 @@ namespace Tether.DesktopUI
         public string LocalQualifiedName { get; init; } = "";
         public string? InternetProviderName { get; init; }
         public string? InternetPrincipalName { get; init; }
-
         public string DisplayIdentity =>
             IsMicrosoftAccount && !string.IsNullOrWhiteSpace(InternetPrincipalName)
                 ? InternetPrincipalName
                 : LocalQualifiedName;
-
         public string AccountTypeDisplayName => AccountType switch
         {
             WindowsAccountType.MicrosoftAccount => "Microsoft Account",
@@ -38,7 +34,6 @@ namespace Tether.DesktopUI
             WindowsAccountType.Local => "Local Account",
             _ => "Local Account"
         };
-
         public string AccountBadgeText => AccountType switch
         {
             WindowsAccountType.MicrosoftAccount => "MICROSOFT ACCOUNT",
@@ -47,7 +42,6 @@ namespace Tether.DesktopUI
             _ => "LOCAL ACCOUNT"
         };
     }
-
     public static class WindowsAccountDetector
     {
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -62,17 +56,14 @@ namespace Tether.DesktopUI
             public string? usri24_internet_principal_name;
             public IntPtr usri24_user_sid;
         }
-
         [DllImport("netapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern int NetUserGetInfo(
             string? serverName,
             string userName,
             int level,
             out IntPtr bufPtr);
-
         [DllImport("netapi32.dll")]
         private static extern int NetApiBufferFree(IntPtr buffer);
-
         [DllImport("advapi32.dll", EntryPoint = "LogonUserW", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool LogonUserSecure(
             string lpszUsername,
@@ -81,25 +72,16 @@ namespace Tether.DesktopUI
             int dwLogonType,
             int dwLogonProvider,
             out IntPtr phToken);
-
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr handle);
-
         private const int LOGON32_LOGON_INTERACTIVE = 2;
         private const int LOGON32_LOGON_NETWORK = 3;
         private const int LOGON32_PROVIDER_DEFAULT = 0;
-
-        /// <summary>
-        /// Automatically detects whether the active Windows session is linked to a Microsoft Account (MSA)
-        /// or is a standalone local account, extracting the associated email address when present.
-        /// </summary>
         public static WindowsAccountInfo DetectCurrentAccount()
         {
             string samUser = Environment.UserName;
             string userDomain = Environment.UserDomainName;
             string localQualified = $"{userDomain}\\{samUser}";
-
-            // 1. Primary Win32 Method: NetUserGetInfo Level 24
             try
             {
                 IntPtr pBuf = IntPtr.Zero;
@@ -112,13 +94,10 @@ namespace Tether.DesktopUI
                         bool isInternetIdentity = info24.usri24_internet_identity;
                         string? provider = info24.usri24_internet_provider_name;
                         string? principal = info24.usri24_internet_principal_name;
-
                         bool providerMatchesMsa = !string.IsNullOrEmpty(provider) &&
                             provider.IndexOf("MicrosoftAccount", StringComparison.OrdinalIgnoreCase) >= 0;
-
                         bool hasEmailPrincipal = !string.IsNullOrEmpty(principal) &&
                             principal.Contains('@');
-
                         if (isInternetIdentity || providerMatchesMsa || hasEmailPrincipal)
                         {
                             return new WindowsAccountInfo
@@ -140,10 +119,7 @@ namespace Tether.DesktopUI
             }
             catch
             {
-                // Fall through to registry and identity checks
             }
-
-            // 2. Secondary Method: Registry Check for IdentityCRL User Extended Properties
             try
             {
                 using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\IdentityCRL\UserExtendedProperties");
@@ -167,10 +143,7 @@ namespace Tether.DesktopUI
             }
             catch
             {
-                // Fall through to identity checks
             }
-
-            // 3. Tertiary Method: Check WindowsIdentity token groups for Microsoft Account SID (S-1-11-96-...)
             try
             {
                 using var currentIdentity = WindowsIdentity.GetCurrent();
@@ -195,12 +168,8 @@ namespace Tether.DesktopUI
             }
             catch
             {
-                // Fall through to local
             }
-
-            // Fallback: Standard Local / Domain Account
             bool isDomain = !string.Equals(userDomain, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
-
             return new WindowsAccountInfo
             {
                 AccountType = isDomain ? WindowsAccountType.Domain : WindowsAccountType.Local,
@@ -211,11 +180,6 @@ namespace Tether.DesktopUI
                 InternetPrincipalName = null
             };
         }
-
-        /// <summary>
-        /// Validates the current Windows account password without creating an immutable managed string.
-        /// The temporary native buffer is zeroed and released before this method returns.
-        /// </summary>
         public static bool ValidateCredentials(SecureString password, WindowsAccountInfo accountInfo, out string errorMessage)
         {
             errorMessage = string.Empty;
@@ -224,7 +188,6 @@ namespace Tether.DesktopUI
                 errorMessage = "Please enter your password.";
                 return false;
             }
-
             IntPtr passwordPtr = IntPtr.Zero;
             try
             {
@@ -242,7 +205,6 @@ namespace Tether.DesktopUI
                         }
                     }
                 }
-
                 if (looksLikePin)
                 {
                     errorMessage = accountInfo.IsMicrosoftAccount
@@ -250,7 +212,6 @@ namespace Tether.DesktopUI
                         : "Windows Hello PIN detected. Windows auto-unlock requires your local Windows account password, not your PIN.";
                     return false;
                 }
-
                 var candidates = new (string username, string? domain)[]
                 {
                     (accountInfo.InternetPrincipalName ?? "", "MicrosoftAccount"),
@@ -260,7 +221,6 @@ namespace Tether.DesktopUI
                     (accountInfo.SamAccountName, "."),
                     (accountInfo.SamAccountName, null)
                 };
-
                 int lastError = 0;
                 foreach (var (user, domain) in candidates)
                 {
@@ -271,7 +231,6 @@ namespace Tether.DesktopUI
                         return true;
                     }
                     lastError = Marshal.GetLastWin32Error();
-
                     if (LogonUserSecure(user, domain, passwordPtr, LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, out token))
                     {
                         CloseHandle(token);
@@ -279,7 +238,6 @@ namespace Tether.DesktopUI
                     }
                     lastError = Marshal.GetLastWin32Error();
                 }
-
                 if (lastError == 1326)
                 {
                     errorMessage = accountInfo.IsMicrosoftAccount

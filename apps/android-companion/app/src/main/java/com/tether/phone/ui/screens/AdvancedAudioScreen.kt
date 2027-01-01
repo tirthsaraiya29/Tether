@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -35,7 +34,6 @@ import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.components.ProfessionalGlassSurface
 import com.tether.phone.ui.theme.*
 import org.json.JSONArray
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdvancedAudioScreen(
@@ -43,7 +41,6 @@ fun AdvancedAudioScreen(
 ) {
     val context = LocalContext.current
     val service = TetherLanService.instance
-
     var mediaTitle by remember { mutableStateOf("") }
     var mediaArtist by remember { mutableStateOf("") }
     var mediaAlbum by remember { mutableStateOf("") }
@@ -51,20 +48,15 @@ fun AdvancedAudioScreen(
     var mediaPosition by remember { mutableLongStateOf(0L) }
     var mediaDuration by remember { mutableLongStateOf(0L) }
     var mediaThumbnailB64 by remember { mutableStateOf("") }
-
-    // Instant initialisation from persistent cache
     var appSessions by remember { mutableStateOf(LaptopStateCache.getAudioSessions(context)) }
     var audioDevices by remember { mutableStateOf(LaptopStateCache.getAudioDevices(context)) }
     var isMasterMuted by remember { mutableStateOf(false) }
     var isMicMuted by remember { mutableStateOf(false) }
     var micGain by remember { mutableIntStateOf(50) }
     var masterVolume by remember { mutableIntStateOf(50) }
-
     var showDeviceDialog by remember { mutableStateOf(false) }
-
     DisposableEffect(context) {
         service?.currentActiveScreen = "AdvancedAudio"
-
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 when (intent?.action) {
@@ -90,7 +82,6 @@ fun AdvancedAudioScreen(
                         if (intent.hasExtra("masterVolume")) {
                             masterVolume = intent.getIntExtra("masterVolume", masterVolume)
                         }
-
                         val sessionsJson = intent.getStringExtra("sessionsJson")
                         if (!sessionsJson.isNullOrBlank() && sessionsJson != "[]") {
                             try {
@@ -112,7 +103,6 @@ fun AdvancedAudioScreen(
                                 LaptopStateCache.saveAudioSessions(context, list)
                             } catch (_: Exception) {}
                         }
-
                         val devicesJson = intent.getStringExtra("devicesJson")
                         if (!devicesJson.isNullOrBlank() && devicesJson != "[]") {
                             try {
@@ -152,7 +142,6 @@ fun AdvancedAudioScreen(
                 }
             }
         }
-
         val filter = IntentFilter().apply {
             addAction(TetherLanService.ACTION_MEDIA_UPDATE)
             addAction(TetherLanService.ACTION_AUDIO_SESSIONS_UPDATE)
@@ -160,22 +149,17 @@ fun AdvancedAudioScreen(
             addAction(TetherLanService.ACTION_COMMAND_CONFIRMED)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-
-        // Request initial audio refresh
         service?.sendMediaControl("GET_METADATA")
         service?.requestAudioSessions()
         service?.requestAudioDevices()
         service?.requestMicState()
-
         onDispose {
             service?.currentActiveScreen = null
             try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
         }
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
-
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -209,7 +193,6 @@ fun AdvancedAudioScreen(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Now Playing Media Card
                 item {
                     ProfessionalGlassSurface(
                         modifier = Modifier.fillMaxWidth()
@@ -219,7 +202,6 @@ fun AdvancedAudioScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Thumbnail Art
                                 val thumbBitmap = remember(mediaThumbnailB64) {
                                     if (mediaThumbnailB64.isNotEmpty()) {
                                         try {
@@ -230,7 +212,6 @@ fun AdvancedAudioScreen(
                                         }
                                     } else null
                                 }
-
                                 if (thumbBitmap != null) {
                                     Image(
                                         bitmap = thumbBitmap.asImageBitmap(),
@@ -256,9 +237,7 @@ fun AdvancedAudioScreen(
                                         )
                                     }
                                 }
-
                                 Spacer(modifier = Modifier.width(16.dp))
-
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         if (mediaTitle.isNotEmpty()) mediaTitle else "No Active Media",
@@ -287,10 +266,7 @@ fun AdvancedAudioScreen(
                                     }
                                 }
                             }
-
                             Spacer(modifier = Modifier.height(16.dp))
-
-                            // Playback Progress Bar
                             if (mediaDuration > 0) {
                                 LinearProgressIndicator(
                                     progress = { (mediaPosition.toFloat() / mediaDuration.toFloat()).coerceIn(0f, 1f) },
@@ -303,8 +279,6 @@ fun AdvancedAudioScreen(
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                             }
-
-                            // Media Transport Controls
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -332,8 +306,6 @@ fun AdvancedAudioScreen(
                         }
                     }
                 }
-
-                // Audio Endpoint Hardware Devices Card
                 item {
                     val defaultDevice = audioDevices.find { it.isDefault && !it.isInput } ?: audioDevices.firstOrNull { !it.isInput }
                     ProfessionalGlassSurface(
@@ -362,14 +334,11 @@ fun AdvancedAudioScreen(
                         }
                     }
                 }
-
-                // Master & Mic Quick Controls
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Master Audio Card
                         ProfessionalGlassSurface(modifier = Modifier.weight(1f)) {
                             Row(
                                 modifier = Modifier
@@ -407,8 +376,6 @@ fun AdvancedAudioScreen(
                                 }
                             }
                         }
-
-                        // Microphone Card
                         ProfessionalGlassSurface(modifier = Modifier.weight(1f)) {
                             Row(
                                 modifier = Modifier
@@ -448,8 +415,6 @@ fun AdvancedAudioScreen(
                         }
                     }
                 }
-
-                // Per-Application Audio Sessions Header
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -469,7 +434,6 @@ fun AdvancedAudioScreen(
                         )
                     }
                 }
-
                 if (appSessions.isEmpty()) {
                     item {
                         Box(
@@ -482,13 +446,10 @@ fun AdvancedAudioScreen(
                         }
                     }
                 }
-
-                // Per-Application Items
                 items(appSessions) { app ->
                     var vol by remember(app.pid, app.volumePercent) { mutableIntStateOf(app.volumePercent) }
                     var muted by remember(app.pid, app.isMuted) { mutableStateOf(app.isMuted) }
                     var lastSentMs by remember { mutableLongStateOf(0L) }
-
                     ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.padding(16.dp),
@@ -558,8 +519,6 @@ fun AdvancedAudioScreen(
             }
         }
     }
-
-    // Audio Devices Selector Dialog
     if (showDeviceDialog) {
         AlertDialog(
             onDismissRequest = { showDeviceDialog = false },

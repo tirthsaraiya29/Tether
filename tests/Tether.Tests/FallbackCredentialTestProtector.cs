@@ -1,14 +1,10 @@
 using System;
 using System.Security.Cryptography;
 using System.Text;
-
 namespace Tether.Tests;
-
-/// <summary>Test-only authenticated envelope. Never used by production code.</summary>
 internal static class FallbackCredentialTestProtector
 {
     private static readonly byte[] Key = SHA256.HashData(Encoding.UTF8.GetBytes("Tether test-only fallback envelope key v1"));
-
     public static byte[] Wrap(byte[] plaintext)
     {
         byte[] nonce = RandomNumberGenerator.GetBytes(12);
@@ -32,7 +28,6 @@ internal static class FallbackCredentialTestProtector
             CryptographicOperations.ZeroMemory(cipher);
         }
     }
-
     public static byte[] Unwrap(byte[] envelope)
     {
         if (envelope == null || envelope.Length < 32 ||

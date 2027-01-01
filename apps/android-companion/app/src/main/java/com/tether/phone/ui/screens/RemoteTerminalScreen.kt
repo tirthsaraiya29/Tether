@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -44,7 +43,6 @@ import com.tether.phone.ui.components.DeepSpaceCanvasVisualizer
 import com.tether.phone.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteTerminalScreen(
@@ -56,47 +54,33 @@ fun RemoteTerminalScreen(
     val defaultShell = if (peerIsLinux) "bash" else "powershell"
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
-
-    // Fullscreen state (portrait)
     var isFullscreen by remember { mutableStateOf(false) }
     BackHandler(enabled = isFullscreen) {
         isFullscreen = false
     }
-
-    // Session tabs: id -> TerminalTab. The placeholder carries the peer's real default shell;
-    // it is replaced by the server-issued session id once TERMINAL_START_RESPONSE arrives.
     var activeSessions by remember {
         mutableStateOf(
             listOf(TerminalTab(id = "default", shellType = defaultShell, workingDir = ""))
         )
     }
     var currentSessionId by remember { mutableStateOf("default") }
-    // Session output buffers: id -> StringBuilder. Output can arrive before the start response,
-    // so it is buffered under the server id without inventing a tab.
     val sessionOutputs = remember { mutableStateMapOf<String, StringBuilder>() }
-
-    // Direct inline Termux-style command input buffer
     var currentInput by remember { mutableStateOf("") }
     var cursorVisible by remember { mutableStateOf(true) }
     var showNewSessionDialog by remember { mutableStateOf(false) }
     var terminalBoxSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val outputScrollState = rememberScrollState()
-
-    // Blinking terminal block cursor (500ms cycle)
     LaunchedEffect(Unit) {
         while (isActive) {
             delay(500)
             cursorVisible = !cursorVisible
         }
     }
-
-    // Focus terminal on appearance
     LaunchedEffect(Unit) {
         delay(200)
         focusRequester.requestFocus()
         keyboardController?.show()
     }
-
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -110,9 +94,6 @@ fun RemoteTerminalScreen(
                                 if (it.id == sessId) it.copy(workingDir = wd) else it
                             }
                         }
-                        // Never fabricate a tab (with a guessed shell) here: the server's
-                        // TERMINAL_START_RESPONSE is the authority on the session id and shell.
-                        // Output is buffered under the server id and shown once the tab exists.
                         val sb = sessionOutputs.getOrPut(sessId) { StringBuilder() }
                         sb.append(data)
                         sessionOutputs[sessId] = StringBuilder(sb.toString())
@@ -123,7 +104,6 @@ fun RemoteTerminalScreen(
                         val shell = intent.getStringExtra("shellType") ?: defaultShell
                         val dir = intent.getStringExtra("workingDir") ?: ""
                         val success = intent.getBooleanExtra("success", true)
-
                         if (!success) {
                             val reason = intent.getStringExtra("reason") ?: "Failed to start terminal session"
                             val sb = sessionOutputs.getOrPut(currentSessionId) { StringBuilder() }
@@ -191,24 +171,20 @@ fun RemoteTerminalScreen(
                 }
             }
         }
-
         val filter = IntentFilter().apply {
             addAction(TetherLanService.ACTION_TERMINAL_OUTPUT)
             addAction(TetherLanService.ACTION_TERMINAL_SESSION)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-
         onDispose {
             try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
         }
     }
-
     LaunchedEffect(service) {
         if (service != null && activeSessions.all { it.id == "default" }) {
             service.sendTerminalStart()
         }
     }
-
     LaunchedEffect(currentSessionId, terminalBoxSize) {
         val activeId = currentSessionId.takeIf { it != "default" } ?: return@LaunchedEffect
         if (terminalBoxSize.width > 0 && terminalBoxSize.height > 0) {
@@ -217,14 +193,10 @@ fun RemoteTerminalScreen(
             service?.sendTerminalResize(activeId, cols, rows)
         }
     }
-
-    // Auto-scroll output when text updates
     val currentOutputText = sessionOutputs[currentSessionId]?.toString() ?: ""
     LaunchedEffect(currentOutputText, currentInput) {
         outputScrollState.scrollTo(outputScrollState.maxValue)
     }
-
-    // Helper to send command and echo locally like a real interactive terminal
     fun sendCommand(cmd: String) {
         val targetId = currentSessionId.takeIf { it != "default" }
             ?: activeSessions.firstOrNull { it.id != "default" }?.id
@@ -238,16 +210,11 @@ fun RemoteTerminalScreen(
         service?.sendTerminalInput(targetId, cmd + "\r\n")
         currentInput = ""
     }
-
-    // Clear the local view. This is a line-based view (not a VT emulator), so sending
-    // cls/clear would only inject escape sequences into the scrollback.
     fun clearTerminal() {
         if (currentSessionId == "default" && activeSessions.none { it.id != "default" }) return
         currentInput = ""
         sessionOutputs[currentSessionId] = StringBuilder()
     }
-
-    // Full Termux-style terminal display combining output, inline typed text, and blinking cursor
     val fullTerminalDisplay = buildString {
         append(currentOutputText)
         append(currentInput)
@@ -255,10 +222,8 @@ fun RemoteTerminalScreen(
             append("█")
         }
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -266,7 +231,6 @@ fun RemoteTerminalScreen(
                 .imePadding()
         ) {
             if (!isFullscreen) {
-                // Top App Bar
                 TopAppBar(
                     title = { Text("Remote Terminal", color = TextPrimary, fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
@@ -290,8 +254,6 @@ fun RemoteTerminalScreen(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
                 )
-
-                // Session Tabs Row
                 ScrollableTabRow(
                     selectedTabIndex = activeSessions.indexOfFirst { it.id == currentSessionId }.coerceAtLeast(0),
                     containerColor = SurfaceElevated.copy(alpha = 0.6f),
@@ -335,8 +297,6 @@ fun RemoteTerminalScreen(
                         )
                     }
                 }
-
-                // Working Directory Status Bar
                 val currentTab = activeSessions.find { it.id == currentSessionId }
                 val displayDir = currentTab?.workingDir?.ifBlank {
                     if (peerIsLinux) "~" else "C:\\Users\\"
@@ -380,8 +340,6 @@ fun RemoteTerminalScreen(
                     }
                 }
             }
-
-            // Direct Termux-Style Monospace Terminal Canvas
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -402,7 +360,7 @@ fun RemoteTerminalScreen(
             ) {
                 Text(
                     text = fullTerminalDisplay,
-                    color = Color(0xFF4AF626), // Classic Phosphor Terminal Green
+                    color = Color(0xFF4AF626), 
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
@@ -410,8 +368,6 @@ fun RemoteTerminalScreen(
                         .fillMaxSize()
                         .verticalScroll(outputScrollState)
                 )
-
-                // Floating Exit Fullscreen Button
                 if (isFullscreen) {
                     IconButton(
                         onClick = { isFullscreen = false },
@@ -430,8 +386,6 @@ fun RemoteTerminalScreen(
                         )
                     }
                 }
-
-                // Seamless Direct Key Capture
                 BasicTextField(
                     value = currentInput,
                     onValueChange = { input ->
@@ -472,8 +426,6 @@ fun RemoteTerminalScreen(
                     cursorBrush = SolidColor(Color.Transparent)
                 )
             }
-
-            // Virtual Terminal Shortcut Bar directly above the soft keyboard
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -485,8 +437,8 @@ fun RemoteTerminalScreen(
                 fun sendKey(k: String) {
                     val targetId = currentSessionId.takeIf { it != "default" }
                         ?: activeSessions.firstOrNull { it.id != "default" }?.id
-                        ?: return // no server-issued session yet; do not send to a phantom id
-                    if (k == "\u0003") { // Ctrl+C
+                        ?: return 
+                    if (k == "\u0003") { 
                         currentInput = ""
                         service?.sendTerminalInput(targetId, k)
                     } else if (k == "cls\r\n") {
@@ -498,8 +450,6 @@ fun RemoteTerminalScreen(
                         service?.sendTerminalInput(targetId, k)
                     }
                 }
-
-                // Keyboard toggle button
                 OutlinedButton(
                     onClick = {
                         focusRequester.requestFocus()
@@ -510,37 +460,36 @@ fun RemoteTerminalScreen(
                 ) {
                     Icon(Icons.Default.Keyboard, contentDescription = "Show Keyboard", modifier = Modifier.size(15.dp))
                 }
-
                 OutlinedButton(
-                    onClick = { sendKey("\u0003") }, // Ctrl+C
+                    onClick = { sendKey("\u0003") }, 
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertRed)
                 ) {
                     Text("Ctrl+C", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
-                    onClick = { sendKey("\t") }, // Tab
+                    onClick = { sendKey("\t") }, 
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = LiquidCyan)
                 ) {
                     Text("TAB", fontSize = 11.sp)
                 }
                 OutlinedButton(
-                    onClick = { sendKey("\u001b") }, // Esc
+                    onClick = { sendKey("\u001b") }, 
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
                 ) {
                     Text("ESC", fontSize = 11.sp)
                 }
                 OutlinedButton(
-                    onClick = { sendKey("\u001b[A") }, // Up arrow
+                    onClick = { sendKey("\u001b[A") }, 
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
                 ) {
                     Text("↑", fontSize = 11.sp)
                 }
                 OutlinedButton(
-                    onClick = { sendKey("\u001b[B") }, // Down arrow
+                    onClick = { sendKey("\u001b[B") }, 
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
                 ) {
@@ -601,13 +550,10 @@ fun RemoteTerminalScreen(
             }
         }
     }
-
-    // New Session Dialog
     if (showNewSessionDialog) {
         val isLinux = service?.connectedPeerOs.equals("linux", ignoreCase = true)
         val shells = if (isLinux) listOf("bash", "sh", "zsh", "pwsh") else listOf("powershell", "cmd", "pwsh", "wsl")
         var selectedShell by remember(isLinux) { mutableStateOf(if (isLinux) "bash" else "powershell") }
-
         AlertDialog(
             onDismissRequest = { showNewSessionDialog = false },
             title = { Text("Launch New Shell Session", color = TextPrimary) },

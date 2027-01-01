@@ -1,23 +1,17 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-
 namespace Tether.DesktopUI.Updates
 {
     public static class WindowsNotificationHelper
     {
-        /// <summary>
-        /// Displays a high-priority, actionable Windows notification to alert the user of a critical Tether update.
-        /// </summary>
         public static void ShowHighPriorityUpdateNotification(string newVersion, string summary, Action? onUpdateNow = null)
         {
             try
             {
-                // Escape strings for PowerShell XML payload
                 string safeVersion = newVersion.Replace("\"", "").Replace("'", "");
                 string safeSummary = (summary.Length > 120 ? summary.Substring(0, 117) + "..." : summary)
                     .Replace("\"", "'").Replace("\r", " ").Replace("\n", " ");
-
                 string psScript = $@"
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
@@ -44,7 +38,6 @@ $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 $toast.Priority = [Windows.UI.Notifications.ToastNotificationPriority]::High
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Tether').Show($toast)
 ";
-
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
@@ -52,7 +45,6 @@ $toast.Priority = [Windows.UI.Notifications.ToastNotificationPriority]::High
                     CreateNoWindow = true,
                     UseShellExecute = false
                 };
-
                 Process.Start(startInfo);
             }
             catch (Exception ex)

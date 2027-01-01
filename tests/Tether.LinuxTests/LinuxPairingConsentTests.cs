@@ -15,25 +15,20 @@ using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public sealed class LinuxPairingConsentTests : IDisposable
 {
     private readonly string _tempDir;
     private readonly SerilogTetherLogger _logger = new();
-
     public LinuxPairingConsentTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"tether-consent-tests-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
     }
-
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
-
     private (LinuxIdentity Identity, LinuxTrustStore TrustStore, LinuxDeviceManager DeviceManager, LinuxPairingManager PairingManager) CreateHarness()
     {
         var config = new LinuxDaemonConfig
@@ -50,7 +45,6 @@ public sealed class LinuxPairingConsentTests : IDisposable
         var pairingManager = new LinuxPairingManager(new InMemoryEventBus(_logger), _logger, identity, deviceManager, trustStore);
         return (identity, trustStore, deviceManager, pairingManager);
     }
-
     private static async Task<LinuxPairingCompletion> RunJpakeToCompletionAsync(
         LinuxIdentity hostIdentity,
         LinuxPairingManager pairingManager,
@@ -61,7 +55,6 @@ public sealed class LinuxPairingConsentTests : IDisposable
         string phoneSpki = Convert.ToBase64String(phoneKey.ExportSubjectPublicKeyInfo());
         byte[] phonePqcSeed = MlDsa87Signature.GenerateSeed();
         string phonePqcPub = Convert.ToBase64String(MlDsa87Signature.GetPublicKey(phonePqcSeed));
-
         var (pending, response, _) = pairingManager.CreatePairingResponse(
             hostIdentity.DeviceId,
             hostIdentity.DeviceName,
@@ -77,20 +70,16 @@ public sealed class LinuxPairingConsentTests : IDisposable
             hybridMlKem1024Ct: Convert.ToBase64String(new byte[1568]),
             phonePqcPublicKeyBase64: phonePqcPub,
             clientNonce: new byte[32]);
-
         string phoneFp = LinuxTrustStore.ComputeFingerprintOrNull(phoneSpki)!;
         var client = PakeProtocol.CreateParticipant(PakeProtocol.PhoneParticipantId(phoneFp), pending.Pin);
         var cRound1 = PakeProtocol.ToWire(client.CreateRound1PayloadToSend());
         client.ValidateRound1PayloadReceived(PakeProtocol.FromWire(response.PakeRound1!));
-
         Assert.True(pairingManager.TryProcessPakeRound1(
             pending.RequestId, cRound1, out var sRound2, out _, out _, out _));
-
         var cRound2 = PakeProtocol.ToWire(client.CreateRound2PayloadToSend());
         client.ValidateRound2PayloadReceived(PakeProtocol.FromWire(sRound2!));
         var km = client.CalculateKeyingMaterial();
         var cRound3 = PakeProtocol.ToWire(client.CreateRound3PayloadToSend(km));
-
         byte[] authKey = PakeProtocol.DeriveAuthKey(
             km, pending.TranscriptHash, pending.RequestId,
             hostIdentity.GetPublicKeySpkiDer(), pending.PhoneSpkiDer);
@@ -98,7 +87,6 @@ public sealed class LinuxPairingConsentTests : IDisposable
         byte[] pqcSig = MlDsa87Signature.Sign(phonePqcSeed, authKey);
         CryptographicOperations.ZeroMemory(phonePqcSeed);
         CryptographicOperations.ZeroMemory(authKey);
-
         return await pairingManager.CompletePakeAsync(
             pending.RequestId,
             cRound2,
@@ -107,13 +95,11 @@ public sealed class LinuxPairingConsentTests : IDisposable
             Convert.ToBase64String(pqcSig),
             ct);
     }
-
     [Fact]
     public async Task Consent_HeadlessSession_DeniesSensitiveAndGrantsSafeOnly()
     {
         var (identity, trustStore, _, pairingManager) = CreateHarness();
         using var _ = identity;
-
         pairingManager.SessionInfoProviderForTesting = () => new LinuxSessionInfo
         {
             SessionId = "",
@@ -122,22 +108,18 @@ public sealed class LinuxPairingConsentTests : IDisposable
             DisplayServer = DisplayServer.Headless,
             IsActive = false
         };
-
         var result = await RunJpakeToCompletionAsync(identity, pairingManager, "FILES,INPUT,LINUX_ADMIN");
         Assert.True(result.Success);
         Assert.Equal("UNAVAILABLE_HEADLESS", result.ConsentStatus);
-
         Assert.Empty(trustStore.All());
         Assert.NotNull(result.PendingRecord);
         Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, result.PendingRecord!.Capabilities);
     }
-
     [Fact]
     public async Task Consent_LockedSession_DeniesSensitiveCapabilities()
     {
         var (identity, trustStore, _, pairingManager) = CreateHarness();
         using var _ = identity;
-
         pairingManager.SessionInfoProviderForTesting = () => new LinuxSessionInfo
         {
             SessionId = "2",
@@ -149,22 +131,18 @@ public sealed class LinuxPairingConsentTests : IDisposable
             IsLocked = true,
             SessionClass = "user"
         };
-
         var result = await RunJpakeToCompletionAsync(identity, pairingManager, "FILES,TERMINAL");
         Assert.True(result.Success);
         Assert.Equal("SESSION_LOCKED", result.ConsentStatus);
-
         Assert.Empty(trustStore.All());
         Assert.NotNull(result.PendingRecord);
         Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, result.PendingRecord!.Capabilities);
     }
-
     [Fact]
     public async Task Consent_SessionChangesDuringPrompt_DeniesSensitiveCapabilities()
     {
         var (identity, trustStore, _, pairingManager) = CreateHarness();
         using var _ = identity;
-
         int callCount = 0;
         pairingManager.SessionInfoProviderForTesting = () =>
         {
@@ -183,22 +161,18 @@ public sealed class LinuxPairingConsentTests : IDisposable
         };
         pairingManager.ConsentPromptHandlerForTesting = (_, caps, _, _) =>
             Task.FromResult<(IReadOnlyList<string>, string, string)>((caps, "GRANTED", "Approved"));
-
         var result = await RunJpakeToCompletionAsync(identity, pairingManager, "FILES,INPUT");
         Assert.True(result.Success);
         Assert.Equal("SESSION_CHANGED", result.ConsentStatus);
-
         Assert.Empty(trustStore.All());
         Assert.NotNull(result.PendingRecord);
         Assert.Equal(new[] { "MEDIA", "NOTIFICATIONS", "LOCK" }, result.PendingRecord!.Capabilities);
     }
-
     [Fact]
     public async Task Consent_UnlockedSessionApproved_GrantsRequestedCapabilities()
     {
         var (identity, trustStore, _, pairingManager) = CreateHarness();
         using var _ = identity;
-
         pairingManager.SessionInfoProviderForTesting = () => new LinuxSessionInfo
         {
             SessionId = "2",
@@ -212,11 +186,9 @@ public sealed class LinuxPairingConsentTests : IDisposable
         };
         pairingManager.ConsentPromptHandlerForTesting = (_, caps, _, _) =>
             Task.FromResult<(IReadOnlyList<string>, string, string)>((caps, "GRANTED", "All requested permissions approved."));
-
         var result = await RunJpakeToCompletionAsync(identity, pairingManager, "FILES,INPUT");
         Assert.True(result.Success);
         Assert.Equal("GRANTED", result.ConsentStatus);
-
         Assert.Empty(trustStore.All());
         Assert.NotNull(result.PendingRecord);
         Assert.Contains("FILES", result.PendingRecord!.Capabilities);

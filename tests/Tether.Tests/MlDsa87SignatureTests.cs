@@ -2,9 +2,7 @@ using System;
 using System.Security.Cryptography;
 using Tether.Shared.Security;
 using Xunit;
-
 namespace Tether.Tests;
-
 public sealed class MlDsa87SignatureTests
 {
     [Fact]
@@ -19,7 +17,6 @@ public sealed class MlDsa87SignatureTests
             Assert.Equal(MlDsa87Signature.SeedSizeBytes, seed.Length);
             publicKey = MlDsa87Signature.GetPublicKey(seed);
             signature = MlDsa87Signature.Sign(seed, message);
-
             Assert.Equal(MlDsa87Signature.PublicKeySizeBytes, publicKey.Length);
             Assert.Equal(MlDsa87Signature.SignatureSizeBytes, signature.Length);
             Assert.True(MlDsa87Signature.Verify(publicKey, message, signature));
@@ -32,7 +29,6 @@ public sealed class MlDsa87SignatureTests
             CryptographicOperations.ZeroMemory(signature);
         }
     }
-
     [Fact]
     public void Verify_RejectsModifiedMessageSignatureAndWrongPublicKey()
     {
@@ -48,13 +44,11 @@ public sealed class MlDsa87SignatureTests
             modifiedMessage[0] ^= 0x01;
             byte[] modifiedSignature = (byte[])signature.Clone();
             modifiedSignature[^1] ^= 0x01;
-
             Assert.False(MlDsa87Signature.Verify(publicKey, modifiedMessage, signature));
             Assert.False(MlDsa87Signature.Verify(publicKey, message, modifiedSignature));
             Assert.False(MlDsa87Signature.Verify(otherPublicKey, message, signature));
             Assert.False(MlDsa87Signature.Verify(publicKey[..^1], message, signature));
             Assert.False(MlDsa87Signature.Verify(publicKey, message, signature[..^1]));
-
             CryptographicOperations.ZeroMemory(modifiedMessage);
             CryptographicOperations.ZeroMemory(modifiedSignature);
         }
@@ -68,7 +62,6 @@ public sealed class MlDsa87SignatureTests
             CryptographicOperations.ZeroMemory(signature);
         }
     }
-
     [Fact]
     public void Sign_RejectsIncorrectSeedLength()
     {

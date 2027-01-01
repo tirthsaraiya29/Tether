@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -34,7 +33,6 @@ import com.tether.phone.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationSyncScreen(
@@ -42,18 +40,14 @@ fun NotificationSyncScreen(
 ) {
     val context = LocalContext.current
     val service = TetherLanService.instance
-
     val prefs = remember { context.getSharedPreferences("tether_secure_prefs", Context.MODE_PRIVATE) }
     var mirrorPhoneToPc by remember { mutableStateOf(prefs.getBoolean("mirror_phone_to_pc", true)) }
-
     var notifications by remember { mutableStateOf<List<SyncedNotification>>(emptyList()) }
-
     var isListenerGranted by remember {
         mutableStateOf(
             NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
         )
     }
-
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -64,7 +58,6 @@ fun NotificationSyncScreen(
                     val title = intent.getStringExtra("title") ?: ""
                     val body = intent.getStringExtra("body") ?: ""
                     val time = intent.getLongExtra("timestamp", System.currentTimeMillis())
-
                     if (action == "POSTED") {
                         val item = SyncedNotification(
                             id = id,
@@ -81,18 +74,14 @@ fun NotificationSyncScreen(
                 }
             }
         }
-
         val filter = IntentFilter(TetherLanService.ACTION_NOTIFICATION_SYNC)
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-
         onDispose {
             try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
         }
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
-
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -121,7 +110,6 @@ fun NotificationSyncScreen(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Permission Warning Banner if Listener not active
                 if (!isListenerGranted) {
                     item {
                         ProfessionalGlassSurface(
@@ -153,8 +141,6 @@ fun NotificationSyncScreen(
                         }
                     }
                 }
-
-                // Settings Switch Card
                 item {
                     ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -185,8 +171,6 @@ fun NotificationSyncScreen(
                         }
                     }
                 }
-
-                // Feed Header
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -206,7 +190,6 @@ fun NotificationSyncScreen(
                         )
                     }
                 }
-
                 if (notifications.isEmpty()) {
                     item {
                         Box(
@@ -223,12 +206,10 @@ fun NotificationSyncScreen(
                         }
                     }
                 }
-
                 items(notifications) { notif ->
                     val dateStr = remember(notif.timestamp) {
                         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(notif.timestamp))
                     }
-
                     ProfessionalGlassSurface(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.padding(16.dp),

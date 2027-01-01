@@ -2,15 +2,12 @@
 using Tether.Shared.Constants;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
-
 namespace Tether.TrustEngine;
-
 public class TrustStateManager
 {
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
     private TrustState _currentState = TrustState.LIMITED;
-
     public TrustStateManager(IEventBus eventBus, ITetherLogger logger)
     {
         _eventBus = eventBus;
@@ -18,11 +15,9 @@ public class TrustStateManager
         _eventBus.Subscribe(OnEvent);
         _logger.Info("TrustStateManager initialized");
     }
-
     private void OnEvent(TetherEvent evt)
     {
         _logger.Debug("Trust state diagnostic event received");
-
         switch (evt.EventType)
         {
             case TetherEventType.PHONE_CONNECTED:
@@ -35,7 +30,6 @@ public class TrustStateManager
                 });
                 _logger.Info("Trust state transition occurred");
                 break;
-
             case TetherEventType.PHONE_DISCONNECTED:
                 _currentState = TrustState.LIMITED;
                 _eventBus.Publish(new TetherEvent
@@ -45,22 +39,18 @@ public class TrustStateManager
                 });
                 _logger.Info("Trust state transition occurred");
                 break;
-
             case TetherEventType.TRUST_DEGRADED:
                 _logger.Debug("Trust state diagnostic event received");
                 break;
-
             case TetherEventType.TRUST_LOST:
                 _currentState = TrustState.LIMITED;
                 _logger.Warning("Trust state transition occurred");
                 break;
-
             case TetherEventType.PANIC_TRIGGERED:
                 _currentState = TrustState.PANIC;
                 _logger.Warning("Trust state transition occurred");
                 break;
         }
     }
-
     public TrustState GetCurrentState() => _currentState;
 }

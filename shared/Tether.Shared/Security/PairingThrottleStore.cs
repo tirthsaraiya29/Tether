@@ -10,14 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
-
 namespace Tether.Shared.Security;
-
-/// <summary>
-/// Thread-safe, cross-process-safe, persistent pairing attempt-control store.
-/// Enforces per-source, per-device-identity, and global abuse-control budgets with escalating
-/// cooldowns. Fails closed if persisted state is corrupt or cannot be persisted.
-/// </summary>
 public sealed class PairingThrottleStore
 {
     public const int MaxFailuresPerSource = 10;
@@ -34,22 +27,16 @@ public sealed class PairingThrottleStore
     private const int LOCK_NB = 4;
     private const int EINTR = 4;
     private const int EAGAIN = 11;
-    private const uint PrivateFileMode = 0x180; // 0600 octal
-
+    private const uint PrivateFileMode = 0x180; 
     [DllImport("libc", SetLastError = true, EntryPoint = "open")]
     private static extern int LinuxOpen(string pathname, int flags, uint mode);
-
     [DllImport("libc", SetLastError = true, EntryPoint = "flock")]
     private static extern int LinuxFlock(int fd, int operation);
-
     [DllImport("libc", SetLastError = true, EntryPoint = "close")]
     private static extern int LinuxClose(int fd);
-
     [DllImport("libc", SetLastError = true, EntryPoint = "fchmod")]
     private static extern int LinuxFchmod(int fd, uint mode);
-
     private sealed record PersistedEntry(int Count, long WindowStartTicksUtc, long LockedUntilTicksUtc);
-
     private sealed record PersistedEnvelope(
         int Version,
         int GlobalCount,
@@ -57,25 +44,21 @@ public sealed class PairingThrottleStore
         long GlobalLockedUntilTicksUtc,
         Dictionary<string, PersistedEntry> Entries,
         string? IntegritySha256Hex = null);
-
     private readonly string? _stateFilePath;
     private readonly int _maxFailuresGlobal;
     private readonly object _gate = new();
     private readonly Dictionary<string, (int Count, DateTimeOffset WindowStart, DateTimeOffset LockedUntil)> _entries =
         new(StringComparer.OrdinalIgnoreCase);
-
     private int _globalCount;
     private DateTimeOffset _globalWindowStart = DateTimeOffset.MinValue;
     private DateTimeOffset _globalLockedUntil = DateTimeOffset.MinValue;
     private bool _stateCorrupted;
     private bool _persistenceFailed;
     private byte[]? _integrityKey;
-
     public bool IsInSafeFailureState
     {
         get { lock (_gate) return _stateCorrupted || _persistenceFailed; }
     }
-
     public PairingThrottleStore(string? stateFilePath = null, int maxFailuresGlobal = MaxFailuresGlobal)
     {
         _stateFilePath = stateFilePath;
@@ -85,72 +68,56 @@ public sealed class PairingThrottleStore
             LoadFromDisk();
         }
     }
-
     public bool IsThrottled(string? source, string? deviceIdentity = null, DateTimeOffset? nowUtc = null)
     {
         var now = nowUtc ?? DateTimeOffset.UtcNow;
         string sourceKey = NormalizeBucketKey("src", source);
         string? deviceKey = string.IsNullOrWhiteSpace(deviceIdentity) ? null : NormalizeBucketKey("dev", deviceIdentity);
-
         lock (_gate)
         {
             using var processLock = AcquireProcessLockLocked();
             if (_stateCorrupted || _persistenceFailed) return true;
-
             if (!string.IsNullOrWhiteSpace(_stateFilePath))
             {
                 LoadFromDiskLocked();
                 if (_stateCorrupted) return true;
             }
-
             bool changed = PurgeExpiredLocked(now);
             if (changed && !string.IsNullOrWhiteSpace(_stateFilePath))
             {
                 SaveToDiskLocked();
                 if (_persistenceFailed) return true;
             }
-
             if (_globalCount >= _maxFailuresGlobal || now < _globalLockedUntil)
                 return true;
-
             if (_entries.TryGetValue(sourceKey, out var srcEntry) &&
                 (srcEntry.Count >= MaxFailuresPerSource || now < srcEntry.LockedUntil))
                 return true;
-
             if (deviceKey != null && _entries.TryGetValue(deviceKey, out var devEntry) &&
                 (devEntry.Count >= MaxFailuresPerDevice || now < devEntry.LockedUntil))
                 return true;
-
-            // Fail closed when the bounded table is full rather than evicting live throttle records.
             if (!_entries.ContainsKey(sourceKey) && _entries.Count >= MaxTrackedSources)
                 return true;
-
             return false;
         }
     }
-
     public void RecordFailure(string? source, string? deviceIdentity = null, DateTimeOffset? nowUtc = null)
     {
         var now = nowUtc ?? DateTimeOffset.UtcNow;
         string sourceKey = NormalizeBucketKey("src", source);
         string? deviceKey = string.IsNullOrWhiteSpace(deviceIdentity) ? null : NormalizeBucketKey("dev", deviceIdentity);
-
         lock (_gate)
         {
             using var processLock = AcquireProcessLockLocked();
             if (_stateCorrupted || _persistenceFailed) return;
-
             if (!string.IsNullOrWhiteSpace(_stateFilePath))
             {
                 LoadFromDiskLocked();
                 if (_stateCorrupted) return;
             }
-
             PurgeExpiredLocked(now);
-
             RecordBucketLocked(sourceKey, now);
             if (deviceKey != null) RecordBucketLocked(deviceKey, now);
-
             if (_globalWindowStart == DateTimeOffset.MinValue || now - _globalWindowStart > SourceFailureWindow)
             {
                 _globalCount = 1;
@@ -165,18 +132,12 @@ public sealed class PairingThrottleStore
                     _globalLockedUntil = now.AddSeconds(60);
                 }
             }
-
             if (!string.IsNullOrWhiteSpace(_stateFilePath))
             {
                 SaveToDiskLocked();
             }
         }
     }
-
-    /// <summary>
-    /// Explicit administrative recovery to clear a corrupted or locked throttle store.
-    /// Must never be reachable from unauthenticated network endpoints.
-    /// </summary>
     public void ResetByAdministrator()
     {
         lock (_gate)
@@ -196,7 +157,6 @@ public sealed class PairingThrottleStore
             }
         }
     }
-
     private void RecordBucketLocked(string key, DateTimeOffset now)
     {
         int nextCount;
@@ -212,19 +172,16 @@ public sealed class PairingThrottleStore
             nextCount = existing.Count + 1;
             windowStart = existing.WindowStart;
         }
-
         TimeSpan cooldown = ComputeCooldown(nextCount);
         DateTimeOffset lockedUntil = cooldown > TimeSpan.Zero ? now.Add(cooldown) : DateTimeOffset.MinValue;
         _entries[key] = (nextCount, windowStart, lockedUntil);
     }
-
     private static string NormalizeBucketKey(string prefix, string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return prefix + ":__unknown__";
         string cleaned = new(raw.Trim().Where(c => !char.IsControl(c)).Take(128).ToArray());
         return string.IsNullOrWhiteSpace(cleaned) ? prefix + ":__unknown__" : prefix + ":" + cleaned;
     }
-
     private static TimeSpan ComputeCooldown(int failureCount) => failureCount switch
     {
         < 3 => TimeSpan.Zero,
@@ -233,7 +190,6 @@ public sealed class PairingThrottleStore
         < 9 => TimeSpan.FromSeconds(60),
         _ => TimeSpan.FromSeconds(120)
     };
-
     private bool PurgeExpiredLocked(DateTimeOffset now)
     {
         bool changed = false;
@@ -246,7 +202,6 @@ public sealed class PairingThrottleStore
             _globalLockedUntil = DateTimeOffset.MinValue;
             changed = true;
         }
-
         if (_entries.Count == 0) return changed;
         List<string>? expired = null;
         foreach (var kvp in _entries)
@@ -263,7 +218,6 @@ public sealed class PairingThrottleStore
         }
         return changed;
     }
-
     private void LoadFromDisk()
     {
         lock (_gate)
@@ -277,18 +231,15 @@ public sealed class PairingThrottleStore
             LoadFromDiskLocked();
         }
     }
-
     private static void EnsureNotSymlinkOrReparse(string path)
     {
         var info = new FileInfo(path);
         if (info.LinkTarget != null || (info.Exists && (info.Attributes & FileAttributes.ReparsePoint) != 0))
             throw new IOException($"Refusing to follow symbolic link or reparse point: {path}");
     }
-
     private FileStream? AcquireProcessLockLocked()
     {
         if (string.IsNullOrWhiteSpace(_stateFilePath)) return null;
-
         try
         {
             string? directory = Path.GetDirectoryName(_stateFilePath);
@@ -305,7 +256,6 @@ public sealed class PairingThrottleStore
                         int errno = Marshal.GetLastWin32Error();
                         throw new IOException($"Could not open throttle lock file '{lockPath}' (errno={errno}).");
                     }
-
                     if (LinuxFlock(fd, LOCK_EX | LOCK_NB) != 0)
                     {
                         int errno = Marshal.GetLastWin32Error();
@@ -317,7 +267,6 @@ public sealed class PairingThrottleStore
                         }
                         throw new IOException($"Could not acquire throttle lock file '{lockPath}' (errno={errno}).");
                     }
-
                     try { LinuxFchmod(fd, PrivateFileMode); } catch { }
                     try
                     {
@@ -330,7 +279,6 @@ public sealed class PairingThrottleStore
                     }
                 }
             }
-
             while (true)
             {
                 try
@@ -367,9 +315,7 @@ public sealed class PairingThrottleStore
             return null;
         }
     }
-
     private string IntegrityKeyPath => _stateFilePath + ".key";
-
     private byte[] GetOrCreateIntegrityKeyLocked()
     {
         if (_integrityKey != null) return _integrityKey;
@@ -379,7 +325,6 @@ public sealed class PairingThrottleStore
         {
             return LoadIntegrityKeyLocked(keyPath);
         }
-
         byte[] freshKey = RandomNumberGenerator.GetBytes(32);
         try
         {
@@ -402,7 +347,6 @@ public sealed class PairingThrottleStore
             {
                 return LoadIntegrityKeyLocked(keyPath);
             }
-
             if (OperatingSystem.IsLinux())
             {
                 try { File.SetUnixFileMode(keyPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
@@ -419,7 +363,6 @@ public sealed class PairingThrottleStore
             CryptographicOperations.ZeroMemory(freshKey);
         }
     }
-
     private byte[] LoadIntegrityKeyLocked(string keyPath)
     {
         if (_integrityKey != null) return _integrityKey;
@@ -439,7 +382,6 @@ public sealed class PairingThrottleStore
         _integrityKey = key;
         return key;
     }
-
     private void LoadFromDiskLocked()
     {
         if (string.IsNullOrWhiteSpace(_stateFilePath) || !File.Exists(_stateFilePath)) return;
@@ -451,14 +393,12 @@ public sealed class PairingThrottleStore
                 _stateCorrupted = true;
                 return;
             }
-
             string json;
             using (var fs = new FileStream(_stateFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var reader = new StreamReader(fs, Encoding.UTF8))
             {
                 json = reader.ReadToEnd();
             }
-
             var loaded = JsonSerializer.Deserialize<PersistedEnvelope>(json);
             if (loaded == null || loaded.Version != 2 || loaded.Entries == null ||
                 loaded.GlobalCount < 0 || loaded.Entries.Count > MaxTrackedSources)
@@ -466,7 +406,6 @@ public sealed class PairingThrottleStore
                 _stateCorrupted = true;
                 return;
             }
-
             byte[] integrityKey = LoadIntegrityKeyLocked(IntegrityKeyPath);
             string expectedHash = ComputeEnvelopeIntegrityHex(loaded with { IntegritySha256Hex = null }, integrityKey);
             if (string.IsNullOrWhiteSpace(loaded.IntegritySha256Hex) ||
@@ -477,7 +416,6 @@ public sealed class PairingThrottleStore
                 _stateCorrupted = true;
                 return;
             }
-
             _entries.Clear();
             var now = DateTimeOffset.UtcNow;
             _globalCount = loaded.GlobalCount;
@@ -487,7 +425,6 @@ public sealed class PairingThrottleStore
             _globalLockedUntil = loaded.GlobalLockedUntilTicksUtc > 0
                 ? new DateTimeOffset(loaded.GlobalLockedUntilTicksUtc, TimeSpan.Zero)
                 : DateTimeOffset.MinValue;
-
             foreach (var kvp in loaded.Entries)
             {
                 if (string.IsNullOrWhiteSpace(kvp.Key) || kvp.Value.Count < 0)
@@ -507,11 +444,9 @@ public sealed class PairingThrottleStore
         }
         catch
         {
-            // Fail closed on corrupt or unreadable throttle state; never silently reset attempt history.
             _stateCorrupted = true;
         }
     }
-
     private void SaveToDiskLocked()
     {
         if (string.IsNullOrWhiteSpace(_stateFilePath)) return;
@@ -530,7 +465,6 @@ public sealed class PairingThrottleStore
                 {
                     try
                     {
-                        // Never chmod shared system temp directories such as /tmp.
                         string normalizedDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                         string normalizedTemp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                         if (!string.Equals(normalizedDir, normalizedTemp, StringComparison.Ordinal))
@@ -541,7 +475,6 @@ public sealed class PairingThrottleStore
                     catch { }
                 }
             }
-
             var payloadEntries = new Dictionary<string, PersistedEntry>(_entries.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var kvp in _entries)
             {
@@ -550,7 +483,6 @@ public sealed class PairingThrottleStore
                     kvp.Value.WindowStart.UtcTicks,
                     kvp.Value.LockedUntil == DateTimeOffset.MinValue ? 0 : kvp.Value.LockedUntil.UtcTicks);
             }
-
             var unsigned = new PersistedEnvelope(
                 Version: 2,
                 GlobalCount: _globalCount,
@@ -558,10 +490,8 @@ public sealed class PairingThrottleStore
                 GlobalLockedUntilTicksUtc: _globalLockedUntil == DateTimeOffset.MinValue ? 0 : _globalLockedUntil.UtcTicks,
                 Entries: payloadEntries,
                 IntegritySha256Hex: null);
-
             byte[] integrityKey = GetOrCreateIntegrityKeyLocked();
             var signed = unsigned with { IntegritySha256Hex = ComputeEnvelopeIntegrityHex(unsigned, integrityKey) };
-
             tempPath = _stateFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var fileOptions = new FileStreamOptions
             {
@@ -580,7 +510,6 @@ public sealed class PairingThrottleStore
                 writer.Flush();
                 fs.Flush(flushToDisk: true);
             }
-
             if (OperatingSystem.IsLinux())
             {
                 try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
@@ -589,7 +518,6 @@ public sealed class PairingThrottleStore
             {
                 TryApplyRestrictedWindowsFileAcl(tempPath);
             }
-
             File.Move(tempPath, _stateFilePath, overwrite: true);
             _persistenceFailed = false;
         }
@@ -602,7 +530,6 @@ public sealed class PairingThrottleStore
             }
         }
     }
-
     private static string ComputeEnvelopeIntegrityHex(PersistedEnvelope unsignedEnvelope, byte[] integrityKey)
     {
         if (integrityKey == null || integrityKey.Length != 32)
@@ -617,17 +544,14 @@ public sealed class PairingThrottleStore
             CryptographicOperations.ZeroMemory(jsonBytes);
         }
     }
-
     private static void TryApplyRestrictedWindowsDirectoryAcl(string dirPath)
     {
         if (!OperatingSystem.IsWindows()) return;
         try
         {
-            // Never alter the ACL of a shared system temp directory.
             string normalizedDir = Path.GetFullPath(dirPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string normalizedTemp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             if (string.Equals(normalizedDir, normalizedTemp, StringComparison.OrdinalIgnoreCase)) return;
-
             var dirInfo = new DirectoryInfo(dirPath);
             var security = new DirectorySecurity();
             security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
@@ -647,7 +571,6 @@ public sealed class PairingThrottleStore
         }
         catch { }
     }
-
     private static void TryApplyRestrictedWindowsFileAcl(string filePath)
     {
         if (!OperatingSystem.IsWindows()) return;

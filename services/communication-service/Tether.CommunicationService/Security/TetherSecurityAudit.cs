@@ -4,10 +4,7 @@ using System.Net;
 using Microsoft.Extensions.Logging;
 using Tether.EventBus;
 using Tether.Shared.Events;
-
 namespace Tether.CommunicationService.Security;
-
-/// <summary>Sanitized security audit output; never read as authorization state.</summary>
 public sealed class TetherSecurityAudit
 {
     private readonly ILogger<TetherSecurityAudit> _logger;
@@ -27,7 +24,6 @@ public sealed class TetherSecurityAudit
         _logger.LogWarning(new EventId(6201, "UnlockDenied"), "TETHER SECURITY AUDIT 6201 | Phone unlock denied | Device={DeviceFingerprint} | Reason={ReasonCode}", SafeFingerprint(fingerprint), SafeReason(reasonCode));
     public void AttestationFailed(string fingerprint, string reasonCode) =>
         _logger.LogWarning(new EventId(6204, "AttestationFailed"), "TETHER SECURITY AUDIT 6204 | Remote attestation failed | Device={DeviceFingerprint} | Reason={ReasonCode}", SafeFingerprint(fingerprint), SafeReason(reasonCode));
-
     private void ObserveEvent(TetherEvent evt)
     {
         if (evt is null || string.Equals(evt.Source, nameof(TetherSecurityAudit), StringComparison.Ordinal)) return;

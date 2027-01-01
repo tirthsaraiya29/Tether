@@ -14,9 +14,7 @@ using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
 {
     private readonly string _tempDir;
@@ -30,7 +28,6 @@ public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
     private readonly byte[] _phoneSeed;
     private readonly string _phoneFingerprint;
     private readonly string _hostSpki;
-
     public LinuxFileTransferHttpTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), "tether_http_test_" + Guid.NewGuid().ToString("N"));
@@ -53,10 +50,8 @@ public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
             new[] { TetherCapabilities.Files }, "3.0",
             Convert.ToBase64String(MlDsa87Signature.GetPublicKey(_phoneSeed)));
         _hostSpki = _identity.GetPublicKeySpkiBase64();
-
         _server = new LinuxFileTransferServer(
             _logger, _identity, _config, _tokenStore, _trustStore);
-
         var handler = new SocketsHttpHandler
         {
             SslOptions = new SslClientAuthenticationOptions
@@ -67,13 +62,11 @@ public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
         };
         _client = new HttpClient(handler);
     }
-
     public async Task InitializeAsync()
     {
         if (!OperatingSystem.IsLinux()) return;
         await _server.StartAsync(CancellationToken.None);
     }
-
     public async Task DisposeAsync()
     {
         _client.Dispose();
@@ -83,15 +76,12 @@ public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
         _identity.Dispose();
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
     }
-
     private string BaseUrl => $"https://127.0.0.1:{_server.BoundPort}";
-
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         return await _client.SendAsync(request, cts.Token);
     }
-
     private static HttpRequestMessage CreateRequest(string target, string? token = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, target);
@@ -99,7 +89,6 @@ public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
             request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
         return request;
     }
-
     [Fact]
     public async Task HealthEndpoint_Returns200OverTls13()
     {
@@ -108,37 +97,29 @@ public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         Assert.Equal("OK", await resp.Content.ReadAsStringAsync());
     }
-
     [Fact]
     public async Task ProtectedEndpoints_RequireTokenAndRejectLocalUiFsAccess()
     {
         if (!OperatingSystem.IsLinux()) return;
-
         using (var noToken = await SendAsync(CreateRequest(BaseUrl + "/api/fs/list")))
             Assert.Equal(HttpStatusCode.Unauthorized, noToken.StatusCode);
-
         string localUiToken = _tokenStore.GenerateToken(
             TimeSpan.FromMinutes(1), "LOCAL_UI", new[] { TetherCapabilities.Files });
         using (var localUi = await SendAsync(CreateRequest(BaseUrl + "/api/fs/list", localUiToken)))
             Assert.Equal(HttpStatusCode.Forbidden, localUi.StatusCode);
-
         string filesToken = _tokenStore.GenerateToken(
             TimeSpan.FromMinutes(1), _phoneFingerprint, new[] { TetherCapabilities.Files });
         using (var unknown = await SendAsync(CreateRequest(BaseUrl + "/api/unknown/route", filesToken)))
             Assert.Equal(HttpStatusCode.Forbidden, unknown.StatusCode);
-
         using (var wrongCapability = await SendAsync(CreateRequest(BaseUrl + "/api/desktop/stream", filesToken)))
             Assert.Equal(HttpStatusCode.Forbidden, wrongCapability.StatusCode);
-
         using (var missingProof = await SendAsync(CreateRequest(BaseUrl + "/api/fs/list", filesToken)))
             Assert.Equal(HttpStatusCode.Unauthorized, missingProof.StatusCode);
     }
-
     [Fact]
     public async Task CanonicalProof_RejectsWhitespaceAndReplays()
     {
         if (!OperatingSystem.IsLinux()) return;
-
         string token = _tokenStore.GenerateToken(
             TimeSpan.FromMinutes(1), _phoneFingerprint, new[] { TetherCapabilities.Files }, maxUses: 5);
         const string rawTarget = "/api/fs/list";
@@ -147,7 +128,6 @@ public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
         byte[] proofData = FileTransferRequestProof.Build(
             token, timestamp, _hostSpki, "GET", rawTarget, emptyDigest);
         string proofBase64 = Convert.ToBase64String(MlDsa87Signature.Sign(_phoneSeed, proofData));
-
         HttpRequestMessage BuildProofRequest(string proof)
         {
             var request = CreateRequest(BaseUrl + rawTarget, token);
@@ -158,20 +138,17 @@ public sealed class LinuxFileTransferHttpTests : IAsyncLifetime
             request.Headers.TryAddWithoutValidation("X-Tether-Content-SHA512", emptyDigest);
             return request;
         }
-
         string nonCanonical = proofBase64.Substring(0, 8) + " " + proofBase64.Substring(8);
         using (var whitespace = await SendAsync(BuildProofRequest(nonCanonical)))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, whitespace.StatusCode);
             Assert.Contains("Non-canonical", await whitespace.Content.ReadAsStringAsync());
         }
-
         using (var accepted = await SendAsync(BuildProofRequest(proofBase64)))
         {
             Assert.NotEqual(HttpStatusCode.Unauthorized, accepted.StatusCode);
             Assert.NotEqual(HttpStatusCode.Forbidden, accepted.StatusCode);
         }
-
         using (var replay = await SendAsync(BuildProofRequest(proofBase64)))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);

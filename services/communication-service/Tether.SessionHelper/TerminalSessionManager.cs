@@ -11,9 +11,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
-
 namespace Tether.SessionHelper;
-
 internal sealed class TerminalSessionManager
 {
     private sealed class TerminalSession : IDisposable
@@ -26,7 +24,6 @@ internal sealed class TerminalSessionManager
         public List<string> HistoryBuffer { get; } = new(500);
         public object Lock { get; } = new();
         public string OwnerDeviceId { get; }
-
         public TerminalSession(string id, string shellType, string currentDirectory, Process process, StreamWriter stdin, string ownerDeviceId)
         {
             Id = id;
@@ -36,7 +33,6 @@ internal sealed class TerminalSessionManager
             Stdin = stdin;
             OwnerDeviceId = ownerDeviceId;
         }
-
         public void AppendHistory(string text)
         {
             lock (Lock)
@@ -48,7 +44,6 @@ internal sealed class TerminalSessionManager
                 HistoryBuffer.Add(text);
             }
         }
-
         public void Dispose()
         {
             try { Stdin.Dispose(); } catch { }
@@ -63,7 +58,6 @@ internal sealed class TerminalSessionManager
             catch { }
         }
     }
-
     private static readonly string[] RestrictedAdminPatterns = new[]
     {
         "runas", "sudo", "gsudo", "-verb runas", "start-process -verb",
@@ -71,33 +65,25 @@ internal sealed class TerminalSessionManager
         "net localgroup administrators", "net user ", "set-executionpolicy unrestricted",
         "takeown", "icacls /grant"
     };
-
     private const int MaxActiveSessions = 8;
     private readonly object _sessionLock = new();
     private readonly ConcurrentDictionary<string, TerminalSession> _sessions = new();
     private readonly Action<string, string, string, string> _onOutputReceived;
-
     public TerminalSessionManager(Action<string, string, string> legacyCallback)
         : this((id, text, dir, _) => legacyCallback(id, text, dir))
     {
     }
-
     public TerminalSessionManager(Action<string, string, string, string> onOutputReceived)
     {
         _onOutputReceived = onOutputReceived;
     }
-
     #region Win32 Process Creation with Limited User Token
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, IntPtr TokenInformation, uint TokenInformationLength, out uint ReturnLength);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool DuplicateTokenEx(IntPtr hExistingToken, uint dwDesiredAccess, IntPtr lpTokenAttributes, int ImpersonationLevel, int TokenType, out IntPtr phNewToken);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool CreateRestrictedToken(
         IntPtr ExistingTokenHandle,
@@ -109,25 +95,18 @@ internal sealed class TerminalSessionManager
         uint RestrictedSidCount,
         IntPtr SidsToRestrict,
         out IntPtr NewTokenHandle);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern IntPtr GetSidSubAuthority(IntPtr pSid, uint nSubAuthority);
-
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern IntPtr GetSidSubAuthorityCount(IntPtr pSid);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr hObject);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CreatePipe(out IntPtr hReadPipe, out IntPtr hWritePipe, ref SECURITY_ATTRIBUTES lpPipeAttributes, uint nSize);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
-
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool CreateProcessWithTokenW(
         IntPtr hToken,
@@ -139,7 +118,6 @@ internal sealed class TerminalSessionManager
         string? lpCurrentDirectory,
         ref STARTUPINFO lpStartupInfo,
         out PROCESS_INFORMATION lpProcessInformation);
-
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool CreateProcessW(
         string? lpApplicationName,
@@ -152,21 +130,18 @@ internal sealed class TerminalSessionManager
         string? lpCurrentDirectory,
         ref STARTUPINFO lpStartupInfo,
         out PROCESS_INFORMATION lpProcessInformation);
-
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct STARTUPINFOEX
     {
         public STARTUPINFO StartupInfo;
         public IntPtr lpAttributeList;
     }
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool InitializeProcThreadAttributeList(
         IntPtr lpAttributeList,
         int dwAttributeCount,
         int dwFlags,
         ref IntPtr lpSize);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool UpdateProcThreadAttribute(
         IntPtr lpAttributeList,
@@ -176,13 +151,10 @@ internal sealed class TerminalSessionManager
         IntPtr cbSize,
         IntPtr lpPreviousValue,
         IntPtr lpReturnSize);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool DeleteProcThreadAttributeList(IntPtr lpAttributeList);
-
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
-
     [StructLayout(LayoutKind.Sequential)]
     private struct SECURITY_ATTRIBUTES
     {
@@ -190,7 +162,6 @@ internal sealed class TerminalSessionManager
         public IntPtr lpSecurityDescriptor;
         public bool bInheritHandle;
     }
-
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct STARTUPINFO
     {
@@ -213,7 +184,6 @@ internal sealed class TerminalSessionManager
         public IntPtr hStdOutput;
         public IntPtr hStdError;
     }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct PROCESS_INFORMATION
     {
@@ -222,7 +192,6 @@ internal sealed class TerminalSessionManager
         public int dwProcessId;
         public int dwThreadId;
     }
-
     private const int STARTF_USESTDHANDLES = 0x00000100;
     private const uint CREATE_NO_WINDOW = 0x08000000;
     private const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
@@ -240,22 +209,19 @@ internal sealed class TerminalSessionManager
     private const int TokenIntegrityLevel = 25;
     private const int SECURITY_MANDATORY_MEDIUM_RID = 0x00002000;
     private const uint LUA_TOKEN = 0x00000004;
-
     private static bool IsTokenSafeAndLimited(IntPtr hToken)
     {
         if (hToken == IntPtr.Zero) return false;
-
         IntPtr pInfo = IntPtr.Zero;
         try
         {
-            // 1. Verify User SID: Must NOT be SYSTEM (S-1-5-18), LocalService (S-1-5-19), or NetworkService (S-1-5-20)
             GetTokenInformation(hToken, TokenUser, IntPtr.Zero, 0, out uint userLenNeeded);
             if (userLenNeeded > 0)
             {
                 pInfo = Marshal.AllocHGlobal((int)userLenNeeded);
                 if (GetTokenInformation(hToken, TokenUser, pInfo, userLenNeeded, out _))
                 {
-                    IntPtr pUserSid = Marshal.ReadIntPtr(pInfo); // TOKEN_USER.User.Sid
+                    IntPtr pUserSid = Marshal.ReadIntPtr(pInfo); 
                     if (pUserSid != IntPtr.Zero)
                     {
                         var sid = new SecurityIdentifier(pUserSid);
@@ -264,7 +230,7 @@ internal sealed class TerminalSessionManager
                             sidStr.Equals("S-1-5-19", StringComparison.OrdinalIgnoreCase) ||
                             sidStr.Equals("S-1-5-20", StringComparison.OrdinalIgnoreCase))
                         {
-                            return false; // Prohibit service/SYSTEM accounts
+                            return false; 
                         }
                     }
                 }
@@ -279,8 +245,6 @@ internal sealed class TerminalSessionManager
             {
                 return false;
             }
-
-            // 2. Verify elevation is strictly FALSE
             pInfo = Marshal.AllocHGlobal(sizeof(int));
             if (GetTokenInformation(hToken, TokenElevation, pInfo, sizeof(int), out _))
             {
@@ -293,34 +257,26 @@ internal sealed class TerminalSessionManager
             }
             Marshal.FreeHGlobal(pInfo);
             pInfo = IntPtr.Zero;
-
-            // 3. Verify integrity level is <= Medium (RID <= 0x2000)
             GetTokenInformation(hToken, TokenIntegrityLevel, IntPtr.Zero, 0, out uint lenNeeded);
             if (lenNeeded == 0) return false;
-
             pInfo = Marshal.AllocHGlobal((int)lenNeeded);
             if (!GetTokenInformation(hToken, TokenIntegrityLevel, pInfo, lenNeeded, out _))
             {
                 return false;
             }
-
-            IntPtr pSid = Marshal.ReadIntPtr(pInfo); // Label.Sid
+            IntPtr pSid = Marshal.ReadIntPtr(pInfo); 
             if (pSid == IntPtr.Zero) return false;
-
             IntPtr pSubAuthCount = GetSidSubAuthorityCount(pSid);
             if (pSubAuthCount == IntPtr.Zero) return false;
             byte subAuthCount = Marshal.ReadByte(pSubAuthCount);
             if (subAuthCount == 0) return false;
-
             IntPtr pSubAuth = GetSidSubAuthority(pSid, (uint)(subAuthCount - 1));
             if (pSubAuth == IntPtr.Zero) return false;
             int integrityRid = Marshal.ReadInt32(pSubAuth);
-
             if (integrityRid > SECURITY_MANDATORY_MEDIUM_RID)
             {
-                return false; // Rejects High, System, or untrusted higher-integrity tokens
+                return false; 
             }
-
             return true;
         }
         catch
@@ -332,7 +288,6 @@ internal sealed class TerminalSessionManager
             if (pInfo != IntPtr.Zero) Marshal.FreeHGlobal(pInfo);
         }
     }
-
     internal static bool CanCreateLimitedUserTokenForCurrentProcess()
     {
         if (!OperatingSystem.IsWindows()) return false;
@@ -340,21 +295,17 @@ internal sealed class TerminalSessionManager
         if (token != IntPtr.Zero) CloseHandle(token);
         return token != IntPtr.Zero;
     }
-
     private static bool TryGetLimitedUserToken(out IntPtr limitedToken)
     {
         limitedToken = IntPtr.Zero;
         IntPtr hProcessToken = IntPtr.Zero;
         IntPtr pInfo = IntPtr.Zero;
-
         try
         {
             if (!OpenProcessToken(Process.GetCurrentProcess().Handle, TOKEN_QUERY | TOKEN_DUPLICATE | 0x0008, out hProcessToken))
             {
                 return false;
             }
-
-            // Query TokenElevationType
             pInfo = Marshal.AllocHGlobal(sizeof(int));
             int elevType = 0;
             if (GetTokenInformation(hProcessToken, TokenElevationType, pInfo, sizeof(int), out _))
@@ -363,8 +314,6 @@ internal sealed class TerminalSessionManager
             }
             Marshal.FreeHGlobal(pInfo);
             pInfo = IntPtr.Zero;
-
-            // Elevated process (elevType == 2): retrieve medium linked token
             if (elevType == 2)
             {
                 pInfo = Marshal.AllocHGlobal(IntPtr.Size);
@@ -393,8 +342,6 @@ internal sealed class TerminalSessionManager
                 }
                 Marshal.FreeHGlobal(pInfo);
                 pInfo = IntPtr.Zero;
-
-                // Fallback for elevated: create restricted LUA token
                 if (CreateRestrictedToken(hProcessToken, LUA_TOKEN, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out IntPtr hRestricted))
                 {
                     try
@@ -416,8 +363,6 @@ internal sealed class TerminalSessionManager
                 }
                 return false;
             }
-
-            // Non-elevated process (elevType == 1 or 3): duplicate current token directly if already limited
             if (DuplicateTokenEx(hProcessToken, MAXIMUM_ALLOWED, IntPtr.Zero, 2, 1, out IntPtr dupCurrent))
             {
                 if (IsTokenSafeAndLimited(dupCurrent))
@@ -427,8 +372,6 @@ internal sealed class TerminalSessionManager
                 }
                 CloseHandle(dupCurrent);
             }
-
-            // Create restricted LUA token
             if (CreateRestrictedToken(hProcessToken, LUA_TOKEN, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out IntPtr restricted))
             {
                 try
@@ -448,7 +391,6 @@ internal sealed class TerminalSessionManager
                     CloseHandle(restricted);
                 }
             }
-
             return false;
         }
         catch
@@ -461,7 +403,6 @@ internal sealed class TerminalSessionManager
             if (hProcessToken != IntPtr.Zero) CloseHandle(hProcessToken);
         }
     }
-
     private static bool TrySpawnLimitedProcess(
         string exeName,
         string arguments,
@@ -475,12 +416,10 @@ internal sealed class TerminalSessionManager
         stdin = null!;
         stdout = null!;
         stderr = null!;
-
         if (!TryGetLimitedUserToken(out IntPtr hLimitedToken))
         {
             return false;
         }
-
         IntPtr hChildStdinRead = IntPtr.Zero;
         IntPtr hParentStdinWrite = IntPtr.Zero;
         IntPtr hParentStdoutRead = IntPtr.Zero;
@@ -488,7 +427,6 @@ internal sealed class TerminalSessionManager
         IntPtr hParentStderrRead = IntPtr.Zero;
         IntPtr hChildStderrWrite = IntPtr.Zero;
         PROCESS_INFORMATION pi = default;
-
         try
         {
             var sa = new SECURITY_ATTRIBUTES
@@ -497,7 +435,6 @@ internal sealed class TerminalSessionManager
                 bInheritHandle = true,
                 lpSecurityDescriptor = IntPtr.Zero
             };
-
             if (!CreatePipe(out hChildStdinRead, out hParentStdinWrite, ref sa, 0))
             {
                 int err = Marshal.GetLastWin32Error();
@@ -516,7 +453,6 @@ internal sealed class TerminalSessionManager
                 Console.Error.WriteLine($"TerminalSessionManager: Failed to create stderr pipe (Win32 Error: {err}).");
                 return false;
             }
-
             if (!SetHandleInformation(hParentStdinWrite, HANDLE_FLAG_INHERIT, 0))
             {
                 int err = Marshal.GetLastWin32Error();
@@ -535,7 +471,6 @@ internal sealed class TerminalSessionManager
                 Console.Error.WriteLine($"TerminalSessionManager: Failed to configure StderrRead handle inheritance (Win32 Error: {err}).");
                 return false;
             }
-
             var si = new STARTUPINFO
             {
                 cb = Marshal.SizeOf<STARTUPINFO>(),
@@ -544,13 +479,8 @@ internal sealed class TerminalSessionManager
                 hStdOutput = hChildStdoutWrite,
                 hStdError = hChildStderrWrite
             };
-
             string cmdLine = string.IsNullOrEmpty(arguments) ? ("\"" + exeName + "\"") : ("\"" + exeName + "\" " + arguments);
-
             bool processCreated = false;
-
-            // Strategy 1: Attempt to spawn with explicit restricted/limited token via CreateProcessWithTokenW.
-            // This works when running in a context with SeImpersonatePrivilege.
             if (hLimitedToken != IntPtr.Zero)
             {
                 if (CreateProcessWithTokenW(
@@ -572,11 +502,6 @@ internal sealed class TerminalSessionManager
                     Console.Error.WriteLine($"TerminalSessionManager: CreateProcessWithTokenW failed with Win32 Error: {err}.");
                 }
             }
-
-            // Strategy 2: If CreateProcessWithTokenW failed (e.g. Win32 Error 1314 ERROR_PRIVILEGE_NOT_HELD
-            // because standard interactive user sessions do not hold SeImpersonatePrivilege):
-            // Fall back to CreateProcessW ONLY IF the current hosting process itself is verified
-            // to be safe and limited (non-SYSTEM, non-elevated, Medium/Low integrity).
             if (!processCreated)
             {
                 bool isCurrentSafe = false;
@@ -591,7 +516,6 @@ internal sealed class TerminalSessionManager
                         CloseHandle(hCurrentToken);
                     }
                 }
-
                 if (isCurrentSafe)
                 {
                     if (CreateProcessW(
@@ -599,15 +523,13 @@ internal sealed class TerminalSessionManager
                         cmdLine,
                         IntPtr.Zero,
                         IntPtr.Zero,
-                        true, // bInheritHandles must be true for stdin/stdout/stderr pipes
+                        true, 
                         CREATE_NO_WINDOW,
                         IntPtr.Zero,
                         workingDir,
                         ref si,
                         out pi))
                     {
-                        // Fail-closed verification: inspect the spawned child process token directly
-                        // to guarantee that it is strictly safe and non-elevated.
                         bool childSafe = false;
                         if (OpenProcessToken(pi.hProcess, TOKEN_QUERY, out IntPtr hChildToken))
                         {
@@ -620,7 +542,6 @@ internal sealed class TerminalSessionManager
                                 CloseHandle(hChildToken);
                             }
                         }
-
                         if (childSafe)
                         {
                             processCreated = true;
@@ -646,10 +567,6 @@ internal sealed class TerminalSessionManager
                     Console.Error.WriteLine("TerminalSessionManager: Current process token is not safe and limited; refusing unverified CreateProcessW.");
                 }
             }
-
-            // Strategy 3: If the hosting process is elevated and CreateProcessWithTokenW failed,
-            // spawn the non-elevated terminal process under the interactive user's shell (explorer.exe)
-            // using PROC_THREAD_ATTRIBUTE_PARENT_PROCESS and PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
             if (!processCreated)
             {
                 try
@@ -657,7 +574,6 @@ internal sealed class TerminalSessionManager
                     int currentSessionId = Process.GetCurrentProcess().SessionId;
                     var explorer = Process.GetProcessesByName("explorer")
                         .FirstOrDefault(p => p.SessionId == currentSessionId);
-
                     if (explorer != null)
                     {
                         IntPtr hExplorer = OpenProcess(PROCESS_CREATE_PROCESS, false, explorer.Id);
@@ -690,7 +606,6 @@ internal sealed class TerminalSessionManager
                                                             lpAttributeList = pAttrList
                                                         };
                                                         siex.StartupInfo.cb = Marshal.SizeOf<STARTUPINFOEX>();
-
                                                         if (CreateProcessW(
                                                             null,
                                                             cmdLine,
@@ -715,7 +630,6 @@ internal sealed class TerminalSessionManager
                                                                     CloseHandle(hChildToken);
                                                                 }
                                                             }
-
                                                             if (childSafe)
                                                             {
                                                                 processCreated = true;
@@ -762,26 +676,21 @@ internal sealed class TerminalSessionManager
                     Console.Error.WriteLine($"TerminalSessionManager: Strategy 3 (explorer parent) exception: {ex.Message}");
                 }
             }
-
             if (!processCreated)
             {
                 return false;
             }
-
             CloseHandle(pi.hThread);
             pi.hThread = IntPtr.Zero;
-
             CloseHandle(hChildStdinRead);
             CloseHandle(hChildStdoutWrite);
             CloseHandle(hChildStderrWrite);
             hChildStdinRead = IntPtr.Zero;
             hChildStdoutWrite = IntPtr.Zero;
             hChildStderrWrite = IntPtr.Zero;
-
             proc = Process.GetProcessById(pi.dwProcessId);
             CloseHandle(pi.hProcess);
             pi.hProcess = IntPtr.Zero;
-
             SafeFileHandle? safeIn = null;
             SafeFileHandle? safeOut = null;
             SafeFileHandle? safeErr = null;
@@ -791,7 +700,6 @@ internal sealed class TerminalSessionManager
             StreamWriter? stdinWriter = null;
             StreamReader? stdoutReader = null;
             StreamReader? stderrReader = null;
-
             try
             {
                 safeIn = new SafeFileHandle(hParentStdinWrite, true);
@@ -800,11 +708,9 @@ internal sealed class TerminalSessionManager
                 hParentStdoutRead = IntPtr.Zero;
                 safeErr = new SafeFileHandle(hParentStderrRead, true);
                 hParentStderrRead = IntPtr.Zero;
-
                 stdinStream = new FileStream(safeIn, FileAccess.Write, 4096, false);
                 stdoutStream = new FileStream(safeOut, FileAccess.Read, 4096, false);
                 stderrStream = new FileStream(safeErr, FileAccess.Read, 4096, false);
-
                 stdinWriter = new StreamWriter(stdinStream, new UTF8Encoding(false)) { AutoFlush = true };
                 stdoutReader = new StreamReader(stdoutStream, Encoding.UTF8);
                 stderrReader = new StreamReader(stderrStream, Encoding.UTF8);
@@ -860,21 +766,16 @@ internal sealed class TerminalSessionManager
             if (hLimitedToken != IntPtr.Zero) CloseHandle(hLimitedToken);
         }
     }
-
     #endregion
-
     public TerminalSessionInfo StartSession(string shellType, string? initialDir = null, string? customId = null, string? ownerDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(ownerDeviceId))
         {
             throw new ArgumentException("Terminal session owner device ID is mandatory.", nameof(ownerDeviceId));
         }
-
         lock (_sessionLock)
         {
             string effectiveOwner = ownerDeviceId.Trim();
-
-            // Evict exited processes
             foreach (var kvp in _sessions)
             {
                 if (kvp.Value.Process.HasExited)
@@ -882,12 +783,10 @@ internal sealed class TerminalSessionManager
                     if (_sessions.TryRemove(kvp.Key, out var dead)) dead.Dispose();
                 }
             }
-
             if (_sessions.Count >= MaxActiveSessions)
             {
                 throw new InvalidOperationException($"Maximum terminal session capacity ({MaxActiveSessions}) reached.");
             }
-
             string id;
             if (!string.IsNullOrEmpty(customId) && Regex.IsMatch(customId, @"^[a-zA-Z0-9_\-]{1,32}$"))
             {
@@ -897,7 +796,6 @@ internal sealed class TerminalSessionManager
                     {
                         throw new UnauthorizedAccessException($"Terminal session '{customId}' is owned by another device.");
                     }
-
                     if (!existing.Process.HasExited)
                     {
                         string history;
@@ -909,7 +807,6 @@ internal sealed class TerminalSessionManager
                         {
                             _onOutputReceived(existing.Id, history, existing.CurrentDirectory, existing.OwnerDeviceId);
                         }
-
                         return new TerminalSessionInfo
                         {
                             Id = existing.Id,
@@ -929,11 +826,9 @@ internal sealed class TerminalSessionManager
                 RandomNumberGenerator.Fill(randomBytes);
                 id = Convert.ToHexString(randomBytes).ToLowerInvariant();
             }
-
             string workingDir = !string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)
                 ? initialDir
                 : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-
             string exeName = shellType.ToLowerInvariant() switch
             {
                 "cmd" => "cmd.exe",
@@ -942,24 +837,18 @@ internal sealed class TerminalSessionManager
                 "wsl" or "bash" => "wsl.exe",
                 _ => "powershell.exe"
             };
-
             string arguments = (exeName == "powershell.exe" || exeName == "pwsh.exe") ? "-NoLogo -NoExit" : "";
-
             if (!TrySpawnLimitedProcess(exeName, arguments, workingDir, out var proc, out var stdinWriter, out var stdoutReader, out var stderrReader))
             {
                 throw new System.Security.SecurityException("Failed to launch remote terminal: cannot acquire a verified restricted token. Elevating terminal processes is strictly prohibited (fail-closed).");
             }
-
             var session = new TerminalSession(id, exeName, workingDir, proc, stdinWriter, effectiveOwner);
             _sessions[id] = session;
-
             Task.Run(() => ReadStreamLoop(stdoutReader, id, session));
             Task.Run(() => ReadStreamLoop(stderrReader, id, session));
-
             string intro = $"Tether Remote Console [{exeName}]\r\nWorking Directory: {workingDir}\r\nSession ID: {id}\r\n\r\n";
             session.AppendHistory(intro);
             _onOutputReceived(id, intro, workingDir, session.OwnerDeviceId);
-
             return new TerminalSessionInfo
             {
                 Id = id,
@@ -969,7 +858,6 @@ internal sealed class TerminalSessionManager
             };
         }
     }
-
     public bool SendInput(string sessionId, string input, string? ownerDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(ownerDeviceId) || string.IsNullOrEmpty(sessionId) || input == null || input.Contains('\0')) return false;
@@ -978,17 +866,14 @@ internal sealed class TerminalSessionManager
         {
             session = s;
         }
-
         if (session == null || session.Process.HasExited)
         {
             return false;
         }
-
         if (!string.Equals(session.OwnerDeviceId, ownerDeviceId.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
-
         string lower = input.ToLowerInvariant();
         foreach (var pattern in RestrictedAdminPatterns)
         {
@@ -1000,7 +885,6 @@ internal sealed class TerminalSessionManager
                 return false;
             }
         }
-
         try
         {
             lock (session.Lock)
@@ -1011,10 +895,8 @@ internal sealed class TerminalSessionManager
             return true;
         }
         catch { }
-
         return false;
     }
-
     public List<string> GetHistory(string sessionId, string? ownerDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(ownerDeviceId) || string.IsNullOrEmpty(sessionId)) return new List<string>();
@@ -1024,7 +906,6 @@ internal sealed class TerminalSessionManager
             {
                 return new List<string>();
             }
-
             lock (session.Lock)
             {
                 return new List<string>(session.HistoryBuffer);
@@ -1032,7 +913,6 @@ internal sealed class TerminalSessionManager
         }
         return new List<string>();
     }
-
     public bool CloseSession(string sessionId, string? ownerDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(ownerDeviceId) || string.IsNullOrEmpty(sessionId)) return false;
@@ -1042,7 +922,6 @@ internal sealed class TerminalSessionManager
             {
                 return false;
             }
-
             if (_sessions.TryRemove(sessionId, out var session))
             {
                 session.Dispose();
@@ -1051,7 +930,6 @@ internal sealed class TerminalSessionManager
         }
         return false;
     }
-
     public List<TerminalSessionInfo> ListSessions(string? ownerDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(ownerDeviceId)) return new List<TerminalSessionInfo>();
@@ -1063,7 +941,6 @@ internal sealed class TerminalSessionManager
             {
                 continue;
             }
-
             list.Add(new TerminalSessionInfo
             {
                 Id = s.Id,
@@ -1075,7 +952,6 @@ internal sealed class TerminalSessionManager
         }
         return list;
     }
-
     private async Task ReadStreamLoop(StreamReader reader, string sessionId, TerminalSession session)
     {
         var buffer = new char[4096];
@@ -1087,11 +963,8 @@ internal sealed class TerminalSessionManager
             {
                 int read = await reader.ReadAsync(buffer, 0, buffer.Length);
                 if (read <= 0) break;
-
                 string text = new string(buffer, 0, read);
                 session.AppendHistory(text);
-
-                // Detect prompt directory changes
                 var match = Regex.Match(text, @"(?:PS\s+)?([a-zA-Z]:\\[^\r\n<>]+)>");
                 if (match.Success)
                 {
@@ -1101,7 +974,6 @@ internal sealed class TerminalSessionManager
                         session.CurrentDirectory = parsedDir;
                     }
                 }
-
                 _onOutputReceived(sessionId, text, session.CurrentDirectory, session.OwnerDeviceId);
             }
             }
@@ -1109,7 +981,6 @@ internal sealed class TerminalSessionManager
         catch { }
     }
 }
-
 public sealed class TerminalSessionInfo
 {
     public string Id { get; set; } = string.Empty;

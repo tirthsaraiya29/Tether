@@ -1,34 +1,13 @@
 @echo off
-
 setlocal EnableExtensions
-
-rem ============================================================================
-rem  Tether Debug Build & Local Deploy Script
-rem ============================================================================
-rem  Usage: build_debug.bat   (run from an elevated prompt)
-rem    1. Stops TetherCommService and lingering Tether processes
-rem    2. Cleans the Windows solution
-rem    3. Builds Tether.slnx (Debug, Any CPU) + Credential Provider (Debug x64)
-rem    4. Registers TetherCommService as a Windows service (if not registered)
-rem    5. Copies the Credential Provider DLL to System32 and registers it
-rem    6. Ensures firewall rules for the Debug CommunicationService binary
-rem    7. Starts TetherCommService if the active network profile is Private
-rem    8. Builds the Android Debug APK named with the short commit hash
-rem ============================================================================
-
 set "SCRIPT_DIR=%~dp0"
 set "ROOT_DIR=%SCRIPT_DIR:~0,-1%"
 cd /d "%ROOT_DIR%"
-
 echo ============================================================================
 echo   Tether - Debug Build and Local Deploy
 echo ============================================================================
 echo Root directory: "%ROOT_DIR%"
 echo.
-
-rem ----------------------------------------------------------------------------
-rem  Locate MSBuild
-rem ----------------------------------------------------------------------------
 set "MSBUILD_EXE="
 if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
     for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -all -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe 2^>nul`) do (
@@ -46,10 +25,6 @@ if not defined MSBUILD_EXE (
     goto :error
 )
 echo     MSBuild:     %MSBUILD_EXE%
-
-rem ----------------------------------------------------------------------------
-rem  Configure Java / Android SDK environment
-rem ----------------------------------------------------------------------------
 if not defined JAVA_HOME (
     if exist "C:\Program Files\Android\Android Studio\jbr" (
         set "JAVA_HOME=C:\Program Files\Android\Android Studio\jbr"
@@ -60,17 +35,11 @@ if not defined ANDROID_HOME (
         set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
     )
 )
-
-rem Short commit hash for output naming
 set "COMMIT_HASH="
 for /f "delims=" %%h in ('git rev-parse --short=7 HEAD 2^>nul') do set "COMMIT_HASH=%%h"
 if not defined COMMIT_HASH set "COMMIT_HASH=unknown"
 echo     Commit:      %COMMIT_HASH%
 echo.
-
-rem ----------------------------------------------------------------------------
-rem  Step 1: Stop Tether service and lingering processes
-rem ----------------------------------------------------------------------------
 echo ============================================================================
 echo  [1/8] Stopping Tether service and processes...
 echo ============================================================================
@@ -79,18 +48,10 @@ taskkill /F /IM Tether.SessionHelper.exe /T >nul 2>&1
 taskkill /F /IM Tether.DesktopUI.exe /T >nul 2>&1
 taskkill /F /IM Tether.CommunicationService.exe /T >nul 2>&1
 taskkill /F /IM Tether.Updater.exe /T >nul 2>&1
-
-rem ----------------------------------------------------------------------------
-rem  Step 2: Clean the Windows solution
-rem ----------------------------------------------------------------------------
 echo  [2/8] Cleaning Tether.slnx (Debug, Any CPU)...
 echo ============================================================================
 "%MSBUILD_EXE%" "%ROOT_DIR%\Tether.slnx" /p:Configuration=Debug /p:Platform="Any CPU" /t:Clean /v:q /nologo
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -Path 'apps','services','shared' -Recurse -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -in @('bin','obj') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue"
-
-rem ----------------------------------------------------------------------------
-rem  Step 3: Build solution (Debug, Any CPU) + Credential Provider (Debug x64)
-rem ----------------------------------------------------------------------------
 echo  [3/8] Building Tether.slnx (Debug, Any CPU)...
 echo ============================================================================
 "%MSBUILD_EXE%" "%ROOT_DIR%\Tether.slnx" /t:Restore /p:Configuration=Debug /p:Platform="Any CPU" /v:m /nologo /nr:false
@@ -103,7 +64,6 @@ if errorlevel 1 (
     echo [ERROR] Building Tether.slnx in Debug failed.
     goto :error
 )
-
 echo.
 echo [*] Building native TetherCredentialProvider (Debug x64)...
 "%MSBUILD_EXE%" "%ROOT_DIR%\TetherCredentialProvider\TetherCredentialProvider.vcxproj" /p:Configuration=Debug /p:Platform=x64 /v:m /nologo
@@ -111,10 +71,6 @@ if errorlevel 1 (
     echo [ERROR] Building TetherCredentialProvider in Debug failed.
     goto :error
 )
-
-rem ----------------------------------------------------------------------------
-rem  Step 4: Register TetherCommService as a Windows service (if not registered)
-rem ----------------------------------------------------------------------------
 echo  [4/8] Registering TetherCommService Windows service...
 echo ============================================================================
 set "COMM_EXE="
@@ -124,7 +80,6 @@ if not defined COMM_EXE (
     goto :error
 )
 echo     Service exe: %COMM_EXE%
-
 sc query TetherCommService >nul 2>&1
 if errorlevel 1 (
     sc create TetherCommService binPath= "%COMM_EXE%" start= demand DisplayName= "Tether Communication Service" obj= LocalSystem
@@ -137,10 +92,6 @@ if errorlevel 1 (
     sc config TetherCommService binPath= "%COMM_EXE%" >nul
     echo [*] Service TetherCommService already registered ^(binPath updated^).
 )
-
-rem ----------------------------------------------------------------------------
-rem  Step 5: Copy Credential Provider DLL to System32 and register it
-rem ----------------------------------------------------------------------------
 echo  [5/8] Deploying Credential Provider to System32...
 echo ============================================================================
 set "CRED_DLL="
@@ -153,7 +104,6 @@ if not defined CRED_DLL (
     echo [ERROR] TetherCredentialProvider.dll ^(Debug x64^) not found.
     goto :error
 )
-
 copy /y "%CRED_DLL%" "%SystemRoot%\System32\TetherCredentialProvider.dll" >nul
 if errorlevel 1 (
     echo [ERROR] Failed to copy DLL to System32. Run this script as Administrator.
@@ -166,10 +116,6 @@ if errorlevel 1 (
     goto :error
 )
 echo [*] Credential Provider and Filter copied and registered.
-
-rem ----------------------------------------------------------------------------
-rem  Step 6: Ensure firewall rules for the Debug CommunicationService binary
-rem ----------------------------------------------------------------------------
 echo  [6/8] Ensuring firewall rules...
 echo ============================================================================
 netsh advfirewall firewall delete rule name="Tether Control (TCP 37123)" >nul 2>&1
@@ -185,17 +131,9 @@ if errorlevel 1 (
     goto :error
 )
 echo [*] Firewall rules ensured (LocalSubnet scope across all profiles).
-
-rem ----------------------------------------------------------------------------
-rem  Step 7: Start service if the active network profile is Private
-rem ----------------------------------------------------------------------------
 echo  [7/8] Checking network profile and starting service...
 echo ============================================================================
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$p = (Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Private' | Measure-Object).Count; if ($p -gt 0) { Write-Host '[*] Private network detected - starting TetherCommService...'; Start-Service TetherCommService; Write-Host '[*] Service started.' } else { Write-Host '[i] Active network is not Private - service not started.' }"
-
-rem ----------------------------------------------------------------------------
-rem  Step 8: Build Android Debug APK, named with the short commit hash
-rem ----------------------------------------------------------------------------
 echo  [8/8] Building Android Debug APK...
 echo ============================================================================
 if defined GRADLE_OPTS (
@@ -210,7 +148,6 @@ if errorlevel 1 (
     goto :error
 )
 cd /d "%ROOT_DIR%"
-
 set "BUILT_DEBUG_APK=%ROOT_DIR%\apps\android-companion\app\build\outputs\apk\normal\debug\app-normal-debug.apk"
 if not exist "%BUILT_DEBUG_APK%" (
     set "BUILT_DEBUG_APK=%ROOT_DIR%\apps\android-companion\app\build\outputs\apk\debug\app-debug.apk"
@@ -225,14 +162,12 @@ if not exist "%BUILT_DEBUG_APK%" (
     echo [ERROR] Could not find built debug APK.
     goto :error
 )
-
 set "FINAL_APK_ROOT=%ROOT_DIR%\Tether_debug_%COMMIT_HASH%.apk"
 copy /y "%BUILT_DEBUG_APK%" "%FINAL_APK_ROOT%" >nul
 if errorlevel 1 (
     echo [ERROR] Failed to copy debug APK to root.
     goto :error
 )
-
 echo.
 echo ============================================================================
 echo   DEBUG BUILD AND DEPLOY SUCCESSFUL!
@@ -243,14 +178,12 @@ echo   Debug APK:     %FINAL_APK_ROOT%
 echo ============================================================================
 echo.
 goto :finish
-
 :error
 echo.
 echo [!] Debug build pipeline terminated with errors.
 echo.
 pause
 exit /b 1
-
 :finish
 echo Done.
 pause

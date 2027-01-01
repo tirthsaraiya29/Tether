@@ -8,16 +8,13 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
-
 namespace Tether.CommunicationService.Security;
-
 public sealed class WindowsIdentity : IHostIdentity, IDisposable
 {
     private const string SubjectDn = "CN=Tether Windows Identity";
     private const string FriendlyName = "Tether Windows Identity";
     private const string StoreName = "My";
     private const string ServerAuthOid = "1.3.6.1.5.5.7.3.1";
-
     private readonly ITetherLogger _logger;
     private readonly X509Certificate2 _certificate;
     private readonly byte[] _spkiDer;
@@ -25,7 +22,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
     private readonly byte[] _pqcSeedEnvelope;
     private readonly Func<byte[], byte[]> _unwrapPqcSeed;
     private readonly byte[] _pqcPublicKey;
-
     public WindowsIdentity(ITetherLogger logger)
     {
         _logger = logger;
@@ -39,9 +35,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         finally { CryptographicOperations.ZeroMemory(seed); }
         _logger.Info($"Tether Windows identity ready. Fingerprint={_fingerprint}; PQ identity=ML-DSA-87.");
     }
-
-    // Test-only identity: ordinary unit tests must not depend on a physical TPM.
-    // Production dependency injection uses the public constructor above, which is TPM-only.
     internal static WindowsIdentity CreateForTesting(ITetherLogger logger)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -56,7 +49,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             DateTimeOffset.UtcNow.AddDays(1));
         return new WindowsIdentity(logger, certificate);
     }
-
     internal WindowsIdentity(ITetherLogger logger, X509Certificate2 testCertificate)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -66,11 +58,10 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         _spkiDer = ExportSpki(_certificate);
         _fingerprint = ComputeFingerprint(_spkiDer);
         byte[] seed = MlDsa87Signature.GenerateSeed();
-        _pqcSeedEnvelope = seed; // Test-only in-memory envelope; production always uses TPM wrapping.
+        _pqcSeedEnvelope = seed; 
         _unwrapPqcSeed = static blob => (byte[])blob.Clone();
         _pqcPublicKey = MlDsa87Signature.GetPublicKey(seed);
     }
-
     public X509Certificate2 Certificate => _certificate;
     public string Fingerprint => _fingerprint;
     public string DeviceId => _fingerprint;
@@ -85,7 +76,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         try { return MlDsa87Signature.Sign(seed, message); }
         finally { CryptographicOperations.ZeroMemory(seed); }
     }
-
     private static byte[] LoadOrCreatePqcSeedEnvelope()
     {
         string directory = Path.Combine(
@@ -94,7 +84,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         var directoryInfo = new DirectoryInfo(directory);
         if ((directoryInfo.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Tether identity directory is a reparse point; refusing PQ identity storage.");
-
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
         var directorySecurity = new DirectorySecurity();
@@ -109,7 +98,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
             PropagationFlags.None, AccessControlType.Allow));
         directoryInfo.SetAccessControl(directorySecurity);
-
         string path = Path.Combine(directory, "pqc-identity.seed");
         if (File.Exists(path))
         {
@@ -124,7 +112,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 seed = WindowsTpmCng.UnwrapPqcIdentitySeed(wrapped);
                 if (seed.Length != MlDsa87Signature.SeedSizeBytes)
                     throw new CryptographicException("Stored ML-DSA-87 seed has an invalid length.");
-                // Keep only the TPM-wrapped envelope in the long-lived identity object.
                 return wrapped;
             }
             catch
@@ -134,7 +121,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             }
             finally { CryptographicOperations.ZeroMemory(seed); }
         }
-
         byte[] freshSeed = MlDsa87Signature.GenerateSeed();
         byte[] envelope = Array.Empty<byte>();
         string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -150,7 +136,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             EnsurePqcSeedFileAcl(tempPath, systemSid, adminsSid);
             File.Move(tempPath, path, overwrite: false);
             EnsurePqcSeedFileAcl(path, systemSid, adminsSid);
-
             byte[] readBack = File.ReadAllBytes(path);
             try
             {
@@ -176,7 +161,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             CryptographicOperations.ZeroMemory(envelope);
         }
     }
-
     private static void EnsurePqcSeedFileAcl(string path, SecurityIdentifier systemSid, SecurityIdentifier adminsSid)
     {
         var info = new FileInfo(path);
@@ -196,11 +180,8 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                     !rule.IdentityReference.Equals(systemSid) && !rule.IdentityReference.Equals(adminsSid)))
             throw new UnauthorizedAccessException("Tether PQ identity seed ACL verification failed.");
     }
-
     private X509Certificate2 LoadOrCreate()
     {
-        // 1. Search all stores (CurrentUser, LocalMachine) for an existing valid cert.
-        // User identity must be preserved so existing paired devices are not broken.
         var searchStores = new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine };
         foreach (var storeLocation in searchStores)
         {
@@ -208,7 +189,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             {
                 using var store = new X509Store(StoreName, storeLocation);
                 store.Open(OpenFlags.ReadOnly);
-
                 var existingCandidates = store.Certificates
                     .Find(X509FindType.FindBySubjectDistinguishedName, SubjectDn, validOnly: false)
                     .OfType<X509Certificate2>()
@@ -217,7 +197,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                     .Where(c => c.HasPrivateKey && c.NotAfter > DateTime.UtcNow.AddDays(30))
                     .OrderByDescending(c => c.NotBefore)
                     .ToArray();
-
                 foreach (var existing in existingCandidates)
                 {
                     if (CanSignWithPrivateKey(existing, out string failureReason))
@@ -226,7 +205,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                             TryCleanDivergentMachineCerts(existing.Thumbprint);
                         return existing;
                     }
-
                     _logger.Warning($"Existing cert in {storeLocation} private key signing test failed: {failureReason}");
                 }
             }
@@ -235,18 +213,12 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                 _logger.Warning($"Could not search identity cert in {storeLocation}: {ex.Message}");
             }
         }
-
-        // 2. No valid identity found in any store. Generate a new TPM 2.0 CNG-backed key.
         var targetStoreLocation = IsAdministrator() ? StoreLocation.LocalMachine : StoreLocation.CurrentUser;
-        // Never overwrite a key that may still back an existing certificate. A fresh,
-        // uniquely named TPM key lets us validate the replacement before changing the store.
         string keyName = $"TetherWindowsIdentity_TPM_{Guid.NewGuid():N}";
         var cngOptions = targetStoreLocation == StoreLocation.LocalMachine
             ? CngKeyCreationOptions.MachineKey
             : CngKeyCreationOptions.None;
-
         _logger.Warning($"Generating new Tether identity certificate (TPM 2.0 CNG ECDSA P-256, self-signed, 10y, Store={targetStoreLocation}).");
-
         try
         {
         _logger.Info("Windows identity provisioning stage: creating TPM CNG ECDSA key.");
@@ -261,25 +233,16 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         _logger.Info("Windows identity provisioning stage: TPM CNG ECDSA key created.");
         if (targetStoreLocation == StoreLocation.LocalMachine)
         {
-            // TetherCommService is installed to run as LocalSystem. The TPM KSP
-            // creates the machine-key ACL for the creating security principal.
-            // Do not rewrite the TPM provider's security descriptor here: the
-            // Microsoft Platform Crypto Provider can reject post-creation
-            // NCRYPT_SECURITY_DESCR_PROPERTY updates with Access Denied.
-            // The signing self-test below verifies that this service identity
-            // can actually use the newly created non-exportable TPM key.
             _logger.Info("Windows identity provisioning stage: retaining TPM provider's default LocalMachine key ACL for the LocalSystem service.");
         }
         using var ecdsa = new ECDsaCng(cngKey);
         _logger.Info("Windows identity provisioning stage: constructing certificate request.");
         var req = new CertificateRequest(new X500DistinguishedName(SubjectDn), ecdsa, HashAlgorithmName.SHA256);
-
         req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
         req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
         req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new Oid(ServerAuthOid) }, false));
         req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, false));
-
         var sanBuilder = new SubjectAlternativeNameBuilder();
         sanBuilder.AddDnsName(Environment.MachineName);
         try { sanBuilder.AddDnsName($"{Environment.MachineName.ToLowerInvariant()}.local"); } catch { }
@@ -302,29 +265,23 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             _logger.Warning($"Could not enumerate network interfaces for cert SAN: {ex.Message}");
         }
         req.CertificateExtensions.Add(sanBuilder.Build());
-
         _logger.Info("Windows identity provisioning stage: creating self-signed certificate.");
         var persisted = req.CreateSelfSigned(
             DateTimeOffset.UtcNow.AddDays(-1),
             DateTimeOffset.UtcNow.AddYears(10));
-
         try
         {
-            // Prove the TPM key works before making the certificate visible in the store.
             _logger.Info("Windows identity provisioning stage: validating new certificate private-key signature.");
             if (!CanSignWithPrivateKey(persisted, out string signingFailureReason))
                 throw new CryptographicException(
                     $"TPM-backed Windows identity failed its private-key signing self-test: {signingFailureReason}");
-
             _logger.Info($"Windows identity provisioning stage: opening {targetStoreLocation} certificate store.");
             using var store = new X509Store(StoreName, targetStoreLocation);
             store.Open(OpenFlags.ReadWrite);
             store.Add(persisted);
             _logger.Info("Windows identity provisioning stage: replacement certificate installed.");
-
             if (IsAdministrator())
                 TryCleanDivergentMachineCerts(persisted.Thumbprint);
-
             return persisted;
         }
         catch
@@ -335,13 +292,10 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
         }
         catch (Exception ex)
         {
-            // This is intentionally written to the same ProgramData logger as the
-            // provisioning progress messages; SCM otherwise reduces this to error 1064.
             _logger.Error($"Windows identity provisioning failed before certificate installation: {ex}", ex);
             throw;
         }
     }
-
     private void TryCleanDivergentMachineCerts(string activeThumbprint)
     {
         foreach (StoreLocation location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
@@ -355,7 +309,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
                     .OfType<X509Certificate2>()
                     .Where(c => !string.Equals(c.Thumbprint, activeThumbprint, StringComparison.OrdinalIgnoreCase))
                     .ToList();
-
                 foreach (var stale in mismatched)
                 {
                     try { store.Remove(stale); }
@@ -371,28 +324,20 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             }
         }
     }
-
     private static bool CanSignWithPrivateKey(
         X509Certificate2 cert,
         out string failureReason)
     {
         try
         {
-            // Existing certificates are reusable only when their private key is backed by
-            // the Microsoft Platform Crypto Provider and explicitly non-exportable.
-            // A working software KSP key is not an acceptable production identity.
             using var ec = cert.GetECDsaPrivateKey();
             if (ec is not ECDsaCng cng)
                 throw new CryptographicException("The certificate private key is not exposed by the CNG ECDSA provider.");
-
             CngKey key = cng.Key;
             if (!CngProvider.MicrosoftPlatformCryptoProvider.Equals(key.Provider))
                 throw new CryptographicException($"The certificate key provider is '{key.Provider}', not the Microsoft Platform Crypto Provider.");
             if (key.ExportPolicy != CngExportPolicies.None)
                 throw new CryptographicException($"The TPM identity key has an unsafe export policy: {key.ExportPolicy}.");
-
-            // Existing key ACLs are not modified through a signing handle. If the
-            // service cannot use an old key, retain it untouched and provision a fresh key.
             byte[] testData = "TETHER-TPM-IDENTITY-SELF-TEST-v1"u8.ToArray();
             byte[]? signature = null;
             try
@@ -417,7 +362,6 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             return false;
         }
     }
-
     private static bool IsAdministrator()
     {
         try
@@ -431,24 +375,19 @@ public sealed class WindowsIdentity : IHostIdentity, IDisposable
             return false;
         }
     }
-
     private static byte[] ExportSpki(X509Certificate2 cert)
     {
         using var ec = cert.GetECDsaPublicKey();
         if (ec is not null) return ec.ExportSubjectPublicKeyInfo();
-
         using var rsa = cert.GetRSAPublicKey();
         if (rsa is not null) return rsa.ExportSubjectPublicKeyInfo();
-
         throw new InvalidOperationException("Unsupported identity key type in server certificate.");
     }
-
     private static string ComputeFingerprint(byte[] spkiDer)
     {
         var hash = SHA256.HashData(spkiDer);
         return string.Join(":", hash.Select(b => b.ToString("X2")));
     }
-
     public void Dispose()
     {
         CryptographicOperations.ZeroMemory(_pqcSeedEnvelope);

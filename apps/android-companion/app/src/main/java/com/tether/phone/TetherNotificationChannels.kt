@@ -1,10 +1,8 @@
 package com.tether.phone
-
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-
 object TetherNotificationChannels {
     const val CHANNEL_LAN_SERVICE = "tether_lan_channel"
     const val CHANNEL_UNLOCK_PROMPT = "tether_unlock_prompt"
@@ -12,10 +10,8 @@ object TetherNotificationChannels {
     const val CHANNEL_PAIRING_PROMPT = "tether_pairing_prompt"
     const val CHANNEL_UPDATES = "tether_updates"
     const val CHANNEL_FILE_TRANSFER = "tether_file_transfer"
-
     @Volatile
 private var channelsInitialized = false
-
 fun ensureChannels(context: Context) {
     if (channelsInitialized) return
     synchronized(TetherNotificationChannels::class.java) {
@@ -24,12 +20,9 @@ fun ensureChannels(context: Context) {
         channelsInitialized = true
     }
 }
-
 fun createAllChannels(context: Context) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
         val channelsToCreate = mutableListOf<NotificationChannel>()
-
         if (notificationManager.getNotificationChannel(CHANNEL_LAN_SERVICE) == null) {
             channelsToCreate.add(
                 NotificationChannel(
@@ -42,7 +35,6 @@ fun createAllChannels(context: Context) {
                 }
             )
         }
-
         if (notificationManager.getNotificationChannel(CHANNEL_UNLOCK_PROMPT) == null) {
             channelsToCreate.add(
                 NotificationChannel(
@@ -58,7 +50,6 @@ fun createAllChannels(context: Context) {
                 }
             )
         }
-
         if (notificationManager.getNotificationChannel(CHANNEL_POWER_EVENTS) == null) {
             channelsToCreate.add(
                 NotificationChannel(
@@ -72,7 +63,6 @@ fun createAllChannels(context: Context) {
                 }
             )
         }
-
         if (notificationManager.getNotificationChannel(CHANNEL_PAIRING_PROMPT) == null) {
             channelsToCreate.add(
                 NotificationChannel(
@@ -88,7 +78,6 @@ fun createAllChannels(context: Context) {
                 }
             )
         }
-
         if (notificationManager.getNotificationChannel(CHANNEL_UPDATES) == null) {
             channelsToCreate.add(
                 NotificationChannel(
@@ -104,7 +93,6 @@ fun createAllChannels(context: Context) {
                 }
             )
         }
-
         if (notificationManager.getNotificationChannel(CHANNEL_FILE_TRANSFER) == null) {
             channelsToCreate.add(
                 NotificationChannel(
@@ -117,7 +105,6 @@ fun createAllChannels(context: Context) {
                 }
             )
         }
-
         if (channelsToCreate.isNotEmpty()) {
             notificationManager.createNotificationChannels(channelsToCreate)
         }

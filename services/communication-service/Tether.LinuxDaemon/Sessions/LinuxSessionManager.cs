@@ -6,27 +6,20 @@ using System.Threading;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.Transport;
 using Tether.Shared.Logging;
-
 namespace Tether.LinuxDaemon.Sessions;
-
 public sealed class LinuxSessionManager
 {
     private readonly ITetherLogger _logger;
     private readonly ConcurrentDictionary<string, LinuxSession> _activeSessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _registrationLock = new();
-
     public Action<LinuxSession>? OnSessionRemoved { get; set; }
     public event Action<LinuxSession>? SessionEnded;
-
     public LinuxSessionManager(ITetherLogger logger)
     {
         _logger = logger;
     }
-
     public void RegisterSession(LinuxSession session)
     {
-        // Registration is atomic: a reconnect supersedes any previous transport for the same
-        // fingerprint and at most one active session survives concurrent reconnects.
         List<LinuxSession> stale = new();
         lock (_registrationLock)
         {
@@ -42,13 +35,10 @@ public sealed class LinuxSessionManager
             }
             _activeSessions[session.SessionId] = session;
         }
-
         foreach (var old in stale)
             old.Abort("Replaced by a newer authenticated session");
-
         _logger.Info($"Registered active session {session.SessionId} (device={session.Device?.DisplayName ?? "unpaired"}). Total active={_activeSessions.Count}");
     }
-
     public void UnregisterSession(string sessionId)
     {
         if (_activeSessions.TryRemove(sessionId, out var session))
@@ -58,7 +48,6 @@ public sealed class LinuxSessionManager
             try { OnSessionRemoved?.Invoke(session); } catch { }
         }
     }
-
     public void RemoveSessionsForDevice(string fingerprint, string reason)
     {
         if (string.IsNullOrWhiteSpace(fingerprint)) return;
@@ -72,7 +61,6 @@ public sealed class LinuxSessionManager
             UnregisterSession(session.SessionId);
         }
     }
-
     public bool HasActiveSessionForDevice(string fingerprint, string? exceptSessionId = null)
     {
         return _activeSessions.Values.Any(s =>
@@ -80,23 +68,18 @@ public sealed class LinuxSessionManager
             s.Device != null &&
             string.Equals(s.Device.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase));
     }
-
     public LinuxSession? GetSession(string sessionId)
     {
         _activeSessions.TryGetValue(sessionId, out var session);
         return session;
     }
-
     public IReadOnlyCollection<LinuxSession> GetAllSessions() => _activeSessions.Values.ToList();
-
     public async Task BroadcastJsonAsync<T>(T payload, CancellationToken ct = default) =>
         await BroadcastToAuthorizedAsync(_ => true, payload, ct);
-
     public async Task BroadcastToAuthorizedAsync<T>(Func<LinuxSession, bool> predicate, T payload, CancellationToken ct = default)
     {
         var targets = _activeSessions.Values.Where(predicate).ToList();
         if (targets.Count == 0) return;
-
         var tasks = targets.Select(async s =>
         {
             try
@@ -111,12 +94,10 @@ public sealed class LinuxSessionManager
         });
         await Task.WhenAll(tasks);
     }
-
     public async Task BroadcastRawFrameAsync(byte[] payload, CancellationToken ct = default)
     {
         var targets = _activeSessions.Values.ToList();
         if (targets.Count == 0) return;
-
         var tasks = targets.Select(async s =>
         {
             try
@@ -131,14 +112,12 @@ public sealed class LinuxSessionManager
         });
         await Task.WhenAll(tasks);
     }
-
     public async Task SendRawFrameToDeviceAsync(string deviceId, byte[] payload, CancellationToken ct = default)
     {
         var targetSessions = _activeSessions.Values
             .Where(s => string.Equals(s.Device?.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(s.Device?.Fingerprint, deviceId, StringComparison.OrdinalIgnoreCase))
             .ToList();
-
         foreach (var session in targetSessions)
         {
             try

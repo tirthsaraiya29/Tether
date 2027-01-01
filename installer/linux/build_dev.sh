@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-# Tether Linux Development Build Script (Linux equivalent of build_debug.bat)
-# Builds:
-#   1. Tether.LinuxDaemon (Debug + TETHER_DEV_BUILD)
-#   2. tetherctl CLI (Debug + TETHER_DEV_BUILD)
-#   3. pam_tether.so (native PAM module)
-#   4. Optionally: Android Debug APK (normalDebug -> Tether_debug_<commit>.apk)
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-# shellcheck source=lib_tether_linux.sh
 source "${SCRIPT_DIR}/lib_tether_linux.sh"
-
 SKIP_ANDROID=0
 for arg in "$@"; do
     case "${arg}" in
@@ -27,11 +17,9 @@ for arg in "$@"; do
             ;;
     esac
 done
-
 RUNTIME_ID="$(tether_detect_runtime_id)" || { echo "[ERROR] Unsupported Linux architecture: $(uname -m)"; exit 1; }
 COMMIT_HASH="$(git -C "${REPO_ROOT}" rev-parse --short=7 HEAD 2>/dev/null || echo "unknown")"
 BUNDLE_DIR="${REPO_ROOT}/dist/linux-dev-${RUNTIME_ID}-${COMMIT_HASH}"
-
 echo "============================================================================"
 echo "  Tether Linux - Development Build (TETHER_DEV_BUILD)"
 echo "============================================================================"
@@ -39,7 +27,6 @@ echo "  Architecture: ${RUNTIME_ID}"
 echo "  Commit:       ${COMMIT_HASH}"
 echo "  Output Dir:   ${BUNDLE_DIR}"
 echo ""
-
 echo "[1/4] Validating Linux build prerequisites..."
 command -v dotnet >/dev/null 2>&1 || { echo "[ERROR] .NET 10 SDK is required."; exit 1; }
 dotnet --list-sdks | grep -Eq '^10\.' || { echo "[ERROR] .NET 10 SDK is required."; exit 1; }
@@ -49,34 +36,27 @@ command -v make >/dev/null 2>&1 || { echo "[ERROR] make is required to compile P
     echo "[ERROR] PAM development headers missing (/usr/include/security/pam_modules.h). Install pam-devel or libpam0g-dev."
     exit 1
 }
-
 echo "[2/4] Building Tether.LinuxDaemon & tetherctl (Debug + TETHER_DEV_BUILD)..."
 rm -rf -- "${BUNDLE_DIR}"
 mkdir -p "${BUNDLE_DIR}/daemon" "${BUNDLE_DIR}/cli"
-
 dotnet publish "${REPO_ROOT}/services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj" \
     -c Debug -p:TetherDevBuild=true -r "${RUNTIME_ID}" --self-contained true \
     -o "${BUNDLE_DIR}/daemon" --nologo -v q
-
 dotnet publish "${REPO_ROOT}/tools/tetherctl/Tether.Cli.csproj" \
     -c Debug -p:TetherDevBuild=true -r "${RUNTIME_ID}" --self-contained true \
     -o "${BUNDLE_DIR}/cli" --nologo -v q
-
 [[ -x "${BUNDLE_DIR}/daemon/Tether.LinuxDaemon" ]] || { echo "[ERROR] Daemon dev build missing executable."; exit 1; }
 [[ -x "${BUNDLE_DIR}/cli/tetherctl" ]] || { echo "[ERROR] CLI dev build missing executable."; exit 1; }
-
 DAEMON_PROFILE="$("${BUNDLE_DIR}/daemon/Tether.LinuxDaemon" --print-profile)"
 if [[ "${DAEMON_PROFILE}" != "development" ]]; then
     echo "[ERROR] Built daemon reported unexpected profile '${DAEMON_PROFILE}' (expected 'development')."
     exit 1
 fi
-
 echo "[3/4] Compiling native pam_tether.so..."
 make -C "${REPO_ROOT}/services/pam-tether" clean >/dev/null
 make -C "${REPO_ROOT}/services/pam-tether" pam_tether.so >/dev/null
 [[ -s "${REPO_ROOT}/services/pam-tether/pam_tether.so" ]] || { echo "[ERROR] pam_tether.so build failed."; exit 1; }
 install -m 0644 "${REPO_ROOT}/services/pam-tether/pam_tether.so" "${BUNDLE_DIR}/pam_tether.so"
-
 printf 'development\n' > "${BUNDLE_DIR}/BUILD_PROFILE"
 printf '%s\n' "${RUNTIME_ID}" > "${BUNDLE_DIR}/RUNTIME_ID"
 printf '%s\n' "${COMMIT_HASH}" > "${BUNDLE_DIR}/COMMIT_HASH"
@@ -87,9 +67,7 @@ cp -f "${REPO_ROOT}/tools/tether-greeter/tether-greeter" "${BUNDLE_DIR}/tether-g
 chmod +x "${BUNDLE_DIR}/install_dev.sh" "${BUNDLE_DIR}/uninstall.sh" "${BUNDLE_DIR}/tether-greeter"
 mkdir -p "${BUNDLE_DIR}/selinux"
 cp -a "${REPO_ROOT}/installer/linux/selinux/." "${BUNDLE_DIR}/selinux/"
-
 (cd "${BUNDLE_DIR}" && { find daemon cli selinux -type f; printf '%s\n' BUILD_PROFILE RUNTIME_ID COMMIT_HASH BUILD_TIMESTAMP_UTC install_dev.sh uninstall.sh lib_tether_linux.sh pam_tether.so tether.service tether-greeter; } | sort | xargs -d '\n' sha256sum > SHA256SUMS)
-
 echo "[4/4] Android Debug APK..."
 if [[ "${SKIP_ANDROID}" -eq 1 ]]; then
     echo "  [SKIP] Android build skipped (--skip-android)."
@@ -122,7 +100,6 @@ else
         fi
     fi
 fi
-
 echo ""
 echo "============================================================================"
 echo "  DEVELOPMENT BUILD COMPLETE"

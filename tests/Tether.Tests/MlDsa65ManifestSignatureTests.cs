@@ -2,9 +2,7 @@ using System;
 using System.Security.Cryptography;
 using Tether.Shared.Security;
 using Xunit;
-
 namespace Tether.Tests;
-
 public sealed class MlDsa65ManifestSignatureTests
 {
     [Fact]
@@ -40,7 +38,6 @@ public sealed class MlDsa65ManifestSignatureTests
             CryptographicOperations.ZeroMemory(ecdsaSignature);
         }
     }
-
     [Fact]
     public void ManifestSignature_RoundTripsAndRejectsTampering()
     {

@@ -1,5 +1,4 @@
 package com.tether.phone.ui.screens
-
 import androidx.compose.foundation.Canvas
 import java.util.Locale
 import androidx.compose.foundation.background
@@ -105,9 +104,7 @@ import com.tether.phone.ui.theme.TextPrimary
 import com.tether.phone.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
 data class TouchPoint(val id: Long, val position: Offset)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteInputScreen(
@@ -118,16 +115,12 @@ fun RemoteInputScreen(
     val haptic = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
-
     val inputEngine = remember { RemoteInputEngine(context) }
     val isConnected = transportState == TransportState.READY || transportState == TransportState.AUTHENTICATED
-
     var isKeyboardVisible by remember { mutableStateOf(false) }
     var textBuffer by remember { mutableStateOf(TextFieldValue("\u200B", androidx.compose.ui.text.TextRange(1))) }
     var showSensitivitySheet by remember { mutableStateOf(false) }
-
     val activeTouchPoints = remember { mutableStateListOf<TouchPoint>() }
-
     DisposableEffect(Unit) {
         val s = TetherLanService.instance
         s?.isHeavyTaskActive = true
@@ -140,23 +133,16 @@ fun RemoteInputScreen(
             inputEngine.dispose()
         }
     }
-
-    // On link loss the host auto-releases held keys/buttons (InputInjector
-    // pipe teardown), so local latches must re-sync or they desync on reconnect.
     LaunchedEffect(isConnected) {
         if (!isConnected) inputEngine.releaseAllModifiers()
     }
-
     Box(modifier = Modifier.fillMaxSize()) {
         DeepSpaceCanvasVisualizer()
-
-        // Hidden BasicTextField for Soft Keyboard IME Capture
         BasicTextField(
             value = textBuffer,
             onValueChange = { newValue ->
                 val newText = newValue.text
                 if (newText.isEmpty()) {
-                    // Backspace deleted the sentinel: reliably fires for soft keyboards (Gboard, Samsung, etc.)
                     inputEngine.triggerKeyTap(VK_BACK)
                     textBuffer = TextFieldValue("\u200B", androidx.compose.ui.text.TextRange(1))
                 } else {
@@ -219,13 +205,11 @@ fun RemoteInputScreen(
                     } else false
                 }
         )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp)
         ) {
-            // Top Bar
             RemoteInputTopBar(
                 transportState = transportState,
                 isAirMouseActive = inputEngine.isAirMouseActive,
@@ -249,10 +233,7 @@ fun RemoteInputScreen(
                     showSensitivitySheet = true
                 }
             )
-
             Spacer(modifier = Modifier.height(12.dp))
-
-            // Quick Modifier Key Strip
             QuickModifierStrip(
                 inputEngine = inputEngine,
                 onKeyClick = { vkCode ->
@@ -260,10 +241,7 @@ fun RemoteInputScreen(
                     inputEngine.toggleModifier(vkCode)
                 }
             )
-
             Spacer(modifier = Modifier.height(12.dp))
-
-            // Main Trackpad Touch Canvas Area
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -279,7 +257,6 @@ fun RemoteInputScreen(
                             .clip(RoundedCornerShape(28.dp))
                             .pointerInput(isConnected) {
                                 if (!isConnected) return@pointerInput
-
                                 awaitPointerEventScope {
                                     val screenEntryTime = System.currentTimeMillis()
                                     var touchStartTime = 0L
@@ -288,18 +265,15 @@ fun RemoteInputScreen(
                                     var isDragging = false
                                     var lastTapUpTime = 0L
                                     val touchSlopPx = viewConfiguration.touchSlop
-
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Main)
                                         val changes = event.changes
                                         val pressed = changes.filter { it.pressed }
                                         val pointerCount = pressed.size
-
                                         activeTouchPoints.clear()
                                         pressed.forEach {
                                             activeTouchPoints.add(TouchPoint(it.id.value, it.position))
                                         }
-
                                         if (pointerCount > 0) {
                                             if (maxPointers == 0) {
                                                 touchStartTime = System.currentTimeMillis()
@@ -309,13 +283,11 @@ fun RemoteInputScreen(
                                             if (pointerCount > maxPointers) {
                                                 maxPointers = pointerCount
                                             }
-
                                             if (pointerCount == 1) {
                                                 val change = pressed[0]
                                                 val dragDelta = change.position - change.previousPosition
                                                 val dist = kotlin.math.hypot(dragDelta.x, dragDelta.y)
                                                 totalDragDistance += dist
-
                                                 if (isDragging || totalDragDistance > touchSlopPx) {
                                                     isDragging = true
                                                     if (dragDelta.x != 0f || dragDelta.y != 0f) {
@@ -329,7 +301,6 @@ fun RemoteInputScreen(
                                                 val dySum = listOfNotNull(drag1?.y, drag2?.y).sum()
                                                 val avgDy = dySum / maxOf(pressed.size, 1)
                                                 totalDragDistance += kotlin.math.abs(avgDy)
-
                                                 if (isDragging || totalDragDistance > touchSlopPx) {
                                                     isDragging = true
                                                     if (kotlin.math.abs(avgDy) > 0.5f) {
@@ -339,39 +310,32 @@ fun RemoteInputScreen(
                                                 }
                                             }
                                         }
-
                                         if (changes.all { !it.pressed }) {
                                             activeTouchPoints.clear()
                                             inputEngine.resetAccumulators()
                                             val now = System.currentTimeMillis()
                                             val duration = now - touchStartTime
                                             val isGracePeriod = (now - screenEntryTime) < 350L
-
                                             if (!isGracePeriod && !isDragging && totalDragDistance <= touchSlopPx && duration in 30L..350L) {
                                                 if (maxPointers == 2) {
-                                                    // Two-finger tap -> Right Click
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     inputEngine.triggerTwoFingerTapClick()
                                                     lastTapUpTime = 0L
                                                 } else if (maxPointers == 1) {
                                                     if (now - lastTapUpTime < 300L) {
-                                                        // Double tap -> Left Click
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         inputEngine.triggerSingleTapClick()
                                                         lastTapUpTime = 0L
                                                     } else {
-                                                        // Single tap -> Left Click
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         inputEngine.triggerSingleTapClick()
                                                         lastTapUpTime = now
                                                     }
                                                 }
                                             }
-
                                             if (inputEngine.isTapAndHoldActive) {
                                                 inputEngine.stopTapAndHoldDrag()
                                             }
-
                                             maxPointers = 0
                                             isDragging = false
                                             totalDragDistance = 0f
@@ -380,7 +344,6 @@ fun RemoteInputScreen(
                                 }
                             }
                     ) {
-                        // Canvas visualizer for touch contact ripples & feedback
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             for (point in activeTouchPoints) {
                                 drawCircle(
@@ -401,8 +364,6 @@ fun RemoteInputScreen(
                                 )
                             }
                         }
-
-                        // Air Mouse Active Badge Indicator
                         if (inputEngine.isAirMouseActive) {
                             Box(
                                 modifier = Modifier
@@ -430,8 +391,6 @@ fun RemoteInputScreen(
                                 }
                             }
                         }
-
-                        // Disconnected / Offline Overlay
                         if (!isConnected) {
                             Box(
                                 modifier = Modifier
@@ -465,18 +424,13 @@ fun RemoteInputScreen(
                     }
                 }
             }
-
             Spacer(modifier = Modifier.height(16.dp))
-
-            // Lower Control Deck (Tactile Physical Target Buttons)
             LowerControlDeck(
                 inputEngine = inputEngine,
                 isEnabled = isConnected,
                 onHaptic = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
             )
         }
-
-        // Sensitivity Settings Bottom Sheet
         if (showSensitivitySheet) {
             SensitivityBottomSheet(
                 inputEngine = inputEngine,
@@ -485,7 +439,6 @@ fun RemoteInputScreen(
         }
     }
 }
-
 @Composable
 fun RemoteInputTopBar(
     transportState: TransportState,
@@ -500,13 +453,11 @@ fun RemoteInputTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Connection State Badge
         val (badgeColor, statusLabel) = when (transportState) {
             TransportState.READY, TransportState.AUTHENTICATED -> IntegrityGreen to "CONNECTED"
             TransportState.CONNECTING, TransportState.TLS_HANDSHAKE, TransportState.AUTHENTICATING -> MatrixGold to "CONNECTING..."
             else -> AlertRed to "DISCONNECTED"
         }
-
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(16.dp))
@@ -530,10 +481,7 @@ fun RemoteInputTopBar(
                 )
             }
         }
-
-        // Action Buttons Row
         Row {
-            // Air Mouse Toggle Button
             IconButton(
                 onClick = onToggleAirMouse,
                 modifier = Modifier
@@ -547,10 +495,7 @@ fun RemoteInputTopBar(
                     tint = if (isAirMouseActive) LiquidCyan else TextSecondary
                 )
             }
-
             Spacer(modifier = Modifier.width(8.dp))
-
-            // Soft Keyboard Toggle Button
             IconButton(
                 onClick = onToggleKeyboard,
                 modifier = Modifier
@@ -564,10 +509,7 @@ fun RemoteInputTopBar(
                     tint = if (isKeyboardVisible) LiquidCyan else TextSecondary
                 )
             }
-
             Spacer(modifier = Modifier.width(8.dp))
-
-            // Sensitivity Settings Button
             IconButton(
                 onClick = onOpenSensitivity,
                 modifier = Modifier
@@ -584,7 +526,6 @@ fun RemoteInputTopBar(
         }
     }
 }
-
 @Composable
 fun QuickModifierStrip(
     inputEngine: RemoteInputEngine,
@@ -637,7 +578,6 @@ fun QuickModifierStrip(
         )
     }
 }
-
 @Composable
 fun ModifierKeyChip(
     label: String,
@@ -665,7 +605,6 @@ fun ModifierKeyChip(
         )
     }
 }
-
 @Composable
 fun LowerControlDeck(
     inputEngine: RemoteInputEngine,
@@ -678,7 +617,6 @@ fun LowerControlDeck(
             .height(64.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Left Click Button (40% width)
         TactileDeckButton(
             label = "LEFT CLICK",
             modifier = Modifier.weight(0.4f),
@@ -691,8 +629,6 @@ fun LowerControlDeck(
                 inputEngine.setButtonState(MOUSE_BUTTON_LEFT, false)
             }
         )
-
-        // Middle / Scroll Button (20% width)
         TactileDeckButton(
             label = "SCROLL",
             modifier = Modifier.weight(0.2f),
@@ -705,8 +641,6 @@ fun LowerControlDeck(
                 inputEngine.setButtonState(MOUSE_BUTTON_MIDDLE, false)
             }
         )
-
-        // Right Click Button (40% width)
         TactileDeckButton(
             label = "RIGHT CLICK",
             modifier = Modifier.weight(0.4f),
@@ -721,7 +655,6 @@ fun LowerControlDeck(
         )
     }
 }
-
 @Composable
 fun TactileDeckButton(
     label: String,
@@ -733,7 +666,6 @@ fun TactileDeckButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     var wasPressed by remember { mutableStateOf(false) }
-
     LaunchedEffect(isPressed) {
         if (isPressed) {
             wasPressed = true
@@ -743,7 +675,6 @@ fun TactileDeckButton(
             onPressUp()
         }
     }
-
     Box(
         modifier = modifier
             .fillMaxHeight()
@@ -772,7 +703,6 @@ fun TactileDeckButton(
         )
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SensitivityBottomSheet(
@@ -781,7 +711,6 @@ fun SensitivityBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -800,8 +729,6 @@ fun SensitivityBottomSheet(
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(16.dp))
-
-            // Pointer Sensitivity
             Text(
                 text = "Pointer Speed: ${String.format(java.util.Locale.US, "%.1f", inputEngine.pointerSensitivity)}x",
                 style = MaterialTheme.typography.bodyMedium,
@@ -818,10 +745,7 @@ fun SensitivityBottomSheet(
                     inactiveTrackColor = GlassBorder
                 )
             )
-
             Spacer(modifier = Modifier.height(12.dp))
-
-            // Scroll Sensitivity
             Text(
                 text = "Scroll Speed: ${String.format(Locale.US, "%.1f", inputEngine.scrollSensitivity)}x",
                 style = MaterialTheme.typography.bodyMedium,
@@ -838,10 +762,7 @@ fun SensitivityBottomSheet(
                     inactiveTrackColor = GlassBorder
                 )
             )
-
             Spacer(modifier = Modifier.height(12.dp))
-
-            // Air Mouse Sensitivity
             Text(
                 text = "Air Mouse Sensitivity: ${String.format(Locale.US, "%.1f", inputEngine.airMouseSensitivity)}x",
                 style = MaterialTheme.typography.bodyMedium,
@@ -858,9 +779,7 @@ fun SensitivityBottomSheet(
                     inactiveTrackColor = GlassBorder
                 )
             )
-
             Spacer(modifier = Modifier.height(20.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End

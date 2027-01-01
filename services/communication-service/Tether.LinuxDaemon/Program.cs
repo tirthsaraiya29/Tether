@@ -9,9 +9,7 @@ using Serilog;
 using Tether.EventBus;
 using Tether.LinuxDaemon.Config;
 using Tether.Shared.Logging;
-
 namespace Tether.LinuxDaemon;
-
 public static class Program
 {
     private const int O_RDWR = 0x2;
@@ -19,16 +17,12 @@ public static class Program
     private const int O_CLOEXEC = 0x80000;
     private const int LOCK_EX = 2;
     private const int LOCK_NB = 4;
-
     [DllImport("libc", SetLastError = true)]
     private static extern int open(string pathname, int flags, uint mode);
-
     [DllImport("libc", SetLastError = true)]
     private static extern int flock(int fd, int operation);
-
     [DllImport("libc", SetLastError = true)]
     private static extern int close(int fd);
-
     public static async Task<int> Main(string[] args)
     {
         if (args.Contains("--print-profile", StringComparer.OrdinalIgnoreCase))
@@ -36,7 +30,6 @@ public static class Program
             Console.WriteLine(BuildProfile.Name);
             return 0;
         }
-
         string logLevel = Environment.GetEnvironmentVariable("TETHER_LOG_LEVEL") ?? "Information";
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Is(Enum.TryParse<Serilog.Events.LogEventLevel>(logLevel, true, out var parsedLevel)
@@ -45,7 +38,6 @@ public static class Program
             .Enrich.FromLogContext()
             .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}")
             .CreateLogger();
-
         int lockFd = -1;
         try
         {
@@ -53,7 +45,6 @@ public static class Program
 #if TETHER_DEV_BUILD
             Log.Warning("=== DEVELOPMENT BUILD (TETHER_DEV_BUILD) ACTIVE — DO NOT USE IN PRODUCTION ===");
 #endif
-
             var config = LinuxDaemonConfig.Load();
             if (OperatingSystem.IsLinux())
             {
@@ -71,7 +62,6 @@ public static class Program
                     return 1;
                 }
             }
-
             var builder = Host.CreateDefaultBuilder(args)
                 .UseSerilog()
                 .ConfigureServices((hostContext, services) =>
@@ -80,7 +70,6 @@ public static class Program
                     services.AddSingleton<IEventBus, InMemoryEventBus>();
                     services.AddHostedService<DaemonWorker>();
                 });
-
             var host = builder.Build();
             await host.RunAsync();
             return 0;

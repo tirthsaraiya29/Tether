@@ -9,14 +9,11 @@ using System.Security.Cryptography.X509Certificates;
 using Tether.LinuxDaemon.Config;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
-
 namespace Tether.LinuxDaemon.Security;
-
 public sealed class LinuxIdentity : IHostIdentity, IDisposable
 {
     private const string SubjectDn = "CN=Tether Linux Identity";
     private const string ServerAuthOid = "1.3.6.1.5.5.7.3.1";
-
     private readonly ITetherLogger _logger;
     private readonly LinuxDaemonConfig _config;
     private readonly X509Certificate2 _certificate;
@@ -24,7 +21,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
     private readonly string _fingerprint;
     private readonly byte[] _pqcSeedEnvelope;
     private readonly byte[] _pqcPublicKey;
-
     public LinuxIdentity(ITetherLogger logger, LinuxDaemonConfig config)
     {
         _logger = logger;
@@ -38,17 +34,11 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         finally { CryptographicOperations.ZeroMemory(seed); }
         _logger.Info($"Tether Linux identity ready. Fingerprint={_fingerprint}");
     }
-
-    /// <summary>
-    /// Retires the legacy software sealing key only after BOTH the identity and trust
-    /// key files have been verified to carry the T2LN (TPM2-sealed) format.
-    /// </summary>
     public void RetireLegacySealingKeyIfMigrated()
     {
         if (_config.AllowSoftwareSealingForTests) return;
         string legacySealingKey = Path.Combine(_config.DataDir, "secret-sealing.key");
         if (!File.Exists(legacySealingKey)) return;
-
         string identityKey = Path.Combine(_config.DataDir, "identity.key");
         string trustKey = Path.Combine(_config.DataDir, BuildProfile.TrustKeyFileName);
         if (!HasT2LnMagic(identityKey) || !HasT2LnMagic(trustKey))
@@ -56,7 +46,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             _logger.Warning("LinuxIdentity: Legacy sealing key retained because identity/trust keys are not both T2LN-sealed yet.");
             return;
         }
-
         try
         {
             byte[] rawIdentity = File.ReadAllBytes(identityKey);
@@ -81,7 +70,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             _logger.Warning($"LinuxIdentity: Legacy sealing key not retired; T2LN verification failed: {ex.Message}");
         }
     }
-
     private static bool HasT2LnMagic(string path)
     {
         try
@@ -95,7 +83,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         }
         catch { return false; }
     }
-
     private static void WriteAtomicPrivateFile(string path, byte[] data)
     {
         string? directory = Path.GetDirectoryName(path);
@@ -107,7 +94,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             if (existing.LinkTarget != null || (existing.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Refusing to overwrite a symbolic link in identity storage.");
         }
-
         string tempPath = Path.Combine(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
@@ -134,7 +120,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
         }
     }
-
     public X509Certificate2 Certificate => _certificate;
     public string Fingerprint => _fingerprint;
     public string DeviceId => _fingerprint;
@@ -149,13 +134,11 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         try { return MlDsa87Signature.Sign(seed, message); }
         finally { CryptographicOperations.ZeroMemory(seed); }
     }
-
     private byte[] UnsealPqcSeed() => Tpm2LinuxSealer.UnsealSecret(
         _pqcSeedEnvelope,
         "tether-linux-pqc-identity",
         Path.Combine(_config.DataDir, "secret-sealing.key"),
         _config.AllowSoftwareSealingForTests);
-
     private byte[] LoadOrCreatePqcSeedEnvelope()
     {
         string path = Path.Combine(_config.DataDir, "pqc-identity.seed");
@@ -174,7 +157,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
                     _config.AllowSoftwareSealingForTests);
                 if (seed.Length != MlDsa87Signature.SeedSizeBytes)
                     throw new CryptographicException("Stored Linux ML-DSA-87 seed has an invalid length.");
-                // Keep the sealed envelope, not the plaintext signing seed, in the identity object.
                 return envelope;
             }
             catch
@@ -184,7 +166,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             }
             finally { CryptographicOperations.ZeroMemory(seed); }
         }
-
         byte[] freshSeed = MlDsa87Signature.GenerateSeed();
         byte[] sealedSeed = Array.Empty<byte>();
         string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -204,7 +185,6 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             File.Move(tempPath, path, overwrite: false);
             if (OperatingSystem.IsLinux())
                 File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-
             byte[] readBack = File.ReadAllBytes(path);
             try
             {
@@ -232,13 +212,11 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             CryptographicOperations.ZeroMemory(sealedSeed);
         }
     }
-
     private X509Certificate2 LoadOrCreate()
     {
         _config.EnsureDirectories();
         string certPath = Path.Combine(_config.DataDir, "identity.pfx");
         string keyFile = Path.Combine(_config.DataDir, "identity.key");
-
         if (File.Exists(certPath))
         {
             var certInfo = new FileInfo(certPath);
@@ -292,24 +270,20 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
                 throw new InvalidOperationException($"Identity certificate at {certPath} is unreadable or corrupted. Automatic regeneration disabled to prevent invalidating paired mobile devices.", ex);
             }
         }
-
         _logger.Info($"Generating new Tether Linux identity certificate (ECDSA P-256, self-signed, 10y) at {certPath}...");
         using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var req = new CertificateRequest(new X500DistinguishedName(SubjectDn), ecdsa, HashAlgorithmName.SHA256);
-
         req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
         req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
         req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new Oid(ServerAuthOid) }, false));
         req.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(req.PublicKey, false));
-
         var sanBuilder = new SubjectAlternativeNameBuilder();
         sanBuilder.AddDnsName(Environment.MachineName);
         try { sanBuilder.AddDnsName($"{Environment.MachineName.ToLowerInvariant()}.local"); } catch { }
         sanBuilder.AddDnsName("localhost");
         sanBuilder.AddIpAddress(IPAddress.Loopback);
         sanBuilder.AddIpAddress(IPAddress.IPv6Loopback);
-
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -328,12 +302,9 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             }
         }
         catch { }
-
         req.CertificateExtensions.Add(sanBuilder.Build());
-
         DateTimeOffset notBefore = DateTimeOffset.UtcNow.AddDays(-1);
         DateTimeOffset notAfter = DateTimeOffset.UtcNow.AddYears(10);
-
         var generatedCert = req.CreateSelfSigned(notBefore, notAfter);
         byte[] rawPassword = RandomNumberGenerator.GetBytes(32);
         string certPassword = Convert.ToBase64String(rawPassword);
@@ -341,9 +312,7 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
         byte[] sealedPwd = Tpm2LinuxSealer.SealSecret(certPwdBytes, "tether-linux-identity", Path.Combine(_config.DataDir, "secret-sealing.key"), _config.AllowSoftwareSealingForTests);
         CryptographicOperations.ZeroMemory(rawPassword);
         CryptographicOperations.ZeroMemory(certPwdBytes);
-
         byte[] pfxBytes = generatedCert.Export(X509ContentType.Pfx, certPassword);
-
         try
         {
             WriteAtomicPrivateFile(certPath, pfxBytes);
@@ -355,10 +324,8 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             CryptographicOperations.ZeroMemory(pfxBytes);
             CryptographicOperations.ZeroMemory(sealedPwd);
         }
-
         return X509CertificateLoader.LoadPkcs12FromFile(certPath, certPassword, X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
     }
-
     private static bool CanSign(X509Certificate2 cert)
     {
         try
@@ -375,20 +342,17 @@ public sealed class LinuxIdentity : IHostIdentity, IDisposable
             return false;
         }
     }
-
     private static byte[] ExportSpki(X509Certificate2 cert)
     {
         using var ecdsa = cert.GetECDsaPublicKey()
             ?? throw new InvalidOperationException("Certificate does not possess an ECDSA public key.");
         return ecdsa.ExportSubjectPublicKeyInfo();
     }
-
     private static string ComputeFingerprint(byte[] spkiDer)
     {
         byte[] hash = SHA256.HashData(spkiDer);
         return string.Join(":", hash.Select(b => b.ToString("X2")));
     }
-
     public void Dispose()
     {
         CryptographicOperations.ZeroMemory(_pqcSeedEnvelope);

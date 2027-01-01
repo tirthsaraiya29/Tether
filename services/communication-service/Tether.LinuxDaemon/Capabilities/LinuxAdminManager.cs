@@ -10,9 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Tether.LinuxDaemon.Common;
 using Tether.Shared.Logging;
-
 namespace Tether.LinuxDaemon.Capabilities;
-
 public sealed record LinuxSystemTelemetry
 {
     [JsonPropertyName("cpuUsage")] public int CpuUsage { get; init; }
@@ -26,7 +24,6 @@ public sealed record LinuxSystemTelemetry
     [JsonPropertyName("cpuCores")] public int CpuCores { get; init; }
     [JsonPropertyName("uptimeSeconds")] public long UptimeSeconds { get; init; }
 }
-
 public sealed record LinuxDiskUsage
 {
     [JsonPropertyName("name")] public string Name { get; init; } = "";
@@ -35,7 +32,6 @@ public sealed record LinuxDiskUsage
     [JsonPropertyName("freeGb")] public double FreeGb { get; init; }
     [JsonPropertyName("format")] public string Format { get; init; } = "";
 }
-
 public sealed record LinuxNetworkInfo
 {
     [JsonPropertyName("name")] public string Name { get; init; } = "";
@@ -45,7 +41,6 @@ public sealed record LinuxNetworkInfo
     [JsonPropertyName("bytesSent")] public long BytesSent { get; init; }
     [JsonPropertyName("speedMbps")] public long SpeedMbps { get; init; }
 }
-
 public sealed record LinuxHardwareSpecs
 {
     [JsonPropertyName("processorName")] public string ProcessorName { get; init; } = "";
@@ -59,7 +54,6 @@ public sealed record LinuxHardwareSpecs
     [JsonPropertyName("osDescription")] public string OsDescription { get; init; } = "";
     [JsonPropertyName("uptimeSeconds")] public long UptimeSeconds { get; init; }
 }
-
 public sealed record LinuxBatteryReport
 {
     [JsonPropertyName("success")] public bool Success { get; init; }
@@ -76,7 +70,6 @@ public sealed record LinuxBatteryReport
     [JsonPropertyName("reportTimestamp")] public string ReportTimestamp { get; init; } = "";
     [JsonPropertyName("errorMessage")] public string ErrorMessage { get; init; } = "";
 }
-
 public sealed record LinuxBatteryHealthState
 {
     [JsonPropertyName("designedCapacityMwh")] public double DesignedCapacityMwh { get; init; }
@@ -86,21 +79,18 @@ public sealed record LinuxBatteryHealthState
     [JsonPropertyName("wearLevelPct")] public int WearLevelPct => WearLevelPercent;
     [JsonPropertyName("cycleCount")] public int CycleCount { get; init; }
 }
-
 public sealed record LinuxPowerPlanInfo
 {
     [JsonPropertyName("guid")] public string Guid { get; init; } = "";
     [JsonPropertyName("name")] public string Name { get; init; } = "";
     [JsonPropertyName("isActive")] public bool IsActive { get; init; }
 }
-
 public sealed record LinuxUsbDeviceInfo
 {
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("name")] public string Name { get; init; } = "";
     [JsonPropertyName("status")] public string Status { get; init; } = "OK";
 }
-
 public sealed record LinuxServiceDetails
 {
     [JsonPropertyName("serviceName")] public string ServiceName { get; init; } = "";
@@ -110,7 +100,6 @@ public sealed record LinuxServiceDetails
     [JsonPropertyName("canStop")] public bool CanStop { get; init; } = true;
     [JsonPropertyName("canPauseAndContinue")] public bool CanPauseAndContinue { get; init; } = false;
 }
-
 public sealed record LinuxPrinterInfo
 {
     [JsonPropertyName("name")] public string Name { get; init; } = "";
@@ -118,7 +107,6 @@ public sealed record LinuxPrinterInfo
     [JsonPropertyName("status")] public string Status { get; init; } = "Ready";
     [JsonPropertyName("jobsCount")] public int JobsCount { get; init; }
 }
-
 public sealed record LinuxUpdateInfo
 {
     [JsonPropertyName("pendingUpdatesCount")] public int PendingUpdatesCount { get; init; }
@@ -130,27 +118,22 @@ public sealed record LinuxUpdateInfo
     [JsonPropertyName("statusMessage")] public string StatusMessage { get; init; } = "OK";
     [JsonPropertyName("checkSucceeded")] public bool CheckSucceeded { get; init; } = true;
 }
-
 public sealed class LinuxAdminManager
 {
     private readonly ITetherLogger _logger;
-
     private static ulong _lastTotalJiffies;
     private static ulong _lastIdleJiffies;
     private static readonly object CpuSampleLock = new();
     private static DateTime _lastCpuCheck = DateTime.MinValue;
     private static int _cachedCpuUsage = 0;
-
     private static LinuxUpdateInfo? _cachedUpdateInfo;
     private static DateTime _lastUpdateCheck = DateTime.MinValue;
     private static readonly object _updateLock = new();
-
     public LinuxAdminManager(ITetherLogger logger)
     {
         _logger = logger;
         InitCpuJiffies();
     }
-
     private void InitCpuJiffies()
     {
         try
@@ -168,7 +151,7 @@ public sealed class LinuxAdminManager
                         if (ulong.TryParse(tokens[i], out ulong v))
                         {
                             total += v;
-                            if (i == 3 || i == 4) idle += v; // idle + iowait
+                            if (i == 3 || i == 4) idle += v; 
                         }
                     }
                     _lastTotalJiffies = total;
@@ -179,13 +162,11 @@ public sealed class LinuxAdminManager
         }
         catch { }
     }
-
     public LinuxSystemTelemetry GetSystemTelemetry()
     {
         int cpu = GetCpuUsage();
         var (usedRam, totalRam) = GetRamUsage();
         var (gpuName, gpuVram) = GetGpuInfo();
-
         return new LinuxSystemTelemetry
         {
             CpuUsage = cpu,
@@ -200,7 +181,6 @@ public sealed class LinuxAdminManager
             UptimeSeconds = GetUptimeSeconds()
         };
     }
-
     private static List<LinuxNetworkInfo> GetNetworkInterfaces()
     {
         var list = new List<LinuxNetworkInfo>();
@@ -225,7 +205,6 @@ public sealed class LinuxAdminManager
         catch { }
         return list;
     }
-
     public int GetCpuUsage()
     {
         lock (CpuSampleLock)
@@ -233,13 +212,11 @@ public sealed class LinuxAdminManager
             try
             {
                 if (!File.Exists("/proc/stat")) return _cachedCpuUsage;
-
                 var now = DateTime.UtcNow;
                 if ((now - _lastCpuCheck).TotalMilliseconds < 500)
                 {
                     return _cachedCpuUsage;
                 }
-
                 string firstLine = File.ReadLines("/proc/stat").FirstOrDefault() ?? "";
                 if (firstLine.StartsWith("cpu "))
                 {
@@ -254,7 +231,6 @@ public sealed class LinuxAdminManager
                             if (i == 3 || i == 4) idle += v;
                         }
                     }
-
                     if (total >= _lastTotalJiffies && idle >= _lastIdleJiffies)
                     {
                         ulong totalDiff = total - _lastTotalJiffies;
@@ -265,23 +241,19 @@ public sealed class LinuxAdminManager
                             _cachedCpuUsage = Math.Clamp((int)Math.Round((nonIdleDiff * 100.0) / totalDiff), 0, 100);
                         }
                     }
-
                     _lastTotalJiffies = total;
                     _lastIdleJiffies = idle;
                     _lastCpuCheck = now;
                 }
             }
             catch { }
-
             return _cachedCpuUsage;
         }
     }
-
     public static (ulong usedRamMb, ulong totalRamMb) GetRamUsage()
     {
         ulong totalKb = 0;
         ulong availKb = 0;
-
         try
         {
             if (File.Exists("/proc/meminfo"))
@@ -301,7 +273,6 @@ public sealed class LinuxAdminManager
             }
             else
             {
-                // Fallback for non-Linux or systems where /proc/meminfo is inaccessible
                 var memInfo = GC.GetGCMemoryInfo();
                 if (memInfo.TotalAvailableMemoryBytes > 0)
                 {
@@ -311,11 +282,9 @@ public sealed class LinuxAdminManager
             }
         }
         catch { }
-
         ulong usedKb = totalKb > availKb ? totalKb - availKb : 0;
         return (usedKb / 1024, totalKb / 1024);
     }
-
     private static ulong ParseMemKb(string line)
     {
         var match = Regex.Match(line, @"\d+");
@@ -325,19 +294,15 @@ public sealed class LinuxAdminManager
         }
         return 0;
     }
-
     public static List<LinuxDiskUsage> GetDiskUsage()
     {
         var list = new List<LinuxDiskUsage>();
-        // These are kernel pseudo-filesystems or memory-backed mounts, not persistent disks.
-        // Some report zero capacity and would otherwise appear as broken storage devices.
         var nonDiskFormats = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "proc", "sysfs", "tmpfs", "devtmpfs", "devpts", "cgroup", "cgroup2",
             "tracefs", "debugfs", "securityfs", "pstore", "efivarfs", "configfs",
             "fusectl", "mqueue", "hugetlbfs", "rpc_pipefs", "autofs", "nsfs"
         };
-
         try
         {
             foreach (var drive in DriveInfo.GetDrives())
@@ -346,13 +311,10 @@ public sealed class LinuxAdminManager
                 {
                     if (!drive.IsReady || drive.DriveType is not (DriveType.Fixed or DriveType.Removable))
                         continue;
-
                     string format = drive.DriveFormat;
                     if (nonDiskFormats.Contains(format)) continue;
-
                     long totalBytes = drive.TotalSize;
                     if (totalBytes <= 0) continue;
-
                     list.Add(new LinuxDiskUsage
                     {
                         Name = drive.Name,
@@ -364,14 +326,12 @@ public sealed class LinuxAdminManager
                 }
                 catch
                 {
-                    // A single stale/unreadable mount must not hide healthy disks.
                 }
             }
         }
         catch { }
         return list;
     }
-
     public static long GetUptimeSeconds()
     {
         try
@@ -386,10 +346,8 @@ public sealed class LinuxAdminManager
             }
         }
         catch { }
-
         return (long)(Environment.TickCount64 / 1000);
     }
-
     public LinuxHardwareSpecs GetHardwareSpecs()
     {
         string cpuName = "Unknown Linux Processor";
@@ -412,23 +370,18 @@ public sealed class LinuxAdminManager
             }
         }
         catch { }
-
         int cores = Environment.ProcessorCount;
         var (_, totalRam) = GetRamUsage();
         string distro = PlatformDetection.GetDistributionName();
         string kernel = ReadTrimmedFile("/proc/sys/kernel/osrelease") ?? Environment.OSVersion.VersionString;
         string osDescription = $"Linux ({distro}), kernel {kernel} ({System.Runtime.InteropServices.RuntimeInformation.OSArchitecture})";
-
         var (gpuName, gpuVram) = GetGpuInfo();
-        // DMI fields are optional and may be hidden by firmware or host permissions.
-        // Leave unavailable values empty instead of displaying guessed hardware metadata.
         string manufacturer = ReadTrimmedFile("/sys/class/dmi/id/sys_vendor")
             ?? ReadTrimmedFile("/sys/devices/virtual/dmi/id/sys_vendor") ?? "";
         string model = ReadTrimmedFile("/sys/class/dmi/id/product_name")
             ?? ReadTrimmedFile("/sys/devices/virtual/dmi/id/product_name") ?? "";
         string biosVersion = ReadTrimmedFile("/sys/class/dmi/id/bios_version")
             ?? ReadTrimmedFile("/sys/devices/virtual/dmi/id/bios_version") ?? "";
-
         return new LinuxHardwareSpecs
         {
             ProcessorName = cpuName,
@@ -443,13 +396,11 @@ public sealed class LinuxAdminManager
             UptimeSeconds = GetUptimeSeconds()
         };
     }
-
     private static string? ReadTrimmedFile(string path)
     {
         try { return File.Exists(path) ? File.ReadAllText(path).Trim() : null; }
         catch { return null; }
     }
-
     private static (string name, ulong vramMb) GetGpuInfo()
     {
         string name = "";
@@ -472,8 +423,6 @@ public sealed class LinuxAdminManager
             }
         }
         catch { }
-
-        // AMD exposes VRAM through sysfs; NVIDIA/Intel do not. Report 0 when unknown instead of guessing.
         ulong vramMb = 0;
         foreach (var card in Directory.Exists("/sys/class/drm") ? Directory.GetDirectories("/sys/class/drm", "card[0-9]") : Array.Empty<string>())
         {
@@ -483,16 +432,13 @@ public sealed class LinuxAdminManager
                 break;
             }
         }
-
         return (name, vramMb);
     }
-
     public LinuxBatteryHealthState GetBatteryHealth()
     {
         double designCap = 0;
         double fullCap = 0;
         int cycleCount = 0;
-
         try
         {
             if (Directory.Exists("/sys/class/power_supply"))
@@ -501,15 +447,12 @@ public sealed class LinuxAdminManager
                 {
                     if (Path.GetFileName(dir).StartsWith("BAT", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Check energy or charge
-                        // charge_* is in uAh and needs design voltage; energy_* is already in uWh.
                         string vMinFile = Path.Combine(dir, "voltage_min_design");
                         double? vMin = null;
                         if (File.Exists(vMinFile) && double.TryParse(File.ReadAllText(vMinFile).Trim(), out double vm) && vm > 0)
                         {
-                            vMin = vm / 1_000_000.0; // uV to V
+                            vMin = vm / 1_000_000.0; 
                         }
-
                         string cFullDesFile = Path.Combine(dir, "charge_full_design");
                         string cFullFile = Path.Combine(dir, "charge_full");
                         if (vMin.HasValue &&
@@ -519,7 +462,6 @@ public sealed class LinuxAdminManager
                             designCap = Math.Round((cDes * vMin.Value) / 1000.0, 1);
                             fullCap = Math.Round((cCur * vMin.Value) / 1000.0, 1);
                         }
-
                         string eFullDesFile = Path.Combine(dir, "energy_full_design");
                         string eFullFile = Path.Combine(dir, "energy_full");
                         if (File.Exists(eFullDesFile) && double.TryParse(File.ReadAllText(eFullDesFile).Trim(), out double eDes) &&
@@ -528,7 +470,6 @@ public sealed class LinuxAdminManager
                             designCap = Math.Round(eDes / 1000.0, 1);
                             fullCap = Math.Round(eCur / 1000.0, 1);
                         }
-
                         string cycleFile = Path.Combine(dir, "cycle_count");
                         if (File.Exists(cycleFile) && int.TryParse(File.ReadAllText(cycleFile).Trim(), out int cyc))
                         {
@@ -540,11 +481,9 @@ public sealed class LinuxAdminManager
             }
         }
         catch { }
-
         int wear = (designCap > 0 && fullCap > 0 && designCap >= fullCap)
             ? (int)Math.Round((1.0 - (fullCap / designCap)) * 100.0)
             : 0;
-
         return new LinuxBatteryHealthState
         {
             DesignedCapacityMwh = designCap,
@@ -553,9 +492,7 @@ public sealed class LinuxAdminManager
             CycleCount = cycleCount
         };
     }
-
     private enum PowerBackend { None, PowerProfilesDaemon, AcpiPlatformProfile, CpufreqGovernor }
-
     private static string DisplayPowerName(string id) => id switch
     {
         "performance" => "Performance",
@@ -563,7 +500,6 @@ public sealed class LinuxAdminManager
         "power-saver" or "low-power" or "powersave" => "Power Saver",
         _ => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(id.Replace('-', ' '))
     };
-
     private static string? RunTool(string file, string arguments, int timeoutMs)
     {
         try
@@ -581,10 +517,8 @@ public sealed class LinuxAdminManager
             psi.Environment["LC_ALL"] = "C";
             using var p = Process.Start(psi);
             if (p == null) return null;
-
             var stdoutTask = ReadBoundedAsync(p.StandardOutput, MaxCapturedChars);
             _ = ReadBoundedAsync(p.StandardError, 64 * 1024);
-
             bool exited = p.WaitForExit(timeoutMs);
             if (!exited)
             {
@@ -592,18 +526,15 @@ public sealed class LinuxAdminManager
                 try { p.WaitForExit(1000); } catch { }
                 return null;
             }
-
             string output = stdoutTask.GetAwaiter().GetResult();
             return p.ExitCode == 0 ? output : null;
         }
         catch { return null; }
     }
-
     private static List<LinuxPowerPlanInfo> QueryPowerPlans(out PowerBackend backend)
     {
         backend = PowerBackend.None;
         var plans = new List<LinuxPowerPlanInfo>();
-
         string? ppd = RunTool("powerprofilesctl", "list", 1500);
         if (!string.IsNullOrWhiteSpace(ppd))
         {
@@ -619,7 +550,6 @@ public sealed class LinuxAdminManager
             if (plans.Count > 0) return plans;
             backend = PowerBackend.None;
         }
-
         string? choices = ReadTrimmedFile("/sys/firmware/acpi/platform_profile_choices");
         string? current = ReadTrimmedFile("/sys/firmware/acpi/platform_profile");
         if (!string.IsNullOrWhiteSpace(choices) && !string.IsNullOrWhiteSpace(current))
@@ -631,7 +561,6 @@ public sealed class LinuxAdminManager
             }
             return plans;
         }
-
         string? governors = ReadTrimmedFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors");
         string? activeGovernor = ReadTrimmedFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
         if (!string.IsNullOrWhiteSpace(governors))
@@ -644,7 +573,6 @@ public sealed class LinuxAdminManager
         }
         return plans;
     }
-
     public LinuxBatteryReport GenerateBatteryReport()
     {
         string batteryDir = "";
@@ -655,7 +583,6 @@ public sealed class LinuxAdminManager
                 : "";
         }
         catch { }
-
         if (string.IsNullOrEmpty(batteryDir))
         {
             return new LinuxBatteryReport
@@ -665,14 +592,12 @@ public sealed class LinuxAdminManager
                 ErrorMessage = "No battery detected on this system."
             };
         }
-
         var health = GetBatteryHealth();
         string status = ReadTrimmedFile(Path.Combine(batteryDir, "status")) ?? "";
         int chargePercent = int.TryParse(ReadTrimmedFile(Path.Combine(batteryDir, "capacity")), out int c) ? c : 0;
         int healthPct = health.DesignedCapacityMwh > 0 && health.FullChargeCapacityMwh > 0
             ? (int)Math.Round(health.FullChargeCapacityMwh * 100.0 / health.DesignedCapacityMwh)
             : 0;
-
         return new LinuxBatteryReport
         {
             Success = true,
@@ -689,14 +614,11 @@ public sealed class LinuxAdminManager
             ReportTimestamp = DateTimeOffset.UtcNow.ToString("u", CultureInfo.InvariantCulture)
         };
     }
-
     public List<LinuxPowerPlanInfo> GetPowerPlans() => QueryPowerPlans(out _);
-
     public bool SetPowerPlan(string planGuidOrName)
     {
         string requested = (planGuidOrName ?? "").Trim();
         if (requested.Length == 0 || requested.Length > 64) return false;
-
         var plans = QueryPowerPlans(out var backend);
         var target = plans.FirstOrDefault(p =>
             string.Equals(p.Guid, requested, StringComparison.OrdinalIgnoreCase) ||
@@ -706,7 +628,6 @@ public sealed class LinuxAdminManager
             _logger.Warning($"LinuxAdminManager: Power profile '{requested}' is not offered by the detected backend.");
             return false;
         }
-
         try
         {
             switch (backend)
@@ -732,8 +653,6 @@ public sealed class LinuxAdminManager
             _logger.Warning($"LinuxAdminManager: SetPowerPlan '{target.Guid}' failed: {ex.Message}");
             return false;
         }
-
-        // Report success only if the system actually moved to the requested profile.
         bool confirmed = QueryPowerPlans(out _).Any(p => p.IsActive && string.Equals(p.Guid, target.Guid, StringComparison.OrdinalIgnoreCase));
         if (!confirmed)
         {
@@ -741,23 +660,16 @@ public sealed class LinuxAdminManager
         }
         return confirmed;
     }
-
     public List<LinuxPrinterInfo> GetPrinters()
     {
         var list = new List<LinuxPrinterInfo>();
         if (!ExecutableExists("lpstat")) return list;
-
         var (exit, output) = RunCapture("lpstat", "-p -o", 3000);
         if (exit != 0 || string.IsNullOrWhiteSpace(output)) return list;
-
         var jobs = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var rawLine in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var line = rawLine.Trim();
-
-            // printer Office is idle.  enabled since ...
-            // printer Office disabled since ...
-            // printer Office now printing Office-42. ...
             var match = Regex.Match(line, @"^printer\s+(\S+)\s+(.+)$", RegexOptions.IgnoreCase);
             if (match.Success)
             {
@@ -772,8 +684,6 @@ public sealed class LinuxAdminManager
                 }
                 continue;
             }
-
-            // Queued job: Office-42 user 1024 ...
             var jobMatch = Regex.Match(line, @"^(\S+?)-\d+\s+", RegexOptions.IgnoreCase);
             if (jobMatch.Success)
             {
@@ -781,7 +691,6 @@ public sealed class LinuxAdminManager
                 jobs[printer] = jobs.TryGetValue(printer, out int count) ? count + 1 : 1;
             }
         }
-
         for (int i = 0; i < list.Count; i++)
         {
             if (jobs.TryGetValue(list[i].Name, out int jobCount))
@@ -791,7 +700,6 @@ public sealed class LinuxAdminManager
         }
         return list;
     }
-
     public List<LinuxUsbDeviceInfo> GetUsbDevices()
     {
         var list = new List<LinuxUsbDeviceInfo>();
@@ -802,7 +710,6 @@ public sealed class LinuxAdminManager
             {
                 foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    // Bus 001 Device 002: ID 8087:0026 Intel Corp. AX201 Bluetooth
                     var match = Regex.Match(line, @"ID\s+([0-9a-fA-F:]+)\s+(.+)");
                     if (match.Success)
                     {
@@ -817,10 +724,8 @@ public sealed class LinuxAdminManager
             }
         }
         catch { }
-
         return list;
     }
-
     public List<LinuxServiceDetails> GetServices()
     {
         var list = new List<LinuxServiceDetails>();
@@ -831,16 +736,13 @@ public sealed class LinuxAdminManager
             {
                 foreach (var rawLine in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    // Failed units are prefixed with a bullet (●) by systemctl.
                     var line = rawLine.Trim().TrimStart('●', '*', ' ');
-                    // accounts-daemon.service loaded active running Accounts Service
                     var parts = Regex.Split(line, @"\s+");
                     if (parts.Length >= 5 && parts[0].EndsWith(".service", StringComparison.OrdinalIgnoreCase))
                     {
                         string sName = parts[0].Substring(0, parts[0].Length - 8);
                         string status = parts[3];
                         string desc = string.Join(" ", parts.Skip(4));
-
                         list.Add(new LinuxServiceDetails
                         {
                             ServiceName = sName,
@@ -853,14 +755,9 @@ public sealed class LinuxAdminManager
             }
         }
         catch { }
-
         return list;
     }
-
-    // Must start with an alphanumeric (or @/_) so a client cannot pass a leading '-' option.
     private static readonly Regex UnitNamePattern = new(@"^[A-Za-z0-9@_][A-Za-z0-9@._:-]{0,119}$", RegexOptions.Compiled);
-
-    // Units whose loss would break the session, the desktop or the remote-control path itself.
     private static readonly HashSet<string> ProtectedUnits = new(StringComparer.OrdinalIgnoreCase)
     {
         "systemd-logind", "systemd-journald", "systemd-oomd", "systemd-udevd",
@@ -870,12 +767,10 @@ public sealed class LinuxAdminManager
         "sshd", "ssh", "firewalld", "ufw", "nftables",
         "NetworkManager", "systemd-networkd", "systemd-resolved"
     };
-
     private static bool IsProtectedUnit(string name) =>
         ProtectedUnits.Contains(name) ||
         name.StartsWith("tether@", StringComparison.OrdinalIgnoreCase) ||
         name.StartsWith("tether-dev@", StringComparison.OrdinalIgnoreCase);
-
     public bool ControlService(string serviceName, string action)
     {
         string act = (action ?? "").Trim().ToLowerInvariant();
@@ -884,7 +779,6 @@ public sealed class LinuxAdminManager
             _logger.Warning($"LinuxAdminManager: Rejected service action '{act}'.");
             return false;
         }
-
         string name = (serviceName ?? "").Trim();
         if (name.EndsWith(".service", StringComparison.OrdinalIgnoreCase)) name = name[..^8];
         if (!UnitNamePattern.IsMatch(name) || name.Contains("..", StringComparison.Ordinal))
@@ -902,7 +796,6 @@ public sealed class LinuxAdminManager
             _logger.Warning("LinuxAdminManager: systemd is not available on this host.");
             return false;
         }
-
         var (exit, _) = RunCapture("systemctl", $"{act} {name}.service", 10000);
         if (exit != 0)
         {
@@ -910,18 +803,10 @@ public sealed class LinuxAdminManager
         }
         return exit == 0;
     }
-
     private static bool ExecutableExists(string name) =>
         new[] { "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/local/bin/" }
             .Any(dir => File.Exists(Path.Combine(dir, name)));
-
-    // Bounds memory if a package manager emits an endless stream.
     private const int MaxCapturedChars = 4 * 1024 * 1024;
-
-    /// <summary>
-    /// Drains stdout concurrently while waiting, so the timeout is actually enforceable even if
-    /// the child fills the pipe. Output is capped, and stderr is drained but discarded.
-    /// </summary>
     private static (int exitCode, string output) RunCapture(string file, string arguments, int timeoutMs)
     {
         try
@@ -939,18 +824,15 @@ public sealed class LinuxAdminManager
             psi.Environment["LC_ALL"] = "C";
             using var p = Process.Start(psi);
             if (p == null) return (-1, "");
-
             var stdoutTask = ReadBoundedAsync(p.StandardOutput, MaxCapturedChars);
             var stderrTask = ReadBoundedAsync(p.StandardError, 64 * 1024);
             _ = stderrTask;
-
             bool exited = p.WaitForExit(timeoutMs);
             if (!exited)
             {
                 try { p.Kill(true); } catch { }
                 try { p.WaitForExit(1000); } catch { }
             }
-
             string output = stdoutTask.GetAwaiter().GetResult();
             return exited ? (p.ExitCode, output) : (-1, output);
         }
@@ -959,7 +841,6 @@ public sealed class LinuxAdminManager
             return (-1, "");
         }
     }
-
     private static async Task<string> ReadBoundedAsync(StreamReader reader, int maxChars)
     {
         var sb = new StringBuilder();
@@ -974,14 +855,12 @@ public sealed class LinuxAdminManager
         }
         return sb.ToString();
     }
-
     private static List<string> ParseAptSimulation(string output) =>
         output.Split('\n')
             .Where(l => l.StartsWith("Inst ", StringComparison.Ordinal))
             .Select(l => l.Substring(5).Trim())
             .Where(l => l.Length > 0)
             .ToList();
-
     private static List<string> ParseDnfCheckUpdate(string output)
     {
         var results = new List<string>();
@@ -989,7 +868,6 @@ public sealed class LinuxAdminManager
         {
             string line = rawLine.Trim();
             if (line.Length < 3) continue;
-
             string lower = line.ToLowerInvariant();
             if (lower.StartsWith("last metadata", StringComparison.Ordinal) ||
                 lower.StartsWith("security:", StringComparison.Ordinal) ||
@@ -1004,8 +882,6 @@ public sealed class LinuxAdminManager
                 lower.StartsWith("warning", StringComparison.Ordinal) ||
                 lower.StartsWith("error", StringComparison.Ordinal))
                 continue;
-
-            // Skip dnf5 header/separator rows and any line without a package, version and repo.
             if (line.All(c => c is '-' or '=' or ' ' or '\t' or '.' or '+' or '|')) continue;
             var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length < 3) continue;
@@ -1019,13 +895,11 @@ public sealed class LinuxAdminManager
         }
         return results;
     }
-
     private static List<string> ParsePacmanUpdates(string output) =>
         output.Split('\n')
             .Select(l => l.Trim())
             .Where(l => l.Contains(" -> "))
             .ToList();
-
     private static List<string> ParseZypperUpdates(string output) =>
         output.Split('\n')
             .Select(l => l.Trim())
@@ -1038,10 +912,8 @@ public sealed class LinuxAdminManager
             })
             .Where(l => l.Length > 0 && !l.StartsWith("Name", StringComparison.OrdinalIgnoreCase))
             .ToList();
-
     private static LinuxUpdateInfo CheckUpdatesOnce()
     {
-        // Probe only for a package manager that is actually installed; never fan out to all of them.
         if (ExecutableExists("apt-get"))
         {
             var (exit, output) = RunCapture("apt-get", "-s -q upgrade", 15000);
@@ -1059,11 +931,8 @@ public sealed class LinuxAdminManager
             }
             return new LinuxUpdateInfo { PackageManager = "apt", PendingUpdatesCount = -1, CheckSucceeded = false, StatusMessage = "Update check failed: apt-get simulation returned an error (locked database or unreachable repository)." };
         }
-
         if (ExecutableExists("dnf"))
         {
-            // dnf exits 100 when updates are pending, 0 when up to date.
-            // dnf5 metadata refresh can take longer than 20s on a cold cache.
             var (exit, output) = RunCapture("dnf", "-q check-update", 60000);
             if (exit == 0 || exit == 100)
             {
@@ -1079,7 +948,6 @@ public sealed class LinuxAdminManager
             }
             return new LinuxUpdateInfo { PackageManager = "dnf", PendingUpdatesCount = -1, CheckSucceeded = false, StatusMessage = "Update check failed: dnf returned an error." };
         }
-
         if (ExecutableExists("zypper"))
         {
             var (exit, output) = RunCapture("zypper", "--non-interactive --quiet list-updates", 30000);
@@ -1097,11 +965,9 @@ public sealed class LinuxAdminManager
             }
             return new LinuxUpdateInfo { PackageManager = "zypper", PendingUpdatesCount = -1, CheckSucceeded = false, StatusMessage = "Update check failed: zypper returned an error." };
         }
-
         if (ExecutableExists("checkupdates") && !PlatformDetection.IsRoot)
         {
             var (exit, output) = RunCapture("checkupdates", "", 30000);
-            // checkupdates exits 2 when there is nothing to do.
             if (exit == 0 || exit == 2)
             {
                 var titles = exit == 0 ? ParsePacmanUpdates(output) : new List<string>();
@@ -1116,11 +982,9 @@ public sealed class LinuxAdminManager
             }
             return new LinuxUpdateInfo { PackageManager = "pacman", PendingUpdatesCount = -1, CheckSucceeded = false, StatusMessage = "Update check failed: checkupdates returned an error." };
         }
-
         if (ExecutableExists("pacman"))
         {
             var (exit, output) = RunCapture("pacman", "-Qu", 15000);
-            // pacman -Qu exits 1 when no upgrades are available.
             if (exit == 0 || exit == 1)
             {
                 var titles = exit == 0 ? ParsePacmanUpdates(output) : new List<string>();
@@ -1135,10 +999,8 @@ public sealed class LinuxAdminManager
             }
             return new LinuxUpdateInfo { PackageManager = "pacman", PendingUpdatesCount = -1, CheckSucceeded = false, StatusMessage = "Update check failed: pacman returned an error." };
         }
-
         return new LinuxUpdateInfo { PendingUpdatesCount = -1, CheckSucceeded = false, StatusMessage = "No supported package manager detected (apt, dnf, zypper, pacman)." };
     }
-
     public LinuxUpdateInfo GetSystemUpdates()
     {
         lock (_updateLock)
@@ -1148,10 +1010,8 @@ public sealed class LinuxAdminManager
             {
                 return _cachedUpdateInfo;
             }
-
             _cachedUpdateInfo = CheckUpdatesOnce();
             _lastUpdateCheck = now;
-
             return _cachedUpdateInfo;
         }
     }

@@ -1,5 +1,4 @@
 namespace Tether.Shared.Events;
-
 public class FileTransferProgressPayload
 {
     public string FileName { get; set; } = string.Empty;

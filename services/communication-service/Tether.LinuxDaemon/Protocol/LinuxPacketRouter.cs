@@ -21,9 +21,7 @@ using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
-
 namespace Tether.LinuxDaemon.Protocol;
-
 public sealed class LinuxPacketRouter
 {
     private readonly LinuxSessionManager _sessionManager;
@@ -38,32 +36,26 @@ public sealed class LinuxPacketRouter
     private readonly LinuxUnlockAuthorizationService _unlockAuthorization = new();
     private readonly AttestationChallengeStore _attestationChallenges = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seenUnlockEnrollments = new(StringComparer.Ordinal);
-
     private bool EffectiveDevelopmentMode => BuildProfile.IsDevelopmentBuild && (_config?.AllowDevelopmentPairing ?? false);
-
     public bool RequireRemoteAttestation { get; set; } = true;
     private AndroidAttestationPolicy? _attestationPolicyOverride;
     public AndroidAttestationPolicy AttestationPolicy
     {
-        // Refresh the cached Google status list when its HTTP cache window expires.
-        // Tests and managed deployments may still inject an explicit policy override.
         get => _attestationPolicyOverride ?? (EffectiveDevelopmentMode
             ? AndroidAttestationPolicy.LoadForDevelopment()
             : AndroidAttestationPolicy.LoadFromEnvironment());
         set => _attestationPolicyOverride = value ?? throw new ArgumentNullException(nameof(value));
     }
-
     private bool IsAttestationSatisfiedForSensitiveOp(LinuxSession session)
     {
         if (session.Attestation.HasFailed) return false;
         return !RequireRemoteAttestation || session.Attestation.IsCurrentlyValid();
     }
-
     private static bool RequiresRemoteAttestation(string frameType)
     {
         if (frameType is "COMMAND_EXECUTE" or "FILE_TRANSFER_TOKEN_REQUEST" or
             "TERMINAL_START" or "TERMINAL_INPUT" or "TERMINAL_CLOSE" or "TERMINAL_LIST")
-            return false; // These routes enforce attestation with their protocol-specific response.
+            return false; 
         if (frameType.StartsWith("UNLOCK_", StringComparison.Ordinal) ||
             frameType.StartsWith("APP_", StringComparison.Ordinal) ||
             frameType.StartsWith("WINDOW_", StringComparison.Ordinal) ||
@@ -85,24 +77,20 @@ public sealed class LinuxPacketRouter
             return true;
         return false;
     }
-
     private static bool IsAllowedBeforeCommit(string frameType) => frameType is
         "PING" or "PONG" or
         "ATTESTATION_CHALLENGE_REQUEST" or "ATTESTATION_RESPONSE" or
         "PAIRING_COMMIT_ACK" or "PAIRING_REJECTED";
-
     private sealed class InputRateBucket
     {
         public readonly object Gate = new();
         public int Count;
         public long WindowStartMs;
     }
-
     private const int MaxTrackedRateBuckets = 256;
     private const int MaxRecentCommandResults = 512;
     private readonly ConcurrentDictionary<string, InputRateBucket> _inputRateLimits = new();
     private readonly ConcurrentDictionary<string, (long TimestampMs, ConfirmCommand Result)> _recentCommandResults = new();
-
     public LinuxPacketRouter(
         LinuxSessionManager sessionManager,
         LinuxTokenStore tokenStore,
@@ -123,11 +111,7 @@ public sealed class LinuxPacketRouter
         _logger = logger;
         _trustStore = trustStore;
         _config = config;
-
-        // Never leave modifier keys or mouse buttons held down after a phone disconnects.
         _sessionManager.SessionEnded += _ => _inputInjector.ReleaseAllHeld();
-
-        // Wire terminal output streaming directly to the target device
         _terminalManager.OnOutputReceived = (sessionId, output, dir, ownerDeviceId) =>
         {
             var frameObj = new
@@ -144,8 +128,6 @@ public sealed class LinuxPacketRouter
             byte[] bytes = Encoding.UTF8.GetBytes(json);
             _ = _sessionManager.SendRawFrameToDeviceAsync(ownerDeviceId, bytes);
         };
-
-        // Wire terminal session exit notification to target device
         _terminalManager.OnSessionExited = (sessionId, ownerDeviceId) =>
         {
             var frameObj = new
@@ -162,7 +144,6 @@ public sealed class LinuxPacketRouter
             _ = _sessionManager.SendRawFrameToDeviceAsync(ownerDeviceId, bytes);
         };
     }
-
     private bool CheckInputRateLimit(string sessionId, int maxEventsPerSec = 500)
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -176,7 +157,6 @@ public sealed class LinuxPacketRouter
             }
             if (_inputRateLimits.Count >= MaxTrackedRateBuckets) return false;
         }
-
         var bucket = _inputRateLimits.GetOrAdd(sessionId, _ => new InputRateBucket { Count = 0, WindowStartMs = now });
         lock (bucket.Gate)
         {
@@ -191,7 +171,6 @@ public sealed class LinuxPacketRouter
             return true;
         }
     }
-
     private void CleanupRecentCommandResults()
     {
         if (_recentCommandResults.Count <= MaxRecentCommandResults) return;
@@ -207,14 +186,10 @@ public sealed class LinuxPacketRouter
                 _recentCommandResults.TryRemove(kv.Key, out _);
         }
     }
-
     public async Task RouteFrameAsync(ReadOnlyMemory<byte> rawFrame, LinuxSession session, CancellationToken ct = default)
     {
         if (rawFrame.Length == 0) return;
-
         var span = rawFrame.Span;
-
-        // 1. Synthetic Input binary packet (0x05) - requires authenticated session and INPUT capability
         if (span[0] == LinuxUinputInjector.PacketTypeInputEvent)
         {
             if (session.Device == null || session.HasPendingPairingCommit)
@@ -222,36 +197,29 @@ public sealed class LinuxPacketRouter
                 _logger.Warning($"LinuxPacketRouter: Dropped binary input from unauthenticated or pre-commit session [{session.SessionId}].");
                 return;
             }
-
             if (!HasCapability(session.Device, "INPUT") || !IsAttestationSatisfiedForSensitiveOp(session))
             {
                 _logger.Warning($"LinuxPacketRouter: Rejected binary input: device '{session.Device.Fingerprint}' lacks INPUT capability or failed attestation.");
                 return;
             }
-
             if (span.Length < 2)
             {
                 _logger.Warning($"LinuxPacketRouter: Truncated binary input packet ({span.Length} bytes).");
                 return;
             }
-
             if (!CheckInputRateLimit(session.SessionId))
             {
                 _logger.Warning($"LinuxPacketRouter: Input rate limit exceeded for session [{session.SessionId}].");
                 return;
             }
-
             _inputInjector.Handle(span);
             return;
         }
-
-        // 2. JSON frame
         if (span[0] != (byte)'{')
         {
             _logger.Warning($"LinuxPacketRouter: Unknown frame prefix 0x{span[0]:X2}. Frame ignored.");
             return;
         }
-
         try
         {
             using var doc = JsonDocument.Parse(rawFrame);
@@ -259,7 +227,6 @@ public sealed class LinuxPacketRouter
             {
                 return;
             }
-
             string type = typeProp.GetString() ?? "";
             string reqId = doc.RootElement.TryGetProperty("requestId", out var rProp) ? (rProp.GetString() ?? "") : "";
             string originalReqId = reqId;
@@ -267,11 +234,7 @@ public sealed class LinuxPacketRouter
             {
                 reqId = Guid.NewGuid().ToString("N")[..8];
             }
-
             string deviceId = session.Device?.DeviceId ?? session.Device?.Fingerprint ?? "unknown-device";
-
-            // Before pairing attestation + PAIRING_COMMIT_ACK succeed, only the narrow
-            // handshake/attestation/commit frame set is permitted.
             if (session.HasPendingPairingCommit && !IsAllowedBeforeCommit(type))
             {
                 _logger.Warning($"LinuxPacketRouter: Blocked pre-commit frame '{LinuxSecurityAudit.SafeIdentifier(type)}' on session [{session.SessionId}].");
@@ -284,7 +247,6 @@ public sealed class LinuxPacketRouter
                 }, ct);
                 return;
             }
-
             if (RequiresRemoteAttestation(type) && !IsAttestationSatisfiedForSensitiveOp(session))
             {
                 await session.WriteJsonFrameSafeAsync(new
@@ -296,7 +258,6 @@ public sealed class LinuxPacketRouter
                 }, ct);
                 return;
             }
-
             switch (type)
             {
                 case "UNLOCK_KEY_ENROLL_REQUEST":
@@ -329,7 +290,6 @@ public sealed class LinuxPacketRouter
                                 Math.Abs((DateTimeOffset.UtcNow - timestamp).TotalSeconds) <= LinuxUnlockAuthorizationService.ProofMaxAge.TotalSeconds;
                         }
                         catch { }
-
                         if (!fresh)
                         {
                             reason = "Unlock key enrollment timestamp outside freshness window";
@@ -340,7 +300,6 @@ public sealed class LinuxPacketRouter
                             DateTimeOffset now = DateTimeOffset.UtcNow;
                             foreach (var expired in _seenUnlockEnrollments.Where(kv => now - kv.Value > TimeSpan.FromMinutes(2)).ToArray())
                                 _seenUnlockEnrollments.TryRemove(expired.Key, out _);
-
                             byte[] transcript = Encoding.UTF8.GetBytes(
                                 $"{LinuxUnlockAuthorizationService.EnrollTranscriptDomain}:{device.Fingerprint}:{originalReqId}:{unlockSpki}:{timestampMs}");
                             bool validSignature = false;
@@ -367,7 +326,6 @@ public sealed class LinuxPacketRouter
                                 }
                             }
                             catch { }
-
                             if (!validSignature)
                             {
                                 reason = "Unlock key enrollment identity signature verification failed";
@@ -406,7 +364,6 @@ public sealed class LinuxPacketRouter
                     {
                         reason = "Unlock key must be a distinct, well-formed P-256 public key";
                     }
-
                     await session.WriteJsonFrameSafeAsync(new
                     {
                         type = "UNLOCK_KEY_ENROLL_RESPONSE",
@@ -416,7 +373,6 @@ public sealed class LinuxPacketRouter
                     }, ct);
                     break;
                 }
-
                 case "UNLOCK_CHALLENGE_REQUEST":
                 {
                     var device = session.Device;
@@ -437,14 +393,12 @@ public sealed class LinuxPacketRouter
                     }, ct);
                     break;
                 }
-
                 case "PAIRING_COMMIT_ACK":
                 {
                     bool canCommit = session.HasPendingPairingCommit &&
                                      !string.IsNullOrWhiteSpace(originalReqId) &&
                                      string.Equals(session.PendingPairingRequestId, originalReqId, StringComparison.Ordinal) &&
                                      IsAttestationSatisfiedForSensitiveOp(session);
-
                     await session.WriteJsonFrameSafeAsync(new
                     {
                         type = "PAIRING_COMMIT_RESULT",
@@ -452,7 +406,6 @@ public sealed class LinuxPacketRouter
                         success = canCommit,
                         reason = canCommit ? "OK" : "Pairing commit rejected (missing valid attestation or mismatched request)"
                     }, ct);
-
                     if (canCommit && session.CommitPendingPairing())
                     {
                         _logger.Info($"LinuxPacketRouter: Committed verified pairing for '{deviceId}' (requestId={reqId}).");
@@ -468,7 +421,6 @@ public sealed class LinuxPacketRouter
                     }
                     break;
                 }
-
                 case "PAIRING_REJECTED":
                 {
                     if (session.HasPendingPairingCommit)
@@ -479,18 +431,14 @@ public sealed class LinuxPacketRouter
                     }
                     break;
                 }
-
                 case "PING":
                     await session.WriteJsonFrameSafeAsync(new { type = "PONG", timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, ct);
                     break;
-
                 case "PONG":
                     session.RecordPongReceived();
                     break;
-
                 case "COMMAND_EXECUTE":
                     string command = doc.RootElement.TryGetProperty("command", out var cmdProp) ? (cmdProp.GetString() ?? "") : "";
-
                     if (session.Device == null)
                     {
                         _logger.Warning($"LinuxPacketRouter: Rejected '{command}' from unauthenticated session [{session.SessionId}].");
@@ -509,9 +457,6 @@ public sealed class LinuxPacketRouter
                         }, ct);
                         break;
                     }
-
-                    // Deduplicate retries, but scope the cache to the authenticated device so one
-                    // device's request id can never be answered with another device's result.
                     string dedupKey = $"{session.Device.Fingerprint}:{reqId}";
                     CleanupRecentCommandResults();
                     if (_recentCommandResults.TryGetValue(dedupKey, out var existingResult))
@@ -520,7 +465,6 @@ public sealed class LinuxPacketRouter
                         await session.WriteJsonFrameSafeAsync(existingResult.Result, ct);
                         break;
                     }
-
                     if (!IsRecognizedHardwareCommand(command))
                     {
                         _logger.Warning($"LinuxPacketRouter: Unsupported hardware command '{command}'.");
@@ -540,7 +484,6 @@ public sealed class LinuxPacketRouter
                         await session.WriteJsonFrameSafeAsync(unsuppConfirm, ct);
                         break;
                     }
-
                     string reqCap = MapCommandToCapability(command);
                     if (!HasCapability(session.Device, reqCap))
                     {
@@ -561,7 +504,6 @@ public sealed class LinuxPacketRouter
                         await session.WriteJsonFrameSafeAsync(rejConfirm, ct);
                         break;
                     }
-
                     if (!IsAttestationSatisfiedForSensitiveOp(session))
                     {
                         await session.WriteJsonFrameSafeAsync(new ConfirmCommand
@@ -579,7 +521,6 @@ public sealed class LinuxPacketRouter
                         }, ct);
                         break;
                     }
-
                     string normalizedQueryCommand = command.Trim().ToLowerInvariant();
                     if (normalizedQueryCommand is "laptop_state_get" or "get_laptop_state")
                     {
@@ -587,7 +528,6 @@ public sealed class LinuxPacketRouter
                         await session.WriteJsonFrameSafeAsync(liveState, ct);
                         break;
                     }
-
                     if (string.Equals(command.Trim(), "unlock", StringComparison.OrdinalIgnoreCase))
                     {
                         string challenge = doc.RootElement.TryGetProperty("unlockChallenge", out var ucProp) ? ucProp.GetString() ?? "" : "";
@@ -595,7 +535,6 @@ public sealed class LinuxPacketRouter
                         string pqcProof = doc.RootElement.TryGetProperty("pqcUnlockProof", out var pupProp) ? pupProp.GetString() ?? "" : "";
                         long timestamp = doc.RootElement.TryGetProperty("timestamp", out var utsProp) &&
                                          utsProp.TryGetInt64(out long unlockTs) ? unlockTs : 0;
-
                         string unlockReason = "Unlock request ID is missing";
                         bool authorized = !string.IsNullOrWhiteSpace(originalReqId) &&
                             _unlockAuthorization.TryAuthorize(
@@ -610,7 +549,6 @@ public sealed class LinuxPacketRouter
                                 session.Device.PqcPublicKeyBase64,
                                 pqcProof,
                                 out unlockReason);
-
                         if (!authorized)
                         {
                             await session.WriteJsonFrameSafeAsync(new ConfirmCommand
@@ -629,9 +567,6 @@ public sealed class LinuxPacketRouter
                             break;
                         }
                     }
-
-                    // Re-validate authorization immediately before execution to eliminate TOCTOU races
-                    // if capabilities or attestation were revoked while unlock validation ran.
                     if (session.Device == null || !HasCapability(session.Device, reqCap) || !IsAttestationSatisfiedForSensitiveOp(session))
                     {
                         await session.WriteJsonFrameSafeAsync(new ConfirmCommand
@@ -649,7 +584,6 @@ public sealed class LinuxPacketRouter
                         }, ct);
                         break;
                     }
-
                     string? targetUser = doc.RootElement.TryGetProperty("targetUser", out var tuProp) ? tuProp.GetString()
                         : (doc.RootElement.TryGetProperty("user", out var uProp) ? uProp.GetString() : null);
                     string deviceFp = session.Device?.Fingerprint ?? "";
@@ -657,7 +591,6 @@ public sealed class LinuxPacketRouter
                     bool isMuted = false;
                     int bri = -1;
                     int finalVol = vol;
-
                     string lowerCmd = command.Trim().ToLowerInvariant();
                     if (lowerCmd.Contains("volume") || lowerCmd.Contains("vol") || lowerCmd.Contains("mute"))
                     {
@@ -668,7 +601,6 @@ public sealed class LinuxPacketRouter
                     {
                         bri = LinuxHardwareExecutor.GetBrightnessLevel(_logger);
                     }
-
                     var confirm = new ConfirmCommand
                     {
                         Type = "CONFIRM_COMMAND",
@@ -685,11 +617,7 @@ public sealed class LinuxPacketRouter
                     _recentCommandResults[dedupKey] = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), confirm);
                     await session.WriteJsonFrameSafeAsync(confirm, ct);
                     break;
-
                 case "FILE_TRANSFER_TOKEN_REQUEST":
-                    // The same bearer token authenticates file transfer, remote desktop
-                    // (/api/desktop/*) and window management (/api/desktop/windows). Individual
-                    // endpoints still enforce the exact capability on each HTTP request.
                     if (session.Device == null ||
                         (!HasCapability(session.Device, TetherCapabilities.Files) &&
                          !HasCapability(session.Device, "INPUT") &&
@@ -715,7 +643,6 @@ public sealed class LinuxPacketRouter
                         validForMinutes = 15
                     }, ct);
                     break;
-
                 case "ATTESTATION_CHALLENGE_REQUEST":
                 {
                     if (session.Device == null)
@@ -732,7 +659,6 @@ public sealed class LinuxPacketRouter
                     await session.WriteJsonFrameSafeAsync(new { type = "ATTESTATION_CHALLENGE", requestId = reqId, success = true, challenge = Convert.ToBase64String(challenge) }, ct);
                     break;
                 }
-
                 case "ATTESTATION_RESPONSE":
                 {
                     var result = session.Device == null
@@ -754,8 +680,6 @@ public sealed class LinuxPacketRouter
                     }, ct);
                     break;
                 }
-
-                // Terminal Frames
                 case "TERMINAL_START":
                     if (!IsAttestationSatisfiedForSensitiveOp(session))
                     {
@@ -775,14 +699,12 @@ public sealed class LinuxPacketRouter
                         }, ct);
                         break;
                     }
-
                     string shell = doc.RootElement.TryGetProperty("shell", out var shProp) ? (shProp.GetString() ?? "bash")
                         : (doc.RootElement.TryGetProperty("shellType", out var stProp) ? (stProp.GetString() ?? "bash") : "bash");
                     string? initialDir = doc.RootElement.TryGetProperty("initialDir", out var idProp) ? idProp.GetString()
                         : (doc.RootElement.TryGetProperty("workingDir", out var wdProp) ? wdProp.GetString() : null);
                     string? termId = doc.RootElement.TryGetProperty("terminalId", out var tidProp) ? tidProp.GetString()
                         : (doc.RootElement.TryGetProperty("sessionId", out var sidProp) ? sidProp.GetString() : null);
-
                     try
                     {
                         var tInfo = _terminalManager.StartSession(shell, initialDir, termId, deviceId);
@@ -808,7 +730,6 @@ public sealed class LinuxPacketRouter
                         }, ct);
                     }
                     break;
-
                 case "TERMINAL_INPUT":
                     if (!IsAttestationSatisfiedForSensitiveOp(session))
                     {
@@ -825,7 +746,6 @@ public sealed class LinuxPacketRouter
                     string inData = doc.RootElement.TryGetProperty("data", out var dProp) ? (dProp.GetString() ?? "") : "";
                     _terminalManager.SendInput(termSessId, inData, deviceId);
                     break;
-
                 case "TERMINAL_CLOSE":
                     if (!IsAttestationSatisfiedForSensitiveOp(session))
                     {
@@ -850,7 +770,6 @@ public sealed class LinuxPacketRouter
                         success = closed
                     }, ct);
                     break;
-
                 case "TERMINAL_RESIZE":
                 {
                     if (!IsAttestationSatisfiedForSensitiveOp(session))
@@ -883,7 +802,6 @@ public sealed class LinuxPacketRouter
                     }, ct);
                     break;
                 }
-
                 case "TERMINAL_LIST":
                     if (!IsAttestationSatisfiedForSensitiveOp(session))
                     {
@@ -904,8 +822,6 @@ public sealed class LinuxPacketRouter
                         deviceId = deviceId
                     }, ct);
                     break;
-
-                // Desktop Notification Frames
                 case "NOTIFICATION_EVENT":
                     if (!HasCapability(session.Device, TetherCapabilities.Notifications))
                     {
@@ -926,7 +842,6 @@ public sealed class LinuxPacketRouter
                         reason = notifOk ? "OK" : "Desktop notification delivery failed or no active session"
                     }, ct);
                     break;
-
                 case "NOTIFICATION_DISMISS":
                     if (!HasCapability(session.Device, TetherCapabilities.Notifications))
                     {
@@ -952,8 +867,6 @@ public sealed class LinuxPacketRouter
                         reason = dismissReason
                     }, ct);
                     break;
-
-                // Media Frames
                 case "MEDIA_CONTROL":
                     if (!HasCapability(session.Device, TetherCapabilities.Media))
                     {
@@ -993,7 +906,6 @@ public sealed class LinuxPacketRouter
                         reason = mediaOk ? "OK" : "Media control failed or no active media player"
                     }, ct);
                     break;
-
                 case "MEDIA_GET_METADATA":
                     if (!HasCapability(session.Device, "MEDIA"))
                     {
@@ -1014,21 +926,16 @@ public sealed class LinuxPacketRouter
                         thumbnail = meta.ThumbnailBase64
                     }, ct);
                     break;
-
-                // Application Management Frames
                 case "APP_LAUNCH":
                     if (!HasCapability(session.Device, "APP_LAUNCH"))
                     {
                         await session.WriteJsonFrameSafeAsync(new { type = "CONFIRM_ACTION", requestId = reqId, success = false, reason = "Unauthorized: Device lacks APP_LAUNCH capability" }, ct);
                         break;
                     }
-                    // Android sends "path"; older/Windows vocabulary is appName/appPath.
                     string appLaunchName = doc.RootElement.TryGetProperty("path", out var pathProp) ? (pathProp.GetString() ?? "")
                         : doc.RootElement.TryGetProperty("appName", out var alProp) ? (alProp.GetString() ?? "")
                         : (doc.RootElement.TryGetProperty("appPath", out var apProp) ? (apProp.GetString() ?? "") : "");
                     string appLaunchArgs = doc.RootElement.TryGetProperty("args", out var argsProp) ? (argsProp.GetString() ?? "") : "";
-                    // Launch requests accept a desktop-entry ID only. Reject arbitrary
-                    // arguments instead of concatenating client-controlled command text.
                     bool lOk = string.IsNullOrWhiteSpace(appLaunchArgs) &&
                                await LinuxApplicationManager.LaunchAppAsync(appLaunchName, _logger);
                     await session.WriteJsonFrameSafeAsync(new
@@ -1041,7 +948,6 @@ public sealed class LinuxPacketRouter
                         reason = lOk ? "OK" : "Application launch rejected or failed"
                     }, ct);
                     break;
-
                 case "APP_GET_INSTALLED":
                 case "GET_INSTALLED_APPS":
                     if (!HasCapability(session.Device, TetherCapabilities.AppLaunch) &&
@@ -1058,7 +964,6 @@ public sealed class LinuxPacketRouter
                         apps = installedApps
                     }, ct);
                     break;
-
                 case "APP_GET_WINDOWS":
                 case "GET_RUNNING_WINDOWS":
                     if (!HasCapability(session.Device, TetherCapabilities.AppManagement))
@@ -1082,7 +987,6 @@ public sealed class LinuxPacketRouter
                             : "Window enumeration is unavailable on this Wayland session; use installed applications instead."
                     }, ct);
                     break;
-
                 case "APP_SWITCH_WINDOW":
                 case "WINDOW_FOCUS":
                     if (!HasCapability(session.Device, TetherCapabilities.AppManagement))
@@ -1103,7 +1007,6 @@ public sealed class LinuxPacketRouter
                         reason = focusOk ? "OK" : "Window focus failed or unsupported on current session"
                     }, ct);
                     break;
-
                 case "APP_CLOSE_WINDOW":
                 case "WINDOW_CLOSE":
                     if (!HasCapability(session.Device, TetherCapabilities.AppManagement))
@@ -1124,7 +1027,6 @@ public sealed class LinuxPacketRouter
                         reason = closeOk ? "OK" : "Window close failed or window not found"
                     }, ct);
                     break;
-
                 case "WINDOW_SNAP":
                 case "APP_SET_WINDOW_STATE":
                 case "WINDOW_STATE":
@@ -1149,8 +1051,6 @@ public sealed class LinuxPacketRouter
                         reason = stateOk ? "OK" : "Window state change failed or unsupported"
                     }, ct);
                     break;
-
-                // Linux System Administration Telemetry
                 case "ADMIN_TELEMETRY_GET":
                 case "GET_ADMIN_TELEMETRY":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
@@ -1161,7 +1061,6 @@ public sealed class LinuxPacketRouter
                     var telem = _adminManager.GetSystemTelemetry();
                     await session.WriteJsonFrameSafeAsync(new { type = "ADMIN_TELEMETRY_RESPONSE", requestId = reqId, telemetry = telem }, ct);
                     break;
-
                 case "HARDWARE_SPECS_GET":
                 case "GET_HARDWARE_SPECS":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
@@ -1172,7 +1071,6 @@ public sealed class LinuxPacketRouter
                     var specs = _adminManager.GetHardwareSpecs();
                     await session.WriteJsonFrameSafeAsync(new { type = "HARDWARE_SPECS_RESPONSE", requestId = reqId, specs = specs }, ct);
                     break;
-
                 case "BATTERY_HEALTH_GET":
                 case "GET_BATTERY_HEALTH":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
@@ -1183,7 +1081,6 @@ public sealed class LinuxPacketRouter
                     var bHealth = _adminManager.GetBatteryHealth();
                     await session.WriteJsonFrameSafeAsync(new { type = "BATTERY_HEALTH_RESPONSE", requestId = reqId, batteryHealth = bHealth }, ct);
                     break;
-
                 case "BATTERY_REPORT_GENERATE":
                 case "GENERATE_BATTERY_REPORT":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
@@ -1194,7 +1091,6 @@ public sealed class LinuxPacketRouter
                     var report = _adminManager.GenerateBatteryReport();
                     await session.WriteJsonFrameSafeAsync(new { type = "BATTERY_REPORT_RESPONSE", requestId = reqId, batteryReport = report }, ct);
                     break;
-
                 case "POWER_PLANS_GET":
                 case "GET_POWER_PLANS":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
@@ -1205,7 +1101,6 @@ public sealed class LinuxPacketRouter
                     var pPlans = _adminManager.GetPowerPlans();
                     await session.WriteJsonFrameSafeAsync(new { type = "POWER_PLANS_RESPONSE", requestId = reqId, powerPlans = pPlans }, ct);
                     break;
-
                 case "SET_POWER_PLAN":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
                     {
@@ -1226,7 +1121,6 @@ public sealed class LinuxPacketRouter
                         reason = pOk ? "OK" : "Power profile change failed or unsupported"
                     }, ct);
                     break;
-
                 case "PRINTERS_GET":
                 case "GET_PRINTERS":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
@@ -1237,7 +1131,6 @@ public sealed class LinuxPacketRouter
                     var printerList = _adminManager.GetPrinters();
                     await session.WriteJsonFrameSafeAsync(new { type = "PRINTERS_RESPONSE", requestId = reqId, printers = printerList }, ct);
                     break;
-
                 case "USB_DEVICES_GET":
                 case "GET_USB_DEVICES":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
@@ -1248,7 +1141,6 @@ public sealed class LinuxPacketRouter
                     var usb = _adminManager.GetUsbDevices();
                     await session.WriteJsonFrameSafeAsync(new { type = "USB_DEVICES_RESPONSE", requestId = reqId, usbDevices = usb }, ct);
                     break;
-
                 case "SERVICES_GET":
                 case "GET_SERVICES":
                     if (!HasCapability(session.Device, "LINUX_ADMIN"))
@@ -1267,7 +1159,6 @@ public sealed class LinuxPacketRouter
                     }
                     await session.WriteJsonFrameSafeAsync(new { type = "SERVICES_RESPONSE", requestId = reqId, services = services }, ct);
                     break;
-
                 case "SERVICE_START":
                 case "SERVICE_STOP":
                 case "SERVICE_RESTART":
@@ -1297,7 +1188,6 @@ public sealed class LinuxPacketRouter
                         reason = sOk ? "OK" : "Service control failed or not permitted"
                     }, ct);
                     break;
-
                 case "UPDATES_GET":
                 case "GET_UPDATES":
                 case "UPDATES_CHECK":
@@ -1308,10 +1198,8 @@ public sealed class LinuxPacketRouter
                         break;
                     }
                     var updates = _adminManager.GetSystemUpdates();
-                    // "updates" is the property Android and the Windows service both use.
                     await session.WriteJsonFrameSafeAsync(new { type = "UPDATES_RESPONSE", requestId = reqId, updates }, ct);
                     break;
-
                 case "LAPTOP_STATE_GET":
                 case "GET_LAPTOP_STATE":
                     if (!HasCapability(session.Device, "MEDIA"))
@@ -1322,7 +1210,6 @@ public sealed class LinuxPacketRouter
                     var state = LinuxLaptopStateCollector.GetLaptopState(_logger);
                     await session.WriteJsonFrameSafeAsync(state, ct);
                     break;
-
                 case "AUDIO_DEVICES_GET":
                 case "GET_AUDIO_DEVICES":
                     if (!HasCapability(session.Device, "MEDIA"))
@@ -1338,7 +1225,6 @@ public sealed class LinuxPacketRouter
                         devices = audioDevs
                     }, ct);
                     break;
-
                 case "AUDIO_SESSIONS_GET":
                 case "GET_AUDIO_SESSIONS":
                     if (!HasCapability(session.Device, "MEDIA"))
@@ -1361,7 +1247,6 @@ public sealed class LinuxPacketRouter
                         micGain = micState.gain
                     }, ct);
                     break;
-
                 case "AUDIO_DEFAULT_DEVICE_SET":
                 case "SET_AUDIO_DEVICE":
                     if (!HasCapability(session.Device, "MEDIA"))
@@ -1383,7 +1268,6 @@ public sealed class LinuxPacketRouter
                         reason = devOk ? "OK" : "Failed to switch default audio device"
                     }, ct);
                     break;
-
                 case "MIC_GET_STATE":
                 case "GET_MIC_STATE":
                     if (!HasCapability(session.Device, "MEDIA"))
@@ -1394,7 +1278,6 @@ public sealed class LinuxPacketRouter
                     var micInfo = LinuxHardwareExecutor.GetMicrophoneState(_logger);
                     await session.WriteJsonFrameSafeAsync(new { type = "MIC_STATE_RESPONSE", requestId = reqId, level = micInfo.gain, isMuted = micInfo.isMuted }, ct);
                     break;
-
                 case "MIC_SET_STATE":
                 case "SET_MIC_GAIN":
                 case "SET_MIC_MUTE":
@@ -1420,7 +1303,6 @@ public sealed class LinuxPacketRouter
                         reason = micSetOk ? "OK" : "Failed to update microphone state"
                     }, ct);
                     break;
-
                 case "AUDIO_APP_VOLUME_SET":
                 case "SET_APP_VOLUME":
                     if (!HasCapability(session.Device, "MEDIA"))
@@ -1444,7 +1326,6 @@ public sealed class LinuxPacketRouter
                         reason = avOk ? "OK" : "Failed to set application volume"
                     }, ct);
                     break;
-
                 case "AUDIO_APP_MUTE_SET":
                 case "SET_APP_MUTE":
                     if (!HasCapability(session.Device, "MEDIA"))
@@ -1468,7 +1349,6 @@ public sealed class LinuxPacketRouter
                         reason = amOk ? "OK" : "Failed to set application mute"
                     }, ct);
                     break;
-
                 default:
                     _logger.Warning($"LinuxPacketRouter: Unhandled packet type '{LinuxSecurityAudit.SafeIdentifier(type)}'.");
                     await session.WriteJsonFrameSafeAsync(new
@@ -1500,10 +1380,8 @@ public sealed class LinuxPacketRouter
             catch { }
         }
     }
-
     private static bool HasCapability(LinuxDevice? device, string requiredCap) =>
         device != null && TetherCapabilities.HasExactCapability(device.Capabilities, requiredCap);
-
     private static string MapCommandToCapability(string command)
     {
         string cmd = command.Trim().ToLowerInvariant();
@@ -1518,7 +1396,6 @@ public sealed class LinuxPacketRouter
             return TetherCapabilities.Media;
         return string.Empty;
     }
-
     private static bool IsRecognizedHardwareCommand(string command)
     {
         string cmd = command.Trim().ToLowerInvariant();
@@ -1539,35 +1416,26 @@ public sealed class LinuxPacketRouter
             return true;
         return false;
     }
-
     public async Task ApplyCapabilityUpdateAsync(string fingerprint, IEnumerable<string> newCapabilities, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(fingerprint)) return;
-
         var sanitized = newCapabilities
             .Where(TetherCapabilities.IsLinuxSupported)
             .Select(c => c.Trim().ToUpperInvariant())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-
         _trustStore?.UpdateCapabilities(fingerprint, sanitized);
-
         if (!TetherCapabilities.HasExactCapability(sanitized, TetherCapabilities.Files))
             _tokenStore.RevokeDeviceTokens(fingerprint);
-
         if (!TetherCapabilities.HasExactCapability(sanitized, TetherCapabilities.PowerElevated))
             _pamServer.InvalidateDeviceGrants(fingerprint);
-
         if (!TetherCapabilities.HasExactCapability(sanitized, TetherCapabilities.Terminal))
             _terminalManager.CloseDeviceSessions(fingerprint);
-
         PurgePerDeviceState(fingerprint);
-
         var activeSessions = _sessionManager.GetAllSessions()
             .Where(s => s.Device != null &&
                         string.Equals(s.Device.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase))
             .ToList();
-
         string capString = TetherCapabilities.FormatCapabilities(sanitized);
         foreach (var session in activeSessions)
         {
@@ -1587,7 +1455,6 @@ public sealed class LinuxPacketRouter
             }
         }
     }
-
     private void PurgePerDeviceState(string fingerprint)
     {
         string prefix = fingerprint + "\n";
@@ -1600,29 +1467,24 @@ public sealed class LinuxPacketRouter
             _inputRateLimits.TryRemove(session.SessionId, out _);
         }
     }
-
     public void RevokeDeviceImmediately(string fingerprint)
     {
         if (string.IsNullOrWhiteSpace(fingerprint)) return;
-
         _trustStore?.Remove(fingerprint);
         _tokenStore.RevokeDeviceTokens(fingerprint);
         _pamServer.InvalidateDeviceGrants(fingerprint);
         _terminalManager.CloseDeviceSessions(fingerprint);
         PurgePerDeviceState(fingerprint);
-
         var activeSessions = _sessionManager.GetAllSessions()
             .Where(s => s.Device != null &&
                         string.Equals(s.Device.Fingerprint, fingerprint, StringComparison.OrdinalIgnoreCase))
             .ToList();
-
         foreach (var session in activeSessions)
         {
             session.Device?.UpdateCapabilities(Array.Empty<string>());
             session.Abort("Device trust revoked");
         }
     }
-
     private AndroidAttestationResult VerifyRemoteAttestation(JsonElement root, string deviceFingerprint, string deviceSpkiBase64)
     {
         try
@@ -1631,7 +1493,6 @@ public sealed class LinuxPacketRouter
             string sigB64 = root.TryGetProperty("signature", out var sProp) ? (sProp.GetString() ?? "") : "";
             bool devBypassRequested = root.TryGetProperty("devAttestationBypass", out var dbProp) &&
                                       dbProp.ValueKind == JsonValueKind.True;
-
             if (devBypassRequested)
             {
 #if !TETHER_DEV_BUILD
@@ -1645,19 +1506,16 @@ public sealed class LinuxPacketRouter
                 {
                     return new AndroidAttestationResult(false, "Missing development attestation challenge or signature", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
                 }
-
                 byte[] devChallenge = Convert.FromBase64String(challengeB64);
                 if (!_attestationChallenges.TryConsumeChallenge(deviceFingerprint, devChallenge))
                 {
                     return new AndroidAttestationResult(false, "Invalid, expired, or replayed attestation challenge", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
                 }
-
                 string appId = root.TryGetProperty("appId", out var appProp) ? (appProp.GetString() ?? "") : "";
                 if (appId is not ("com.tether.phone.dev" or "com.tether.phone.bypass.dev" or "com.tether.phone.bypass"))
                 {
                     return new AndroidAttestationResult(false, $"Development attestation bypass rejected unsupported application ID '{appId}'", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, appId, null);
                 }
-
                 byte[] devSigDer = Convert.FromBase64String(sigB64);
                 byte[] devSpkiDer = Convert.FromBase64String(deviceSpkiBase64);
                 using var ecdsa = System.Security.Cryptography.ECDsa.Create();
@@ -1666,7 +1524,6 @@ public sealed class LinuxPacketRouter
                 {
                     return new AndroidAttestationResult(false, "Development attestation identity signature verification failed", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, appId, null);
                 }
-
                 _logger.Warning($"[DEV BUILD] Accepted development attestation bypass for '{appId}' (device={deviceFingerprint[..Math.Min(16, deviceFingerprint.Length)]}...).");
                 return new AndroidAttestationResult(
                     IsValid: true,
@@ -1679,19 +1536,16 @@ public sealed class LinuxPacketRouter
                     LeafPublicKeySpkiDer: devSpkiDer);
 #endif
             }
-
             if (string.IsNullOrWhiteSpace(challengeB64) || string.IsNullOrWhiteSpace(sigB64) ||
                 !root.TryGetProperty("certificateChain", out var chainProp) || chainProp.ValueKind != JsonValueKind.Array)
             {
                 return new AndroidAttestationResult(false, "Missing attestation payload fields", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
             }
-
             byte[] challenge = Convert.FromBase64String(challengeB64);
             if (!_attestationChallenges.TryConsumeChallenge(deviceFingerprint, challenge))
             {
                 return new AndroidAttestationResult(false, "Invalid, expired, or replayed attestation challenge", AndroidSecurityLevel.Software, AndroidSecurityLevel.Software, false, AndroidVerifiedBootState.Failed, null, null);
             }
-
             var chain = new List<byte[]>();
             foreach (var elem in chainProp.EnumerateArray())
             {

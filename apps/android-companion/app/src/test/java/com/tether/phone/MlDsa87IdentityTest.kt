@@ -1,10 +1,8 @@
 package com.tether.phone
-
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.SecureRandom
-
 class MlDsa87IdentityTest {
     @Test
     fun mlDsa65SignsAndVerifiesAndRejectsTampering() {

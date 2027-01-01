@@ -4,13 +4,10 @@ using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Desktop;
 using Tether.Shared.Logging;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public class LinuxRemoteDesktopTests
 {
     private readonly ITetherLogger _logger = new SerilogTetherLogger();
-
     [Theory]
     [InlineData("Screen 0: minimum 320 x 200, current 2560 x 1440, maximum 16384 x 16384", 2560, 1440)]
     [InlineData("0  * DG: 1920x1080  VP: 0,0  WA: 0,27 1920x1053  Workspace 1", 1920, 1080)]
@@ -25,7 +22,6 @@ public class LinuxRemoteDesktopTests
         Assert.Equal(expectedW, w);
         Assert.Equal(expectedH, h);
     }
-
     [Theory]
     [InlineData(" V..... libx264              libx264 H.264 / AVC / MPEG-4 AVC", "libx264")]
     [InlineData(" V..... libopenh264          OpenH264 H.264 / AVC", "libopenh264")]
@@ -37,7 +33,6 @@ public class LinuxRemoteDesktopTests
     {
         Assert.Equal(expected, LinuxDesktopManager.ParseH264EncoderOutput(ffmpegOutput));
     }
-
     [Fact]
     public void WaylandScreenCast_PersistsAndClearsRestoreTokenSecurely()
     {
@@ -52,12 +47,9 @@ public class LinuxRemoteDesktopTests
                 DisplayServer = DisplayServer.Wayland,
                 DesktopEnvironment = DesktopEnvironment.Gnome
             };
-
             Assert.Null(cast.LoadRestoreToken(session));
-
             cast.SaveRestoreToken(session, "secret-restore-token-123");
             Assert.Equal("secret-restore-token-123", cast.LoadRestoreToken(session));
-
             string tokenPath = cast.GetRestoreTokenPath(session);
             Assert.True(File.Exists(tokenPath));
             if (OperatingSystem.IsLinux())
@@ -65,7 +57,6 @@ public class LinuxRemoteDesktopTests
                 var mode = File.GetUnixFileMode(tokenPath);
                 Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
             }
-
             cast.ClearRestoreToken(session);
             Assert.Null(cast.LoadRestoreToken(session));
             Assert.False(File.Exists(tokenPath));

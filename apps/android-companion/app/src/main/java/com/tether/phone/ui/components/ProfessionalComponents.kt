@@ -1,5 +1,4 @@
 package com.tether.phone.ui.components
-
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
@@ -94,7 +93,6 @@ import com.tether.phone.ui.theme.TetherEase
 import com.tether.phone.ui.theme.TextMuted
 import com.tether.phone.ui.theme.TextPrimary
 import com.tether.phone.ui.theme.TextSecondary
-
 @Composable
 fun ProfessionalGlassSurface(
     modifier: Modifier = Modifier,
@@ -162,7 +160,6 @@ fun ProfessionalGlassSurface(
         )
     }
 }
-
 @Composable
 fun LiquidGlassVolumeControl(
     volumeLevel: Int,
@@ -175,13 +172,11 @@ fun LiquidGlassVolumeControl(
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var localVolume by remember(volumeLevel) { mutableIntStateOf(volumeLevel) }
-
     LaunchedEffect(volumeLevel) {
         if (!isDragging) {
             localVolume = volumeLevel
         }
     }
-
     ProfessionalGlassSurface(
         tint = LiquidCyan,
         alpha = 0.15f,
@@ -207,7 +202,6 @@ fun LiquidGlassVolumeControl(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-
                 Box(
                     modifier = Modifier
                         .size(48.dp)
@@ -227,9 +221,7 @@ fun LiquidGlassVolumeControl(
                     )
                 }
             }
-
             Spacer(modifier = Modifier.height(16.dp))
-
             Slider(
                 value = localVolume.toFloat(),
                 onValueChange = { newValue ->
@@ -249,9 +241,7 @@ fun LiquidGlassVolumeControl(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
-
             Spacer(modifier = Modifier.height(12.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -282,7 +272,6 @@ fun LiquidGlassVolumeControl(
         }
     }
 }
-
 @Composable
 fun LiquidGlassBrightnessControl(
     brightnessLevel: Int,
@@ -293,13 +282,11 @@ fun LiquidGlassBrightnessControl(
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var localBrightness by remember(brightnessLevel) { mutableIntStateOf(brightnessLevel) }
-
     LaunchedEffect(brightnessLevel) {
         if (!isDragging) {
             localBrightness = brightnessLevel
         }
     }
-
     ProfessionalGlassSurface(
         tint = LiquidCyan,
         alpha = 0.15f,
@@ -325,7 +312,6 @@ fun LiquidGlassBrightnessControl(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-
                 Icon(
                     imageVector = Icons.Default.BrightnessMedium,
                     contentDescription = null,
@@ -333,9 +319,7 @@ fun LiquidGlassBrightnessControl(
                     modifier = Modifier.size(28.dp)
                 )
             }
-
             Spacer(modifier = Modifier.height(16.dp))
-
             Slider(
                 value = localBrightness.toFloat(),
                 onValueChange = { newValue ->
@@ -355,9 +339,7 @@ fun LiquidGlassBrightnessControl(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
-
             Spacer(modifier = Modifier.height(12.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -388,7 +370,6 @@ fun LiquidGlassBrightnessControl(
         }
     }
 }
-
 @Composable
 fun TacticalAction(
     label: String,
@@ -401,11 +382,9 @@ fun TacticalAction(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
-
     LaunchedEffect(isPressed) {
         if (isPressed) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
-
     val scale by animateFloatAsState(
         targetValue = if (isPressed) 0.94f else 1f,
         animationSpec = spring(dampingRatio = 0.5f, stiffness = 500f),
@@ -421,7 +400,6 @@ fun TacticalAction(
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 300f),
         label = "Tilt",
     )
-
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -499,7 +477,6 @@ fun TacticalAction(
         }
     }
 }
-
 @Composable
 fun CyberConfirmationDialog(
     title: String,
@@ -554,7 +531,6 @@ fun CyberConfirmationDialog(
         },
     )
 }
-
 @Composable
 fun LinkServiceDialog(
     onRestartService: () -> Unit,
@@ -601,7 +577,6 @@ fun LinkServiceDialog(
                     color = TextSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-
                 Surface(
                     color = DeepSpace.copy(alpha = 0.6f),
                     shape = RoundedCornerShape(16.dp),
@@ -641,7 +616,6 @@ fun LinkServiceDialog(
                                 )
                             }
                         }
-
                         OutlinedButton(
                             onClick = {
                                 onConfigureHost()
@@ -684,7 +658,6 @@ fun LinkServiceDialog(
         },
     )
 }
-
 @Composable
 fun CompromisedEnvironmentOverlay(
     failedChecks: List<String> = emptyList(),
@@ -771,7 +744,6 @@ fun CompromisedEnvironmentOverlay(
         }
     }
 }
-
 @Composable
 fun CommandConfirmationDialog(
     command: String,
@@ -825,9 +797,7 @@ fun CommandConfirmationDialog(
                         )
                     }
                 }
-
                 Spacer(modifier = Modifier.height(32.dp))
-
                 Text(
                     text = when {
                         failed -> "Command Failed"
@@ -839,9 +809,7 @@ fun CommandConfirmationDialog(
                     textAlign = TextAlign.Center,
                     fontWeight = FontWeight.ExtraBold,
                 )
-
                 Spacer(modifier = Modifier.height(18.dp))
-
                 val displayName = command.uppercase().replace("_", " ")
                 Text(
                     text = when {
@@ -853,9 +821,7 @@ fun CommandConfirmationDialog(
                     color = TextSecondary,
                     textAlign = TextAlign.Center,
                 )
-
                 Spacer(modifier = Modifier.height(40.dp))
-
                 TacticalAction(
                     label = "Dismiss",
                     accentColor = TextSecondary,
@@ -865,12 +831,10 @@ fun CommandConfirmationDialog(
         }
     }
 }
-
 @Composable
 fun FuturisticLockOverlay(onAuthorizeRequested: () -> Unit) {
     var visible by remember { mutableStateOf(value = false) }
     LaunchedEffect(Unit) { visible = true }
-
     val infiniteTransition = rememberInfiniteTransition(label = "LockPulse")
     val pulse by infiniteTransition.animateFloat(
         initialValue = 0.8f,
@@ -881,7 +845,6 @@ fun FuturisticLockOverlay(onAuthorizeRequested: () -> Unit) {
         ),
         label = "Pulse",
     )
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -893,7 +856,6 @@ fun FuturisticLockOverlay(onAuthorizeRequested: () -> Unit) {
                 .fillMaxSize()
                 .background(DeepSpace.copy(alpha = 0.92f)),
         )
-
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(animationSpec = tween(durationMillis = 1000)) +
@@ -928,7 +890,6 @@ fun FuturisticLockOverlay(onAuthorizeRequested: () -> Unit) {
                     color = TextMuted,
                     style = MaterialTheme.typography.labelMedium,
                 )
-
                 val scanLinePos by infiniteTransition.animateFloat(
                     initialValue = 0f,
                     targetValue = 1f,
@@ -938,7 +899,6 @@ fun FuturisticLockOverlay(onAuthorizeRequested: () -> Unit) {
                     ),
                     label = "Scan",
                 )
-
                 Canvas(
                     modifier = Modifier
                         .padding(top = 40.dp)

@@ -1,5 +1,4 @@
 ﻿using Tether.Shared.Events;
-
 namespace Tether.EventBus
 {
     public interface IEventBus

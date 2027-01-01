@@ -19,9 +19,7 @@ using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Xunit;
-
 namespace Tether.LinuxTests;
-
 public class LinuxAdminManagerTests : IDisposable
 {
     private readonly string _testDir;
@@ -39,7 +37,6 @@ public class LinuxAdminManagerTests : IDisposable
     private readonly LinuxAdminManager _adminManager;
     private readonly LinuxPamAuthServer _pamServer;
     private readonly LinuxPacketRouter _router;
-
     public LinuxAdminManagerTests()
     {
         _testDir = Path.Combine(Path.GetTempPath(), "tether_admin_test_" + Guid.NewGuid().ToString("N"));
@@ -52,7 +49,6 @@ public class LinuxAdminManagerTests : IDisposable
             PamSocketPath = Path.Combine(_testDir, "run", "auth.sock")
         };
         Directory.CreateDirectory(_config.RunDir);
-
         _logger = new SerilogTetherLogger();
         _trustStore = new LinuxTrustStore(_logger, _config);
         _deviceManager = new LinuxDeviceManager(_logger, _trustStore);
@@ -65,7 +61,6 @@ public class LinuxAdminManagerTests : IDisposable
         _terminalManager = new LinuxTerminalManager(_logger);
         _adminManager = new LinuxAdminManager(_logger);
         _pamServer = new LinuxPamAuthServer(_logger, _config);
-
         _router = new LinuxPacketRouter(
             _sessionManager,
             _tokenStore,
@@ -74,13 +69,8 @@ public class LinuxAdminManagerTests : IDisposable
             _adminManager,
             _pamServer,
             _logger);
-
-        // These tests cover Linux admin routing and capability authorization, not
-        // the remote Android hardware-attestation exchange. Dedicated attestation
-        // verification remains covered by the TETH_SEC_019 security tests.
         _router.RequireRemoteAttestation = false;
     }
-
     public void Dispose()
     {
         _identity.Dispose();
@@ -93,7 +83,6 @@ public class LinuxAdminManagerTests : IDisposable
         }
         catch { }
     }
-
     [Fact]
     public void TestTelemetryAndSpecs()
     {
@@ -104,20 +93,16 @@ public class LinuxAdminManagerTests : IDisposable
         Assert.True(telem.UptimeSeconds >= 0);
         Assert.NotEmpty(telem.Disks);
         Assert.All(telem.Disks, d => Assert.True(d.TotalGb > 0));
-
         var specs = _adminManager.GetHardwareSpecs();
         Assert.NotEmpty(specs.ProcessorName);
         Assert.True(specs.CoreCount >= 1);
         Assert.Contains("Linux", specs.OsDescription);
-
-        // Contract check: the Android client reads these exact camelCase keys.
         var json = JsonSerializer.Serialize(telem, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
         using var doc = JsonDocument.Parse(json);
         foreach (var key in new[] { "cpuUsage", "totalRamMb", "availRamMb", "ramUsagePct", "disks", "networks", "cpuCores", "uptimeSeconds" })
         {
             Assert.True(doc.RootElement.TryGetProperty(key, out _), $"missing telemetry key {key}");
         }
-
         var specsJson = JsonSerializer.Serialize(specs, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
         using var specsDoc = JsonDocument.Parse(specsJson);
         foreach (var key in new[] { "processorName", "coreCount", "totalMemoryMb", "osDescription", "uptimeSeconds" })
@@ -125,42 +110,33 @@ public class LinuxAdminManagerTests : IDisposable
             Assert.True(specsDoc.RootElement.TryGetProperty(key, out _), $"missing specs key {key}");
         }
     }
-
     [Fact]
     public void TestBatteryAndPowerPlans()
     {
         var bHealth = _adminManager.GetBatteryHealth();
         Assert.NotNull(bHealth);
         Assert.InRange(bHealth.WearLevelPercent, 0, 100);
-
-        // Plans must come from a real backend (power-profiles-daemon / ACPI / cpufreq).
-        // An empty list on a host without any of them is correct; fabricated entries are not.
         var plans = _adminManager.GetPowerPlans();
         Assert.All(plans, p => Assert.False(string.IsNullOrWhiteSpace(p.Guid)));
         if (plans.Count > 0)
         {
             Assert.Contains(plans, p => p.IsActive);
         }
-
         Assert.False(_adminManager.SetPowerPlan("definitely-not-a-real-profile"));
         Assert.False(_adminManager.SetPowerPlan(""));
     }
-
     [Fact]
     public void TestUsbAndServices()
     {
         var usb = _adminManager.GetUsbDevices();
         Assert.NotNull(usb);
-
         var services = _adminManager.GetServices();
         Assert.NotNull(services);
-        // On systemd machines, services list must have units
         if (services.Count > 0)
         {
             Assert.Contains(services, s => !string.IsNullOrEmpty(s.ServiceName));
         }
     }
-
     [Theory]
     [InlineData("sshd; rm -rf /", "stop")]
     [InlineData("../../etc/passwd", "start")]
@@ -173,7 +149,6 @@ public class LinuxAdminManagerTests : IDisposable
     {
         Assert.False(_adminManager.ControlService(unit, action));
     }
-
     [Fact]
     public void BatteryReport_IsHonestWhenNoBatteryExists()
     {
@@ -188,7 +163,6 @@ public class LinuxAdminManagerTests : IDisposable
             Assert.NotEmpty(report.ReportTimestamp);
         }
     }
-
     [Fact]
     public void UpdateCheck_ReturnsAStatusWithoutThrowing()
     {
@@ -198,9 +172,8 @@ public class LinuxAdminManagerTests : IDisposable
         if (info.CheckSucceeded)
             Assert.Equal(info.Titles.Count, info.PendingUpdatesCount);
         else
-            Assert.Equal(-1, info.PendingUpdatesCount); // failure must not read as "0 updates"
+            Assert.Equal(-1, info.PendingUpdatesCount); 
     }
-
     [Fact]
     public async Task Router_HandlesPingAndTelemetryRequests()
     {
@@ -214,7 +187,6 @@ public class LinuxAdminManagerTests : IDisposable
             _pairingManager,
             _trustStore,
             (frame, s, ct) => _router.RouteFrameAsync(frame, s, ct));
-
         session.SetStreamForTesting(pipe);
         session.SetDeviceForTesting(new Tether.LinuxDaemon.Devices.LinuxDevice
         {
@@ -222,39 +194,28 @@ public class LinuxAdminManagerTests : IDisposable
             DisplayName = "Test Phone",
             Capabilities = new List<string> { "LINUX_ADMIN", "MEDIA" }
         });
-
-        // Send PING
         byte[] pingBytes = Encoding.UTF8.GetBytes("{\"type\":\"PING\"}");
         await _router.RouteFrameAsync(pingBytes, session, CancellationToken.None);
-
-        // Pipe should contain written response frame
         pipe.Position = 0;
         using var doc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(doc);
         Assert.Equal("PONG", doc.RootElement.GetProperty("type").GetString());
-
-        // Send LAPTOP_STATE_GET
         pipe.SetLength(0);
         byte[] stateReq = Encoding.UTF8.GetBytes("{\"type\":\"LAPTOP_STATE_GET\"}");
         await _router.RouteFrameAsync(stateReq, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var stateDoc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(stateDoc);
         Assert.Equal("LAPTOP_STATE", stateDoc.RootElement.GetProperty("type").GetString());
-
-        // Send ADMIN_TELEMETRY_GET
         pipe.SetLength(0);
         byte[] telemReq = Encoding.UTF8.GetBytes("{\"type\":\"ADMIN_TELEMETRY_GET\",\"requestId\":\"req_1\"}");
         await _router.RouteFrameAsync(telemReq, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var telemDoc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(telemDoc);
         Assert.Equal("ADMIN_TELEMETRY_RESPONSE", telemDoc.RootElement.GetProperty("type").GetString());
         Assert.True(telemDoc.RootElement.TryGetProperty("telemetry", out _));
     }
-
     [Fact]
     public async Task Router_UnauthorizedDevice_WithoutAdminCapability_IsRejected()
     {
@@ -268,31 +229,24 @@ public class LinuxAdminManagerTests : IDisposable
             _pairingManager,
             _trustStore,
             (frame, s, ct) => _router.RouteFrameAsync(frame, s, ct));
-
         session.SetStreamForTesting(pipe);
         session.SetDeviceForTesting(new Tether.LinuxDaemon.Devices.LinuxDevice
         {
             DeviceId = "unauthorized-phone",
             DisplayName = "Restricted Phone",
-            Capabilities = new List<string> { "MEDIA" } // Lacks ADMIN and POWER_ELEVATED
+            Capabilities = new List<string> { "MEDIA" } 
         });
-
-        // Attempt ADMIN_TELEMETRY_GET without ADMIN capability
         byte[] telemReq = Encoding.UTF8.GetBytes("{\"type\":\"ADMIN_TELEMETRY_GET\",\"requestId\":\"req_unauth\"}");
         await _router.RouteFrameAsync(telemReq, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var telemDoc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(telemDoc);
         Assert.Equal("CONFIRM_ACTION", telemDoc.RootElement.GetProperty("type").GetString());
         Assert.False(telemDoc.RootElement.GetProperty("success").GetBoolean());
         Assert.Contains("Unauthorized", telemDoc.RootElement.GetProperty("reason").GetString());
-
-        // Attempt COMMAND_EXECUTE (unlock) without POWER_ELEVATED capability
         pipe.SetLength(0);
         byte[] cmdReq = Encoding.UTF8.GetBytes("{\"type\":\"COMMAND_EXECUTE\",\"command\":\"unlock\",\"requestId\":\"cmd_unauth\"}");
         await _router.RouteFrameAsync(cmdReq, session, CancellationToken.None);
-
         pipe.Position = 0;
         using var cmdDoc = await FrameCodec.ReadJsonFrameAsync(pipe, CancellationToken.None);
         Assert.NotNull(cmdDoc);

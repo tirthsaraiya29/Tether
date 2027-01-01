@@ -1,5 +1,4 @@
 package com.tether.phone
-
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -59,14 +58,11 @@ import com.tether.phone.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import android.view.WindowManager
 import kotlin.time.Duration.Companion.seconds
-
 class PairingConfirmationActivity : ComponentActivity() {
-
     private var requestId: String = ""
     private val errorMessageState = mutableStateOf("")
     private val isSubmittingState = mutableStateOf(false)
     private val attemptsExhaustedState = mutableStateOf(false)
-
     private val pairingReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             when (intent?.action) {
@@ -87,12 +83,10 @@ class PairingConfirmationActivity : ComponentActivity() {
             }
         }
     }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-
         val filter = android.content.IntentFilter().apply {
             addAction(TetherLanService.ACTION_PAIRING_INVALID_PIN)
             addAction(TetherLanService.ACTION_LAN_STATE_CHANGED)
@@ -103,14 +97,12 @@ class PairingConfirmationActivity : ComponentActivity() {
             filter,
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
-
         requestId = savedInstanceState?.getString(TetherLanService.EXTRA_PAIRING_REQUEST_ID)
             ?: intent.getStringExtra(TetherLanService.EXTRA_PAIRING_REQUEST_ID)
             ?: TetherLanService.instance?.pendingRequestId
             ?: ""
         val peerName = intent.getStringExtra(TetherLanService.EXTRA_PEER_DEVICE_NAME) ?: "Paired PC"
         val peerFingerprint = intent.getStringExtra(TetherLanService.EXTRA_WINDOWS_FINGERPRINT) ?: "NONE"
-
         setContent {
             TetherTheme {
                 Surface(
@@ -136,17 +128,14 @@ class PairingConfirmationActivity : ComponentActivity() {
             }
         }
     }
-
     override fun onDestroy() {
         super.onDestroy()
         try { unregisterReceiver(pairingReceiver) } catch (_: Exception) {}
     }
-
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(TetherLanService.EXTRA_PAIRING_REQUEST_ID, requestId)
     }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -155,7 +144,6 @@ class PairingConfirmationActivity : ComponentActivity() {
             requestId = newReqId
         }
     }
-
     private fun confirmPairing(pin: String) {
         if (isSubmittingState.value || attemptsExhaustedState.value) return
         isSubmittingState.value = true
@@ -168,7 +156,6 @@ class PairingConfirmationActivity : ComponentActivity() {
         }
         startForegroundService(intent)
     }
-
     private fun rejectPairing() {
         val intent = Intent(this, TetherLanService::class.java).apply {
             action = TetherLanService.ACTION_REJECT_PAIRING
@@ -178,7 +165,6 @@ class PairingConfirmationActivity : ComponentActivity() {
         finish()
     }
 }
-
 @Composable
 fun PairingConfirmationContent(
     peerName: String,
@@ -192,7 +178,6 @@ fun PairingConfirmationContent(
 ) {
     var secondsLeft by remember { mutableIntStateOf(120) }
     var userPin by remember { mutableStateOf("") }
-
     LaunchedEffect(Unit) {
         while (secondsLeft > 0) {
             delay(1.seconds)
@@ -200,23 +185,19 @@ fun PairingConfirmationContent(
         }
         onTimeout()
     }
-
     val progress by animateFloatAsState(
         targetValue = secondsLeft / 120f,
         animationSpec = tween(durationMillis = 1000, easing = LinearEasing),
         label = "Countdown",
     )
-
     val formattedFpLines = if (peerFingerprint.length > 32) {
         val mid = peerFingerprint.length / 2
         "${peerFingerprint.substring(0, mid)}\n${peerFingerprint.substring(mid)}"
     } else {
         peerFingerprint
     }
-
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         DeepSpaceCanvasVisualizer()
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -246,9 +227,7 @@ fun PairingConfirmationContent(
                             fontWeight = FontWeight.Bold,
                         )
                     }
-
                     Spacer(modifier = Modifier.height(24.dp))
-
                     Text(
                         text = "Pair with $peerName?",
                         style = MaterialTheme.typography.headlineSmall,
@@ -256,9 +235,7 @@ fun PairingConfirmationContent(
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
                     )
-
                     Spacer(modifier = Modifier.height(12.dp))
-
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
@@ -272,18 +249,14 @@ fun PairingConfirmationContent(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-
                     Spacer(modifier = Modifier.height(24.dp))
-
                     Text(
                         text = "ENTER 6-DIGIT PIN DISPLAYED ON PC",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                         letterSpacing = 1.5.sp,
                     )
-
                     Spacer(modifier = Modifier.height(12.dp))
-
                     OutlinedTextField(
                         value = userPin,
                         onValueChange = { input ->
@@ -309,7 +282,6 @@ fun PairingConfirmationContent(
                         ),
                         shape = RoundedCornerShape(16.dp),
                     )
-
                     if (errorMessage.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
@@ -321,18 +293,14 @@ fun PairingConfirmationContent(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-
                     Spacer(modifier = Modifier.height(20.dp))
-
                     Text(
                         text = "WINDOWS HOST FINGERPRINT",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                         letterSpacing = 1.5.sp,
                     )
-
                     Spacer(modifier = Modifier.height(6.dp))
-
                     Text(
                         text = formattedFpLines,
                         fontSize = 11.sp,
@@ -341,9 +309,7 @@ fun PairingConfirmationContent(
                         textAlign = TextAlign.Center,
                         lineHeight = 16.sp,
                     )
-
                     Spacer(modifier = Modifier.height(28.dp))
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
