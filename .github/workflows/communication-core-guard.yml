@@ -1,0 +1,42 @@
+name: Communication core guard
+
+on:
+  push:
+    branches: [main, communication]
+    paths:
+      - "shared/Tether.Shared/**"
+      - "services/communication-service/**"
+      - "protocol/**"
+      - "tests/Tether.LinuxTests/ProtocolConformanceTests.cs"
+      - "scripts/check-communication-duplication.sh"
+      - ".github/workflows/communication-core-guard.yml"
+  pull_request:
+    paths:
+      - "shared/Tether.Shared/**"
+      - "services/communication-service/**"
+      - "protocol/**"
+      - "tests/Tether.LinuxTests/ProtocolConformanceTests.cs"
+      - "scripts/check-communication-duplication.sh"
+      - ".github/workflows/communication-core-guard.yml"
+
+jobs:
+  duplication-and-conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for duplicated communication core files
+        run: bash scripts/check-communication-duplication.sh
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Tether.Shared standalone
+        run: dotnet build shared/Tether.Shared/Tether.Shared.csproj --configuration Release
+
+      - name: Build Tether.LinuxDaemon
+        run: dotnet build services/communication-service/Tether.LinuxDaemon/Tether.LinuxDaemon.csproj --configuration Release
+
+      - name: Run protocol conformance tests
+        run: dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj --configuration Release --filter "FullyQualifiedName~ProtocolConformanceTests"
