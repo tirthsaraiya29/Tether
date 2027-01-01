@@ -25,6 +25,9 @@ const LABELS = {
 const rateMap = new Map();
 const RATE_LIMIT = 5;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
+const RATE_MAP_PRUNE_AT = 500;
+const RATE_MAP_MAX = 10000;
+const verifiedPrivateRepos = new Set();
 
 function json(res, status, obj) {
   res.statusCode = status;
@@ -46,13 +49,39 @@ function mdEsc(s) {
     .replace(/>/g, '&gt;')
     .replace(/\[/g, '\\[')
     .replace(/\]/g, '\\]')
-    .replace(/\]\(/g, '\\]\\(');
+    .replace(/\]\(/g, '\\]\\(')
+    .replace(/[`*_~|]/g, '\\$&');
+}
+
+function getClientIp(req) {
+  const xff = req.headers && req.headers['x-forwarded-for'];
+  if (typeof xff === 'string') {
+    // Vercel appends the real client IP on the right.
+    const last = xff.split(',').map(s => s.trim()).filter(Boolean).pop();
+    if (last) return last;
+  }
+  return (req.socket && req.socket.remoteAddress) || 'unknown';
 }
 
 function checkRate(ip) {
   const now = Date.now();
+  if (rateMap.size > RATE_MAP_PRUNE_AT) {
+    for (const [k, v] of rateMap) {
+      if (now - v.start > RATE_WINDOW_MS) rateMap.delete(k);
+    }
+  }
   const rec = rateMap.get(ip);
   if (!rec || now - rec.start > RATE_WINDOW_MS) {
+    if (rateMap.size >= RATE_MAP_MAX) {
+      for (const [k, v] of rateMap) {
+        if (now - v.start > RATE_WINDOW_MS) rateMap.delete(k);
+      }
+      while (rateMap.size >= RATE_MAP_MAX) {
+        const oldest = rateMap.keys().next().value;
+        if (oldest === undefined) break;
+        rateMap.delete(oldest);
+      }
+    }
     rateMap.set(ip, { start: now, n: 1 });
     return { ok: true };
   }
@@ -75,34 +104,72 @@ function buildBody(category, f, credit) {
   const creditLine = credit ? '<sub>Reported by [@' + credit + '](https://github.com/' + credit + ').</sub>\n' : '';
   const lines = [];
   if (category === 'bug') {
-    lines.push('### Affected component', f.component || '_not provided_', '');
+    lines.push('### Affected component', f.component ? mdEsc(f.component) : '_not provided_', '');
     lines.push('### Describe the bug', mdEsc(f.description), '');
     lines.push('### Steps to reproduce', mdEsc(f.reproduce), '');
     lines.push('### Expected behaviour', mdEsc(f.expected), '');
     lines.push('### Actual behaviour', mdEsc(f.actual), '');
-    lines.push('### Tether version or commit', f.version || '_not provided_', '');
-    lines.push('### Android environment', f.androidEnv || '_not provided_', '');
-    lines.push('### Windows environment', f.windowsEnv || '_not provided_', '');
-    lines.push('### Logs and screenshots', mdEsc(f.logs || '_not provided_'), '');
-    lines.push('### Additional context', mdEsc(f.additional || '_not provided_'), '');
+    lines.push('### Tether version or commit', f.version ? mdEsc(f.version) : '_not provided_', '');
+    lines.push('### Android environment', f.androidEnv ? mdEsc(f.androidEnv) : '_not provided_', '');
+    lines.push('### Windows environment', f.windowsEnv ? mdEsc(f.windowsEnv) : '_not provided_', '');
+    lines.push('### Logs and screenshots', f.logs ? mdEsc(f.logs) : '_not provided_', '');
+    lines.push('### Additional context', f.additional ? mdEsc(f.additional) : '_not provided_', '');
     if (creditLine) lines.push(creditLine);
     lines.push('_Submitted via the Tether website Ask a Question form._');
   } else if (category === 'feature') {
     lines.push('### Problem or use case', mdEsc(f.problem), '');
     lines.push('### Proposed solution', mdEsc(f.solution), '');
-    lines.push('### Relevant component', f.component || '_not provided_', '');
-    lines.push('### Alternatives considered', mdEsc(f.alternatives || '_not provided_'), '');
-    lines.push('### Additional context', mdEsc(f.context || '_not provided_'), '');
+    lines.push('### Relevant component', f.component ? mdEsc(f.component) : '_not provided_', '');
+    lines.push('### Alternatives considered', f.alternatives ? mdEsc(f.alternatives) : '_not provided_', '');
+    lines.push('### Additional context', f.context ? mdEsc(f.context) : '_not provided_', '');
     if (creditLine) lines.push(creditLine);
     lines.push('_Submitted via the Tether website Ask a Question form._');
   } else {
     lines.push('### Your message', mdEsc(f.message), '');
-    lines.push('### Suggestions or feedback', mdEsc(f.feedback || '_not provided_'), '');
+    lines.push('### Suggestions or feedback', f.feedback ? mdEsc(f.feedback) : '_not provided_', '');
     lines.push('### Acknowledgements', f.ack ? '- [x] No passwords, private keys, tokens, or other sensitive information included.' : '- [ ] (missing)', '');
     if (creditLine) lines.push(creditLine);
     lines.push('_Submitted via the Tether website Ask a Question form._');
   }
   return lines.join('\n').slice(0, MAX_BODY);
+}
+
+async function ensurePrivateRepo(contactsRepo, token) {
+  if (verifiedPrivateRepos.has(contactsRepo)) return;
+  const res = await fetch(`${API}/repos/${contactsRepo}`, {
+    method: 'GET',
+    headers: ghHeaders(token)
+  });
+  if (!res.ok) {
+    throw new Error(`private repo check failed: ${res.status}`);
+  }
+  const repo = await res.json();
+  if (repo?.private !== true) {
+    throw new Error(`contacts repo is not private: ${contactsRepo}`);
+  }
+  verifiedPrivateRepos.add(contactsRepo);
+}
+
+async function putPrivateFile(path, message, contentB64, token, contactsRepo, label) {
+  await ensurePrivateRepo(contactsRepo, token);
+  const url = `${API}/repos/${contactsRepo}/contents/${path}`;
+  const headers = { ...ghHeaders(token), 'Content-Type': 'application/json' };
+  // secret-ish files; not a real secret but keep it out of diffs by default branch visibility
+  let res = await fetch(url, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ message, content: contentB64, branch: 'contacts' })
+  });
+  if (res.status === 404 || res.status === 409) {
+    res = await fetch(url, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ message, content: contentB64 })
+    });
+  }
+  if (!res.ok && res.status !== 422) { // 422 = already exists, fine
+    throw new Error(`${label} failed: ${res.status}`);
+  }
 }
 
 // Contact details go ONLY here — a private repo owned by the maintainer.
@@ -114,19 +181,7 @@ async function storeContact(ref, email, phone, github, githubPublic, token, cont
       at: new Date().toISOString()
     }, null, 2)
   ).toString('base64');
-  const res = await fetch(`${API}/repos/${contactsRepo}/contents/${ref}.json`, {
-    method: 'PUT',
-    headers: { ...ghHeaders(token), 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      message: `Contact info for submission ${ref}`,
-      content,
-      // secret-ish files; not a real secret but keep it out of diffs by default branch visibility
-      branch: 'contacts'
-    })
-  });
-  if (!res.ok && res.status !== 422) { // 422 = already exists, fine
-    throw new Error(`contact store failed: ${res.status}`);
-  }
+  await putPrivateFile(`${ref}.json`, `Contact info for submission ${ref}`, content, token, contactsRepo, 'contact store');
 }
 
 module.exports = async (req, res) => {
@@ -139,7 +194,7 @@ module.exports = async (req, res) => {
     return json(res, 503, { ok: false, error: 'Submission service is not configured yet. Please report issues on GitHub directly.' });
   }
 
-  const ip = (req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
+  const ip = getClientIp(req);
   const rate = checkRate(ip);
   if (!rate.ok) {
     return json(res, 429, { ok: false, error: 'Too many submissions. Please wait before trying again.', retry_after: rate.retry });
@@ -164,8 +219,11 @@ module.exports = async (req, res) => {
   const category = cleanStr(body.category, 20);
   const honeypot = cleanStr(body.website, 100);
   if (honeypot) return json(res, 200, { ok: true }); // bot: pretend success, do nothing
-  if (body._ts && Date.now() - Number(body._ts) < 3000) {
-    return json(res, 400, { ok: false, error: 'Submission rejected.' }); // too-fast: likely bot
+  if (body._ts !== undefined) {
+    const ts = Number(body._ts);
+    if (!Number.isFinite(ts) || Date.now() - ts < 3000 || Date.now() - ts > 24 * 60 * 60 * 1000) {
+      return json(res, 400, { ok: false, error: 'Submission rejected.' }); // too-fast/invalid: likely bot
+    }
   }
 
   const fields = body.fields && typeof body.fields === 'object' ? body.fields : {};
@@ -202,9 +260,9 @@ module.exports = async (req, res) => {
       await storeContact(ref, email, phone, github, false, process.env.PRIVATE_REPO_TOKEN || token, contactsRepo);
       const detail = [
         `Ref: ${ref}`,
-        `Affected component: ${f.component || 'unspecified'}`,
-        `Reproducible: ${f.reproducible || 'unspecified'}`,
-        `Previously disclosed: ${f.disclosed || 'unspecified'}`,
+        `Affected component: ${f.component ? mdEsc(f.component) : 'unspecified'}`,
+        `Reproducible: ${f.reproducible ? mdEsc(f.reproducible) : 'unspecified'}`,
+        `Previously disclosed: ${f.disclosed ? mdEsc(f.disclosed) : 'unspecified'}`,
         '',
         '### Description',
         mdEsc(f.description || 'not provided'),
@@ -217,12 +275,14 @@ module.exports = async (req, res) => {
       ].join('\n');
       // Persist the report itself in the private repo (never in Tether's public issues).
       const reportB64 = Buffer.from(detail).toString('base64');
-      const saved = await fetch(`${API}/repos/${contactsRepo}/contents/${ref}-report.md`, {
-        method: 'PUT',
-        headers: { ...ghHeaders(process.env.PRIVATE_REPO_TOKEN || token), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: `Security report ${ref}`, content: reportB64, branch: 'contacts' })
-      });
-      if (!saved.ok && saved.status !== 422) throw new Error(`security report store failed: ${saved.status}`);
+      await putPrivateFile(
+        `${ref}-report.md`,
+        `Security report ${ref}`,
+        reportB64,
+        process.env.PRIVATE_REPO_TOKEN || token,
+        contactsRepo,
+        'security report store'
+      );
       // Optional: also create a draft private advisory via the repo security-advisories API.
       // GitHub's REST API for repository security advisories requires Enterprise Cloud; if unavailable,
       // the private repo copy above is the handoff. The maintainer can promote it at:
@@ -235,7 +295,7 @@ module.exports = async (req, res) => {
     if (!tpl) return json(res, 400, { ok: false, error: 'Unknown submission category.' });
 
     const titleGuess = f.description || f.problem || f.message || '';
-    const title = `[${tpl.title}]: ${titleGuess.split('\n')[0].slice(0, 80) || ref}`;
+    const title = `[${tpl.title}]: ${mdEsc(titleGuess.split('\n')[0]).slice(0, 80) || ref}`;
     const issueBody = buildBody(category, f, githubPublic ? github : null);
 
     const created = await fetch(`${API}/repos/${REPO}/issues`, {

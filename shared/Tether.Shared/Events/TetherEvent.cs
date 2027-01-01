@@ -37,7 +37,8 @@ namespace Tether.Shared.Events
         VAULT_UPDATE,
         SHUTDOWN_INITIATED,
         RESTART_INITIATED,
-        POWER_EVENT_DETECTED
+        POWER_EVENT_DETECTED,
+        GET_LOCAL_UI_TOKEN
     }
 
     public class TetherEvent

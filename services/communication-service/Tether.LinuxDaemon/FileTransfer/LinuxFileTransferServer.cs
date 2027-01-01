@@ -112,6 +112,7 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
     private readonly Dictionary<string, int> _seenProofsPerDevice = new(StringComparer.Ordinal);
     private readonly object _proofCacheLock = new();
     private readonly ConcurrentDictionary<string, (string hash, long length, long lastWriteTicks)> _downloadHashCache = new();
+    private readonly SlidingWindowIpRateLimiter _rateLimiter = new();
     private readonly SemaphoreSlim _uploadSlots = new(4, 4);
     private WebApplication? _app;
     internal int BoundPort { get; private set; }
@@ -195,6 +196,17 @@ public sealed class LinuxFileTransferServer : IHostedService, IDisposable
         builder.Services.AddRouting();
 
         _app = builder.Build();
+
+        _app.Use(async (context, next) =>
+        {
+            if (!_rateLimiter.IsAllowed(context.Connection.RemoteIpAddress))
+            {
+                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                await context.Response.WriteAsync("Too Many Requests");
+                return;
+            }
+            await next();
+        });
 
         // Middleware: Token Validation and Cryptographic Client Proof Verification
         _app.Use(async (context, next) =>

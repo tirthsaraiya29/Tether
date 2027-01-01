@@ -38,5 +38,5 @@ export default function middleware(request: Request): Response | undefined {
 // Static-file matcher: everything except the explicit allowlist above.
 // /api/submit stays reachable so real users can still submit the form.
 export const config = {
-  matcher: ['/((?!api/|_vercel|favicon|apple-touch-icon|manifest.webmanifest|docs/|ai-summary|robots|sitemap).*)']
+  matcher: ['/((?!api/|_vercel|favicon|apple-touch-icon|manifest.webmanifest|ai-summary|robots|sitemap).*)']
 };

@@ -62,9 +62,10 @@ public sealed record AndroidAttestationPolicy(
         }
 
         var snapshot = LoadRevocationSnapshot();
+#if DEBUG
         if (snapshot.Serials == null)
         {
-            // Preserve the previous administrator override as a recovery mechanism.
+            // Preserve the previous administrator override as a recovery mechanism in debug builds.
             string? revocationPath = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_FILE");
             string? issuedAtText = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_REVOCATION_ISSUED_AT_UTC");
             try
@@ -88,6 +89,7 @@ public sealed record AndroidAttestationPolicy(
                 snapshot = (null, null);
             }
         }
+#endif
 
         return new AndroidAttestationPolicy(
             ExpectedSignatureSha256Hex: pins,
@@ -258,9 +260,11 @@ public sealed record AndroidAttestationPolicy(
 
     private static string GetRevocationCachePath()
     {
+#if DEBUG
         string? overridePath = Environment.GetEnvironmentVariable("TETHER_ANDROID_ATTESTATION_CACHE_PATH");
         if (!string.IsNullOrWhiteSpace(overridePath) && Path.IsPathFullyQualified(overridePath))
             return overridePath;
+#endif
 
         string root;
         if (OperatingSystem.IsWindows())

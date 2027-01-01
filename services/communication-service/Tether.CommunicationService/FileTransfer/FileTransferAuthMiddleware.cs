@@ -32,7 +32,7 @@ public class FileTransferAuthMiddleware
     private readonly ITetherLogger? _logger;
     // Retain consumed proofs longer than the timestamp freshness window so a proof can never age
     // out of the replay cache while its timestamp is still acceptable.
-    private readonly ProofReplayCache _proofCache = new(ProofReplayCache.MaxEntries, ProofFreshness + ProofFreshness);
+    private readonly ProofReplayCache _proofCache = new(ProofReplayCache.MaxEntries, ProofFreshness + ProofFreshness + TimeSpan.FromMinutes(1));
 
     public FileTransferAuthMiddleware(
         RequestDelegate next,

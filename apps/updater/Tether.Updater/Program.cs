@@ -398,8 +398,11 @@ namespace Tether.Updater
                 string uiExe = Path.Combine(targetDir, "Tether.DesktopUI.exe");
                 if (File.Exists(uiExe))
                 {
-                    bool isDev = string.Equals(Environment.GetEnvironmentVariable("TETHER_DEV"), "1", StringComparison.OrdinalIgnoreCase) ||
-                                 string.Equals(Environment.GetEnvironmentVariable("TETHER_DEBUG"), "1", StringComparison.OrdinalIgnoreCase);
+                    bool isDev = false;
+#if DEBUG
+                    isDev = string.Equals(Environment.GetEnvironmentVariable("TETHER_DEV"), "1", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(Environment.GetEnvironmentVariable("TETHER_DEBUG"), "1", StringComparison.OrdinalIgnoreCase);
+#endif
 
                     if (!Tether.Shared.Security.AuthenticodeVerifier.VerifyFileAuthenticode(uiExe) && !isDev)
                     {

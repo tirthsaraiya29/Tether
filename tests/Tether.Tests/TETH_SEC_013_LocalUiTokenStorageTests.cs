@@ -127,6 +127,18 @@ public class TETH_SEC_013_LocalUiTokenStorageTests
                        sid.IsWellKnown(WellKnownSidType.AuthenticatedUserSid) ||
                        sid.IsWellKnown(WellKnownSidType.BuiltinUsersSid)));
         Assert.False(broadWrite);
+
+        var consoleUserSid = TokenStore.GetActiveConsoleUserSid();
+        var currentUserSid = WindowsIdentity.GetCurrent().User;
+        if (consoleUserSid != null && (currentUserSid == null || !consoleUserSid.Equals(currentUserSid)))
+        {
+            bool hasConsoleUserAce = sec.GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>()
+                .Any(r => r.AccessControlType == AccessControlType.Allow &&
+                          r.IdentityReference is SecurityIdentifier sid &&
+                          sid.Equals(consoleUserSid));
+            Assert.False(hasConsoleUserAce, "local_ui_token.dat must not grant read access to the active console user");
+        }
     }
 
     [Fact]

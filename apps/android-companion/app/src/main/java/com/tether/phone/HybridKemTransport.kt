@@ -130,8 +130,7 @@ class HybridKemClient {
     fun zeroize() {
         if (zeroized) return
         zeroized = true
-        try { Arrays.fill(x25519Priv.encoded, 0.toByte()) } catch (_: Exception) {}
-        try { Arrays.fill(mlKemPriv.encoded, 0.toByte()) } catch (_: Exception) {}
+        // BouncyCastle returns copies from encoded; private key erasure relies on GC.
     }
 }
 

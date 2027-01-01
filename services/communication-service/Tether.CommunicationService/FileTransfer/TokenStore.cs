@@ -479,13 +479,6 @@ public class TokenStore
         sec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, AccessControlType.Allow));
         sec.AddAccessRule(new FileSystemAccessRule(adminSid, FileSystemRights.FullControl, AccessControlType.Allow));
 
-        // The desktop UI runs as the active console user and needs read access to the bearer token.
-        var consoleUserSid = GetActiveConsoleUserSid();
-        if (consoleUserSid != null)
-        {
-            sec.AddAccessRule(new FileSystemAccessRule(consoleUserSid, FileSystemRights.Read, AccessControlType.Allow));
-        }
-
         // A non-SYSTEM service account (development/standalone runs) needs to write its own file.
         var currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User;
         if (currentSid != null &&

@@ -32,7 +32,8 @@ namespace Tether.DesktopUI.Updates
                 return true;
             }
 
-            // 3. Environment variables check
+            // 3. Environment variable overrides apply only in Debug builds so ambient env vars cannot suppress release updates.
+#if DEBUG
             string? devEnv = Environment.GetEnvironmentVariable("TETHER_DEV");
             string? debugEnv = Environment.GetEnvironmentVariable("TETHER_DEBUG");
             string? skipEnv = Environment.GetEnvironmentVariable("TETHER_SKIP_UPDATES");
@@ -43,6 +44,7 @@ namespace Tether.DesktopUI.Updates
                 _cachedIsDebug = true;
                 return true;
             }
+#endif
 
             // 4. Assembly attributes check
             var entryAssembly = Assembly.GetEntryAssembly() ?? Assembly.GetExecutingAssembly();

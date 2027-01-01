@@ -182,9 +182,8 @@ public sealed class UdpDiscovery : IDisposable
                 if (!IsAllowedInterface(ni)) continue;
 
                 var ipProps = ni.GetIPProperties();
-                var subnets = new List<(byte[] netBytes, byte[] maskBytes)>();
 
-                // 1. Unicast addresses and directed subnet broadcasts
+                // Directed subnet broadcasts only (no default-gateway unicast probing).
                 foreach (var unicast in ipProps.UnicastAddresses)
                 {
                     if (!IsPrivateIpv4(unicast.Address)) continue;
@@ -194,51 +193,15 @@ public sealed class UdpDiscovery : IDisposable
                         var ipBytes = unicast.Address.GetAddressBytes();
                         var maskBytes = unicast.IPv4Mask.GetAddressBytes();
                         var bcastBytes = new byte[4];
-                        var netBytes = new byte[4];
                         for (int i = 0; i < 4; i++)
                         {
-                            netBytes[i] = (byte)(ipBytes[i] & maskBytes[i]);
                             bcastBytes[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
                         }
-                        subnets.Add((netBytes, maskBytes));
 
                         var subnetBcast = new IPAddress(bcastBytes);
                         if (!targets.Any(t => t.Address.Equals(subnetBcast)))
                         {
                             targets.Add(new IPEndPoint(subnetBcast, port));
-                        }
-                    }
-                }
-
-                // 2. Default Gateways (on an Android mobile hotspot, the gateway is the phone itself)
-                // Associate gateway strictly with the interface subnet
-                foreach (var gw in ipProps.GatewayAddresses)
-                {
-                    if (IsPrivateIpv4(gw.Address))
-                    {
-                        var gwBytes = gw.Address.GetAddressBytes();
-                        bool inSubnet = false;
-                        foreach (var (netBytes, maskBytes) in subnets)
-                        {
-                            bool match = true;
-                            for (int i = 0; i < 4; i++)
-                            {
-                                if ((gwBytes[i] & maskBytes[i]) != netBytes[i])
-                                {
-                                    match = false;
-                                    break;
-                                }
-                            }
-                            if (match)
-                            {
-                                inSubnet = true;
-                                break;
-                            }
-                        }
-
-                        if (inSubnet && !targets.Any(t => t.Address.Equals(gw.Address)))
-                        {
-                            targets.Add(new IPEndPoint(gw.Address, port));
                         }
                     }
                 }

@@ -71,15 +71,17 @@ public class PipeServer : IDisposable
 
     private readonly IEventBus _eventBus;
     private readonly ITetherLogger _logger;
+    private readonly FileTransfer.TokenStore? _tokenStore;
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
     private bool _disposed = false;
     private bool _firstInstanceCreated = false;
 
-    public PipeServer(IEventBus eventBus, ITetherLogger logger)
+    public PipeServer(IEventBus eventBus, ITetherLogger logger, FileTransfer.TokenStore? tokenStore = null)
     {
         _eventBus = eventBus;
         _logger = logger;
+        _tokenStore = tokenStore;
     }
 
     public static bool IsAllowedIpcEvent(TetherEventType type) =>
@@ -90,7 +92,8 @@ public class PipeServer : IDisposable
         type == TetherEventType.TELEMETRY_SYNC_REQUESTED ||
         type == TetherEventType.SHUTDOWN_INITIATED ||
         type == TetherEventType.RESTART_INITIATED ||
-        type == TetherEventType.POWER_EVENT_DETECTED;
+        type == TetherEventType.POWER_EVENT_DETECTED ||
+        type == TetherEventType.GET_LOCAL_UI_TOKEN;
 
     public void Start()
     {
@@ -568,6 +571,41 @@ public class PipeServer : IDisposable
                         if (!IsAllowedIpcEvent(evt.EventType))
                         {
                             _logger.Warning($"Rejected disallowed event type: {evt.EventType}");
+                            continue;
+                        }
+
+                        if (evt.EventType == TetherEventType.GET_LOCAL_UI_TOKEN)
+                        {
+                            if (!isClientSystem && !IsActiveConsoleUser(clientSid))
+                            {
+                                _logger.Warning($"Security Block: Rejected GET_LOCAL_UI_TOKEN from non-active console user SID {clientSid}.");
+                                continue;
+                            }
+
+                            string? token = null;
+                            try
+                            {
+                                token = _tokenStore?.GetOrCreateLocalUiToken();
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.Warning($"PipeServer: Failed to provide LOCAL_UI token: {ex.Message}");
+                            }
+
+                            try
+                            {
+                                byte[] reply = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+                                {
+                                    type = "LOCAL_UI_TOKEN",
+                                    token = token ?? string.Empty
+                                }) + "\n");
+                                await pipeStream.WriteAsync(reply, 0, reply.Length, clientCts.Token);
+                                await pipeStream.FlushAsync(clientCts.Token);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.Warning($"Could not send LOCAL_UI token to client SID {clientSid}: {ex.Message}");
+                            }
                             continue;
                         }
 

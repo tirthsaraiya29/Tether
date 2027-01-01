@@ -55,7 +55,7 @@ public static class HybridKemExchange
         byte[] okm = new byte[64];
         byte[] c2sKey = new byte[32];
         byte[] s2cKey = new byte[32];
-        byte[] serverXPrivEncoded = serverXPriv.GetEncoded();
+        // BouncyCastle GetEncoded() returns a copy, so ephemeral private key erasure relies on GC.
 
         try
         {
@@ -109,7 +109,6 @@ public static class HybridKemExchange
             CryptographicOperations.ZeroMemory(okm);
             CryptographicOperations.ZeroMemory(c2sKey);
             CryptographicOperations.ZeroMemory(s2cKey);
-            CryptographicOperations.ZeroMemory(serverXPrivEncoded);
         }
     }
 
@@ -190,6 +189,7 @@ public sealed class HybridSessionCipher : IDisposable
             ulong expectedSeq = _recvSeq;
             var nonce = encrypted.AsSpan(0, NonceSize);
             ulong wireSeq = BinaryPrimitives.ReadUInt64BigEndian(nonce.Slice(4));
+            // Strict in-order sequence check assumes reliable ordered TCP delivery.
             if (wireSeq != expectedSeq)
                 throw new CryptographicException($"Hybrid frame sequence mismatch (expected {expectedSeq}, got {wireSeq}).");
 

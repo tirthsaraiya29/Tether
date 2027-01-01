@@ -127,13 +127,19 @@ class DeviceIntegrityRegistry(private val context: Context) {
         runCatching {
             // Do not treat a missing or unreadable setting as a passing result.
             Settings.Global.getInt(context.contentResolver, settingName) == 0
+        }.onFailure { error ->
+            Log.w(TAG, "Global setting check failed for $settingName (${error.javaClass.simpleName}): ${error.message}")
         }.getOrDefault(false)
 
     private fun checkBootloaderStatus(): Boolean {
         val bootloader = Build.BOOTLOADER
-        return bootloader.isNotBlank() &&
+        val passed = bootloader.isNotBlank() &&
             !bootloader.contains("unknown", ignoreCase = true) &&
             !bootloader.contains("unlocked", ignoreCase = true)
+        if (!passed) {
+            Log.w(TAG, "Bootloader integrity check failed (Build.BOOTLOADER='$bootloader')")
+        }
+        return passed
     }
 
     private suspend fun checkRootStatusParallel(): Boolean = coroutineScope {

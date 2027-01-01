@@ -2291,15 +2291,80 @@ namespace Tether.DesktopUI
             return client;
         }
 
+        private static string? _cachedLocalUiToken;
+
+        private static string? RequestLocalUiTokenOverPipe()
+        {
+            try
+            {
+                using var client = new NamedPipeClientStream(
+                    serverName: ".",
+                    pipeName: IpcConstants.PipeName,
+                    direction: PipeDirection.InOut,
+                    options: PipeOptions.None,
+                    impersonationLevel: TokenImpersonationLevel.Impersonation);
+                client.Connect(800);
+                if (!IsTrustedServicePipe(client))
+                {
+                    return null;
+                }
+
+                byte[] req = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new TetherEvent
+                {
+                    EventType = TetherEventType.GET_LOCAL_UI_TOKEN,
+                    Source = "DesktopUI"
+                }));
+                client.Write(req, 0, req.Length);
+                client.Flush();
+
+                using var ms = new MemoryStream();
+                byte[] buf = new byte[512];
+                bool complete = false;
+                while (!complete && ms.Length <= 4096)
+                {
+                    int read = client.Read(buf, 0, buf.Length);
+                    if (read <= 0) return null;
+                    int nl = Array.IndexOf(buf, (byte)'\n', 0, read);
+                    ms.Write(buf, 0, nl >= 0 ? nl : read);
+                    complete = nl >= 0;
+                }
+                if (!complete) return null;
+
+                using var doc = JsonDocument.Parse(ms.ToArray());
+                var root = doc.RootElement;
+                if (root.TryGetProperty("type", out var tProp) &&
+                    tProp.GetString() == "LOCAL_UI_TOKEN" &&
+                    root.TryGetProperty("token", out var tokProp))
+                {
+                    string? token = tokProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(token))
+                    {
+                        return token;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
         private static void EnsureLocalAuthHeader(System.Net.Http.HttpClient client)
         {
             try
             {
-                if (Tether.Shared.Security.LocalUiTokenFile.TryReadToken(null, out var record) &&
-                    record != null)
+                string? token = _cachedLocalUiToken;
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    token = RequestLocalUiTokenOverPipe();
+                    if (!string.IsNullOrWhiteSpace(token))
+                    {
+                        _cachedLocalUiToken = token;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(token))
                 {
                     client.DefaultRequestHeaders.Authorization =
-                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", record.Token);
+                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
                 }
             }
             catch { }

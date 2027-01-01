@@ -75,6 +75,7 @@ public class FileTransferServer : IHostedService
     private readonly TrustStore _trustStore;
     private readonly Tether.CommunicationService.Transport.InputForwarder _inputForwarder;
     private readonly IEventBus? _eventBus;
+    private readonly Tether.Shared.Security.SlidingWindowIpRateLimiter _rateLimiter = new();
     private WebApplication? _app;
 
     private static readonly SemaphoreSlim _transferThrottle = new(MaxConcurrentTransfers, MaxConcurrentTransfers);
@@ -1022,6 +1023,17 @@ public class FileTransferServer : IHostedService
         builder.Services.AddAuthorization();
 
         _app = builder.Build();
+
+        _app.Use(async (context, next) =>
+        {
+            if (!_rateLimiter.IsAllowed(context.Connection.RemoteIpAddress))
+            {
+                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                await context.Response.WriteAsync("Too Many Requests");
+                return;
+            }
+            await next();
+        });
 
         _app.UseMiddleware<FileTransferAuthMiddleware>();
 
