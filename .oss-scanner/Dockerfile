@@ -100,7 +100,10 @@ RUN dotnet test tests/Tether.LinuxTests/Tether.LinuxTests.csproj \
 # Build both distribution flavors and run their JVM unit tests. Debug variants
 # deliberately do not require release-signing credentials.
 RUN cd /src/apps/android-companion \
-    && ./gradlew --no-daemon \
+    && test -f ./gradlew \
+    && sed -i 's/\r$//' ./gradlew \
+    && chmod +x ./gradlew \
+    && /bin/sh ./gradlew --no-daemon \
         :app:assembleNormalDebug \
         :app:assembleBypassDebug \
         :app:testNormalDebugUnitTest \
