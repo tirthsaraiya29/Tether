@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Tether.LinuxDaemon.Common;
 using Tether.LinuxDaemon.Protocol;
 using Tether.Shared.Logging;
+using Tether.Shared.Protocol;
 namespace Tether.LinuxDaemon.Capabilities;
 public static class LinuxLaptopStateCollector
 {

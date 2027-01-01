@@ -85,7 +85,7 @@ public sealed class DeviceManager
     }
     public TetherDevice PromoteToPaired(string fingerprint, string displayName, string spkiBase64, IEnumerable<string> capabilities, string pqcPublicKeyBase64 = "")
     {
-        _trustStore.AddOrUpdate(fingerprint, displayName, spkiBase64, capabilities, "3.0", pqcPublicKeyBase64);
+        _trustStore.AddOrUpdate(fingerprint, displayName, spkiBase64, capabilities, Tether.Shared.Protocol.ProtocolVersion.Current, pqcPublicKeyBase64);
         var device = _devicesByFingerprint.AddOrUpdate(
             fingerprint,
             fp => new TetherDevice

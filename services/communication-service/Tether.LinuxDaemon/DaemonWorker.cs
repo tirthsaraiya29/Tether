@@ -22,6 +22,7 @@ using Tether.LinuxDaemon.Transport;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
+using Tether.Shared.Protocol;
 using Tether.Shared.Security;
 namespace Tether.LinuxDaemon;
 public sealed class DaemonWorker : BackgroundService

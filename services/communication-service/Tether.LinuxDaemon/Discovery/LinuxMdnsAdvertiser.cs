@@ -3,6 +3,7 @@ using System.Linq;
 using Makaretu.Dns;
 using Tether.Shared.Logging;
 using Tether.Shared.Network;
+using Tether.Shared.Protocol;
 namespace Tether.LinuxDaemon.Discovery;
 public sealed class LinuxMdnsAdvertiser : IDisposable
 {
@@ -23,7 +24,7 @@ public sealed class LinuxMdnsAdvertiser : IDisposable
                 : new string(id.Where(char.IsLetterOrDigit).Take(8).ToArray());
             string instanceName = $"{InstanceName}-{shortId}";
             _profile = new ServiceProfile(instanceName, ServiceBaseName, (ushort)port);
-            _profile.AddProperty("v", "3.0");
+            _profile.AddProperty("v", ProtocolVersion.Current);
             _profile.AddProperty("id", id);
             _profile.AddProperty("name", name);
             _profile.AddProperty("caps", caps);

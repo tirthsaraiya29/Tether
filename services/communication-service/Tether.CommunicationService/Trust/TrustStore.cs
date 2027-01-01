@@ -21,7 +21,7 @@ public sealed record TrustedPhone
     [JsonPropertyName("pairedAtUtc")] public DateTime PairedAtUtc { get; init; }
     [JsonPropertyName("lastSeenUtc")] public DateTime LastSeenUtc { get; set; }
     [JsonPropertyName("capabilities")] public List<string> Capabilities { get; init; } = new();
-    [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = "3.0";
+    [JsonPropertyName("protocolVersion")] public string ProtocolVersion { get; init; } = Tether.Shared.Protocol.ProtocolVersion.Current;
     [JsonPropertyName("capabilityConsentVersion")] public int CapabilityConsentVersion { get; init; }
 }
 public sealed class TrustStore

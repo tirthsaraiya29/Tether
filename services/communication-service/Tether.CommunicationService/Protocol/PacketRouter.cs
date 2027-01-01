@@ -13,6 +13,7 @@ using Tether.CommunicationService.Transport;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Protocol;
 using Tether.PanicEngine;
 using Tether.CommunicationService.Security;
 using Tether.Shared.Security;

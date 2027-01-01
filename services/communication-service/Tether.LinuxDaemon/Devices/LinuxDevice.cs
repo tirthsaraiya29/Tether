@@ -32,7 +32,7 @@ public sealed class LinuxDevice
             .ToList();
         Volatile.Write(ref _capabilities, sanitized);
     }
-    public string ProtocolVersion { get; set; } = "3.0";
+    public string ProtocolVersion { get; set; } = Tether.Shared.Protocol.ProtocolVersion.Current;
     public DateTime PairedAtUtc { get; init; }
     public DateTime LastSeenUtc { get; set; }
     public bool IsConnected { get; set; }

@@ -22,7 +22,7 @@ data class DiscoveredDevice(
     val name: String,
     val hostAddress: String,
     val port: Int,
-    val protocolVersion: String = "2.0",
+    val protocolVersion: String = "3.0",
     val capabilities: String = "",
     val pqcSupported: Boolean = false,
     val lastSeenTimestamp: Long = System.currentTimeMillis(),
