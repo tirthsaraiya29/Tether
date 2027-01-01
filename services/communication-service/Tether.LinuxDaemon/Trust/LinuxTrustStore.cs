@@ -7,10 +7,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Tether.LinuxDaemon.Config;
+using Tether.Shared.Authorization;
 using Tether.Shared.Logging;
 using Tether.Shared.Security;
 namespace Tether.LinuxDaemon.Trust;
-public sealed record TrustedPhoneRecord
+public sealed record TrustedPhoneRecord : ITrustedDeviceRecord
 {
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("displayName")] public string DisplayName { get; init; } = "";
@@ -286,16 +287,8 @@ public sealed class LinuxTrustStore
             throw new IOException("Linux trust store purge could not be persisted completely.");
         _logger.Info("Linux trust store: paired-device trust revoked; existing protected wrapping keys preserved.");
     }
-    public static string? ComputeFingerprintOrNull(string spkiBase64)
-    {
-        try
-        {
-            var spki = Convert.FromBase64String(spkiBase64);
-            var hash = SHA256.HashData(spki);
-            return string.Join(":", hash.Select(b => b.ToString("X2")));
-        }
-        catch { return null; }
-    }
+    public static string? ComputeFingerprintOrNull(string spkiBase64) =>
+        FingerprintUtils.ComputeFromSpkiBase64(spkiBase64);
     private byte[] GetOrCreateMasterKey()
     {
         if (File.Exists(_keyFile))

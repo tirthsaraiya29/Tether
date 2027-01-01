@@ -8,9 +8,10 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Tether.Shared.Authorization;
 using Tether.Shared.Logging;
 namespace Tether.CommunicationService.Trust;
-public sealed record TrustedPhone
+public sealed record TrustedPhone : ITrustedDeviceRecord
 {
     [JsonPropertyName("deviceId")] public string DeviceId { get; init; } = "";
     [JsonPropertyName("displayName")] public string DisplayName { get; init; } = "";
@@ -150,16 +151,8 @@ public sealed class TrustStore
         Save();
         _logger.Info("Trust store: cleared.");
     }
-    public static string? ComputeFingerprintOrNull(string spkiBase64)
-    {
-        try
-        {
-            var spki = Convert.FromBase64String(spkiBase64);
-            var hash = SHA256.HashData(spki);
-            return string.Join(":", hash.Select(b => b.ToString("X2")));
-        }
-        catch { return null; }
-    }
+    public static string? ComputeFingerprintOrNull(string spkiBase64) =>
+        FingerprintUtils.ComputeFromSpkiBase64(spkiBase64);
     private void Load()
     {
         try
