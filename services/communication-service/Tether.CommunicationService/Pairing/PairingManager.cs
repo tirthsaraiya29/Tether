@@ -15,6 +15,8 @@ using Tether.CommunicationService.Security;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Pairing;
+using Tether.Shared.Protocol;
 using Tether.Shared.Security;
 namespace Tether.CommunicationService.Pairing;
 public sealed class PendingPairing

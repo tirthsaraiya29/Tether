@@ -18,6 +18,8 @@ using Tether.LinuxDaemon.Protocol;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Pairing;
+using Tether.Shared.Protocol;
 using Tether.Shared.Security;
 namespace Tether.LinuxDaemon.Pairing;
 public sealed class PendingLinuxPairing
@@ -141,6 +143,7 @@ public sealed class LinuxPairingManager
                 Capabilities = hostCapabilities,
                 Pqc = false,
                 Os = "linux",
+                BuildProfile = Config.BuildProfile.Name,
                 Reason = $"This Linux host requires secure {PakeProtocol.Version} pairing. Update the Tether Android app and try again."
             };
             return (new PendingLinuxPairing(), denied, JsonSerializer.SerializeToUtf8Bytes(denied));
@@ -191,6 +194,7 @@ public sealed class LinuxPairingManager
             Status = HandshakeStatus.PairingPending,
             Capabilities = hostCapabilities,
             Os = "linux",
+            BuildProfile = Config.BuildProfile.Name,
             RequestId = requestId,
             Commitment = "",
             PairingProtocol = PakeProtocol.Version,
@@ -488,7 +492,7 @@ public sealed class LinuxPairingManager
                 PairedAtUtc = DateTime.UtcNow,
                 LastSeenUtc = DateTime.UtcNow,
                 Capabilities = capabilities.ToList(),
-                ProtocolVersion = "3.0",
+                ProtocolVersion = Tether.Shared.Protocol.ProtocolVersion.Current,
                 CapabilityConsentVersion = LinuxTrustStore.CurrentCapabilityConsentVersion,
                 TrustProfile = _trustStore.ExpectedTrustProfile
             };
@@ -597,6 +601,7 @@ public sealed class LinuxPairingManager
             Capabilities = "",
             Pqc = false,
             Os = "linux",
+            BuildProfile = Config.BuildProfile.Name,
             Reason = reason
         };
         return (new PendingLinuxPairing(), denied, JsonSerializer.SerializeToUtf8Bytes(denied));

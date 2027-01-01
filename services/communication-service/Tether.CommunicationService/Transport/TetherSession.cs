@@ -21,11 +21,13 @@ using Tether.CommunicationService.Trust;
 using Tether.EventBus;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Pairing;
+using Tether.Shared.Protocol;
 using Tether.Shared.Security;
+using Tether.Shared.Transport;
 namespace Tether.CommunicationService.Transport;
 public sealed class TetherSession : IDisposable
 {
-    private const string ProtocolVersion = "2.0";
     private const string ServerCaps = "FILES,NOTIFICATIONS,MEDIA,TERMINAL,POWER_ELEVATED,INPUT,WINDOWS_ADMIN,APP_MANAGEMENT";
     private const byte PacketTypeInputEvent = 0x05;
     private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(20);
@@ -325,6 +327,11 @@ public sealed class TetherSession : IDisposable
             _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT (bad type or missing public key).");
             return false;
         }
+        if (!ProtocolVersion.IsSupported(init.Version))
+        {
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT with unsupported protocol version '{init.Version}'. Expected '{ProtocolVersion.Current}'.");
+            return false;
+        }
         if (!string.IsNullOrEmpty(init.DeviceId) && !Regex.IsMatch(init.DeviceId, @"^[a-zA-Z0-9_\-\.:]{1,128}$"))
         {
             _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT (invalid deviceId format).");
@@ -415,6 +422,7 @@ public sealed class TetherSession : IDisposable
                 PublicKey = _identity.GetPublicKeySpkiBase64(),
                 Status = HandshakeStatus.Paired,
                 Capabilities = ServerCaps,
+                Os = "windows",
                 Pqc = pendingHybridCipher != null,
                 HybridX25519Pub = serverX25519Pub,
                 HybridMlKem1024Ct = mlKemCt,

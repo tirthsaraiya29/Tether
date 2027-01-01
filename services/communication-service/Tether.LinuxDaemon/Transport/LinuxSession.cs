@@ -19,7 +19,10 @@ using Tether.LinuxDaemon.Sessions;
 using Tether.LinuxDaemon.Trust;
 using Tether.Shared.Events;
 using Tether.Shared.Logging;
+using Tether.Shared.Pairing;
+using Tether.Shared.Protocol;
 using Tether.Shared.Security;
+using Tether.Shared.Transport;
 namespace Tether.LinuxDaemon.Transport;
 public sealed class LinuxSession : IDisposable
 {
@@ -365,6 +368,11 @@ public sealed class LinuxSession : IDisposable
         if (init == null || init.Type != "HANDSHAKE_INIT" || string.IsNullOrEmpty(init.PublicKey) ||
             string.IsNullOrWhiteSpace(init.PqcPublicKey) || string.IsNullOrWhiteSpace(init.Nonce))
             return false;
+        if (!ProtocolVersion.IsSupported(init.Version))
+        {
+            _logger.Warning($"LinuxSession [{SessionId}]: Rejected HANDSHAKE_INIT with unsupported protocol version '{init.Version}'. Expected '{ProtocolVersion.Current}'.");
+            return false;
+        }
         byte[] phonePqcPublicKeyBytes;
         byte[] clientNonce;
         try
@@ -421,7 +429,8 @@ public sealed class LinuxSession : IDisposable
                     Status = HandshakeStatus.PairingDenied,
                     Capabilities = "",
                     Pqc = false,
-                    Os = "linux"
+                    Os = "linux",
+                    BuildProfile = Config.BuildProfile.Name
                 }, ct);
                 return false;
             }
@@ -450,6 +459,7 @@ public sealed class LinuxSession : IDisposable
                 HybridX25519Pub = serverX25519Pub,
                 HybridMlKem1024Ct = mlKemCt,
                 Os = "linux",
+                BuildProfile = Config.BuildProfile.Name,
                 PqcPublicKey = Convert.ToBase64String(hostPqcPublicKeyBytes),
                 PqcSignature = Convert.ToBase64String(_identity.SignPqc(pqcTranscript)),
                 ServerNonce = serverNonceB64
