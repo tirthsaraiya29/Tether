@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -7,6 +8,7 @@ using System.Threading.Tasks;
 using Tether.Shared.Authorization;
 using Tether.Shared.Pairing;
 using Tether.Shared.Protocol;
+using Tether.Shared.Security;
 using Tether.Shared.Sessions;
 using Tether.Shared.Transport;
 using Xunit;
@@ -64,12 +66,16 @@ public sealed class ProtocolConformanceTests
         var root = doc.RootElement;
 
         string expectedVersion = root.GetProperty("protocolVersion").GetString()!;
-        Assert.Equal(expectedVersion, ProtocolVersion.Current);
+        Assert.Equal(ProtocolVersion.Current, expectedVersion);
 
         var validInit = JsonSerializer.Deserialize<HandshakeInit>(
             root.GetProperty("handshakeInit").GetRawText(), FrameCodec.JsonOptions);
         Assert.NotNull(validInit);
         Assert.True(SessionPolicy.ValidateHandshakeInit(validInit, out string okReason), okReason);
+
+        byte[] reserializedInit = JsonSerializer.SerializeToUtf8Bytes(validInit, FrameCodec.JsonOptions);
+        var roundTrippedInit = JsonSerializer.Deserialize<HandshakeInit>(reserializedInit, FrameCodec.JsonOptions);
+        Assert.Equal(validInit, roundTrippedInit);
 
         foreach (var rejected in root.GetProperty("rejectedVersions").EnumerateArray())
         {
@@ -96,14 +102,95 @@ public sealed class ProtocolConformanceTests
     }
 
     [Fact]
+    public void HandshakeTranscriptVector_MatchesCanonicalByteEncoding()
+    {
+        var path = Path.Combine(VectorsDir(), "messages.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var tv = doc.RootElement.GetProperty("handshakeTranscript");
+
+        byte[] serverNonce = Convert.FromHexString(tv.GetProperty("serverNonceHex").GetString()!);
+        byte[] clientNonce = Convert.FromHexString(tv.GetProperty("clientNonceHex").GetString()!);
+        string hostSpki = tv.GetProperty("hostSpkiBase64").GetString()!;
+        string phoneSpki = tv.GetProperty("phoneSpkiBase64").GetString()!;
+        string expectedHex = tv.GetProperty("expectedTranscriptHex").GetString()!;
+
+        byte[] actual = ReconnectProofVerifier.BuildHandshakeTranscript(serverNonce, clientNonce, hostSpki, phoneSpki);
+        Assert.Equal(expectedHex, Convert.ToHexString(actual).ToLowerInvariant());
+    }
+
+    [Fact]
+    public void ReconnectProofVerifier_ValidatesClassicalProofAndRejectsTampering()
+    {
+        using var phoneKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string phoneSpki = Convert.ToBase64String(phoneKey.ExportSubjectPublicKeyInfo());
+        string hostSpki = Convert.ToBase64String(Encoding.UTF8.GetBytes("host-spki-der"));
+        byte[] serverNonce = RandomNumberGenerator.GetBytes(32);
+        byte[] clientNonce = RandomNumberGenerator.GetBytes(32);
+
+        byte[] transcript = ReconnectProofVerifier.BuildHandshakeTranscript(serverNonce, clientNonce, hostSpki, phoneSpki);
+        byte[] signature = phoneKey.SignData(transcript, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+
+        byte[] validProof = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "HANDSHAKE_PROOF",
+            signature = Convert.ToBase64String(signature),
+            clientNonce = Convert.ToBase64String(clientNonce)
+        });
+
+        Assert.True(ReconnectProofVerifier.TryVerifyClassicalProof(
+            validProof, phoneSpki, hostSpki, serverNonce, clientNonce, phoneSpki, out string reason), reason);
+
+        byte[] wrongNonce = RandomNumberGenerator.GetBytes(32);
+        Assert.False(ReconnectProofVerifier.TryVerifyClassicalProof(
+            validProof, phoneSpki, hostSpki, serverNonce, wrongNonce, phoneSpki, out _));
+
+        byte[] tamperedSig = (byte[])signature.Clone();
+        tamperedSig[0] ^= 0xFF;
+        byte[] badSigProof = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "HANDSHAKE_PROOF",
+            signature = Convert.ToBase64String(tamperedSig),
+            clientNonce = Convert.ToBase64String(clientNonce)
+        });
+        Assert.False(ReconnectProofVerifier.TryVerifyClassicalProof(
+            badSigProof, phoneSpki, hostSpki, serverNonce, clientNonce, phoneSpki, out _));
+
+        Assert.False(ReconnectProofVerifier.TryVerifyClassicalProof(
+            validProof, phoneSpki, hostSpki, serverNonce, clientNonce, "OTHER-SPKI", out _));
+
+        Assert.False(ReconnectProofVerifier.TryVerifyClassicalProof(
+            Encoding.UTF8.GetBytes("{not-json"), phoneSpki, hostSpki, serverNonce, clientNonce, phoneSpki, out _));
+
+        byte[] wrongType = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "WRONG_TYPE",
+            signature = Convert.ToBase64String(signature),
+            clientNonce = Convert.ToBase64String(clientNonce)
+        });
+        Assert.False(ReconnectProofVerifier.TryVerifyClassicalProof(
+            wrongType, phoneSpki, hostSpki, serverNonce, clientNonce, phoneSpki, out _));
+
+        Assert.False(ReconnectProofVerifier.TryVerifyPqcProof(
+            validProof, Convert.ToBase64String(new byte[32]), transcript, out _));
+
+        byte[] badPqcProof = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            type = "HANDSHAKE_PROOF",
+            pqcSignature = "not-valid-base64!!!"
+        });
+        Assert.False(ReconnectProofVerifier.TryVerifyPqcProof(
+            badPqcProof, Convert.ToBase64String(new byte[32]), transcript, out _));
+    }
+
+    [Fact]
     public void PakeVectors_MatchCanonicalConstants()
     {
         var path = Path.Combine(VectorsDir(), "pake.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
         var root = doc.RootElement;
 
-        Assert.Equal(root.GetProperty("version").GetString(), PakeProtocol.Version);
-        Assert.Equal(root.GetProperty("authKeyDomain").GetString(), PakeProtocol.AuthKeyDomain);
+        Assert.Equal(PakeProtocol.Version, root.GetProperty("version").GetString());
+        Assert.Equal(PakeProtocol.AuthKeyDomain, root.GetProperty("authKeyDomain").GetString());
         Assert.Equal(
             root.GetProperty("expectedHostParticipantId").GetString(),
             PakeProtocol.ServerParticipantId(root.GetProperty("hostFingerprint").GetString()!));
