@@ -342,74 +342,20 @@ public sealed class LinuxSession : IDisposable
     {
         var stream = (Stream?)_tls ?? _testStream;
         if (stream == null) return false;
-        byte[]? initFrameBytes;
-        using (var initCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        var (ctx, initRejectReason) = await SessionHandshakeCore.ReadAndValidateInitAsync(
+            stream, _clientCertificate, _identity, SessionPolicy.HandshakeTimeout, ct);
+        if (ctx == null)
         {
-            initCts.CancelAfter(TimeSpan.FromSeconds(10));
-            try
-            {
-                initFrameBytes = await FrameCodec.ReadFrameAsync(stream, initCts.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                _logger.Warning($"LinuxSession [{SessionId}]: Initial HANDSHAKE_INIT timed out after 10s.");
-                return false;
-            }
-        }
-        if (initFrameBytes == null) return false;
-        HandshakeInit? init;
-        try
-        {
-            init = JsonSerializer.Deserialize<HandshakeInit>(initFrameBytes);
-        }
-        catch (JsonException)
-        {
+            _logger.Warning($"LinuxSession [{SessionId}]: Rejected HANDSHAKE_INIT ({initRejectReason}).");
             return false;
         }
-        if (!SessionPolicy.ValidateHandshakeInit(init, out string rejectReason))
-        {
-            _logger.Warning($"LinuxSession [{SessionId}]: Rejected HANDSHAKE_INIT ({rejectReason}).");
-            return false;
-        }
-        byte[] phonePqcPublicKeyBytes;
-        byte[] clientNonce;
-        try
-        {
-            phonePqcPublicKeyBytes = Convert.FromBase64String(init.PqcPublicKey);
-            clientNonce = Convert.FromBase64String(init.Nonce);
-        }
-        catch (FormatException) { return false; }
-        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) || clientNonce.Length != 32)
-        {
-            _logger.Warning($"LinuxSession [{SessionId}]: Rejected invalid PQ identity key or client nonce.");
-            return false;
-        }
-        string? phoneFp = LinuxTrustStore.ComputeFingerprintOrNull(init.PublicKey);
-        if (phoneFp == null) return false;
-        if (!Tether.Shared.Security.TlsClientCertificateBinding.IsValid(_clientCertificate, init.PublicKey))
-        {
-            _logger.Warning($"LinuxSession [{SessionId}]: Rejected TLS client certificate not bound to the advertised device identity.");
-            return false;
-        }
-        string? serverX25519Pub = null;
-        string? mlKemCt = null;
-        HybridSessionCipher? pendingHybridCipher = null;
-        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem1024Pub))
-        {
-            _logger.Warning($"LinuxSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-1024 hybrid key establishment.");
-            return false;
-        }
-        try
-        {
-            (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
-                init.HybridX25519Pub, init.HybridMlKem1024Pub,
-                _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning($"LinuxSession [{SessionId}]: Hybrid X25519+ML-KEM-1024 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
-            return false;
-        }
+        HandshakeInit init = ctx.Init;
+        string phoneFp = ctx.PhoneFingerprint;
+        byte[] phonePqcPublicKeyBytes = ctx.PhonePqcPublicKeyBytes;
+        byte[] clientNonce = ctx.ClientNonce;
+        string? serverX25519Pub = ctx.ServerX25519Pub;
+        string? mlKemCt = ctx.MlKemCt;
+        HybridSessionCipher? pendingHybridCipher = ctx.PendingHybridCipher;
         try
         {
         var trusted = _trustStore.FindByFingerprint(phoneFp);
@@ -436,32 +382,12 @@ public sealed class LinuxSession : IDisposable
             if (string.IsNullOrWhiteSpace(trusted.PqcPublicKeyBase64) ||
                 !string.Equals(trusted.PqcPublicKeyBase64, init.PqcPublicKey, StringComparison.Ordinal))
                 return false;
-            byte[] serverNonce = RandomNumberGenerator.GetBytes(32);
-            string serverNonceB64 = Convert.ToBase64String(serverNonce);
-            byte[] hostPqcPublicKeyBytes = _identity.GetPqcPublicKeyBytes();
-            byte[] pqcTranscript = PqcHandshakeTranscript.Build(
-                "reconnect", clientNonce, serverNonce,
-                hostPqcPublicKeyBytes, phonePqcPublicKeyBytes,
-                Convert.FromBase64String(_identity.GetPublicKeySpkiBase64()), Convert.FromBase64String(init.PublicKey),
-                Convert.FromBase64String(serverX25519Pub!), Convert.FromBase64String(mlKemCt!), "");
             using var proofCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            proofCts.CancelAfter(TimeSpan.FromSeconds(15));
-            var resp = new HandshakeResponse
-            {
-                DeviceId = _identity.DeviceId,
-                DeviceName = _identity.DeviceName,
-                PublicKey = _identity.GetPublicKeySpkiBase64(),
-                Status = HandshakeStatus.Paired,
-                Capabilities = TetherCapabilities.FormatCapabilities(trusted.Capabilities),
-                Pqc = pendingHybridCipher != null,
-                HybridX25519Pub = serverX25519Pub,
-                HybridMlKem1024Ct = mlKemCt,
-                Os = "linux",
-                BuildProfile = Config.BuildProfile.Name,
-                PqcPublicKey = Convert.ToBase64String(hostPqcPublicKeyBytes),
-                PqcSignature = Convert.ToBase64String(_identity.SignPqc(pqcTranscript)),
-                ServerNonce = serverNonceB64
-            };
+            proofCts.CancelAfter(SessionPolicy.ProofTimeout);
+            var resp = SessionHandshakeCore.BuildReconnectResponse(
+                _identity, ctx, TetherCapabilities.FormatCapabilities(trusted.Capabilities),
+                "linux", out byte[] serverNonce, Config.BuildProfile.Name);
+            string serverNonceB64 = resp.ServerNonce!;
             await WriteJsonFrameSafeAsync(resp, proofCts.Token);
             byte[]? proofBytes = null;
             try

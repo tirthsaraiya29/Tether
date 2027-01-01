@@ -304,72 +304,20 @@ public sealed class TetherSession : IDisposable
     private async Task<bool> HandleHandshakeAsync(CancellationToken serviceCt)
     {
         var stream = _tls!;
-        using var initCts = CancellationTokenSource.CreateLinkedTokenSource(serviceCt);
-        initCts.CancelAfter(HandshakeTimeout);
-        var initFrameBytes = await FrameCodec.ReadFrameAsync(stream, initCts.Token);
-        if (initFrameBytes is null)
+        var (ctx, initRejectReason) = await SessionHandshakeCore.ReadAndValidateInitAsync(
+            stream, _clientCertificate, _identity, HandshakeTimeout, serviceCt);
+        if (ctx == null)
         {
-            _logger.Warning($"TetherSession [{SessionId}]: No HANDSHAKE_INIT received.");
+            _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT ({initRejectReason}).");
             return false;
         }
-        HandshakeInit? init;
-        try
-        {
-            init = JsonSerializer.Deserialize<HandshakeInit>(initFrameBytes);
-        }
-        catch (JsonException ex)
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Malformed HANDSHAKE_INIT: {ex.Message}");
-            return false;
-        }
-        if (!SessionPolicy.ValidateHandshakeInit(init, out string rejectReason))
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT ({rejectReason}).");
-            return false;
-        }
-        string? phoneFingerprint = TrustStore.ComputeFingerprintOrNull(init.PublicKey);
-        if (phoneFingerprint == null)
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected HANDSHAKE_INIT (invalid public key base64).");
-            return false;
-        }
-        byte[] phonePqcPublicKeyBytes;
-        byte[] clientNonce;
-        try
-        {
-            phonePqcPublicKeyBytes = Convert.FromBase64String(init.PqcPublicKey);
-            clientNonce = Convert.FromBase64String(init.Nonce);
-        }
-        catch (FormatException) { return false; }
-        if (!MlDsa87Signature.IsValidPublicKey(phonePqcPublicKeyBytes) || clientNonce.Length != 32)
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected invalid PQ identity key or client nonce.");
-            return false;
-        }
-        if (!ValidateClientCertificateBinding(_clientCertificate, init.PublicKey))
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected TLS client certificate: missing, expired, or not bound to the advertised device identity.");
-            return false;
-        }
-        string? serverX25519Pub = null;
-        string? mlKemCt = null;
-        HybridSessionCipher? pendingHybridCipher = null;
-        if (string.IsNullOrWhiteSpace(init.HybridX25519Pub) || string.IsNullOrWhiteSpace(init.HybridMlKem1024Pub))
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Rejected handshake without mandatory X25519 + ML-KEM-1024 hybrid key establishment.");
-            return false;
-        }
-        try
-        {
-            (serverX25519Pub, mlKemCt, pendingHybridCipher) = HybridKemExchange.ServerEncapsulate(
-                init.HybridX25519Pub, init.HybridMlKem1024Pub,
-                _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey));
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning($"TetherSession [{SessionId}]: Hybrid X25519+ML-KEM-1024 encapsulation failed: {ex.GetType().Name}. Handshake rejected.");
-            return false;
-        }
+        HandshakeInit init = ctx.Init;
+        string phoneFingerprint = ctx.PhoneFingerprint;
+        byte[] phonePqcPublicKeyBytes = ctx.PhonePqcPublicKeyBytes;
+        byte[] clientNonce = ctx.ClientNonce;
+        string? serverX25519Pub = ctx.ServerX25519Pub;
+        string? mlKemCt = ctx.MlKemCt;
+        HybridSessionCipher? pendingHybridCipher = ctx.PendingHybridCipher;
         try
         {
         var knownDevice = _deviceManager.GetByFingerprint(phoneFingerprint);
@@ -395,31 +343,11 @@ public sealed class TetherSession : IDisposable
             }
             string storedSpki = knownDevice.PublicKeySpkiBase64;
             _logger.Info($"TetherSession [{SessionId}]: Recognized paired phone {phoneFingerprint} ({knownDevice.DisplayName}). Issuing serverNonce challenge.");
-            byte[] serverNonce = RandomNumberGenerator.GetBytes(32);
-            string serverNonceB64 = Convert.ToBase64String(serverNonce);
-            byte[] hostPqcPublicKeyBytes = _identity.GetPqcPublicKeyBytes();
-            byte[] pqcTranscript = PqcHandshakeTranscript.Build(
-                "reconnect", clientNonce, serverNonce,
-                hostPqcPublicKeyBytes, phonePqcPublicKeyBytes,
-                _identity.GetPublicKeySpkiDer(), Convert.FromBase64String(init.PublicKey),
-                Convert.FromBase64String(serverX25519Pub!), Convert.FromBase64String(mlKemCt!), "");
             using var proofCts = CancellationTokenSource.CreateLinkedTokenSource(serviceCt);
             proofCts.CancelAfter(ProofTimeout);
-            var resp = new HandshakeResponse
-            {
-                DeviceId = _identity.DeviceId,
-                DeviceName = _identity.DeviceName,
-                PublicKey = _identity.GetPublicKeySpkiBase64(),
-                Status = HandshakeStatus.Paired,
-                Capabilities = ServerCaps,
-                Os = "windows",
-                Pqc = pendingHybridCipher != null,
-                HybridX25519Pub = serverX25519Pub,
-                HybridMlKem1024Ct = mlKemCt,
-                PqcPublicKey = Convert.ToBase64String(hostPqcPublicKeyBytes),
-                PqcSignature = Convert.ToBase64String(_identity.SignPqc(pqcTranscript)),
-                ServerNonce = serverNonceB64
-            };
+            var resp = SessionHandshakeCore.BuildReconnectResponse(
+                _identity, ctx, ServerCaps, "windows", out byte[] serverNonce);
+            string serverNonceB64 = resp.ServerNonce!;
             await WriteJsonFrameSafeAsync(resp, proofCts.Token);
             byte[]? proofBytes;
             try
