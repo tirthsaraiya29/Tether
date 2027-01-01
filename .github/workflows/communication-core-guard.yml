@@ -51,6 +51,9 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Restore Tether.SessionHelper (nested publish target)
+        run: dotnet restore services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj -r win-x64
+
       - name: Build Tether.Shared standalone
         run: dotnet build shared/Tether.Shared/Tether.Shared.csproj --configuration Release
 
@@ -59,7 +62,7 @@ jobs:
 
       - name: Run Windows communication, pairing, and protocol tests
         run: >
-          dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release
+          dotnet test tests/Tether.Tests/Tether.Tests.csproj --configuration Release -m:1
           --filter "FullyQualifiedName~ReplayGuard|FullyQualifiedName~ReplayCapacity|FullyQualifiedName~UdpDiscoveryHotspot|FullyQualifiedName~PakePairing|FullyQualifiedName~PairingThrottle|FullyQualifiedName~HandshakeDeviceIdValidation|FullyQualifiedName~PqcHandshakeTranscript"
 
   linux-conformance:
@@ -71,6 +74,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
+
+      - name: Restore Tether.SessionHelper (nested publish target)
+        run: dotnet restore services/communication-service/Tether.SessionHelper/Tether.SessionHelper.csproj -r win-x64
 
       - name: Build Tether.Shared standalone
         run: dotnet build shared/Tether.Shared/Tether.Shared.csproj --configuration Release
@@ -97,7 +103,7 @@ jobs:
       - name: Run Android protocol-vector and pairing unit tests
         working-directory: apps/android-companion
         run: >
-          ./gradlew :app:testDebugUnitTest
+          ./gradlew :app:testNormalDebugUnitTest :app:testBypassDebugUnitTest
           --tests "com.tether.phone.ProtocolConformanceVectorTest"
           --tests "com.tether.phone.PairingCommitAndProtocolTests"
           --no-daemon
