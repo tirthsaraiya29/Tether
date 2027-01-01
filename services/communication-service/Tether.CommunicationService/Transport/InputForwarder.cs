@@ -13,6 +13,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 using Tether.Shared.Logging;
+using Tether.Shared.Transport;
 namespace Tether.CommunicationService.Transport;
 public sealed class InputForwarder : IHostedService, IDisposable
 {
