@@ -350,6 +350,7 @@ public sealed class LinuxSession : IDisposable
             return false;
         }
         HandshakeInit init = ctx.Init;
+        byte[] initFrameBytes = ctx.RawInitFrameBytes;
         string phoneFp = ctx.PhoneFingerprint;
         byte[] phonePqcPublicKeyBytes = ctx.PhonePqcPublicKeyBytes;
         byte[] clientNonce = ctx.ClientNonce;
@@ -386,7 +387,8 @@ public sealed class LinuxSession : IDisposable
             proofCts.CancelAfter(SessionPolicy.ProofTimeout);
             var resp = SessionHandshakeCore.BuildReconnectResponse(
                 _identity, ctx, TetherCapabilities.FormatCapabilities(trusted.Capabilities),
-                "linux", out byte[] serverNonce, Config.BuildProfile.Name);
+                "linux", out byte[] serverNonce, out byte[] hostPqcPublicKeyBytes, out byte[] pqcTranscript,
+                Config.BuildProfile.Name);
             string serverNonceB64 = resp.ServerNonce!;
             await WriteJsonFrameSafeAsync(resp, proofCts.Token);
             byte[]? proofBytes = null;

@@ -312,6 +312,7 @@ public sealed class TetherSession : IDisposable
             return false;
         }
         HandshakeInit init = ctx.Init;
+        byte[] initFrameBytes = ctx.RawInitFrameBytes;
         string phoneFingerprint = ctx.PhoneFingerprint;
         byte[] phonePqcPublicKeyBytes = ctx.PhonePqcPublicKeyBytes;
         byte[] clientNonce = ctx.ClientNonce;
@@ -346,7 +347,8 @@ public sealed class TetherSession : IDisposable
             using var proofCts = CancellationTokenSource.CreateLinkedTokenSource(serviceCt);
             proofCts.CancelAfter(ProofTimeout);
             var resp = SessionHandshakeCore.BuildReconnectResponse(
-                _identity, ctx, ServerCaps, "windows", out byte[] serverNonce);
+                _identity, ctx, ServerCaps, "windows",
+                out byte[] serverNonce, out byte[] hostPqcPublicKeyBytes, out byte[] pqcTranscript);
             string serverNonceB64 = resp.ServerNonce!;
             await WriteJsonFrameSafeAsync(resp, proofCts.Token);
             byte[]? proofBytes;
@@ -594,7 +596,7 @@ public sealed class TetherSession : IDisposable
             DeviceName = _identity.DeviceName,
             PublicKey = _identity.GetPublicKeySpkiBase64(),
             Status = HandshakeStatus.PairingDenied
-        }, initCts.Token);
+        }, serviceCt);
         return false;
             }
         finally

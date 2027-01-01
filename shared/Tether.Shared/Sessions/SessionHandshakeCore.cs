@@ -14,6 +14,7 @@ namespace Tether.Shared.Sessions;
 
 public sealed record ValidatedHandshakeContext(
     HandshakeInit Init,
+    byte[] RawInitFrameBytes,
     string PhoneFingerprint,
     byte[] PhonePqcPublicKeyBytes,
     byte[] ClientNonce,
@@ -94,6 +95,7 @@ public static class SessionHandshakeCore
 
             return (new ValidatedHandshakeContext(
                 init,
+                initFrameBytes,
                 phoneFingerprint,
                 phonePqcPublicKeyBytes,
                 clientNonce,
@@ -113,11 +115,13 @@ public static class SessionHandshakeCore
         string capabilities,
         string osName,
         out byte[] serverNonce,
+        out byte[] hostPqcPublicKeyBytes,
+        out byte[] pqcTranscript,
         string? buildProfile = null)
     {
         serverNonce = RandomNumberGenerator.GetBytes(32);
-        byte[] hostPqcPublicKeyBytes = hostIdentity.GetPqcPublicKeyBytes();
-        byte[] pqcTranscript = PqcHandshakeTranscript.Build(
+        hostPqcPublicKeyBytes = hostIdentity.GetPqcPublicKeyBytes();
+        pqcTranscript = PqcHandshakeTranscript.Build(
             "reconnect",
             ctx.ClientNonce,
             serverNonce,
